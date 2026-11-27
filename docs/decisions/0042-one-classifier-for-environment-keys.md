@@ -1,6 +1,6 @@
 # 0042: One Classifier for Environment Keys
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 

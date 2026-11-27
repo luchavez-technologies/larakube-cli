@@ -209,10 +209,47 @@ test('matrix: every AppFramework classifies its prefixes as build and server fra
             expect($appSecret->secret)->toBeFalse()
                 ->and($appSecret->build)->toBeTrue()
                 ->and($appSecret->reason)->toBe('static-spa');
+
+            $overriddenSecret = envKeyClassifierConfig(framework: $framework);
+            $overriddenSecret->setEnvKeyOverride('CI_SECRET', secret: true);
+            $overriddenResult = (new EnvKeyClassifier($overriddenSecret, 'production'))->classify('CI_SECRET', 'shh');
+
+            expect($overriddenResult->secret)->toBeTrue()
+                ->and($overriddenResult->build)->toBeFalse();
         } else {
             expect($appSecret->secret)->toBeTrue()
                 ->and($appSecret->build)->toBeFalse()
                 ->and($appSecret->reason)->toBe('name:SECRET');
+
+            $managedKeys = array_unique([
+                ...array_keys($config->getAllPublicEnvironmentVariables('production')),
+                ...array_keys($config->getAllSecretEnvironmentVariables('production')),
+            ]);
+
+            foreach ($managedKeys as $managedKey) {
+                $classifiedManaged = $classifier->classify($managedKey);
+                expect($classifiedManaged->managed)->toBeTrue();
+            }
+
+            $supportedDbs = array_values(array_filter(
+                $framework->supportedDatabaseDrivers(),
+                fn (DatabaseDriver $db): bool => $db !== DatabaseDriver::SQLITE,
+            ));
+
+            if ($supportedDbs !== []) {
+                $db = $supportedDbs[0];
+                $plexConfig = envKeyClassifierConfig(
+                    framework: $framework,
+                    environments: ['local' => [], 'production' => ['plex' => [$db->value]]],
+                    database: $db,
+                );
+                $plexClassifier = new EnvKeyClassifier($plexConfig, 'production');
+
+                foreach ($plexConfig->getPlexManagedKeys('production') as $plexKey) {
+                    expect($plexClassifier->classify($plexKey)->managed)->toBeTrue()
+                        ->and($plexClassifier->classify($plexKey)->reason)->toBe('plex-managed');
+                }
+            }
         }
     }
 });
