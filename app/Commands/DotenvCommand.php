@@ -24,6 +24,8 @@ class DotenvCommand extends Command
         {--reveal : Print plaintext secret values (requires secret-read access on your context)}
         {--strict : Exit 1 on any drift/missing key — for CI/preflight gates. Plex/OpenBao-rotated keys (expected to diverge from the file) never count}
         {--context= : Override the kube-context to compare against}
+        {--classify= : Classify a single key without contacting the cluster}
+        {--value= : Optional value paired with --classify for embedded-credential detection}
         {--json : Emit machine-readable JSON output}';
 
     protected $description = 'Compare this project\'s .env.<environment> against the ConfigMap + Secret deployed to the cluster, and surface drift';
@@ -68,6 +70,41 @@ class DotenvCommand extends Command
             }
 
             return 1;
+        }
+
+        $classifyKey = trim((string) ($this->option('classify') ?? ''));
+        if ($classifyKey !== '') {
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $classifyKey) !== 1) {
+                if ($this->option('json')) {
+                    $this->jsonOutput(['success' => false, 'error' => "Invalid environment key '{$classifyKey}'."]);
+                } else {
+                    $this->laraKubeError("Invalid environment key '{$classifyKey}'.");
+                }
+
+                return 1;
+            }
+
+            $rawValue = $this->option('value');
+            $value = is_string($rawValue) ? $rawValue : null;
+            $class = (new EnvKeyClassifier($config, $env))->classify($classifyKey, $value);
+            $owner = $class->managed ? 'managed' : 'app';
+
+            if ($this->option('json')) {
+                $this->jsonOutput([
+                    'success' => true,
+                    'environment' => $env,
+                    'key' => $class->key,
+                    'owner' => $owner,
+                    'managed' => $class->managed,
+                    'secret' => $class->secret,
+                    'build' => $class->build,
+                    'reason' => $class->reason,
+                ]);
+            } else {
+                $this->laraKubeInfo("{$class->key}: {$owner}, ".($class->secret ? 'secret' : 'setting').', '.($class->build ? 'build-time' : 'runtime')." ({$class->reason})");
+            }
+
+            return 0;
         }
 
         $namespace = $config->getNamespace($env);
@@ -183,15 +220,26 @@ class DotenvCommand extends Command
         $rows = [];
         $items = [];
         $drift = $onlyLocal = $onlyCluster = $hidden = $maskedVisible = $rotated = 0;
+        $classified = $classifier->classifyAll($local + $cluster);
 
         foreach ($keys as $key) {
             $inLocal = array_key_exists($key, $local);
             $inCluster = array_key_exists($key, $cluster);
             $localVal = $inLocal ? $local[$key] : null;
             $clusterVal = $inCluster ? $cluster[$key] : null;
-            $isSecret = $classifier->classify($key, $localVal)->secret
-                || ($clusterVal !== null && $classifier->classify($key, $clusterVal)->secret)
+            $class = $classified[$key] ?? $classifier->classify($key, $localVal ?? $clusterVal);
+            $clusterClass = $clusterVal !== null ? $classifier->classify($key, $clusterVal) : null;
+            $isSecret = $class->secret
+                || ($clusterClass !== null && $clusterClass->secret)
                 || array_key_exists($key, $clusterSecret);
+            $owner = $class->managed ? 'managed' : 'app';
+            $build = $isSecret ? false : $class->build;
+            $reason = match (true) {
+                $class->secret => $class->reason,
+                $clusterClass !== null && $clusterClass->secret => $clusterClass->reason,
+                array_key_exists($key, $clusterSecret) => 'cluster-secret',
+                default => $class->reason,
+            };
             $isExcluded = in_array($key, $excluded, true);
 
             // Secret we're not allowed to read: we can't see the cluster side, so
@@ -202,6 +250,10 @@ class DotenvCommand extends Command
                 $items[] = [
                     'key' => $key,
                     'status' => 'secret (hidden)',
+                    'owner' => $owner,
+                    'secret' => true,
+                    'build' => false,
+                    'reason' => $reason,
                     'isSecret' => true,
                     'isExcluded' => $isExcluded,
                     'local' => $inLocal ? '••••••' : null,
@@ -243,6 +295,10 @@ class DotenvCommand extends Command
             $items[] = [
                 'key' => $key,
                 'status' => $status,
+                'owner' => $owner,
+                'secret' => $isSecret,
+                'build' => $build,
+                'reason' => $reason,
                 'isSecret' => $isSecret,
                 'isExcluded' => $isExcluded,
                 // In .env.<env> but empty, even when the value itself is masked: "needs a value".
