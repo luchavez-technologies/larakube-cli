@@ -3,6 +3,7 @@
 namespace App\Commands;
 
 use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
@@ -98,12 +99,12 @@ class DotenvCommand extends Command
 
         // Register every secret value we now hold (cluster + local) so it can never
         // leak through any laraKube* output, even accidentally.
-        $known = array_keys($config->getAllSecretEnvironmentVariables($env));
+        $classifier = new EnvKeyClassifier($config, $env);
         foreach ($clusterSecret as $value) {
             $this->registerSecret($value);
         }
         foreach ($local as $key => $value) {
-            if ($this->isSecretKey($key, $known)) {
+            if ($classifier->classify($key, $value)->secret) {
                 $this->registerSecret($value);
             }
         }
@@ -119,9 +120,9 @@ class DotenvCommand extends Command
             $this->laraKubeNewLine();
         }
 
-        $excluded = $config->getPlexManagedKeys($env);
+        $excluded = $classifier->plexManagedKeys();
 
-        return $this->compare($local, $cluster, $clusterSecret, $known, $namespace, $canReadSecrets, $reveal, (bool) $this->option('strict'), $excluded, $env, $context);
+        return $this->compare($local, $cluster, $clusterSecret, $classifier, $namespace, $canReadSecrets, $reveal, (bool) $this->option('strict'), $excluded, $env, $context);
     }
 
     /**
@@ -147,10 +148,9 @@ class DotenvCommand extends Command
      * @param  array<string, string>  $local  parsed .env.<env>
      * @param  array<string, string>  $cluster  merged config + secret from the cluster
      * @param  array<string, string>  $clusterSecret  keys that live in laravel-secrets
-     * @param  array<int, string>  $known  blueprint-managed secret keys
      * @param  array<int, string>  $excluded  Plex/OpenBao-managed keys — expected to diverge, never fail --strict
      */
-    protected function compare(array $local, array $cluster, array $clusterSecret, array $known, string $namespace, bool $canReadSecrets, bool $reveal, bool $strict = false, array $excluded = [], ?string $env = null, ?string $context = null): int
+    protected function compare(array $local, array $cluster, array $clusterSecret, EnvKeyClassifier $classifier, string $namespace, bool $canReadSecrets, bool $reveal, bool $strict = false, array $excluded = [], ?string $env = null, ?string $context = null): int
     {
         $keys = array_unique(array_merge(array_keys($local), array_keys($cluster)));
         sort($keys);
@@ -187,7 +187,11 @@ class DotenvCommand extends Command
         foreach ($keys as $key) {
             $inLocal = array_key_exists($key, $local);
             $inCluster = array_key_exists($key, $cluster);
-            $isSecret = $this->isSecretKey($key, $known) || array_key_exists($key, $clusterSecret);
+            $localVal = $inLocal ? $local[$key] : null;
+            $clusterVal = $inCluster ? $cluster[$key] : null;
+            $isSecret = $classifier->classify($key, $localVal)->secret
+                || ($clusterVal !== null && $classifier->classify($key, $clusterVal)->secret)
+                || array_key_exists($key, $clusterSecret);
             $isExcluded = in_array($key, $excluded, true);
 
             // Secret we're not allowed to read: we can't see the cluster side, so
@@ -206,9 +210,6 @@ class DotenvCommand extends Command
 
                 continue;
             }
-
-            $localVal = $inLocal ? $local[$key] : null;
-            $clusterVal = $inCluster ? $cluster[$key] : null;
 
             if ($inLocal && $inCluster) {
                 $status = $localVal === $clusterVal ? 'in-sync' : 'drift';

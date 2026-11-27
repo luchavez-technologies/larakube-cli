@@ -228,3 +228,31 @@ test('dotenv --json marks keys that are present but empty, even when masked', fu
     expect($items['PAYMONGO_SECRET_KEY']['isBlank'] ?? null)->toBeTrue()
         ->and($items['APP_KEY']['isBlank'] ?? null)->toBeFalse();
 });
+
+test('dotenv treats values with embedded credentials, PEM blocks, or service-account private keys as secret', function (): void {
+    saveDotenvConfig($this->tempDir);
+    writeDotenv($this->tempDir, [
+        'DATABASE_URL' => 'postgres://app:hunter2@db:5432/app',
+        'TLS_CERT' => '-----BEGIN PRIVATE KEY-----abc',
+        'SIGNER' => '{"type":"service_account","private_key":"secret"}',
+        'REDIS_URL' => 'redis://redis:6379',
+    ]);
+    fakeKubectl('yes', [], [
+        'DATABASE_URL' => 'postgres://app:hunter2@db:5432/app',
+        'TLS_CERT' => '-----BEGIN PRIVATE KEY-----abc',
+        'SIGNER' => '{"type":"service_account","private_key":"secret"}',
+        'REDIS_URL' => 'redis://redis:6379',
+    ]);
+
+    Illuminate\Support\Facades\Artisan::call('dotenv', ['environment' => 'production', '--json' => true]);
+    $items = collect(json_decode(Illuminate\Support\Facades\Artisan::output(), true)['items'] ?? [])->keyBy('key');
+
+    expect($items['DATABASE_URL']['isSecret'] ?? null)->toBeTrue()
+        ->and($items['DATABASE_URL']['local'] ?? null)->toBe('••••••')
+        ->and($items['TLS_CERT']['isSecret'] ?? null)->toBeTrue()
+        ->and($items['TLS_CERT']['local'] ?? null)->toBe('••••••')
+        ->and($items['SIGNER']['isSecret'] ?? null)->toBeTrue()
+        ->and($items['SIGNER']['local'] ?? null)->toBe('••••••')
+        ->and($items['REDIS_URL']['isSecret'] ?? null)->toBeFalse()
+        ->and($items['REDIS_URL']['local'] ?? null)->toBe('redis://redis:6379');
+});
