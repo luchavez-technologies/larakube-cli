@@ -396,6 +396,56 @@ test('buildPublicEnvScript bakes only what the frontend build needs, never runti
         ->not->toContain('super-secret');
 });
 
+test('buildPublicEnvScript uses the framework publicEnvPrefixes for Next.js and Astro instead of hardcoding VITE_', function (): void {
+    $runner = new class
+    {
+        use App\Traits\ConfiguresCloudEnvironment;
+        use App\Traits\GeneratesProjectInfrastructure;
+        use App\Traits\InteractsWithEnvironments;
+        use InteractsWithProjectConfig;
+        use LaraKubeOutput;
+
+        public function script(ConfigData $config, string $env): string
+        {
+            return $this->buildPublicEnvScript($config, $env);
+        }
+    };
+
+    $nextjs = plexIntentProject($this->tempDir);
+    $nextjs->framework = App\Enums\AppFramework::NEXTJS;
+    file_put_contents($this->tempDir.'/.env.staging', implode("\n", [
+        'APP_NAME="Shop Next"',
+        'NEXT_PUBLIC_APP_NAME="${APP_NAME}"',
+        'VITE_IGNORED=1',
+        'DB_PASSWORD=super-secret-db-password',
+    ])."\n");
+
+    $nextScript = $runner->script($nextjs, 'staging');
+
+    expect($nextScript)
+        ->toContain('NEXT_PUBLIC_APP_NAME=')
+        ->toContain("echo 'APP_NAME=\"Shop Next\"' >> .env")
+        ->not->toContain('VITE_IGNORED')
+        ->not->toContain('super-secret');
+
+    $astro = plexIntentProject($this->tempDir);
+    $astro->framework = App\Enums\AppFramework::ASTRO;
+    file_put_contents($this->tempDir.'/.env.staging', implode("\n", [
+        'SITE_TITLE="Astro Site"',
+        'PUBLIC_TITLE="${SITE_TITLE}"',
+        'VITE_IGNORED=1',
+        'DB_PASSWORD=super-secret-db-password',
+    ])."\n");
+
+    $astroScript = $runner->script($astro, 'staging');
+
+    expect($astroScript)
+        ->toContain('PUBLIC_TITLE=')
+        ->toContain("echo 'SITE_TITLE=\"Astro Site\"' >> .env")
+        ->not->toContain('VITE_IGNORED')
+        ->not->toContain('super-secret');
+});
+
 test('cloud:configure --only=hosts takes client-facing hosts from --host without prompting', function (): void {
     Process::fake(['*' => Process::result(output: '')]);
     $config = plexIntentProject($this->tempDir);

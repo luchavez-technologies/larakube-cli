@@ -144,7 +144,11 @@ final class EnvKeyClassifier
                 }
 
                 foreach ($refs[1] as $ref) {
-                    if (! isset($result[$ref]) || $result[$ref]->build || $result[$ref]->secret) {
+                    if (! isset($result[$ref]) || $result[$ref]->secret) {
+                        continue;
+                    }
+
+                    if ($result[$ref]->build && $result[$ref]->reason !== 'static-spa') {
                         continue;
                     }
 
