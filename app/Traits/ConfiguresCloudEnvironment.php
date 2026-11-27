@@ -12,6 +12,7 @@ use App\Enums\RegistryProvider;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
 use App\Services\Project\BackingServices;
+use App\Support\EnvKeyClassifier;
 use App\Support\ForgejoRegistryLogin;
 use Illuminate\Support\Facades\Process;
 
@@ -1048,29 +1049,28 @@ trait ConfiguresCloudEnvironment
      */
     protected function buildStaticPublicEnvScript(ConfigData $config, string $environment, string $indent = '          '): string
     {
-        $prefixes = $config->framework?->publicEnvPrefixes() ?? [];
         $envPath = $config->getPath().'/.env.'.$environment;
 
-        if ($prefixes === [] || ! file_exists($envPath)) {
+        if (! is_file($envPath)) {
             return '';
         }
 
+        $fileVars = array_filter(
+            BackingServices::readEnv($envPath),
+            fn (string $key): bool => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key) === 1,
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        if ($fileVars === []) {
+            return '';
+        }
+
+        $classified = (new EnvKeyClassifier($config, $environment))->classifyAll($fileVars);
         $lines = [];
-        foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-            if (! preg_match('/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/', $line, $m)) {
-                continue;
-            }
 
-            foreach ($prefixes as $prefix) {
-                if (str_starts_with($m[1], $prefix)) {
-                    $value = trim($m[2]);
-                    if (strlen($value) >= 2 && in_array($value[0], ['"', "'"], true) && $value[-1] === $value[0]) {
-                        $value = substr($value, 1, -1);
-                    }
-                    $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$m[1] => (string) $value])).' >> .env';
-
-                    break;
-                }
+        foreach ($classified as $key => $class) {
+            if ($class->build && str_starts_with($class->reason, 'framework-prefix:')) {
+                $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => $fileVars[$key]])).' >> .env';
             }
         }
 

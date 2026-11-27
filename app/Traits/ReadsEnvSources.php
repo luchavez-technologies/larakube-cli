@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Support\EnvKeyClassifier;
 use Illuminate\Support\Facades\Process;
 
 /**
@@ -164,40 +165,20 @@ trait ReadsEnvSources
     }
 
     /**
-     * Would this key be stored in the Secret rather than the ConfigMap? Two
-     * signals, ORed: it's in $knownSecrets (a driver/feature enum's
-     * getSecretEnvironmentVariables(), aggregated by
-     * ConfigData::getAllSecretEnvironmentVariables()), or its NAME reads as
-     * sensitive. The name check is load-bearing, not a backstop — APP_KEY
-     * and any third-party API key a user's own app defines (AIRTABLE_API_KEY,
-     * STRIPE_SECRET, …) are never emitted by any component's enum at all, so
-     * $knownSecrets alone would silently never classify them as secret. Pure.
+     * @deprecated Use EnvKeyClassifier::classify() instead.
      *
      * @param  array<int, string>  $knownSecrets
      */
     protected function isSecretKey(string $key, array $knownSecrets): bool
     {
-        // The same names LaraKube Desktop's settings table treats as secret.
-        return in_array($key, $knownSecrets, true)
-            || str_contains($key, 'PASS')
-            || str_contains($key, 'SECRET')
-            || str_contains($key, 'KEY')
-            || str_contains($key, 'TOKEN')
-            || str_contains($key, 'PRIVATE')
-            || str_contains($key, 'CREDENTIAL')
-            || str_contains($key, 'DSN');
+        return EnvKeyClassifier::isSecretByName($key, $knownSecrets);
     }
 
     /**
-     * A value that carries its own credentials, secret whatever its key is named: a connection URL
-     * (postgresql://user:password@host/db, redis://:password@host), a PEM block, or a service account
-     * key's JSON. Pure.
+     * @deprecated Use EnvKeyClassifier::classify() instead.
      */
     protected function hasEmbeddedCredentials(string $value): bool
     {
-        return preg_match('#^[a-z][a-z0-9+.-]*://[^/@\s]*:[^/@\s]+@#i', trim($value, " \t\"'")) === 1
-            // A key file pasted into one value: a PEM block, or a service account's JSON with its private key.
-            || str_contains($value, '-----BEGIN')
-            || str_contains($value, '"private_key"');
+        return EnvKeyClassifier::hasEmbeddedCredentials($value);
     }
 }

@@ -3,8 +3,9 @@
 namespace App\Traits;
 
 use App\Data\ConfigData;
-use App\Enums\AppFramework;
 use App\Enums\CliTool;
+use App\Services\Project\BackingServices;
+use App\Support\EnvKeyClassifier;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -346,41 +347,23 @@ trait PushesBuildEnvToCi
             return [];
         }
 
-        $framework = $config->framework ?? AppFramework::LARAVEL;
-        $isStatic = $framework->isStaticSpa();
-        $prefixes = $framework->publicEnvPrefixes();
+        $fileVars = array_filter(
+            BackingServices::readEnv($envPath),
+            fn (string $key): bool => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key) === 1,
+            ARRAY_FILTER_USE_KEY,
+        );
 
-        if (! $isStatic && $prefixes === []) {
+        if ($fileVars === []) {
             return [];
         }
 
+        $classified = (new EnvKeyClassifier($config, $environment))->classifyAll($fileVars);
         $pairs = [];
-        foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-            if (! preg_match('/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/', $line, $matches)) {
-                continue;
+
+        foreach ($classified as $key => $class) {
+            if ($class->build) {
+                $pairs[$key] = $fileVars[$key];
             }
-
-            $key = $matches[1];
-            if (! $isStatic) {
-                $matched = false;
-                foreach ($prefixes as $prefix) {
-                    if (str_starts_with($key, $prefix)) {
-                        $matched = true;
-
-                        break;
-                    }
-                }
-                if (! $matched) {
-                    continue;
-                }
-            }
-
-            $value = trim($matches[2]);
-            if (strlen($value) >= 2 && in_array($value[0], ['"', "'"], true) && $value[-1] === $value[0]) {
-                $value = substr($value, 1, -1);
-            }
-
-            $pairs[$key] = $value;
         }
 
         return $pairs;

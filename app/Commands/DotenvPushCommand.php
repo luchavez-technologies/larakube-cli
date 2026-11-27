@@ -4,6 +4,7 @@ namespace App\Commands;
 
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithRemoteDeploy;
@@ -150,13 +151,15 @@ class DotenvPushCommand extends Command
         }
 
         $local = $this->parseDotenvVars((string) file_get_contents($envFile));
-        $knownSecrets = array_keys($config->getAllSecretEnvironmentVariables($env));
+        $classifier = new EnvKeyClassifier($config, $env);
+        $classified = $classifier->classifyAll($local);
+
         // .env.<env> is the one source of an environment's runtime settings (ADR 0041): its secrets go to
         // OpenBao (or the app Secret), everything else to the app's ConfigMap. The deploy workflow no
         // longer writes that ConfigMap, so nothing else replaces what is pushed here.
         $toPush = array_filter(
             $local,
-            fn (string $value, string $key) => $this->isSecretKey($key, $knownSecrets) || $this->hasEmbeddedCredentials($value),
+            fn (string $value, string $key): bool => $classified[$key]->secret,
             ARRAY_FILTER_USE_BOTH,
         );
         $settings = array_diff_key($local, $toPush);
@@ -165,7 +168,10 @@ class DotenvPushCommand extends Command
         // hold — a manually-added or stale DB_PASSWORD must never overwrite a
         // rotated credential. Excluded from $toPush, not just masked, per the
         // plan's precedence rule (secrets:push skips overwriting DB_PASSWORD).
-        $plexManaged = array_intersect($config->getPlexManagedKeys($env), array_keys($toPush));
+        $plexManaged = array_values(array_filter(
+            array_keys($toPush),
+            fn (string $key): bool => $classified[$key]->managed && $classifier->isPlexManaged($key),
+        ));
         if ($plexManaged !== []) {
             if (! $this->option('json')) {
                 $this->laraKubeWarn(implode(', ', $plexManaged).' — managed by Plex/OpenBao, excluded from push (the local value is never authoritative for these).');

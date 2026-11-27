@@ -9,6 +9,7 @@ use App\Enums\LaravelFeature;
 use App\Enums\RegistryProvider;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
 use App\Support\SshKeyPath;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
@@ -291,13 +292,8 @@ trait InteractsWithRemoteDeploy
                 continue;
             }
 
-            $isSecret = in_array($key, $knownSecrets, true)
-                || str_contains($key, 'PASSWORD')
-                || str_contains($key, 'SECRET')
-                || str_contains($key, 'KEY')
-                || str_contains($key, 'TOKEN')
-                // A connection URL with credentials in it (DATABASE_URL, REDIS_URL).
-                || preg_match('#^[a-z][a-z0-9+.-]*://[^/@\s]*:[^/@\s]+@#i', trim($value, " \t\"'")) === 1;
+            $isSecret = EnvKeyClassifier::isSecretByName($key, $knownSecrets)
+                || EnvKeyClassifier::hasEmbeddedCredentials($value);
 
             if ($isSecret) {
                 $secret[$key] = $value;
