@@ -45,9 +45,13 @@ final class EnvKeyClassifier
         $matchedPrefix = $this->matchingBuildPrefix($key);
 
         if ($this->framework->isStaticSpa()) {
-            $secret = array_key_exists('secret', $override) ? (bool) $override['secret'] : false;
-            $build = array_key_exists('build', $override) ? (! $secret && (bool) $override['build']) : ! $secret;
-            $reason = $matchedPrefix !== null ? "framework-prefix:{$matchedPrefix}" : 'static-spa';
+            $hasSecretOverride = array_key_exists('secret', $override);
+            $hasBuildOverride = array_key_exists('build', $override);
+            $secret = $hasSecretOverride ? (bool) $override['secret'] : false;
+            $build = $hasBuildOverride ? (! $secret && (bool) $override['build']) : ! $secret;
+            $reason = ($hasSecretOverride || $hasBuildOverride)
+                ? 'override'
+                : ($matchedPrefix !== null ? "framework-prefix:{$matchedPrefix}" : 'static-spa');
 
             return new EnvKeyClass(
                 key: $key,
@@ -91,7 +95,7 @@ final class EnvKeyClassifier
 
         if (array_key_exists('build', $override)) {
             $build = ! $secret && (bool) $override['build'];
-            $buildReason = $build ? 'override' : null;
+            $buildReason = 'override';
         } elseif (! $secret && $matchedPrefix !== null) {
             $build = true;
             $buildReason = "framework-prefix:{$matchedPrefix}";
@@ -101,6 +105,7 @@ final class EnvKeyClassifier
         }
 
         $reason = match (true) {
+            $secretReason === 'override' || $buildReason === 'override' => 'override',
             $managedReason === 'plex-managed' => 'plex-managed',
             $secretReason !== null => $secretReason,
             $buildReason !== null => $buildReason,
@@ -145,6 +150,11 @@ final class EnvKeyClassifier
 
                 foreach ($refs[1] as $ref) {
                     if (! isset($result[$ref]) || $result[$ref]->secret) {
+                        continue;
+                    }
+
+                    $refOverride = $this->overrides()[$ref] ?? [];
+                    if (array_key_exists('build', $refOverride) && $refOverride['build'] === false) {
                         continue;
                     }
 
@@ -219,13 +229,13 @@ final class EnvKeyClassifier
     }
 
     /**
-     * Phase 2 project-level overrides from `.larakube.json` (`envKeys`).
+     * Project-level overrides from `.larakube.json` (`envKeys`).
      *
      * @return array<string, array{secret?: bool, build?: bool}>
      */
     private function overrides(): array
     {
-        return [];
+        return $this->config->getEnvKeys();
     }
 
     private function matchingBuildPrefix(string $key): ?string

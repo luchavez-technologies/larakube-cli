@@ -420,3 +420,42 @@ test('dotenv:push keeps credential files out of the ConfigMap, by name or by wha
     Process::assertNotRan(fn ($process) => str_contains((string) $process->input, '"kind":"ConfigMap"')
         && (str_contains((string) $process->input, 'GOOGLE_PLATFORM_CREDENTIALS') || str_contains((string) $process->input, 'SIGNER')));
 });
+
+test('dotenv:push moves a key marked as setting via envKeys out of OpenBao and into the ConfigMap', function (): void {
+    openBaoRegistered();
+    savePushTestConfig($this->tempDir);
+    $config = ConfigData::loadFromFile($this->tempDir);
+    $config->setEnvKeyOverride('STRIPE_KEY', secret: false);
+    $config->saveToFile($this->tempDir);
+
+    writePushEnvFile($this->tempDir, [
+        'APP_KEY' => 'base64:abc',
+        'STRIPE_KEY' => 'pk_live_public_publishable',
+    ]);
+
+    Process::fake([
+        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
+        '*port-forward*' => Process::result(output: ''),
+        '*create namespace*' => Process::result(output: 'configured'),
+        '*apply -f *' => Process::result(output: 'applied'),
+        '*' => Process::result(),
+    ]);
+    Saloon::fake([
+        DynamicRequest::class => MockResponse::make([]),
+        DynamicNoBodyRequest::class => openBaoFake([
+            '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => ['APP_KEY', 'STRIPE_KEY']]],
+        ], default: ['data' => ['data' => ['value' => 'x']]]),
+    ]);
+
+    $this->artisan('dotenv:push', ['environment' => 'production'])
+        ->expectsOutputToContain('Moved 1 setting(s)')
+        ->assertExitCode(0);
+
+    Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
+        && $request->getMethod()->value === 'DELETE'
+        && str_ends_with($request->resolveEndpoint(), '/v1/secret/metadata/production/push-test/STRIPE_KEY'));
+    Saloon::assertNotSent(fn ($request) => $request instanceof DynamicRequest
+        && str_ends_with($request->resolveEndpoint(), '/v1/secret/data/production/push-test/STRIPE_KEY'));
+    Process::assertRan(fn ($process) => str_contains((string) $process->input, '"kind":"ConfigMap"')
+        && str_contains((string) $process->input, '"STRIPE_KEY":"pk_live_public_publishable"'));
+});

@@ -1069,7 +1069,7 @@ trait ConfiguresCloudEnvironment
         $lines = [];
 
         foreach ($classified as $key => $class) {
-            if ($class->build && str_starts_with($class->reason, 'framework-prefix:')) {
+            if ($class->build && (str_starts_with($class->reason, 'framework-prefix:') || $class->reason === 'override')) {
                 $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => $fileVars[$key]])).' >> .env';
             }
         }
@@ -1104,7 +1104,7 @@ trait ConfiguresCloudEnvironment
             if (! $class->build) {
                 continue;
             }
-            if (! str_starts_with($class->reason, 'framework-prefix:') && ! str_starts_with($class->reason, 'reference-of:')) {
+            if (! str_starts_with($class->reason, 'framework-prefix:') && ! str_starts_with($class->reason, 'reference-of:') && $class->reason !== 'override') {
                 continue;
             }
             $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => (string) $allPairs[$key]])).' >> .env';

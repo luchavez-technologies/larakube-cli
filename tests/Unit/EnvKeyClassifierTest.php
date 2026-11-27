@@ -216,3 +216,46 @@ test('matrix: every AppFramework classifies its prefixes as build and server fra
         }
     }
 });
+
+test('project envKeys overrides take precedence over automatic classification rules', function (): void {
+    $config = envKeyClassifierConfig(database: DatabaseDriver::POSTGRESQL);
+    $config->setEnvKeyOverride('CUSTOM_WEBHOOK_URL', secret: true);
+    $config->setEnvKeyOverride('ALGOLIA_API_KEY', secret: false, build: true);
+    $config->setEnvKeyOverride('APP_NAME', build: false);
+
+    $classifier = new EnvKeyClassifier($config, 'production');
+
+    $classified = $classifier->classifyAll([
+        'CUSTOM_WEBHOOK_URL' => 'https://hooks.example.com/abc',
+        'ALGOLIA_API_KEY' => 'search-only-key',
+        'APP_NAME' => 'My App',
+        'VITE_APP_NAME' => '${APP_NAME}',
+    ]);
+
+    expect($classified['CUSTOM_WEBHOOK_URL']->secret)->toBeTrue()
+        ->and($classified['CUSTOM_WEBHOOK_URL']->build)->toBeFalse()
+        ->and($classified['CUSTOM_WEBHOOK_URL']->reason)->toBe('override')
+        ->and($classified['ALGOLIA_API_KEY']->secret)->toBeFalse()
+        ->and($classified['ALGOLIA_API_KEY']->build)->toBeTrue()
+        ->and($classified['ALGOLIA_API_KEY']->reason)->toBe('override')
+        ->and($classified['APP_NAME']->build)->toBeFalse()
+        ->and($classified['APP_NAME']->reason)->toBe('override');
+});
+
+test('static SPAs honor explicit envKeys overrides', function (): void {
+    $config = envKeyClassifierConfig(framework: AppFramework::ASTRO);
+    $config->setEnvKeyOverride('LOCAL_ONLY_FLAG', build: false);
+    $config->setEnvKeyOverride('CI_SECRET', secret: true);
+
+    $classifier = new EnvKeyClassifier($config, 'production');
+
+    $runtimeOnly = $classifier->classify('LOCAL_ONLY_FLAG', '1');
+    $secret = $classifier->classify('CI_SECRET', 'shh');
+
+    expect($runtimeOnly->build)->toBeFalse()
+        ->and($runtimeOnly->secret)->toBeFalse()
+        ->and($runtimeOnly->reason)->toBe('override')
+        ->and($secret->secret)->toBeTrue()
+        ->and($secret->build)->toBeFalse()
+        ->and($secret->reason)->toBe('override');
+});

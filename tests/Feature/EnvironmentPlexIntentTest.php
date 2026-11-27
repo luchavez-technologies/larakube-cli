@@ -446,6 +446,39 @@ test('buildPublicEnvScript uses the framework publicEnvPrefixes for Next.js and 
         ->not->toContain('super-secret');
 });
 
+test('buildPublicEnvScript honors envKeys build and runtime overrides', function (): void {
+    $runner = new class
+    {
+        use App\Traits\ConfiguresCloudEnvironment;
+        use App\Traits\GeneratesProjectInfrastructure;
+        use App\Traits\InteractsWithEnvironments;
+        use InteractsWithProjectConfig;
+        use LaraKubeOutput;
+
+        public function script(ConfigData $config, string $env): string
+        {
+            return $this->buildPublicEnvScript($config, $env);
+        }
+    };
+
+    $config = plexIntentProject($this->tempDir);
+    $config->setEnvKeyOverride('CUSTOM_BUILD_FLAG', build: true);
+    $config->setEnvKeyOverride('VITE_RUNTIME_ONLY', build: false);
+
+    file_put_contents($this->tempDir.'/.env.staging', implode("\n", [
+        'CUSTOM_BUILD_FLAG=enabled',
+        'VITE_RUNTIME_ONLY=skip-me',
+        'VITE_INCLUDED=keep-me',
+    ])."\n");
+
+    $script = $runner->script($config, 'staging');
+
+    expect($script)
+        ->toContain("echo 'CUSTOM_BUILD_FLAG=enabled' >> .env")
+        ->toContain("echo 'VITE_INCLUDED=keep-me' >> .env")
+        ->not->toContain('VITE_RUNTIME_ONLY');
+});
+
 test('cloud:configure --only=hosts takes client-facing hosts from --host without prompting', function (): void {
     Process::fake(['*' => Process::result(output: '')]);
     $config = plexIntentProject($this->tempDir);
