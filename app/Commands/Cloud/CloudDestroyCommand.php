@@ -74,12 +74,14 @@ class CloudDestroyCommand extends Command
         $this->renderHeader();
 
         $stack = (string) $this->argument('stack');
+        $provider = (string) $this->option('provider');
         $missing = match (true) {
             preg_match('/^[a-z0-9][a-z0-9-]*$/', $stack) !== 1 => 'a valid stack name',
-            $this->option('provider') !== 'gcp' => '--provider=gcp',
+            ! in_array($provider, ['gcp', 'do'], true) => '--provider=gcp or --provider=do',
             ! $this->option('force') => '--force',
-            ! $this->option('gcp-project') => '--gcp-project',
-            ! $this->option('gcp-credentials') || ! is_file((string) $this->option('gcp-credentials')) => '--gcp-credentials pointing at a key file',
+            $provider === 'gcp' && ! $this->option('gcp-project') => '--gcp-project',
+            $provider === 'gcp' && (! $this->option('gcp-credentials') || ! is_file((string) $this->option('gcp-credentials'))) => '--gcp-credentials pointing at a key file',
+            $provider === 'do' && ! getenv('TF_VAR_do_token') => 'TF_VAR_do_token (the DigitalOcean token)',
             ! getenv('LARAKUBE_TOFU_STATE_BUCKET') || ! getenv('LARAKUBE_TOFU_STATE_ENDPOINT') => 'LARAKUBE_TOFU_STATE_BUCKET and LARAKUBE_TOFU_STATE_ENDPOINT',
             ! getenv('LARAKUBE_TOFU_PASSPHRASE') => 'LARAKUBE_TOFU_PASSPHRASE',
             default => null,
@@ -98,10 +100,12 @@ class CloudDestroyCommand extends Command
             return 1;
         }
 
-        State::setTransientGcpProject((string) $this->option('gcp-project'));
-        State::setTransientGcpCredentials((string) $this->option('gcp-credentials'));
+        if ($provider === 'gcp') {
+            State::setTransientGcpProject((string) $this->option('gcp-project'));
+            State::setTransientGcpCredentials((string) $this->option('gcp-credentials'));
+        }
 
-        $this->writeTofuFiles($stack, ['main.tf' => view('tofu.gcp.destroy-from-state')->render()]);
+        $this->writeTofuFiles($stack, ['main.tf' => view("tofu.{$provider}.destroy-from-state")->render()]);
 
         if (! $this->tofuInit($bin, $stack)) {
             $this->laraKubeError('tofu init failed, so nothing was destroyed.');

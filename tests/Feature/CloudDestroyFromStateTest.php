@@ -149,3 +149,49 @@ test('rejects a malformed state ID', function (): void {
         $restore();
     }
 });
+
+test('destroys a DigitalOcean server from remote state with the token from TF_VAR_do_token', function (): void {
+    [$home, $tofu, , $restore] = destroyFromStateFixture();
+    $restoreToken = destroyFromStateEnv(['TF_VAR_do_token' => 'dop_v1_not_a_real_token']);
+    $lists = 0;
+
+    Process::fake([
+        'command -v tofu' => Process::result($tofu),
+        '*tofu* version*' => Process::result('OpenTofu v1.13.9'),
+        '*state list*' => function () use (&$lists) {
+            return Process::result(++$lists === 1 ? "digitalocean_droplet.larakube\ndigitalocean_firewall.larakube" : '');
+        },
+        '*init*' => Process::result(),
+        '*destroy*' => Process::result(),
+        '*' => Process::result(),
+    ]);
+
+    try {
+        $this->artisan('cloud:destroy', ['stack' => 'cloud-server', '--provider' => 'do', '--force' => true])->assertExitCode(0);
+
+        $main = (string) file_get_contents($home->path().'/.larakube/tofu/cloud-server/main.tf');
+        expect($main)->toContain('digitalocean/digitalocean')->not->toContain('dop_v1_not_a_real_token')
+            ->and((string) file_get_contents($home->path().'/.larakube/tofu/cloud-server/backend.tf'))
+            ->toContain('tofu-state/01jexamplestateid000000000/terraform.tfstate');
+        Process::assertRan(fn ($process): bool => str_contains($process->command, ' destroy '));
+    } finally {
+        $restoreToken();
+        $restore();
+    }
+});
+
+test('refuses a DigitalOcean destroy from remote state without the token, and an unknown provider', function (): void {
+    [, $tofu, , $restore] = destroyFromStateFixture();
+    $restoreToken = destroyFromStateEnv(['TF_VAR_do_token' => '']);
+    Process::fake(['command -v tofu' => Process::result($tofu), '*' => Process::result()]);
+
+    try {
+        putenv('TF_VAR_do_token');
+        $this->artisan('cloud:destroy', ['stack' => 'cloud-server', '--provider' => 'do', '--force' => true])->assertExitCode(1);
+        $this->artisan('cloud:destroy', ['stack' => 'cloud-server', '--provider' => 'aws', '--force' => true])->assertExitCode(1);
+        Process::assertNotRan(fn ($process): bool => str_contains($process->command, ' destroy '));
+    } finally {
+        $restoreToken();
+        $restore();
+    }
+});
