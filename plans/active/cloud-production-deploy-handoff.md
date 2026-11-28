@@ -139,7 +139,7 @@ Deploy from Desktop. Then, read-only:
 - **Never run PHPStan on a subset of files** (wipes its cache; the hook goes from seconds to minutes). Run the whole thing or let the hook do it.
 - One heavy process at a time (no PHPStan alongside the test suite).
 - Look for a maintained package before hand-writing one (the sitemap).
-- Never write "firearmland", real partner domains, or fake prices. Always say "LaraKube CLI", never "LaraKube" alone.
+- Never write the client company's name (see James's rules), real partner domains, or fake prices. Always say "LaraKube CLI", never "LaraKube" alone.
 - Desktop runs project commands (`cloud:configure`, deploys, dotenv push): tell James which button; don't run them.
 - Don't handle James's real secrets in chat; they go into Desktop's settings.
 - Commit messages: Conventional Commits, body says why, plus the co-author trailer used in this repo. Commit when a feature is done, not per tweak.
