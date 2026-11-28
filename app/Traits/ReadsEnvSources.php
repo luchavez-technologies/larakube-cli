@@ -2,6 +2,8 @@
 
 namespace App\Traits;
 
+use Dotenv\Dotenv;
+use Dotenv\Exception\InvalidFileException;
 use Illuminate\Support\Facades\Process;
 
 /**
@@ -12,35 +14,22 @@ use Illuminate\Support\Facades\Process;
 trait ReadsEnvSources
 {
     /**
-     * Parse KEY=VALUE pairs from a .env body. Skips comments/blank lines and strips
-     * matching surrounding quotes. Adequate for connection vars (no multiline values).
+     * Parse a .env body the way Laravel reads it (vlucas/phpdotenv): quotes, escapes, and `${VAR}`
+     * references expanded from earlier keys in the same file, so `MAIL_FROM_NAME="${APP_NAME}"`
+     * reaches the cluster as the app's name, not the literal text. Single-quoted values stay literal.
+     * References resolve only within the file, never from this machine's environment; an unknown one is
+     * left as written, as phpdotenv does. A file Laravel
+     * would reject falls back to a lenient line-by-line read with the same expansion.
      *
      * @return array<string, string>
      */
     protected function parseDotenvVars(string $content): array
     {
-        $vars = [];
-
-        foreach (preg_split('/\r\n|\r|\n/', $content) ?: [] as $line) {
-            $line = trim($line);
-            if ($line === '' || str_starts_with($line, '#') || ! str_contains($line, '=')) {
-                continue;
-            }
-
-            [$key, $value] = explode('=', $line, 2);
-            $key = trim($key);
-            $value = trim($value);
-
-            if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && $value[-1] === $value[0]) {
-                $value = substr($value, 1, -1);
-            }
-
-            if ($key !== '') {
-                $vars[$key] = $value;
-            }
+        try {
+            return array_map(fn (?string $value): string => $value ?? '', Dotenv::parse($content));
+        } catch (InvalidFileException) {
+            return $this->parseDotenvVarsLeniently($content);
         }
-
-        return $vars;
     }
 
     /**
@@ -199,5 +188,37 @@ trait ReadsEnvSources
             // A key file pasted into one value: a PEM block, or a service account's JSON with its private key.
             || str_contains($value, '-----BEGIN')
             || str_contains($value, '"private_key"');
+    }
+
+    /** @return array<string, string> */
+    private function parseDotenvVarsLeniently(string $content): array
+    {
+        $vars = [];
+
+        foreach (preg_split('/\r\n|\r|\n/', $content) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#') || ! str_contains($line, '=')) {
+                continue;
+            }
+
+            [$key, $value] = explode('=', $line, 2);
+            $key = trim($key);
+            $value = trim($value);
+            $literal = strlen($value) >= 2 && $value[0] === "'" && $value[-1] === "'";
+
+            if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && $value[-1] === $value[0]) {
+                $value = substr($value, 1, -1);
+            }
+
+            if (! $literal) {
+                $value = (string) preg_replace_callback('/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/', fn (array $m): string => $vars[$m[1]] ?? $m[0], $value);
+            }
+
+            if ($key !== '') {
+                $vars[$key] = $value;
+            }
+        }
+
+        return $vars;
     }
 }
