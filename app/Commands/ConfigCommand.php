@@ -35,7 +35,7 @@ class ConfigCommand extends Command
         $this->line('');
 
         $this->info('🧠 AI Orchestration');
-        $this->line('  <fg=gray>● Default Provider:</> '.$this->getAiProvider());
+        $this->line('  <fg=gray>● Default Provider:</> '.$this->getAiProvider()->value);
         $this->line('  <fg=gray>● Anthropic Key:</> '.($this->getAiApiKey('anthropic') ? '********' : '<fg=red>Not Set</>'));
         $this->line('  <fg=gray>● OpenAI Key:</> '.($this->getAiApiKey('openai') ? '********' : '<fg=red>Not Set</>'));
         $this->line('  <fg=gray>● Gemini Key:</> '.($this->getAiApiKey('gemini') ? '********' : '<fg=red>Not Set</>'));
