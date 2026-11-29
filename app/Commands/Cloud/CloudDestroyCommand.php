@@ -40,7 +40,7 @@ class CloudDestroyCommand extends Command
         {--aws-secret-access-key= : AWS Secret Access Key for this run only}
         {--gcp-account= : Google Cloud account email}
         {--gcp-project= : Google Cloud project ID}
-        {--gcp-credentials= : Path to Google Cloud Service Account JSON key for this run only}';
+        {--gcp-credentials= : Path to Google Cloud Service Account JSON key for this run only (or set GOOGLE_OAUTH_ACCESS_TOKEN)}';
 
     protected $description = 'Destroy an OpenTofu-provisioned stack (droplet or DOKS cluster) and remove it from the registry';
 
@@ -75,12 +75,16 @@ class CloudDestroyCommand extends Command
 
         $stack = (string) $this->argument('stack');
         $provider = (string) $this->option('provider');
+        $gcpCredentials = (string) $this->option('gcp-credentials');
+        $hasGcpAuth = trim((string) getenv('GOOGLE_OAUTH_ACCESS_TOKEN')) !== ''
+            || ($gcpCredentials !== '' && is_file($gcpCredentials));
+
         $missing = match (true) {
             preg_match('/^[a-z0-9][a-z0-9-]*$/', $stack) !== 1 => 'a valid stack name',
             ! in_array($provider, ['gcp', 'do'], true) => '--provider=gcp or --provider=do',
             ! $this->option('force') => '--force',
             $provider === 'gcp' && ! $this->option('gcp-project') => '--gcp-project',
-            $provider === 'gcp' && (! $this->option('gcp-credentials') || ! is_file((string) $this->option('gcp-credentials'))) => '--gcp-credentials pointing at a key file',
+            $provider === 'gcp' && ! $hasGcpAuth => '--gcp-credentials pointing at a key file (or GOOGLE_OAUTH_ACCESS_TOKEN)',
             $provider === 'do' && ! getenv('TF_VAR_do_token') => 'TF_VAR_do_token (the DigitalOcean token)',
             ! getenv('LARAKUBE_TOFU_STATE_BUCKET') || ! getenv('LARAKUBE_TOFU_STATE_ENDPOINT') => 'LARAKUBE_TOFU_STATE_BUCKET and LARAKUBE_TOFU_STATE_ENDPOINT',
             ! getenv('LARAKUBE_TOFU_PASSPHRASE') => 'LARAKUBE_TOFU_PASSPHRASE',
@@ -102,7 +106,7 @@ class CloudDestroyCommand extends Command
 
         if ($provider === 'gcp') {
             State::setTransientGcpProject((string) $this->option('gcp-project'));
-            State::setTransientGcpCredentials((string) $this->option('gcp-credentials'));
+            State::setTransientGcpCredentials($gcpCredentials !== '' ? $gcpCredentials : null);
         }
 
         $this->writeTofuFiles($stack, ['main.tf' => view("tofu.{$provider}.destroy-from-state")->render()]);

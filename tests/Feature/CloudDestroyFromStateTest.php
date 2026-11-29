@@ -195,3 +195,56 @@ test('refuses a DigitalOcean destroy from remote state without the token, and an
         $restore();
     }
 });
+
+test('destroys a GCP server from remote state using GOOGLE_OAUTH_ACCESS_TOKEN without a key file', function (): void {
+    [$home, $tofu, , $restore] = destroyFromStateFixture();
+    $restoreToken = destroyFromStateEnv(['GOOGLE_OAUTH_ACCESS_TOKEN' => 'ya29.impersonated-test-token']);
+    $lists = 0;
+
+    Process::fake([
+        'command -v tofu' => Process::result($tofu),
+        '*tofu* version*' => Process::result('OpenTofu v1.13.9'),
+        '*state list*' => function () use (&$lists) {
+            return Process::result(++$lists === 1 ? "google_compute_address.larakube\ngoogle_compute_instance.larakube" : '');
+        },
+        '*init*' => Process::result(),
+        '*destroy*' => Process::result(),
+        '*' => Process::result(),
+    ]);
+
+    try {
+        $this->artisan('cloud:destroy', [
+            'stack' => 'cloud-server',
+            '--provider' => 'gcp',
+            '--force' => true,
+            '--gcp-project' => 'example-project',
+        ])->assertExitCode(0);
+
+        Process::assertRan(fn ($process): bool => str_contains($process->command, ' destroy ')
+            && ($process->environment['GOOGLE_OAUTH_ACCESS_TOKEN'] ?? null) === 'ya29.impersonated-test-token'
+            && ! array_key_exists('GOOGLE_APPLICATION_CREDENTIALS', $process->environment));
+    } finally {
+        $restoreToken();
+        $restore();
+    }
+});
+
+test('refuses a GCP destroy from remote state without a key file or GOOGLE_OAUTH_ACCESS_TOKEN', function (): void {
+    [, $tofu, , $restore] = destroyFromStateFixture();
+    $restoreToken = destroyFromStateEnv(['GOOGLE_OAUTH_ACCESS_TOKEN' => '']);
+    Process::fake(['command -v tofu' => Process::result($tofu), '*' => Process::result()]);
+
+    try {
+        putenv('GOOGLE_OAUTH_ACCESS_TOKEN');
+        $this->artisan('cloud:destroy', [
+            'stack' => 'cloud-server',
+            '--provider' => 'gcp',
+            '--force' => true,
+            '--gcp-project' => 'example-project',
+        ])->assertExitCode(1);
+        Process::assertNotRan(fn ($process): bool => str_contains($process->command, ' destroy '));
+    } finally {
+        $restoreToken();
+        $restore();
+    }
+});
