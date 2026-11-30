@@ -29,6 +29,27 @@
   - **Fallback (any provider, or a removed credential):** Cloud shows a one-time command the customer runs over their own SSH key.
 - **Blast radius of the provider credential:** the Google credential is stronger than the read token. It can change or delete VMs and add SSH keys through metadata, so it effectively has root on the customer's VMs. The UI and privacy copy must say so, it needs the narrowest roles that work, and removing it must be one click. "Connect with Google" doesn't remove this; only a narrower role would.
 
+## Enable management (next milestone)
+
+Read-only stays the default. A team owner turns on each capability per server, and can turn it off at any time.
+
+| Capability | What the user can do | Kubernetes access | Who can use it by default |
+|---|---|---|---|
+| View config | Read ConfigMaps | Already in read-only `view` | Team members |
+| Reveal secrets | Check env values before injecting them | `get` Secrets in app namespaces | Owner, admin |
+| Run commands | Exec into a pod, such as `php artisan` | `create pods/exec` in app namespaces | Owner, admin |
+| Restart | Restart a workload or delete one stuck pod | `patch` Deployments, `delete` Pods in app namespaces | Owner, admin, operator |
+
+**Rules:**
+- **No permanent powerful token.** Each capability has its own ServiceAccount. Cloud holds one narrow credential that can only mint tokens for those accounts, and each action gets a token that expires within 10 minutes.
+- **App namespaces only by default.** `kube-system`, `larakube-secrets`, `larakube-access` and Plex Commons need a separate, explicit opt-in, because they hold cluster-wide credentials.
+- **Run commands is effectively secret access.** A shell can read the app's env, so the UI must say so and treat it as equally sensitive.
+- **Secrets are masked until revealed.** Each reveal is per key, audited by user, server, namespace and key name, and the value is never stored or logged.
+- **Commands are audited.** Record who ran what and when. Command output is streamed and not stored by default.
+- **Restart prefers `rollout restart`.** Pod delete is for one stuck pod.
+- **Recent re-authentication** (password or passkey) is required for reveal and exec.
+- **Disconnect removes everything,** including management, using the same self-removal and manual fallback as read access.
+
 **Not in this milestone:** billing, Cluster Tools, project deploys, managed Kubernetes, other providers, and `larakube.app` URLs.
 
 ## Managed Kubernetes (later milestone, designed for now)
