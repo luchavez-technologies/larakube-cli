@@ -1,6 +1,6 @@
 # Env key classification
 
-**Priority: HIGH.** Read this before any task that touches env keys, `dotenv:push`/`dotenv:pull`, the CI build env, secrets delivery, the `.env.<env>` seed, Desktop's settings table, or adding a framework. Design: [ADR 0042](../../docs/decisions/0042-one-classifier-for-environment-keys.md). Not started.
+**Priority: HIGH.** Read this before any task that touches env keys, `dotenv:push`/`dotenv:pull`, the CI build env, secrets delivery, the `.env.<env>` seed, Desktop's settings table, or adding a framework. Design: [ADR 0042](../../docs/decisions/0042-one-classifier-for-environment-keys.md). Phases 1–4 implemented (pending live `hello-cloud` verification after `./build`).
 
 ## Why
 Five places decide whether a key is secret, a setting, or needed at build time, each with its own rules. When they disagree, values go to the wrong place: a service account key in a ConfigMap, runtime settings baked into an image, Desktop's "Local Only" on values nothing pushes. Each new framework would have to be taught to all five. The fix is one classifier that everything asks.
@@ -36,9 +36,10 @@ Goal: every "what kind of key is this" decision in the CLI goes through one clas
   - `classify(string $key, ?string $value = null): EnvKeyClass`;
   - `classifyAll(array $pairs): array<string, EnvKeyClass>`. It also marks keys referenced as `${KEY}` inside build-time values as `build`, with reason `reference-of:<KEY>`, unless they are secret.
 - **Rule order: first match wins on each axis.**
-  - **secret:** component secret keys (`getAllSecretEnvironmentVariables`), then the name patterns, then the value checks.
-  - **managed:** `getPlexManagedKeys($env)` and the keys of `getAllPublicEnvironmentVariables` / `getAllSecretEnvironmentVariables`. Record managed now, but don't act on it beyond the Plex exclusion that exists today (Desktop uses it in phase 3).
-  - **build:** for a static SPA (`AppFramework::isStaticSpa()`), every non-secret key. Otherwise, keys matching `AppFramework::publicEnvPrefixes()`, plus references from `classifyAll()`. A secret is never `build`.
+  - **static SPA (`AppFramework::isStaticSpa()`):** static sites have no runtime ConfigMap/Secret split — every variable is non-secret and build-time (`framework-prefix:<PREFIX>` for committed workflow scripts, `static-spa` for `<ENV>_BUILD_ENV`, unless overridden by `envKeys`).
+  - **secret:** `envKeys` overrides, component secret keys (`getAllSecretEnvironmentVariables`), then name patterns (skipped for keys matching `AppFramework::publicEnvPrefixes()` like `VITE_*`, which ship in client bundles for both SPA and SSR builds), then value checks.
+  - **managed:** `getPlexManagedKeys($env)` and the keys of `getAllPublicEnvironmentVariables` / `getAllSecretEnvironmentVariables`.
+  - **build:** `envKeys` overrides, `false` if secret, keys matching `AppFramework::publicEnvPrefixes()`, plus references from `classifyAll()`. A secret is never `build`.
 - Phase 2's overrides (`envKeys`) slot in first, at the top of each axis; leave a clearly named private method returning `[]` for now.
 - **Name patterns, in one constant:** `PASS`, `SECRET`, `KEY`, `TOKEN`, `PRIVATE`, `CREDENTIAL`, `DSN`, substring and case-insensitive. This is today's CLI list, which matches Desktop's `inferIsSecretKey()`.
 - **Value checks:** move today's `hasEmbeddedCredentials()` into the classifier: a URL with `user:pass@`, `-----BEGIN`, or `"private_key"`.
@@ -103,8 +104,12 @@ Goal: every "what kind of key is this" decision in the CLI goes through one clas
   - The new-row draft asks `--classify`.
 
 ### 4. Scaling to more frameworks
-- Matrix test: for every `AppFramework` case, the classifier puts its prefix keys in `build`, never puts a secret in `build`, and never puts a managed key in the app's own settings.
-- Framework onboarding checklist (in this file, once phase 1 lands): fill `publicEnvPrefixes()`, the env-file conventions and the managed keys, then run the matrix test.
+- Matrix test: for every `AppFramework` case, the classifier puts its prefix keys in `build`, never puts a secret in `build`, and never puts a managed key in the app's own settings (`tests/Unit/EnvKeyClassifierTest.php`).
+- **Framework onboarding checklist** (when adding a new `AppFramework` case):
+  1. Fill `AppFramework::publicEnvPrefixes()` (e.g. `['VITE_']`, `['PUBLIC_']`, `['NEXT_PUBLIC_']`, or `[]` for server-only / customFields frameworks).
+  2. Fill the framework's env-file and serving conventions (`isStaticSpa()`, `isPhp()`, `isServerApp()`, `requiresEnvFile()`, `bakesEnvIntoBuild()`, `postEnvSetupCommand()`).
+  3. Fill `supportedDatabaseDrivers()`, `supportedCacheDrivers()`, `supportedStorageDrivers()`, `supportedSearchDrivers()`, and any framework-specific managed keys in `ConfigData::getAllPublicEnvironmentVariables()` / `getAllSecretEnvironmentVariables()`.
+  4. Run `vendor/bin/pest tests/Unit/EnvKeyClassifierTest.php` (the exhaustive matrix test runs over every `AppFramework::cases()` entry automatically). Do NOT add per-framework rule lists anywhere else.
 
 ## Verification
 - After each phase, run the full CLI suite. After phase 3, run Desktop's suite.

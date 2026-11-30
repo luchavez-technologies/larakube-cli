@@ -156,6 +156,13 @@ class ConfigData extends Data
          * the operator's global token.
          */
         public ?string $cloudflareToken = null,
+        /**
+         * Project-wide environment-key classification overrides written by
+         * `larakube env:mark` (ADR 0042). Exceptions only; values live in `.env.<env>`.
+         *
+         * @var array<string, array{secret?: bool, build?: bool}>
+         */
+        public array $envKeys = [],
     ) {
         if (empty($this->id)) {
             $this->id = (string) Str::uuid();
@@ -197,6 +204,27 @@ class ConfigData extends Data
             }
             $this->cloud = [];
         }
+
+        if ($this->envKeys !== []) {
+            $normalized = [];
+            foreach ($this->envKeys as $key => $rule) {
+                if (! is_string($key) || $key === '' || ! is_array($rule)) {
+                    continue;
+                }
+                $entry = [];
+                if (array_key_exists('secret', $rule)) {
+                    $entry['secret'] = (bool) $rule['secret'];
+                }
+                if (array_key_exists('build', $rule)) {
+                    $entry['build'] = (bool) $rule['build'];
+                }
+                if ($entry !== []) {
+                    $normalized[$key] = $entry;
+                }
+            }
+            ksort($normalized);
+            $this->envKeys = $normalized;
+        }
     }
 
     // --- 🧬 DATA HELPERS ---
@@ -233,6 +261,46 @@ class ConfigData extends Data
     {
         $relative = str_replace($this->getPath().'/', '', $path);
         $this->lockedFiles = array_values(array_diff($this->lockedFiles, [$relative]));
+    }
+
+    /**
+     * @return array<string, array{secret?: bool, build?: bool}>
+     */
+    public function getEnvKeys(): array
+    {
+        return $this->envKeys;
+    }
+
+    public function setEnvKeyOverride(string $key, ?bool $secret = null, ?bool $build = null): void
+    {
+        $entry = $this->envKeys[$key] ?? [];
+
+        if ($secret !== null) {
+            $entry['secret'] = $secret;
+            if ($secret === true) {
+                unset($entry['build']);
+            }
+        }
+
+        if ($build !== null) {
+            $entry['build'] = $build;
+        }
+
+        if ($entry !== []) {
+            $this->envKeys[$key] = $entry;
+            ksort($this->envKeys);
+        }
+    }
+
+    public function resetEnvKeyOverride(string $key): bool
+    {
+        if (! array_key_exists($key, $this->envKeys)) {
+            return false;
+        }
+
+        unset($this->envKeys[$key]);
+
+        return true;
     }
 
     public function getPath(): string
@@ -2025,6 +2093,9 @@ class ConfigData extends Data
         $data = $this->toArray();
         $cloudflareToken = $data['cloudflareToken'] ?? null;
         unset($data['isScaffolding'], $data['path'], $data['cloud'], $data['cloudflareToken']);
+        if (($data['envKeys'] ?? []) === []) {
+            unset($data['envKeys']);
+        }
 
         // Split the per-env cloud CONNECTIONS into the gitignored local file —
         // server IP, SSH user/port, key path, managed kube-context are operator/

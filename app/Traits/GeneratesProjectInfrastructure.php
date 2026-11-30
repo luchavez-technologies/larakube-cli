@@ -12,6 +12,7 @@ use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\DeploymentStrategy;
 use App\Enums\LaravelFeature;
+use App\Support\EnvKeyClassifier;
 use Illuminate\Support\Facades\View;
 use Random\RandomException;
 use Symfony\Component\Yaml\Yaml;
@@ -543,7 +544,7 @@ trait GeneratesProjectInfrastructure
             return false;
         }
 
-        $plexKeys = array_flip($config->getPlexManagedKeys($environment));
+        $plexKeys = array_flip((new EnvKeyClassifier($config, $environment))->plexManagedKeys());
         $local = $this->envFileLines($projectPath.'/.env');
         $defaults = $this->envFileLines($projectPath.'/.env.example');
         $lines = [];

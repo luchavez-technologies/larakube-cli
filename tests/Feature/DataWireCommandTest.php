@@ -259,3 +259,33 @@ test('astro gets PUBLIC_, which its client islands actually read', function (): 
         $temporaryDirectory->delete();
     }
 });
+
+test('data:wire without a blueprint emits real framework prefixes and drops the stray ASTRO_ prefix', function (): void {
+    $temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $tempDir = $temporaryDirectory->path();
+
+    $oldCwd = getcwd();
+    chdir($tempDir);
+
+    try {
+        Process::fake([
+            '*get secret larakube-tools-registry*' => Process::result(output: dataWireRegistry()),
+            '*get secret*' => Process::result(output: base64_encode('data.dev.test')),
+            '*' => Process::result(output: 'data.dev.test'),
+        ]);
+
+        $this->artisan('data:wire local --engine=pocketbase')->assertExitCode(0);
+
+        $env = file_get_contents("{$tempDir}/.env");
+
+        expect($env)
+            ->toContain('VITE_POCKETBASE_URL=https://data.dev.test')
+            ->toContain('PUBLIC_POCKETBASE_URL=https://data.dev.test')
+            ->toContain('NEXT_PUBLIC_POCKETBASE_URL=https://data.dev.test')
+            ->toContain('POCKETBASE_URL=https://data.dev.test')
+            ->not->toContain('ASTRO_POCKETBASE_URL');
+    } finally {
+        chdir($oldCwd);
+        $temporaryDirectory->delete();
+    }
+});

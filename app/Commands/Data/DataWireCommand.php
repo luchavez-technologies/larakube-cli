@@ -4,6 +4,7 @@ namespace App\Commands\Data;
 
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
 use App\Traits\DeploysClusterTool;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\InteractsWithClusterContext;
@@ -71,11 +72,14 @@ class DataWireCommand extends Command
         $engineKey = strtoupper($engine);
 
         // Only emit what this framework's bundle can actually read. Writing all
-        // four prefixes unconditionally left three dead variables in every
-        // project. A directory with no blueprint is the one case where we
-        // genuinely cannot tell, so it still gets all of them.
-        $framework = $this->getProjectConfig($projectPath)?->framework;
-        $prefixes = $framework?->publicEnvPrefixes() ?? ['VITE_', 'PUBLIC_', 'NEXT_PUBLIC_', 'ASTRO_'];
+        // prefixes unconditionally left dead variables in every project. A
+        // directory with no blueprint (or no declared framework) is the one case
+        // where we genuinely cannot tell, so it still gets all framework prefixes.
+        $config = $this->getProjectConfig($projectPath);
+        $framework = $config?->framework;
+        $prefixes = $config !== null && $framework !== null
+            ? (new EnvKeyClassifier($config, $env))->buildPrefixes()
+            : EnvKeyClassifier::allFrameworkBuildPrefixes();
 
         // A static framework with no client-env prefix cannot read a .env value
         // from browser code at all — Docusaurus is the case: it exposes

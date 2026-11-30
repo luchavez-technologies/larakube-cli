@@ -12,6 +12,7 @@ use App\Enums\RegistryProvider;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
 use App\Services\Project\BackingServices;
+use App\Support\EnvKeyClassifier;
 use App\Support\ForgejoRegistryLogin;
 use Illuminate\Support\Facades\Process;
 
@@ -1048,29 +1049,28 @@ trait ConfiguresCloudEnvironment
      */
     protected function buildStaticPublicEnvScript(ConfigData $config, string $environment, string $indent = '          '): string
     {
-        $prefixes = $config->framework?->publicEnvPrefixes() ?? [];
         $envPath = $config->getPath().'/.env.'.$environment;
 
-        if ($prefixes === [] || ! file_exists($envPath)) {
+        if (! is_file($envPath)) {
             return '';
         }
 
+        $fileVars = array_filter(
+            BackingServices::readEnv($envPath),
+            fn (string $key): bool => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key) === 1,
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        if ($fileVars === []) {
+            return '';
+        }
+
+        $classified = (new EnvKeyClassifier($config, $environment))->classifyAll($fileVars);
         $lines = [];
-        foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-            if (! preg_match('/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/', $line, $m)) {
-                continue;
-            }
 
-            foreach ($prefixes as $prefix) {
-                if (str_starts_with($m[1], $prefix)) {
-                    $value = trim($m[2]);
-                    if (strlen($value) >= 2 && in_array($value[0], ['"', "'"], true) && $value[-1] === $value[0]) {
-                        $value = substr($value, 1, -1);
-                    }
-                    $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$m[1] => (string) $value])).' >> .env';
-
-                    break;
-                }
+        foreach ($classified as $key => $class) {
+            if ($class->build && (str_starts_with($class->reason, 'framework-prefix:') || $class->reason === 'override')) {
+                $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => $fileVars[$key]])).' >> .env';
             }
         }
 
@@ -1087,27 +1087,27 @@ trait ConfiguresCloudEnvironment
     protected function buildPublicEnvScript(ConfigData $config, string $environment, string $indent = '          '): string
     {
         $vars = $config->getAllPublicEnvironmentVariables($environment);
-        $build = array_filter($vars, fn ($value, string $key): bool => str_starts_with($key, 'VITE_'), ARRAY_FILTER_USE_BOTH);
-
-        // A referenced key can live in the blueprint or only in .env.<env> (APP_NAME usually does).
         $envPath = $config->getPath().'/'.($environment === 'local' ? '.env' : ".env.{$environment}");
-        $fileVars = is_file($envPath) ? BackingServices::readEnv($envPath) : [];
-        // VITE_* keys set only in .env.<env> reach the build through <ENV>_BUILD_ENV, but what they
-        // refer to still has to be here.
-        $viteFromFile = array_filter($fileVars, fn (string $key): bool => str_starts_with($key, 'VITE_'), ARRAY_FILTER_USE_KEY);
-        foreach ([...array_values($build), ...array_values($viteFromFile)] as $value) {
-            preg_match_all('/\$\{([A-Z0-9_]+)\}/', (string) $value, $refs);
-            foreach ($refs[1] as $ref) {
-                $resolved = $vars[$ref] ?? $fileVars[$ref] ?? null;
-                if ($resolved !== null && ! isset($build[$ref]) && ! $this->isSecretKey($ref, []) && ! $this->hasEmbeddedCredentials((string) $resolved)) {
-                    $build[$ref] = $resolved;
-                }
-            }
-        }
+        $fileVars = is_file($envPath)
+            ? array_filter(
+                BackingServices::readEnv($envPath),
+                fn (string $key): bool => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key) === 1,
+                ARRAY_FILTER_USE_KEY,
+            )
+            : [];
+
+        $allPairs = $vars + $fileVars;
+        $classified = (new EnvKeyClassifier($config, $environment))->classifyAll($allPairs);
 
         $lines = [];
-        foreach ($build as $key => $value) {
-            $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => (string) $value])).' >> .env';
+        foreach ($classified as $key => $class) {
+            if (! $class->build) {
+                continue;
+            }
+            if (! str_starts_with($class->reason, 'framework-prefix:') && ! str_starts_with($class->reason, 'reference-of:') && $class->reason !== 'override') {
+                continue;
+            }
+            $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => (string) $allPairs[$key]])).' >> .env';
         }
 
         return implode("\n{$indent}", $lines);

@@ -8,6 +8,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\SearchDriver;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
 use App\Traits\CollectsReminders;
 use App\Traits\DeploysMonitoringExporters;
 use App\Traits\DetectsWsl;
@@ -436,7 +437,7 @@ class UpCommand extends Command
                 $serviceConnectionNames = $environment === 'local'
                     ? $config->getServiceConnectionVariableNames($environment)
                     : [];
-                $knownSecrets = array_keys($config->getAllSecretEnvironmentVariables($environment));
+                $classifier = new EnvKeyClassifier($config, $environment);
 
                 foreach ($envLines as $line) {
                     if (str_starts_with(trim($line), '#')) {
@@ -457,11 +458,7 @@ class UpCommand extends Command
                     }
 
                     // HEURISTIC GUARD: Is it a known secret OR does it look like one?
-                    $isSecret = in_array($key, $knownSecrets) ||
-                                str_contains($key, 'PASSWORD') ||
-                                str_contains($key, 'SECRET') ||
-                                str_contains($key, 'KEY') ||
-                                str_contains($key, 'TOKEN');
+                    $isSecret = $classifier->classify($key, $value)->secret;
 
                     // LOCAL only: public (non-secret) vars are filtered to service connection
                     // variables — the rest come from the .env file mount. Secret vars always

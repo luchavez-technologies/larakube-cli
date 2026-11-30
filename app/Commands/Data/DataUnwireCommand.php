@@ -5,6 +5,7 @@ namespace App\Commands\Data;
 use App\Data\ConfigData;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
 use App\Traits\DeploysClusterTool;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\InteractsWithClusterContext;
@@ -105,8 +106,11 @@ class DataUnwireCommand extends Command
             }
         }
 
-        $framework = $this->getProjectConfig($projectPath)?->framework;
-        $prefixes = $framework?->publicEnvPrefixes() ?? ['VITE_', 'PUBLIC_', 'NEXT_PUBLIC_', 'ASTRO_'];
+        $config = $this->getProjectConfig($projectPath);
+        $framework = $config?->framework;
+        $prefixes = $config !== null && $framework !== null
+            ? (new EnvKeyClassifier($config, $env))->buildPrefixes()
+            : EnvKeyClassifier::allFrameworkBuildPrefixes();
 
         $targetKeys = ["{$engineKey}_URL"];
         foreach ($prefixes as $prefix) {
