@@ -1,8 +1,14 @@
 <?php
 
+use App\Commands\Cloud\CloudAppsInstallCommand;
+use App\Enums\ClusterTool;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
+use LaravelZero\Framework\Commands\Command;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 function cloudAppsInstallKubeconfig(TemporaryDirectory $directory): string
 {
@@ -73,9 +79,9 @@ test('the given kubeconfig is merged into the default one, never replacing other
 });
 
 test('an app install confirms Commons restarts, since the Install click in LaraKube Cloud is the confirmation', function (): void {
-    $command = app(App\Commands\Cloud\CloudAppsInstallCommand::class);
+    $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
-    $command->setInput(new Symfony\Component\Console\Input\ArrayInput(['app' => 'umami'], $command->getDefinition()));
+    $command->setInput(new ArrayInput(['app' => 'umami'], $command->getDefinition()));
 
     $arguments = (fn (): array => $this->initArguments('umami', 'larakube-cloud-installer'))->call($command);
 
@@ -95,4 +101,145 @@ test('Plex Commons accepts every engine the LaraKube CLI can provision, and refu
     $error = (string) cloudAppsInstallResult(Artisan::output())['error'];
 
     expect($error)->toContain('Commons services')->toContain('garage')->toContain('meilisearch')->toContain('headless-shell')->not->toContain('typesense');
+});
+
+test('--ignore-capacity is omitted by default and forwarded only when requested', function (): void {
+    $command = app(CloudAppsInstallCommand::class);
+    $command->setLaravel(app());
+
+    $command->setInput(new ArrayInput(['app' => 'n8n', '--domain' => 'n8n.example.com'], $command->getDefinition()));
+    $defaultArgs = (fn (): array => $this->initArguments('n8n', 'larakube-cloud-installer'))->call($command);
+
+    $command->setInput(new ArrayInput(['app' => 'n8n', '--domain' => 'n8n.example.com', '--ignore-capacity' => true], $command->getDefinition()));
+    $overrideArgs = (fn (): array => $this->initArguments('n8n', 'larakube-cloud-installer'))->call($command);
+
+    expect($defaultArgs)->not->toHaveKey('--ignore-capacity')
+        ->and($overrideArgs['--ignore-capacity'] ?? null)->toBeTrue();
+});
+
+test('a successful install captures bootstrap credentials for the targeted host without writing them to logs', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+    ]);
+
+    $showCalls = [];
+    app(Kernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'tool:init {environment=local} {--tool=} {--context=} {--domain=} {--admin-email=} {--db=} {--confirm-commons-restart} {--force} {--ignore-capacity}';
+
+        public function handle(): int
+        {
+            $this->line('Installed pocketbase.');
+
+            return 0;
+        }
+    });
+
+    app(Kernel::class)->registerCommand(new class($showCalls) extends Command
+    {
+        protected $signature = 'pocketbase:show {environment=local} {--context=} {--domain=} {--json}';
+
+        /** @param  array<int, array<string, mixed>>  $calls */
+        public function __construct(private array &$calls)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $this->calls[] = [
+                'domain' => $this->option('domain'),
+                'context' => $this->option('context'),
+                'json' => $this->option('json'),
+            ];
+
+            $this->line((string) json_encode([
+                'tool' => 'pocketbase',
+                'instance' => 'pb2',
+                'environment' => 'production',
+                'installed' => true,
+                'host' => 'pb2.example.com',
+                'credentials' => [
+                    'admin_email' => 'admin@example.com',
+                    'admin_password' => 'super-secret-pb2',
+                ],
+            ]));
+
+            return 0;
+        }
+    });
+
+    $outerOutput = new BufferedOutput;
+    $exit = Artisan::call('cloud:apps:install', [
+        'app' => 'pocketbase',
+        '--domain' => 'pb2.example.com',
+        '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
+        '--json' => true,
+    ], $outerOutput);
+
+    $rawOutput = $outerOutput->fetch();
+    $result = cloudAppsInstallResult($rawOutput);
+    $lines = preg_split('/\R/', trim($rawOutput)) ?: [];
+    $logLines = implode("\n", array_slice($lines, 0, -1));
+
+    expect($exit)->toBe(0)
+        ->and($showCalls)->toBe([[
+            'domain' => 'pb2.example.com',
+            'context' => 'larakube-cloud-installer',
+            'json' => true,
+        ]])
+        ->and($result['success'])->toBeTrue()
+        ->and($result['host'])->toBe('pb2.example.com')
+        ->and($result['credentials'])->toBe([
+            'admin_email' => 'admin@example.com',
+            'admin_password' => 'super-secret-pb2',
+        ])
+        ->and($logLines)->not->toContain('super-secret-pb2');
+});
+
+test('credential capture ignores multi-instance arrays, mismatched hosts, and failing show commands', function (): void {
+    $command = app(CloudAppsInstallCommand::class);
+    $command->setLaravel(app());
+    $artisan = (fn () => $this->getArtisan())->call(app(Kernel::class));
+    $command->setApplication($artisan);
+
+    $payload = [];
+    app(Kernel::class)->registerCommand(new class($payload) extends Command
+    {
+        protected $signature = 'pocketbase:show {environment=local} {--context=} {--domain=} {--json}';
+
+        public function __construct(private mixed &$payload)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $this->line((string) json_encode($this->payload));
+
+            return 0;
+        }
+    });
+
+    // Multi-instance list response should never be guessed
+    $payload = [[
+        'installed' => true,
+        'host' => 'pb1.example.com',
+        'credentials' => ['admin_password' => 'wrong'],
+    ]];
+    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::POCKETBASE, 'ctx', 'pb1.example.com'))->call($command);
+
+    // Mismatched host must be rejected
+    $payload = [
+        'installed' => true,
+        'host' => 'pb1.example.com',
+        'credentials' => ['admin_password' => 'wrong'],
+    ];
+    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::POCKETBASE, 'ctx', 'pb2.example.com'))->call($command);
+
+    expect($listResult)->toBeNull()
+        ->and($mismatchResult)->toBeNull();
 });

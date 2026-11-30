@@ -13,6 +13,8 @@ use App\Traits\LaraKubeOutput;
 use Illuminate\Support\Facades\Artisan;
 use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Throwable;
 
 /**
@@ -70,6 +72,7 @@ class CloudAppsInstallCommand extends Command
         {--admin-email= : Email for the first admin account, for apps that create one}
         {--db= : Storage choice, for apps that offer one}
         {--plex-services= : Commons services for plex, comma-separated}
+        {--ignore-capacity : Bypass the cluster capacity check when explicitly confirmed by the user}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'Install an app for LaraKube Cloud with a short-lived kubeconfig';
@@ -96,6 +99,18 @@ class CloudAppsInstallCommand extends Command
             $exit = Artisan::call($command, $arguments, $output);
             $result['success'] = $exit === 0;
             $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch());
+
+            if ($result['success'] && $app !== 'plex') {
+                $credentials = $this->captureCredentials(
+                    ClusterTool::from($app),
+                    $context,
+                    is_string($result['host']) ? $result['host'] : null,
+                );
+
+                if ($credentials !== null) {
+                    $result['credentials'] = $credentials;
+                }
+            }
         } catch (Throwable $e) {
             $result['error'] = $e->getMessage();
         }
@@ -136,6 +151,9 @@ class CloudAppsInstallCommand extends Command
         if (in_array('force', $accepted, true)) {
             $arguments['--force'] = true;
         }
+        if ($this->option('ignore-capacity')) {
+            $arguments['--ignore-capacity'] = true;
+        }
 
         $domain = strtolower(trim((string) $this->option('domain')));
         if ($domain !== '' && in_array('domain', $accepted, true)) {
@@ -164,5 +182,73 @@ class CloudAppsInstallCommand extends Command
         }
 
         return $arguments;
+    }
+
+    /**
+     * Read newly provisioned bootstrap credentials via `{tool}:show --json` into an isolated
+     * buffer so plaintext secrets never stream to operation logs or stdout directly. Targets the
+     * exact installed host so multi-instance tools (e.g. multiple PocketBase apps) never cross.
+     *
+     * @return array<string, string>|null
+     */
+    private function captureCredentials(ClusterTool $tool, string $context, ?string $host): ?array
+    {
+        $commandName = "{$tool->value}:show";
+        $application = $this->getApplication();
+
+        if ($application === null || ! $application->has($commandName)) {
+            return null;
+        }
+
+        $arguments = [
+            'environment' => 'production',
+            '--context' => $context,
+            '--json' => true,
+            '--no-interaction' => true,
+        ];
+
+        if ($host !== null && $host !== '') {
+            $arguments['--domain'] = $host;
+        }
+
+        try {
+            $buffer = new BufferedOutput;
+            $exit = $application->find($commandName)->run(new ArrayInput($arguments), $buffer);
+            if ($exit !== 0) {
+                return null;
+            }
+
+            $decoded = json_decode(trim($buffer->fetch()), true);
+            if (! is_array($decoded) || array_is_list($decoded)) {
+                return null;
+            }
+
+            if (($decoded['installed'] ?? false) !== true) {
+                return null;
+            }
+
+            if ($host !== null && $host !== '' && ($decoded['host'] ?? null) !== $host) {
+                return null;
+            }
+
+            $raw = $decoded['credentials'] ?? null;
+            if (! is_array($raw) || $raw === [] || array_is_list($raw)) {
+                return null;
+            }
+
+            $credentials = [];
+            foreach ($raw as $key => $value) {
+                if (is_string($key) && $key !== '' && is_scalar($value)) {
+                    $stringValue = (string) $value;
+                    if ($stringValue !== '') {
+                        $credentials[$key] = $stringValue;
+                    }
+                }
+            }
+
+            return $credentials !== [] ? $credentials : null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 }

@@ -11,6 +11,8 @@ use App\Contracts\HasSmtpWiring;
 use App\Contracts\HasVpnWiring;
 use App\Data\ClusterToolComponentData;
 use App\Enums\ClusterTool;
+use App\Enums\ClusterToolComponentRole;
+use App\Services\K8s\ToolFootprint;
 use Illuminate\Support\Facades\File;
 use RuntimeException;
 
@@ -24,7 +26,7 @@ class ReleaseManifestBuilder
      *     engine: string,
      *     contracts: list<int>,
      *     cli_version: string,
-     *     services: list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>}>,
+     *     services: list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>, cpu_request: string|null, memory_request: string|null}>,
      *     images: object,
      *     requirements: list<array{kind: string, name: string, optional: bool}>,
      *     files: list<array{path: string, sha256: string}>
@@ -72,7 +74,7 @@ class ReleaseManifestBuilder
      *         security: bool,
      *         images: array<string, string>,
      *         files: array<string, string>,
-     *         services: list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>}>,
+     *         services: list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>, cpu_request: string|null, memory_request: string|null}>,
      *         requirements: list<array{kind: string, name: string, optional: bool}>
      *     },
      *     files: list<array{path: string, content: string}>
@@ -183,7 +185,7 @@ class ReleaseManifestBuilder
     }
 
     /**
-     * @return list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>}>
+     * @return list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>, cpu_request: string|null, memory_request: string|null}>
      */
     private function buildServices(TemplateApp $app, ?string $engine): array
     {
@@ -191,8 +193,17 @@ class ReleaseManifestBuilder
             return [];
         }
 
-        return array_values(array_map(
-            static fn (ClusterToolComponentData $component): array => [
+        $components = $app->tool->components(null, $engine);
+        $placeholderComponents = $app->tool->components('tool-footprint-invalid', $engine);
+        $footprints = $this->measureServiceFootprints($app->tool, $components, $placeholderComponents);
+
+        $services = [];
+        foreach ($components as $index => $component) {
+            $footprint = $footprints[$index] ?? ['cpu_millicores' => null, 'memory_bytes' => null];
+            $cpu = $footprint['cpu_millicores'];
+            $memory = $footprint['memory_bytes'];
+
+            $services[] = [
                 'key' => $component->key,
                 'role' => $component->role->value,
                 'optional' => false,
@@ -200,9 +211,83 @@ class ReleaseManifestBuilder
                 'bundled_only' => $component->bundledOnly,
                 'shares_primary_secret' => $component->sharesPrimarySecret,
                 'backup_paths' => array_values(array_map('strval', $component->backupPaths)),
+                'cpu_request' => $cpu !== null && $cpu > 0 ? "{$cpu}m" : null,
+                'memory_request' => $memory !== null && $memory > 0 ? ((int) ceil($memory / 1_048_576)).'Mi' : null,
+            ];
+        }
+
+        return $services;
+    }
+
+    /**
+     * @param  list<ClusterToolComponentData>  $components
+     * @param  list<ClusterToolComponentData>  $placeholderComponents
+     * @return array<int, array{cpu_millicores: int|null, memory_bytes: int|null}>
+     */
+    private function measureServiceFootprints(ClusterTool $tool, array $components, array $placeholderComponents): array
+    {
+        if ($components === []) {
+            return [];
+        }
+
+        try {
+            $measured = app(ToolFootprint::class)->measure($tool);
+        } catch (RuntimeException) {
+            return [];
+        }
+
+        $totals = array_fill(0, count($components), ['cpu' => 0, 'memory' => 0]);
+        $primaryIndex = 0;
+        foreach ($components as $index => $component) {
+            if ($component->role === ClusterToolComponentRole::PRIMARY) {
+                $primaryIndex = $index;
+                break;
+            }
+        }
+
+        foreach ($measured['components'] as $workload) {
+            $matchedIndex = $this->matchMeasuredComponent($workload['name'], $components, $placeholderComponents);
+            $targetIndex = $matchedIndex ?? $primaryIndex;
+            $totals[$targetIndex]['cpu'] += $workload['cpu_millicores'];
+            $totals[$targetIndex]['memory'] += $workload['memory_bytes'];
+        }
+
+        return array_map(
+            static fn (array $item): array => [
+                'cpu_millicores' => $item['cpu'] > 0 ? $item['cpu'] : null,
+                'memory_bytes' => $item['memory'] > 0 ? $item['memory'] : null,
             ],
-            $app->tool->components(null, $engine),
-        ));
+            $totals,
+        );
+    }
+
+    /**
+     * @param  list<ClusterToolComponentData>  $components
+     * @param  list<ClusterToolComponentData>  $placeholderComponents
+     */
+    private function matchMeasuredComponent(string $workloadName, array $components, array $placeholderComponents): ?int
+    {
+        if (count($components) === 1) {
+            return 0;
+        }
+
+        $needle = strtolower($workloadName);
+
+        foreach ($components as $index => $component) {
+            $placeholderDeployment = strtolower($placeholderComponents[$index]->deployment ?? '');
+            $baseDeployment = strtolower($component->deployment);
+            $key = strtolower($component->key);
+
+            if (
+                ($placeholderDeployment !== '' && ($needle === $placeholderDeployment || str_contains($needle, $placeholderDeployment)))
+                || ($baseDeployment !== '' && ($needle === $baseDeployment || str_starts_with($needle, $baseDeployment.'-')))
+                || ($key !== '' && $key !== 'app' && ($needle === $key || str_ends_with($needle, '-'.$key)))
+            ) {
+                return $index;
+            }
+        }
+
+        return null;
     }
 
     /**

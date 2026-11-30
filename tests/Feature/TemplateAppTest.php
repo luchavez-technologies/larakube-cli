@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\ClusterTool;
+use App\Services\K8s\ToolFootprint;
 use App\Support\Templates\ImageDigestResolver;
 use App\Support\Templates\ReleaseManifestBuilder;
 use App\Support\Templates\TemplateApp;
@@ -26,3 +27,20 @@ test('a Plex Commons release pins every engine image and carries the Commons tem
         ->and($built['manifest']['files'])->toHaveKey('commons.blade.php')
         ->and($built['manifest']['services'])->toBeEmpty();
 });
+
+test('Cluster Tool release manifests emit cpu_request and memory_request matching ToolFootprint', function (string $slug): void {
+    $digests = Mockery::mock(ImageDigestResolver::class);
+    $digests->shouldReceive('pin')->andReturnUsing(fn (string $image): string => $image.'@sha256:'.str_repeat('b', 64));
+
+    $app = TemplateApp::find($slug);
+    $built = app(ReleaseManifestBuilder::class)->build($app, null, '1.0.0', false, $digests);
+    $measured = app(ToolFootprint::class)->measure($app->tool);
+
+    $services = $built['manifest']['services'];
+    $sumCpu = array_sum(array_map(fn (array $s): int => (int) rtrim((string) ($s['cpu_request'] ?? '0m'), 'm'), $services));
+    $sumMemMi = array_sum(array_map(fn (array $s): int => (int) rtrim((string) ($s['memory_request'] ?? '0Mi'), 'Mi'), $services));
+
+    expect($services)->not->toBeEmpty()
+        ->and($sumCpu)->toBe($measured['cpu_millicores'])
+        ->and($sumMemMi)->toBe((int) ceil($measured['memory_bytes'] / 1_048_576));
+})->with(['pocketbase', 'n8n', 'supabase']);
