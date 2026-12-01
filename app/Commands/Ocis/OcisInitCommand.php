@@ -50,8 +50,15 @@ abstract class OcisInitCommand extends AbstractToolInitCommand
         $names = ToolInstance::forHost(ClusterTool::OCIS, $host);
         $instance = $names->instance;
 
+        $dbChoice = strtolower(trim((string) $this->option('db')));
+        if ($dbChoice !== '' && ! in_array($dbChoice, ['postgres', 'sqlite'], true)) {
+            $this->laraKubeError("Unsupported --db='{$dbChoice}'. Choose postgres or sqlite.");
+
+            return 1;
+        }
+
         $ns = $names->namespace();
-        $noPlex = (bool) $this->option('no-plex');
+        $noPlex = (bool) $this->option('no-plex') || $dbChoice === 'sqlite';
         $vpnOnly = (bool) $this->option('vpn-only');
 
         if ($vpnOnly && ! $this->ensureVpnMiddleware(ClusterTool::OCIS, $kubectl, $instance)) {

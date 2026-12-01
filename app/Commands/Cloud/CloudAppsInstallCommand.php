@@ -72,6 +72,19 @@ class CloudAppsInstallCommand extends Command
         {--admin-email= : Email for the first admin account, for apps that create one}
         {--db= : Storage choice, for apps that offer one}
         {--plex-services= : Commons services for plex, comma-separated}
+        {--no-plex : Bypass Plex Commons for apps that support standalone storage}
+        {--vpn-only : Restrict access via NetBird VPN IP whitelisting}
+        {--proxied= : Route through Cloudflare Proxy (1 or 0)}
+        {--no-realtime : Skip Supabase Realtime}
+        {--no-functions : Skip Supabase Edge Functions}
+        {--no-imgproxy : Skip Supabase imgproxy}
+        {--no-pooler : Skip Supabase connection pooler}
+        {--no-logs : Skip Grafana Loki/Promtail}
+        {--no-traces : Skip Grafana Tempo}
+        {--with-exporter : Include Penpot Exporter}
+        {--app-name= : Custom branding name}
+        {--logo-url= : Custom logo URL}
+        {--allow-registration : Allow public sign-up (Sendrec)}
         {--ignore-capacity : Bypass the cluster capacity check when explicitly confirmed by the user}
         {--json : Emit one machine-readable JSON result on stdout}';
 
@@ -143,7 +156,8 @@ class CloudAppsInstallCommand extends Command
             return [...$arguments, '--services' => implode(',', $services), '--confirm-commons-restart' => true];
         }
 
-        $accepted = array_map(fn (InitOption $option): string => $option->name, ToolInitSpec::for(ClusterTool::from($app)));
+        $specByName = collect(ToolInitSpec::for(ClusterTool::from($app)))->keyBy('name');
+        $accepted = $specByName->keys()->all();
         $arguments['--tool'] = $app;
         // The Install click in LaraKube Cloud is the user's confirmation, as Desktop's is: a runner
         // cannot answer the prompt, so an app that adds a service to a running Commons would fail.
@@ -173,12 +187,58 @@ class CloudAppsInstallCommand extends Command
 
         $db = trim((string) $this->option('db'));
         if (in_array('db', $accepted, true)) {
-            $choices = collect(ToolInitSpec::for(ClusterTool::from($app)))->firstWhere('name', 'db')?->choices ?? [];
-            $db = $db === '' ? (string) array_key_first($choices) : $db;
+            $choices = $specByName->get('db')?->choices ?? [];
+            $db = $db === '' ? (string) ($specByName->get('db')?->default ?? array_key_first($choices)) : $db;
             if (! array_key_exists($db, $choices)) {
                 throw new InvalidArgumentException("{$app} does not offer the {$db} storage choice.");
             }
             $arguments['--db'] = $db;
+        } elseif ($db !== '') {
+            throw new InvalidArgumentException("{$app} does not accept --db.");
+        }
+
+        foreach (['no-plex', 'vpn-only', 'no-realtime', 'no-functions', 'no-imgproxy', 'no-pooler', 'no-logs', 'no-traces', 'with-exporter', 'allow-registration'] as $flag) {
+            if ((bool) $this->option($flag)) {
+                if (! in_array($flag, $accepted, true)) {
+                    throw new InvalidArgumentException("{$app} does not accept --{$flag}.");
+                }
+                $arguments["--{$flag}"] = true;
+            }
+        }
+
+        $proxiedRaw = $this->option('proxied');
+        if ($proxiedRaw !== null && $proxiedRaw !== '') {
+            if (! in_array('proxied', $accepted, true)) {
+                throw new InvalidArgumentException("{$app} does not accept --proxied.");
+            }
+            $proxiedSpec = $specByName->get('proxied');
+            if ($proxiedSpec?->kind === InitOption::VALUE) {
+                $arguments['--proxied'] = in_array((string) $proxiedRaw, ['1', 'true'], true) ? '1' : '0';
+            } elseif (in_array((string) $proxiedRaw, ['1', 'true'], true)) {
+                $arguments['--proxied'] = true;
+            }
+        }
+
+        $appName = trim((string) $this->option('app-name'));
+        if ($appName !== '') {
+            if (! in_array('app-name', $accepted, true)) {
+                throw new InvalidArgumentException("{$app} does not accept --app-name.");
+            }
+            if (mb_strlen($appName) > 80 || preg_match('/[\x00-\x1F\x7F]/', $appName) === 1) {
+                throw new InvalidArgumentException('The app name is not valid.');
+            }
+            $arguments['--app-name'] = $appName;
+        }
+
+        $logoUrl = trim((string) $this->option('logo-url'));
+        if ($logoUrl !== '') {
+            if (! in_array('logo-url', $accepted, true)) {
+                throw new InvalidArgumentException("{$app} does not accept --logo-url.");
+            }
+            if (filter_var($logoUrl, FILTER_VALIDATE_URL) === false || ! preg_match('#^https?://#i', $logoUrl)) {
+                throw new InvalidArgumentException('The logo URL must start with http:// or https://.');
+            }
+            $arguments['--logo-url'] = $logoUrl;
         }
 
         return $arguments;

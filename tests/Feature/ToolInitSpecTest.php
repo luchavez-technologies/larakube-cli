@@ -138,3 +138,28 @@ test('wordpress init spec provides select choices for db and visibleWhen conditi
         ->and($fields['noPlex']['label'])->toBe('No Plex Commons')
         ->and($fields['noPlex']['visibleWhen'])->toBe(['db' => 'mysql']);
 });
+
+test('sqlite-capable tools expose a db select in fields() and hide duplicate no-plex from forms', function (string $toolName): void {
+    $tool = ClusterTool::from($toolName);
+    $fields = collect(ToolInitSpec::fields($tool))->keyBy('key');
+
+    expect($fields->has('db'))->toBeTrue()
+        ->and($fields->get('db')['type'])->toBe('select')
+        ->and(array_column($fields->get('db')['options'] ?? [], 'value'))->toBe(['postgres', 'sqlite'])
+        ->and($fields->has('noPlex'))->toBeFalse();
+
+    $specOptions = collect(ToolInitSpec::for($tool))->keyBy('name');
+    expect($specOptions->get('no-plex')?->hiddenFromForm)->toBeTrue();
+})->with(['n8n', 'netbird', 'ocis']);
+
+test('ram-saving flags carry savesMemoryMb estimates for capacity checks', function (): void {
+    $supabase = collect(ToolInitSpec::fields(ClusterTool::SUPABASE))->keyBy('key');
+    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key');
+
+    expect($supabase->get('noRealtime')['savesMemoryMb'] ?? null)->toBe(256)
+        ->and($supabase->get('noFunctions')['savesMemoryMb'] ?? null)->toBe(256)
+        ->and($supabase->get('noImgproxy')['savesMemoryMb'] ?? null)->toBe(128)
+        ->and($supabase->get('noPooler')['savesMemoryMb'] ?? null)->toBe(256)
+        ->and($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
+        ->and($grafana->get('noTraces')['savesMemoryMb'] ?? null)->toBe(450);
+});

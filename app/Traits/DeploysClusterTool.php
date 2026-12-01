@@ -296,8 +296,9 @@ trait DeploysClusterTool
         // --no-plex instance apart from a Commons one and reports the same
         // templated tenant name for both (the bug behind a --no-plex install
         // showing a live "Plex Commons" database it never actually has).
-        if (method_exists($this, 'hasOption') && $this->hasOption('no-plex')) {
-            $metadata['noPlex'] = (bool) $this->option('no-plex');
+        if (method_exists($this, 'hasOption') && ($this->hasOption('no-plex') || $this->hasOption('db'))) {
+            $dbChoice = $this->hasOption('db') ? strtolower(trim((string) $this->option('db'))) : '';
+            $metadata['noPlex'] = ($this->hasOption('no-plex') && (bool) $this->option('no-plex')) || $dbChoice === 'sqlite';
         }
 
         $registered = $this->registerTool($kubectl, $tool, array_merge($metadata, $extra), $instance);

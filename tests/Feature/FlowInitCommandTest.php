@@ -251,3 +251,19 @@ test('tool:init --tool=n8n --no-plex records the choice in the tool registry, so
     expect($seen['registryWrite'])->not->toBeNull()
         ->and($seen['registryWrite'][0]['noPlex'] ?? null)->toBeTrue();
 });
+
+test('tool:init --tool=n8n --db=sqlite skips Commons Postgres and records noPlex just like --no-plex', function (): void {
+    fakeFlowInitCluster($seen);
+
+    test()->artisan('tool:init', [
+        '--tool' => 'n8n',
+        'environment' => 'local',
+        '--domain' => 'flow.example.com',
+        '--db' => 'sqlite',
+        '--force' => true,
+        '--no-interaction' => true,
+    ])->assertExitCode(0);
+
+    expect($seen['registryWrite'])->not->toBeNull()
+        ->and($seen['registryWrite'][0]['noPlex'] ?? null)->toBeTrue();
+});

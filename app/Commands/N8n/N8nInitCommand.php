@@ -50,9 +50,16 @@ abstract class N8nInitCommand extends AbstractToolInitCommand
 
         [$host, $instance] = $this->resolveInstanceAwareHost(SharedClusterService::N8N, $this->tool(), $env, $kubectl, $toolBrand);
 
+        $dbChoice = strtolower(trim((string) $this->option('db')));
+        if ($dbChoice !== '' && ! in_array($dbChoice, ['postgres', 'sqlite'], true)) {
+            $this->laraKubeError("Unsupported --db='{$dbChoice}'. Choose postgres or sqlite.");
+
+            return 1;
+        }
+
         $names = ToolInstance::forHost($this->tool(), $host, $engine);
         $ns = $names->namespace();
-        $noPlex = (bool) $this->option('no-plex');
+        $noPlex = (bool) $this->option('no-plex') || $dbChoice === 'sqlite';
         $vpnOnly = (bool) $this->option('vpn-only');
         $cluster = Kubectl::forContext(($context ?? '') !== '' ? $context : null);
 

@@ -75,11 +75,18 @@ abstract class NetBirdInitCommand extends AbstractToolInitCommand
         // rollout waits below would time out.
         $configChangedOnExistingInstall = $this->ensureVpnConfig($kubectl, $ns, $host);
 
+        $dbChoice = strtolower(trim((string) $this->option('db')));
+        if ($dbChoice !== '' && ! in_array($dbChoice, ['postgres', 'sqlite'], true)) {
+            $this->laraKubeError("Unsupported --db='{$dbChoice}'. Choose postgres or sqlite.");
+
+            return 1;
+        }
+
         // NetBird's store holds the entire control plane — accounts, peers,
         // groups, policies, setup keys, tokens. On SQLite that is one file on a
         // local-path PVC the nightly backup does not cover, so losing the node
         // loses the mesh. Commons Postgres is the default for that reason.
-        $noPlex = (bool) $this->option('no-plex');
+        $noPlex = (bool) $this->option('no-plex') || $dbChoice === 'sqlite';
         $storeDb = '';
 
         if (! $noPlex) {

@@ -33,6 +33,8 @@ final readonly class InitOption
         public array $choices = [],
         public ?array $visibleWhen = null,
         public ?string $customLabel = null,
+        public ?int $savesMemoryMb = null,
+        public bool $hiddenFromForm = false,
     ) {}
 
     public static function flag(string $name, string $description, ?string $label = null): self
@@ -61,6 +63,39 @@ final readonly class InitOption
             choices: $this->choices,
             visibleWhen: $conditions,
             customLabel: $this->customLabel,
+            savesMemoryMb: $this->savesMemoryMb,
+            hiddenFromForm: $this->hiddenFromForm,
+        );
+    }
+
+    public function savesMemoryMb(int $mb): self
+    {
+        return new self(
+            name: $this->name,
+            kind: $this->kind,
+            description: $this->description,
+            default: $this->default,
+            choices: $this->choices,
+            visibleWhen: $this->visibleWhen,
+            customLabel: $this->customLabel,
+            savesMemoryMb: $mb,
+            hiddenFromForm: $this->hiddenFromForm,
+        );
+    }
+
+    /** Keep on CLI signature/spec (e.g. legacy --no-plex alias) while hiding from UI forms superseded by a select. */
+    public function hiddenFromForm(): self
+    {
+        return new self(
+            name: $this->name,
+            kind: $this->kind,
+            description: $this->description,
+            default: $this->default,
+            choices: $this->choices,
+            visibleWhen: $this->visibleWhen,
+            customLabel: $this->customLabel,
+            savesMemoryMb: $this->savesMemoryMb,
+            hiddenFromForm: true,
         );
     }
 
@@ -161,6 +196,10 @@ final readonly class InitOption
 
         if ($this->visibleWhen !== null) {
             $field['visibleWhen'] = $this->visibleWhen;
+        }
+
+        if ($this->savesMemoryMb !== null) {
+            $field['savesMemoryMb'] = $this->savesMemoryMb;
         }
 
         if ($this->name === 'proxied' && $isLocal) {

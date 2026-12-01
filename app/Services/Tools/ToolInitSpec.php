@@ -110,9 +110,9 @@ final class ToolInitSpec
                 InitOption::value('app-name', 'Custom branding name for Grafana (defaults to Monitor)'),
                 InitOption::value('logo-url', 'Custom logo / favicon URL for Grafana'),
                 InitOption::vpnOnly(),
-                InitOption::flag('no-logs', 'Skip deploying Loki + Promtail log aggregation (~300MB RAM saved)'),
+                InitOption::flag('no-logs', 'Skip deploying Loki + Promtail log aggregation (~300MB RAM saved)')->savesMemoryMb(300),
                 InitOption::flag('with-logs', 'Force deploying Loki + Promtail log aggregation'),
-                InitOption::flag('no-traces', 'Skip deploying Tempo trace storage (~450MB RAM saved)'),
+                InitOption::flag('no-traces', 'Skip deploying Tempo trace storage (~450MB RAM saved)')->savesMemoryMb(450),
                 InitOption::flag('with-traces', 'Force deploying Tempo trace storage'),
                 InitOption::flag('no-plex', 'Bypass Plex Commons — Grafana keeps its own database on a local PVC instead of Commons Postgres'),
                 InitOption::force(),
@@ -177,7 +177,17 @@ final class ToolInitSpec
             ClusterTool::N8N => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for n8n (example.com → prefix.example.com)'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons and use local SQLite storage'),
+                InitOption::select(
+                    'db',
+                    'Choose storage backend for n8n workflows and executions',
+                    [
+                        'postgres' => 'PostgreSQL (Plex Commons)',
+                        'sqlite' => 'SQLite (Embedded, lightweight, 0 extra DB RAM)',
+                    ],
+                    default: 'postgres',
+                    label: 'Database Engine',
+                ),
+                InitOption::flag('no-plex', 'Bypass Plex Commons and use local SQLite storage')->hiddenFromForm(),
                 InitOption::list('custom-env', 'Custom KEY=VALUE environment variable to set on this instance (repeatable)'),
                 InitOption::list('custom-env-secret', 'Custom KEY=VALUE secret environment variable to set on this instance (repeatable)'),
                 InitOption::vpnOnly(),
@@ -188,13 +198,33 @@ final class ToolInitSpec
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for NetBird VPN (example.com → vpn.example.com; vpn.example.com used as-is)'),
                 InitOption::value('sso-domain', 'Email domain every SSO login is grouped under (defaults to the base domain of --domain)'),
-                InitOption::flag('no-plex', 'Keep NetBird on its own SQLite file instead of Commons Postgres'),
+                InitOption::select(
+                    'db',
+                    'Choose storage backend for NetBird control plane',
+                    [
+                        'postgres' => 'PostgreSQL (Plex Commons)',
+                        'sqlite' => 'SQLite (Embedded, lightweight)',
+                    ],
+                    default: 'postgres',
+                    label: 'Database Engine',
+                ),
+                InitOption::flag('no-plex', 'Keep NetBird on its own SQLite file instead of Commons Postgres')->hiddenFromForm(),
                 InitOption::force(),
             ],
             ClusterTool::OCIS => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for oCIS (example.com → prefix.example.com)'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons (SQLite/Local PVC instead of Postgres/S3)'),
+                InitOption::select(
+                    'db',
+                    'Choose storage backend for oCIS files and metadata',
+                    [
+                        'postgres' => 'Plex Commons S3 (Shared storage)',
+                        'sqlite' => 'Local PVC Storage (Standalone, lightweight)',
+                    ],
+                    default: 'postgres',
+                    label: 'Storage Backend',
+                ),
+                InitOption::flag('no-plex', 'Bypass Plex Commons (SQLite/Local PVC instead of Postgres/S3)')->hiddenFromForm(),
                 InitOption::vpnOnly(),
                 InitOption::value('extensions', 'Comma-separated web extensions to pre-install (e.g. "drawio,excalidraw")'),
                 InitOption::force(),
@@ -295,10 +325,10 @@ final class ToolInitSpec
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Supabase (example.com → supabase.example.com)'),
                 InitOption::value('admin-email', 'Primary admin email for Supabase'),
-                InitOption::flag('no-realtime', 'Live updates pushed to your app as data changes (chat, presence, dashboards). Leave it out if your app only loads data when asked. Saves about 256 MB of RAM.', 'Skip Realtime'),
-                InitOption::flag('no-functions', 'Run your own server-side code (webhooks, scheduled jobs, API glue) inside Supabase. Leave it out if you have no Edge Functions. Saves about 256 MB of RAM.', 'Skip Edge Functions'),
-                InitOption::flag('no-imgproxy', 'Resizes and converts uploaded images on the fly (thumbnails, WebP). Leave it out if you serve images as they were uploaded. Saves about 128 MB of RAM.', 'Skip image transforms'),
-                InitOption::flag('no-pooler', 'Shares database connections between many clients (serverless apps, lots of short connections). Leave it out for a single app server. Saves about 256 MB of RAM.', 'Skip connection pooler'),
+                InitOption::flag('no-realtime', 'Live updates pushed to your app as data changes (chat, presence, dashboards). Leave it out if your app only loads data when asked. Saves about 256 MB of RAM.', 'Skip Realtime')->savesMemoryMb(256),
+                InitOption::flag('no-functions', 'Run your own server-side code (webhooks, scheduled jobs, API glue) inside Supabase. Leave it out if you have no Edge Functions. Saves about 256 MB of RAM.', 'Skip Edge Functions')->savesMemoryMb(256),
+                InitOption::flag('no-imgproxy', 'Resizes and converts uploaded images on the fly (thumbnails, WebP). Leave it out if you serve images as they were uploaded. Saves about 128 MB of RAM.', 'Skip image transforms')->savesMemoryMb(128),
+                InitOption::flag('no-pooler', 'Shares database connections between many clients (serverless apps, lots of short connections). Leave it out for a single app server. Saves about 256 MB of RAM.', 'Skip connection pooler')->savesMemoryMb(256),
                 InitOption::flag('no-plex', 'Bypass Plex Commons S3 and use local PVC storage'),
                 InitOption::vpnOnly(),
                 InitOption::force(),
@@ -376,7 +406,7 @@ final class ToolInitSpec
     {
         return array_values(array_map(
             fn (InitOption $option): array => $option->field($isLocal),
-            array_filter(self::for($tool, $engine), fn (InitOption $option): bool => ! $option->isMechanics()),
+            array_filter(self::for($tool, $engine), fn (InitOption $option): bool => ! $option->isMechanics() && ! $option->hiddenFromForm),
         ));
     }
 

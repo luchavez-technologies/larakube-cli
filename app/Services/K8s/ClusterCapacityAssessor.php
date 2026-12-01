@@ -326,7 +326,10 @@ final class ClusterCapacityAssessor
      */
     private function withCommonsToCreate(string $kubectl, ClusterTool $tool, array $options, array $demand, int $nodeCount): array
     {
-        if ((bool) ($options['no-plex'] ?? $options['noPlex'] ?? false) || $tool->commonsBuckets() === []) {
+        $noPlex = (bool) ($options['no-plex'] ?? $options['noPlex'] ?? false)
+            || strtolower((string) ($options['db'] ?? '')) === 'sqlite';
+
+        if ($noPlex || $tool->commonsBuckets() === []) {
             return $demand;
         }
 

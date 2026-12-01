@@ -243,3 +243,63 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
     expect($listResult)->toBeNull()
         ->and($mismatchResult)->toBeNull();
 });
+
+test('safe install options are forwarded per tool spec and unsupported options are rejected', function (): void {
+    $command = app(CloudAppsInstallCommand::class);
+    $command->setLaravel(app());
+    $artisan = (fn () => $this->getArtisan())->call(app(Kernel::class));
+    $command->setApplication($artisan);
+
+    $buildArgs = function (array $argv) use ($command): array {
+        $definition = $command->getDefinition();
+        $input = new ArrayInput($argv, $definition);
+        $setInput = (function (ArrayInput $in): void {
+            $this->input = $in;
+        })->bindTo($command, CloudAppsInstallCommand::class);
+        $setInput($input);
+
+        return (fn (): array => $this->initArguments((string) $argv['app'], 'larakube-cloud-installer'))->call($command);
+    };
+
+    $n8nSqlite = $buildArgs([
+        'app' => 'n8n',
+        '--domain' => 'flow.example.com',
+        '--db' => 'sqlite',
+        '--vpn-only' => true,
+        '--proxied' => '1',
+    ]);
+
+    expect($n8nSqlite['--db'] ?? null)->toBe('sqlite')
+        ->and($n8nSqlite['--vpn-only'] ?? null)->toBeTrue()
+        ->and($n8nSqlite['--proxied'] ?? null)->toBeTrue();
+
+    $wordpressOptOut = $buildArgs([
+        'app' => 'wordpress',
+        '--domain' => 'blog.example.com',
+        '--proxied' => '0',
+    ]);
+
+    expect($wordpressOptOut['--proxied'] ?? null)->toBe('0');
+
+    $supabaseLight = $buildArgs([
+        'app' => 'supabase',
+        '--domain' => 'supa.example.com',
+        '--no-realtime' => true,
+        '--no-functions' => true,
+    ]);
+
+    expect($supabaseLight['--no-realtime'] ?? null)->toBeTrue()
+        ->and($supabaseLight['--no-functions'] ?? null)->toBeTrue();
+
+    expect(fn (): array => $buildArgs([
+        'app' => 'pocketbase',
+        '--domain' => 'pb.example.com',
+        '--db' => 'sqlite',
+    ]))->toThrow(InvalidArgumentException::class, 'does not accept --db');
+
+    expect(fn (): array => $buildArgs([
+        'app' => 'n8n',
+        '--domain' => 'flow.example.com',
+        '--no-realtime' => true,
+    ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-realtime');
+});

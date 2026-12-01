@@ -13,11 +13,21 @@ use App\Data\ClusterToolComponentData;
 use App\Enums\ClusterTool;
 use App\Enums\ClusterToolComponentRole;
 use App\Services\K8s\ToolFootprint;
+use App\Services\Tools\ToolInitSpec;
 use Illuminate\Support\Facades\File;
 use RuntimeException;
 
 class ReleaseManifestBuilder
 {
+    /** @var list<string> */
+    private const array CLOUD_EXCLUDED_OPTION_FLAGS = [
+        'domain',
+        'alias',
+        'admin-email',
+        'custom-env',
+        'custom-env-secret',
+    ];
+
     /**
      * Describe a Cluster Tool's release metadata for `tool:release-manifest`.
      *
@@ -29,6 +39,7 @@ class ReleaseManifestBuilder
      *     services: list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>, cpu_request: string|null, memory_request: string|null}>,
      *     images: object,
      *     requirements: list<array{kind: string, name: string, optional: bool}>,
+     *     options: list<array<string, mixed>>,
      *     files: list<array{path: string, sha256: string}>
      * }
      */
@@ -49,6 +60,7 @@ class ReleaseManifestBuilder
         $services = $this->buildServices($app, $engineForTool);
         $images = $app->images($engineForTool);
         $requirements = $this->buildRequirements($app, $engineForTool);
+        $options = $this->buildOptions($app, $engineForTool);
 
         return [
             'tool' => $app->slug,
@@ -58,6 +70,7 @@ class ReleaseManifestBuilder
             'services' => $services,
             'images' => (object) $images,
             'requirements' => $requirements,
+            'options' => $options,
             'files' => $files,
         ];
     }
@@ -75,7 +88,8 @@ class ReleaseManifestBuilder
      *         images: array<string, string>,
      *         files: array<string, string>,
      *         services: list<array{key: string, role: string, optional: bool, toggle_flag: null, bundled_only: bool, shares_primary_secret: bool, backup_paths: list<string>, cpu_request: string|null, memory_request: string|null}>,
-     *         requirements: list<array{kind: string, name: string, optional: bool}>
+     *         requirements: list<array{kind: string, name: string, optional: bool}>,
+     *         options: list<array<string, mixed>>
      *     },
      *     files: list<array{path: string, content: string}>
      * }
@@ -117,6 +131,7 @@ class ReleaseManifestBuilder
 
         $services = $this->buildServices($app, $engineForTool);
         $requirements = $this->buildRequirements($app, $engineForTool);
+        $options = $this->buildOptions($app, $engineForTool);
 
         return [
             'manifest' => [
@@ -129,6 +144,7 @@ class ReleaseManifestBuilder
                 'files' => $manifestFiles,
                 'services' => $services,
                 'requirements' => $requirements,
+                'options' => $options,
             ],
             'files' => $bundleFiles,
         ];
@@ -365,5 +381,35 @@ class ReleaseManifestBuilder
         }
 
         return $requirements;
+    }
+
+    /**
+     * Install options from ToolInitSpec safe for LaraKube Cloud to render and validate dynamically.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function buildOptions(TemplateApp $app, ?string $engine): array
+    {
+        if ($app->tool === null) {
+            return [];
+        }
+
+        $options = [];
+        foreach (ToolInitSpec::fields($app->tool, $engine, isLocal: false) as $field) {
+            $flagName = trim((string) ($field['flag'] ?? ''), '-=');
+            $type = (string) ($field['type'] ?? '');
+
+            if ($flagName === '' || in_array($flagName, self::CLOUD_EXCLUDED_OPTION_FLAGS, true)) {
+                continue;
+            }
+
+            if (! in_array($type, ['select', 'confirm', 'text'], true)) {
+                continue;
+            }
+
+            $options[] = $field;
+        }
+
+        return $options;
     }
 }
