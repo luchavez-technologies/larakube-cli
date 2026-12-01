@@ -289,17 +289,15 @@ test('safe install options are forwarded per tool spec and unsupported options a
     ]);
 
     expect($supabaseLight['--no-realtime'] ?? null)->toBeTrue()
-        ->and($supabaseLight['--no-functions'] ?? null)->toBeTrue();
-
-    expect(fn (): array => $buildArgs([
-        'app' => 'pocketbase',
-        '--domain' => 'pb.example.com',
-        '--db' => 'sqlite',
-    ]))->toThrow(InvalidArgumentException::class, 'does not accept --db');
-
-    expect(fn (): array => $buildArgs([
-        'app' => 'n8n',
-        '--domain' => 'flow.example.com',
-        '--no-realtime' => true,
-    ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-realtime');
+        ->and($supabaseLight['--no-functions'] ?? null)->toBeTrue()
+        ->and(fn (): array => $buildArgs([
+            'app' => 'pocketbase',
+            '--domain' => 'pb.example.com',
+            '--db' => 'sqlite',
+        ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
+        ->and(fn (): array => $buildArgs([
+            'app' => 'n8n',
+            '--domain' => 'flow.example.com',
+            '--no-realtime' => true,
+        ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-realtime');
 });
