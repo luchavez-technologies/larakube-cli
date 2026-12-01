@@ -94,3 +94,18 @@ test('connect requires a context', function (): void {
     $this->artisan('cloud:access:connect', ['--no-interaction' => true])->assertExitCode(1);
     Process::assertNothingRan();
 });
+
+test('disconnect --installer removes Tier 3 installer ServiceAccount, Secret, and OIDC ClusterRoleBinding', function (): void {
+    Process::fake(['*' => Process::result()]);
+
+    $this->artisan('cloud:access:disconnect', [
+        '--context' => 'example',
+        '--installer' => true,
+        '--no-interaction' => true,
+    ])->assertExitCode(0);
+
+    Process::assertRan(fn ($p): bool => str_contains($p->command, 'delete clusterrolebinding larakube-cloud-installers'));
+    Process::assertRan(fn ($p): bool => str_contains($p->command, 'delete secret larakube-cloud-installer-token'));
+    Process::assertRan(fn ($p): bool => str_contains($p->command, 'delete serviceaccount larakube-cloud-installer'));
+    Process::assertRan(fn ($p): bool => str_contains($p->command, 'delete clusterrolebinding larakube-cloud-installer'));
+});

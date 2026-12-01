@@ -7,9 +7,9 @@ use App\Services\Kubectl;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ReadsCommandOptions;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Sleep;
 use LaravelZero\Framework\Commands\Command;
+use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
 /**
@@ -22,10 +22,12 @@ class CloudAccessDisconnectCommand extends Command
 
     protected $signature = 'cloud:access:disconnect
         {--context= : An admin kube-context to disconnect}
-        {--kubeconfig= : The read-only kubeconfig, for the identity to remove itself}
+        {--kubeconfig= : A Cloud kubeconfig, for the identity to remove itself}
+        {--reader : Remove LaraKube Cloud\'s read-only access}
+        {--installer : Remove LaraKube Cloud\'s installer access (ServiceAccount and OIDC binding)}
         {--json : Emit one machine-readable JSON result on stdout}';
 
-    protected $description = 'Remove LaraKube Cloud\'s read-only access from a cluster';
+    protected $description = 'Remove LaraKube Cloud\'s access from a cluster';
 
     /** @var list<string> */
     private array $manualSteps = [];
@@ -37,8 +39,14 @@ class CloudAccessDisconnectCommand extends Command
             $this->enableJsonMode();
         }
 
+        $reader = (bool) $this->flag('reader');
+        $installer = (bool) $this->flag('installer');
+        if (! $reader && ! $installer) {
+            $reader = true;
+        }
+
         $kubeconfig = (string) $this->option('kubeconfig');
-        $exit = $kubeconfig !== '' ? $this->removeItself($kubeconfig) : $this->disconnect();
+        $exit = $kubeconfig !== '' ? $this->removeItself($kubeconfig, $reader, $installer) : $this->disconnect($reader, $installer);
 
         if ($json) {
             $this->jsonOutput($exit === 0
@@ -70,10 +78,10 @@ class CloudAccessDisconnectCommand extends Command
     }
 
     /** The role goes first: its binding follows, and the identity keeps the right to delete itself. */
-    private function removeItself(string $kubeconfig): int
+    private function removeItself(string $kubeconfig, bool $reader, bool $installer): int
     {
         if (! is_file($kubeconfig)) {
-            return $this->failWithSteps('The read-only kubeconfig was not found.');
+            return $this->failWithSteps('The Cloud kubeconfig was not found.');
         }
 
         $cluster = Kubectl::forKubeconfig($kubeconfig);
@@ -89,11 +97,24 @@ class CloudAccessDisconnectCommand extends Command
             return $this->failWithSteps('Could not reach the cluster, so LaraKube Cloud\'s access was not removed.');
         }
 
-        $role = $cluster->raw(['delete', 'clusterrole', CloudAccessConnectCommand::OBSERVER, '--ignore-not-found']);
-        $account = $cluster->raw(['delete', 'serviceaccount', CloudAccessConnectCommand::IDENTITY, '-n', 'larakube-access', '--ignore-not-found']);
+        if ($reader) {
+            $role = $cluster->raw(['delete', 'clusterrole', CloudAccessConnectCommand::OBSERVER, '--ignore-not-found']);
+            $account = $cluster->raw(['delete', 'serviceaccount', CloudAccessConnectCommand::IDENTITY, '-n', 'larakube-access', '--ignore-not-found']);
 
-        if (! $role->ok || ! $account->ok) {
-            return $this->failWithSteps('The cluster refused the removal, so LaraKube Cloud\'s access may still be active.');
+            if (! $role->ok || ! $account->ok) {
+                return $this->failWithSteps('The cluster refused the removal, so LaraKube Cloud\'s read access may still be active.');
+            }
+        }
+
+        if ($installer) {
+            $ns = CloudAccessBootstrapCommand::INSTALLER_NAMESPACE;
+            $inst = CloudAccessBootstrapCommand::INSTALLER_IDENTITY;
+            $secret = CloudAccessBootstrapCommand::INSTALLER_SECRET;
+
+            $cluster->raw(['delete', 'clusterrolebinding', 'larakube-cloud-installers', '--ignore-not-found']);
+            $cluster->raw(['delete', 'secret', $secret, '-n', $ns, '--ignore-not-found']);
+            $cluster->raw(['delete', 'serviceaccount', $inst, '-n', $ns, '--ignore-not-found']);
+            $cluster->raw(['delete', 'clusterrolebinding', $inst, '--ignore-not-found']);
         }
 
         for ($attempt = 1; $attempt <= 10; $attempt++) {
@@ -132,7 +153,7 @@ class CloudAccessDisconnectCommand extends Command
         return 1;
     }
 
-    private function disconnect(): int
+    private function disconnect(bool $reader, bool $installer): int
     {
         $context = (string) $this->option('context');
         if ($context === '') {
@@ -142,29 +163,46 @@ class CloudAccessDisconnectCommand extends Command
         }
 
         $cluster = Kubectl::forContext($context);
-        $observer = CloudAccessConnectCommand::OBSERVER;
-        $selfRemoval = CloudAccessConnectCommand::SELF_REMOVAL;
 
-        $cluster->raw(['delete', 'clusterrolebinding', $observer, '--ignore-not-found']);
-        $cluster->raw(['delete', 'clusterrole', $observer, '--ignore-not-found']);
-        $cluster->raw(['delete', 'rolebinding,role', $selfRemoval, '-n', 'larakube-access', '--ignore-not-found']);
-        Artisan::call('cluster:revoke', [
-            '--name' => CloudAccessConnectCommand::IDENTITY,
-            '--context' => $context,
-            '--force' => true,
-            '--no-interaction' => true,
-        ], new BufferedOutput);
+        if ($reader) {
+            $observer = CloudAccessConnectCommand::OBSERVER;
+            $selfRemoval = CloudAccessConnectCommand::SELF_REMOVAL;
 
-        $account = $cluster->raw(['get', 'serviceaccount', CloudAccessConnectCommand::IDENTITY, '-n', 'larakube-access', '--ignore-not-found', '-o', 'name']);
-        $bindings = $cluster->raw(['get', 'clusterrolebinding', $observer, 'larakube-cluster-user-'.CloudAccessConnectCommand::IDENTITY, '--ignore-not-found', '-o', 'name']);
+            $cluster->raw(['delete', 'clusterrolebinding', $observer, '--ignore-not-found']);
+            $cluster->raw(['delete', 'clusterrole', $observer, '--ignore-not-found']);
+            $cluster->raw(['delete', 'rolebinding,role', $selfRemoval, '-n', 'larakube-access', '--ignore-not-found']);
+            $application = $this->getApplication();
+            if ($application !== null && $application->has('cluster:revoke')) {
+                $application->find('cluster:revoke')->run(new ArrayInput([
+                    '--name' => CloudAccessConnectCommand::IDENTITY,
+                    '--context' => $context,
+                    '--force' => true,
+                    '--no-interaction' => true,
+                ]), new BufferedOutput);
+            }
 
-        // A failed check proves nothing, so it must never read as "access is gone".
-        if (! $account->ok || ! $bindings->ok) {
-            return $this->failWithSteps('Could not reach the cluster, so LaraKube Cloud\'s access was not confirmed removed.');
+            $account = $cluster->raw(['get', 'serviceaccount', CloudAccessConnectCommand::IDENTITY, '-n', 'larakube-access', '--ignore-not-found', '-o', 'name']);
+            $bindings = $cluster->raw(['get', 'clusterrolebinding', $observer, 'larakube-cluster-user-'.CloudAccessConnectCommand::IDENTITY, '--ignore-not-found', '-o', 'name']);
+
+            // A failed check proves nothing, so it must never read as "access is gone".
+            if (! $account->ok || ! $bindings->ok) {
+                return $this->failWithSteps('Could not reach the cluster, so LaraKube Cloud\'s access was not confirmed removed.');
+            }
+
+            if (trim($account->output) !== '' || trim($bindings->output) !== '') {
+                return $this->failWithSteps('LaraKube Cloud\'s access is still on the cluster.');
+            }
         }
 
-        if (trim($account->output) !== '' || trim($bindings->output) !== '') {
-            return $this->failWithSteps('LaraKube Cloud\'s access is still on the cluster.');
+        if ($installer) {
+            $ns = CloudAccessBootstrapCommand::INSTALLER_NAMESPACE;
+            $inst = CloudAccessBootstrapCommand::INSTALLER_IDENTITY;
+            $secret = CloudAccessBootstrapCommand::INSTALLER_SECRET;
+
+            $cluster->raw(['delete', 'clusterrolebinding', 'larakube-cloud-installers', '--ignore-not-found']);
+            $cluster->raw(['delete', 'clusterrolebinding', $inst, '--ignore-not-found']);
+            $cluster->raw(['delete', 'secret', $secret, '-n', $ns, '--ignore-not-found']);
+            $cluster->raw(['delete', 'serviceaccount', $inst, '-n', $ns, '--ignore-not-found']);
         }
 
         $this->laraKubeInfo('✅ LaraKube Cloud no longer has access to this cluster.');

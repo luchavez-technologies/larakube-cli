@@ -15,6 +15,9 @@ final class MaskedLogOutput extends BufferedOutput
 {
     private const CREDENTIAL = '/pass(word|phrase)?\b|secret|token|api[ _-]?key|private[ _-]?key|credential|\blogin\b/i';
 
+    /** @var list<string> */
+    private array $secrets = [];
+
     /** Set when a line introduced a credential on the next line ("use the password directly:"). */
     private bool $maskNext = false;
 
@@ -23,8 +26,24 @@ final class MaskedLogOutput extends BufferedOutput
         parent::__construct($log->getVerbosity(), false);
     }
 
+    /** Register a known runtime secret so every occurrence is scrubbed before reaching logs. */
+    public function redact(?string $secret): void
+    {
+        if (! is_string($secret) || strlen($secret) < 4) {
+            return;
+        }
+
+        if (! in_array($secret, $this->secrets, true)) {
+            $this->secrets[] = $secret;
+        }
+    }
+
     public function mask(string $message): string
     {
+        if ($this->secrets !== []) {
+            $message = str_replace($this->secrets, '••••••', $message);
+        }
+
         $parts = preg_split('/(\R)/u', $message, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$message];
 
         foreach ($parts as $i => $line) {
