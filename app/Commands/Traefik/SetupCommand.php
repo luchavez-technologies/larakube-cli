@@ -2,6 +2,7 @@
 
 namespace App\Commands\Traefik;
 
+use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithTraefik;
@@ -18,7 +19,7 @@ class SetupCommand extends Command
      */
     protected $signature = 'traefik:setup
         {environment=local : Environment whose Traefik to install or upgrade}
-        {--context= : Target a specific kube-context}';
+        {--context= : Target a specific kube-context (for local, it must be the current one)}';
 
     /**
      * The console command description.
@@ -36,6 +37,17 @@ class SetupCommand extends Command
 
         if ($env !== 'local') {
             return $this->upgradeCloudTraefik($env);
+        }
+
+        // Local Traefik (and Mailpit, the dashboard and in-cluster DNS with it) always lands
+        // on the current kube-context, the same cluster `up` deploys to.
+        $requested = trim((string) $this->option('context'));
+        $current = trim(Kubectl::current()->raw(['config', 'current-context'])->output);
+        if ($requested !== '' && $requested !== $current) {
+            $this->laraKubeError("Local Traefik installs on the current kube-context ('{$current}'), not '{$requested}'.");
+            $this->laraKubeLine("  <fg=gray>Switch first with</> <fg=yellow>larakube context</> <fg=gray>(pick '{$requested}'), then run this again.</>");
+
+            return 1;
         }
 
         if (! $this->confirmLocalOnlyAction('Traefik + the shared Mailpit companion')) {

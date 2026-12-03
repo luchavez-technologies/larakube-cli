@@ -43,6 +43,11 @@ function dockerProcessHelper(): object
             return $this->resolveSideloadTarget($context);
         }
 
+        public function nodeContainer(string $context): ?string
+        {
+            return $this->localNodeContainer($context);
+        }
+
         public function contains(string $list, string $tag): bool
         {
             return $this->clusterImageListContains($list, $tag);
@@ -119,4 +124,52 @@ test('clusterImageListContains reports an image absent from the listing', functi
     expect($r->contains("redis:7\npostgres:16\n", 'app-two:latest'))->toBeFalse() // not listed
         ->and($r->contains('', 'app-two:latest'))->toBeFalse()                     // empty listing
         ->and($r->contains('app-two:latest', ''))->toBeFalse();                    // empty tag
+});
+
+test('containerWithIp finds the container holding an IP and strips docker\'s leading slash', function (): void {
+    $listing = "/kiri-k8s 172.17.0.2\n/mysql 172.18.0.4 172.19.0.2\n";
+
+    expect(dockerProcessHelper()->containerWithIp($listing, '172.17.0.2'))->toBe('kiri-k8s')
+        ->and(dockerProcessHelper()->containerWithIp($listing, '172.19.0.2'))->toBe('mysql')
+        ->and(dockerProcessHelper()->containerWithIp($listing, '172.17.0.20'))->toBeNull()
+        ->and(dockerProcessHelper()->containerWithIp('', '172.17.0.2'))->toBeNull();
+});
+
+test('a local cluster whose node runs as a container is found by its node IP', function (): void {
+    Process::fake([
+        '*get nodes*' => Process::result(output: '172.17.0.2'),
+        'docker ps -q' => Process::result(output: "abc123\ndef456\n"),
+        "docker inspect*" => Process::result(output: "/kiri-k8s 172.17.0.2\n/redis 172.17.0.3\n"),
+        '*' => Process::result(output: ''),
+    ]);
+
+    expect(dockerProcessHelper()->nodeContainer('kiri'))->toBe('kiri-k8s');
+});
+
+test('a cluster that is remote, or whose node is no container here, has no node container', function (): void {
+    Process::fake([
+        '*get nodes*' => Process::result(output: '198.19.249.2'),
+        'docker ps -q' => Process::result(output: "abc123\n"),
+        "docker inspect*" => Process::result(output: "/redis 172.17.0.3\n"),
+        '*' => Process::result(output: ''),
+    ]);
+
+    expect(dockerProcessHelper()->nodeContainer('orbstack'))->toBeNull()
+        ->and(dockerProcessHelper()->nodeContainer('larakube-203.0.113.10'))->toBeNull();
+
+    Process::assertDidntRun(fn ($process): bool => str_contains((string) $process->command, 'larakube-203.0.113.10'));
+});
+
+test('imageInActiveCluster reads the node container\'s containerd for a containerised local cluster', function (): void {
+    Process::fake([
+        '*config current-context*' => Process::result(output: "kiri\n"),
+        '*get nodes*' => Process::result(output: '172.17.0.2'),
+        'docker ps -q' => Process::result(output: "abc123\n"),
+        "docker inspect*" => Process::result(output: "/kiri-k8s 172.17.0.2\n"),
+        "docker exec 'kiri-k8s' ctr -n k8s.io images ls -q" => Process::result(output: "docker.io/library/cloud:local\n"),
+        '*' => Process::result(output: ''),
+    ]);
+
+    expect(dockerProcessHelper()->inActiveCluster('cloud:local'))->toBeTrue()
+        ->and(dockerProcessHelper()->inActiveCluster('shop:local'))->toBeFalse();
 });

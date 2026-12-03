@@ -398,6 +398,7 @@ test('isLocalContextName distinguishes local distributions from remote and cloud
         ->and(Kubectl::isLocalContextName('k3d-mycluster'))->toBeTrue()
         ->and(Kubectl::isLocalContextName('rancher-desktop'))->toBeTrue()
         ->and(Kubectl::isLocalContextName('microk8s'))->toBeTrue()
+        ->and(Kubectl::isLocalContextName('kiri'))->toBeTrue()
         ->and(Kubectl::isLocalContextName('larakube-34.142.199.251'))->toBeFalse()
         ->and(Kubectl::isLocalContextName('larakube-devbox-mybox'))->toBeFalse()
         ->and(Kubectl::isLocalContextName('larakube-workspace-code'))->toBeFalse()

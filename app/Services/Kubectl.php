@@ -104,7 +104,7 @@ final readonly class Kubectl
     }
 
     /**
-     * Whether a context name follows a local-cluster convention (OrbStack,
+     * Whether a context name follows a local-cluster convention (OrbStack, Kiri,
      * Docker Desktop, minikube, kind, colima, or cluster:setup's native k3s).
      * Remote k3s is named "larakube-<ip>", so it stays non-local.
      */
@@ -120,7 +120,7 @@ final readonly class Kubectl
             return false;
         }
 
-        foreach (['minikube', 'docker-desktop', 'docker-for-desktop', 'orbstack', 'kind', 'colima', 'k3s-larakube', 'k3d', 'rancher-desktop', 'microk8s'] as $keyword) {
+        foreach (['minikube', 'docker-desktop', 'docker-for-desktop', 'orbstack', 'kind', 'colima', 'k3s-larakube', 'k3d', 'rancher-desktop', 'microk8s', 'kiri'] as $keyword) {
             if (str_contains($context, $keyword)) {
                 return true;
             }

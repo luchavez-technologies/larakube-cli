@@ -81,12 +81,16 @@ class SetupCommand extends Command
         }
 
         if ($this->isDarwin()) {
-            // macOS doesn't get a Docker/k3s install of its own — OrbStack or
-            // Docker Desktop already provides both, and reinstalling either
-            // here would just conflict with whichever the user has running.
-            $this->laraKubeInfo('macOS detected — Docker and the Kubernetes cluster come from OrbStack or Docker Desktop, not larakube.');
-            $this->line('  <fg=gray>Make sure one of them is running (with Kubernetes enabled) before continuing.</>');
+            // macOS doesn't get a Docker/k3s install of its own: a desktop app
+            // (OrbStack, Docker Desktop, Kiri, ...) provides both, and installing
+            // either here would conflict with whichever the user runs.
+            $this->laraKubeInfo('macOS detected — Docker and the Kubernetes cluster come from a desktop app (OrbStack, Docker Desktop, Kiri, …), not larakube.');
+            $this->line('  <fg=gray>Make sure one is running with Kubernetes enabled before continuing.</>');
             $this->newLine();
+
+            if (! $this->useReachableLocalCluster()) {
+                return 1;
+            }
         } else {
             // Step 1 — container runtime (Linux/WSL2 only). Rootless Podman is
             // preferred here — daemonless, no privileged socket, nothing to
@@ -710,6 +714,68 @@ class SetupCommand extends Command
 
         $gcloud = \App\Support\Os::quoteExecutable($bin ?? 'gcloud');
         Process::forever()->run("{$gcloud} components install gke-gcloud-auth-plugin --quiet");
+    }
+
+    /**
+     * Make a reachable local cluster the current kube-context, because everything local
+     * (Traefik here, then `up`) lands on the current context. Keeps the current one when
+     * it is local and answers; otherwise offers the local clusters that do answer.
+     */
+    protected function useReachableLocalCluster(): bool
+    {
+        $current = trim(Kubectl::forContext(null)->raw(['config', 'current-context'])->output);
+        $reachable = array_values(array_filter(
+            $this->localClusterContexts(),
+            fn (string $context): bool => Kubectl::forContext($context)->raw(['cluster-info', '--request-timeout=2s'])->ok,
+        ));
+
+        if (in_array($current, $reachable, true)) {
+            $this->line("  <fg=green>✓</> Local cluster: <fg=cyan>{$current}</>");
+
+            return true;
+        }
+
+        if ($reachable === []) {
+            $this->laraKubeError('No local Kubernetes cluster is answering.');
+            $this->line('  <fg=gray>Start your desktop app with Kubernetes enabled, then run</> <fg=yellow>larakube setup</> <fg=gray>again.</>');
+
+            return false;
+        }
+
+        $chosen = count($reachable) === 1 || ! $this->input->isInteractive()
+            ? $reachable[0]
+            : select(
+                label: 'Which local cluster should LaraKube use?',
+                options: array_combine($reachable, $reachable),
+                default: $reachable[0],
+            );
+
+        if (! Kubectl::forContext(null)->raw(['config', 'use-context', $chosen])->ok) {
+            $this->laraKubeError("Could not switch kubectl to '{$chosen}'. Run: kubectl config use-context {$chosen}");
+
+            return false;
+        }
+
+        $from = $current !== '' ? " (was '{$current}', which isn't a running local cluster)" : '';
+        $this->line("  <fg=green>✓</> Local cluster: <fg=cyan>{$chosen}</> — now kubectl's current context{$from}.");
+
+        return true;
+    }
+
+    /**
+     * Local-cluster contexts in kubeconfig, the current one first.
+     *
+     * @return list<string>
+     */
+    protected function localClusterContexts(): array
+    {
+        $current = trim(Kubectl::forContext(null)->raw(['config', 'current-context'])->output);
+        $contexts = array_filter(array_map('trim', explode("\n", Kubectl::forContext(null)->raw(['config', 'get-contexts', '-o', 'name'])->output)));
+        $local = array_values(array_filter($contexts, fn (string $context): bool => Kubectl::isLocalContextName($context)));
+
+        usort($local, fn (string $a, string $b): int => ($b === $current) <=> ($a === $current));
+
+        return $local;
     }
 
     protected function resolveLocalClusterContext(): ?string

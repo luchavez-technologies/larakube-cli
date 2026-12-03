@@ -229,11 +229,72 @@ trait InteractsWithDocker
     {
         $context = trim(Process::run(Kubectl::current()->prefix().' config current-context')->output());
 
-        if (! $this->resolveSideloadTarget($context)) {
-            return true; // Remote/registry-backed cluster — the image is pulled, not sideloaded.
+        if ($this->resolveSideloadTarget($context)) {
+            return $this->sideloadIntoK3s($imageTag);
         }
 
-        return $this->sideloadIntoK3s($imageTag);
+        if (($node = $this->localNodeContainer($context)) !== null) {
+            return $this->sideloadIntoNodeContainer($imageTag, $node);
+        }
+
+        return true; // Remote/registry-backed, or a cluster that reads host Docker images itself.
+    }
+
+    /**
+     * The Docker container a local cluster's node runs in (Kiri, kind, k3d), found by
+     * matching the node's InternalIP to a running container's IP. Null when the node is
+     * not a container on this Docker (OrbStack, Docker Desktop, remote clusters): those
+     * either see host images already or pull from a registry.
+     */
+    protected function localNodeContainer(string $context): ?string
+    {
+        if (! Kubectl::isLocalContextName($context) || $this->resolveSideloadTarget($context)) {
+            return null;
+        }
+
+        $ip = trim(Kubectl::forContext($context)->raw(['get', 'nodes', '-o', 'jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}'])->output);
+        $ids = trim(Process::run('docker ps -q')->output());
+
+        if ($ip === '' || $ids === '') {
+            return null;
+        }
+
+        $listing = Process::run("docker inspect -f '{{.Name}}{{range .NetworkSettings.Networks}} {{.IPAddress}}{{end}}' ".implode(' ', array_map('escapeshellarg', preg_split('/\s+/', $ids))))->output();
+
+        return $this->containerWithIp($listing, $ip);
+    }
+
+    /**
+     * The container in a `docker inspect` listing (`/name ip ip...` per line) that holds
+     * $ip. Pure, so the matching is unit-testable.
+     */
+    public function containerWithIp(string $listing, string $ip): ?string
+    {
+        foreach (preg_split('/\R/', trim($listing)) as $line) {
+            $fields = preg_split('/\s+/', trim($line));
+            $name = ltrim((string) array_shift($fields), '/');
+
+            if ($name !== '' && in_array($ip, $fields, true)) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /** Stream a host-built image into the containerd of a node that runs as a container. */
+    protected function sideloadIntoNodeContainer(string $imageTag, string $node): bool
+    {
+        $this->laraKubeInfo("Importing '{$imageTag}' into the cluster node '{$node}'...");
+
+        $code = $this->runStreaming($this->saveImageCommand($imageTag).' | docker exec -i '.escapeshellarg($node).' ctr -n k8s.io images import -');
+
+        if ($code !== 0) {
+            $this->laraKubeError("Could not import '{$imageTag}' into '{$node}'.");
+            $this->line('  The image is not visible to the cluster, so pods will likely fail with ImagePullBackOff.');
+        }
+
+        return $code === 0;
     }
 
     /**
@@ -249,6 +310,13 @@ trait InteractsWithDocker
     protected function imageInActiveCluster(string $imageTag): ?bool
     {
         $context = trim(Process::run(Kubectl::current()->prefix().' config current-context')->output());
+
+        if (($node = $this->localNodeContainer($context)) !== null) {
+            return $this->clusterImageListContains(
+                Process::run('docker exec '.escapeshellarg($node).' ctr -n k8s.io images ls -q')->output(),
+                $imageTag,
+            );
+        }
 
         if (! $this->resolveSideloadTarget($context)) {
             return true; // Nothing to sideload into.
