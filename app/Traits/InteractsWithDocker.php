@@ -78,6 +78,24 @@ trait InteractsWithDocker
     }
 
     /**
+     * The container in a `docker inspect` listing (`/name ip ip...` per line) that holds
+     * $ip. Pure, so the matching is unit-testable.
+     */
+    public function containerWithIp(string $listing, string $ip): ?string
+    {
+        foreach (preg_split('/\R/', trim($listing)) as $line) {
+            $fields = preg_split('/\s+/', trim($line));
+            $name = ltrim((string) array_shift($fields), '/');
+
+            if ($name !== '' && in_array($ip, $fields, true)) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Get the base Docker run command for a specific type (php or node).
      */
     protected function getDockerCommand(string $path, string $type = 'php', string $envs = '', ?string $image = null): string
@@ -262,24 +280,6 @@ trait InteractsWithDocker
         $listing = Process::run("docker inspect -f '{{.Name}}{{range .NetworkSettings.Networks}} {{.IPAddress}}{{end}}' ".implode(' ', array_map('escapeshellarg', preg_split('/\s+/', $ids))))->output();
 
         return $this->containerWithIp($listing, $ip);
-    }
-
-    /**
-     * The container in a `docker inspect` listing (`/name ip ip...` per line) that holds
-     * $ip. Pure, so the matching is unit-testable.
-     */
-    public function containerWithIp(string $listing, string $ip): ?string
-    {
-        foreach (preg_split('/\R/', trim($listing)) as $line) {
-            $fields = preg_split('/\s+/', trim($line));
-            $name = ltrim((string) array_shift($fields), '/');
-
-            if ($name !== '' && in_array($ip, $fields, true)) {
-                return $name;
-            }
-        }
-
-        return null;
     }
 
     /** Stream a host-built image into the containerd of a node that runs as a container. */
