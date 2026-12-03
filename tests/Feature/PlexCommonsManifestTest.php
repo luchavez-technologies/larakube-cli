@@ -64,6 +64,19 @@ test('enabling object storage adds the SeaweedFS S3 service to the manifest', fu
         ->toContain('"-s3"');  // the S3 gateway is enabled
 });
 
+test('SeaweedFS gives an anonymous read-only identity to the buckets listed as public, from an optional ConfigMap', function (): void {
+    $yaml = plexManifest(plexHelper()->normalizeCommonsSpec(['services' => ['seaweedfs' => ['enabled' => true]]]));
+
+    expect($yaml)
+        ->toContain('name: '.App\Services\PlexService::PUBLIC_BUCKETS_CONFIGMAP)
+        ->toContain('optional: true')
+        ->toContain('mountPath: /public')
+        ->toContain('"name\\": \\"anonymous\\"')
+        ->toContain('"Read:&"')
+        ->not->toContain('"List:&"')
+        ->not->toContain('"Write:&"');
+});
+
 test('SeaweedFS exposes its master port and gets a separate admin Ingress when admin_host is set', function (): void {
     // The S3 Ingress only ever routed the S3 gateway port —
     // the master's own admin UI (always running, since `weed server` binds it

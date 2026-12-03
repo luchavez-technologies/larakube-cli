@@ -179,7 +179,7 @@ spec:
         # (8888) and the S3 gateway (8333) in ONE process. Do NOT add standalone
         # volume/filer containers — they collide with the built-ins on those ports.
         - name: seaweedfs
-          image: chrislusf/seaweedfs:4.20
+          image: chrislusf/seaweedfs:4.56
           args: ["server", "-dir=/data", "-s3"]
           ports:
             - containerPort: 9333   # master

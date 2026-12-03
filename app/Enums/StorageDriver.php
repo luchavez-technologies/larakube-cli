@@ -74,7 +74,7 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getDockerImage(?ConfigData $config = null): string
     {
         return match ($this) {
-            self::SEAWEEDFS => 'chrislusf/seaweedfs:4.20',
+            self::SEAWEEDFS => 'chrislusf/seaweedfs:4.56',
             self::GARAGE => 'dxflrs/garage:v2.1.0',
         };
     }

@@ -39,7 +39,7 @@ test('imageTarName produces filesystem-safe tarball names', function (): void {
 
     expect($r->imageTarName('redis:7.4'))->toBe('redis-7.4.tar')
         ->and($r->imageTarName('shop:latest'))->toBe('shop-latest.tar')
-        ->and($r->imageTarName('chrislusf/seaweedfs:4.20'))->toBe('chrislusf-seaweedfs-4.20.tar');
+        ->and($r->imageTarName('chrislusf/seaweedfs:4.56'))->toBe('chrislusf-seaweedfs-4.56.tar');
 });
 
 test('bundle build app image tag follows {name}:{env}-latest, not :latest', function (): void {

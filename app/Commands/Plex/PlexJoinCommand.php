@@ -5,6 +5,7 @@ namespace App\Commands\Plex;
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
 use App\Enums\LaravelFeature;
+use App\Enums\StorageDriver;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use App\Traits\InteractsWithPlex;
@@ -30,7 +31,8 @@ class PlexJoinCommand extends Command
         {--context= : Target a specific kube-context (defaults to the environment\'s saved target, or the current context for local)}
         {--service=* : Specific service(s) to join (e.g. postgres, redis). Omit to join all eligible services.}
         {--migrate : Auto-migrate existing self-hosted data into the Commons instead of refusing to join}
-        {--fresh : Discard existing self-hosted data instead of migrating it — deletes the self-hosted deployment/PVC and joins Commons empty}';
+        {--fresh : Discard existing self-hosted data instead of migrating it — deletes the self-hosted deployment/PVC and joins Commons empty}
+        {--private-storage : Keep this app\'s bucket private: files then load only through signed links (temporaryUrl), not Storage::url()}';
 
     protected $description = 'Join this project to the shared Commons as a Tenant';
 
@@ -334,6 +336,10 @@ class PlexJoinCommand extends Command
             if (! $this->allocateStorageBucket($storage, $bucket, $plex)) {
                 return 1;
             }
+
+            if (! $this->option('private-storage') && ! $this->allowPublicReads($storage, $bucket, $plex)) {
+                return 1;
+            }
         }
 
         // Search: nothing to allocate (Meilisearch isolates by index name, not by
@@ -562,6 +568,44 @@ class PlexJoinCommand extends Command
         )));
         ConfigData::from($data)->saveToFile($projectPath);
         $this->line('  <fg=gray>Marked managed + plex in .larakube.json:</> '.implode(', ', $services));
+    }
+
+    /**
+     * A Laravel app's Storage::url() links load in the browser only if the bucket serves unsigned
+     * reads, which the Commons refuses by default. Re-running for a bucket that is already public
+     * changes nothing.
+     */
+    protected function allowPublicReads(StorageDriver $storage, string $bucket, PlexService $plex): bool
+    {
+        if ($storage !== StorageDriver::SEAWEEDFS) {
+            $this->laraKubeWarn("Public file links aren't available on the Commons {$storage->getLabel()} yet: '{$bucket}' stays private, so files load only through signed links (temporaryUrl).");
+
+            return true;
+        }
+
+        if (in_array($bucket, $plex->publicBuckets(), true)) {
+            return true;
+        }
+
+        $this->laraKubeStep("Letting browsers load files from {$bucket}");
+
+        $error = null;
+        $this->withSpin("Making '{$bucket}' public-read (SeaweedFS restarts for a few seconds)...", function () use ($plex, $bucket, &$error): bool {
+            $error = $plex->makeBucketPublic($bucket);
+
+            return $error === null;
+        });
+
+        if ($error !== null) {
+            $this->laraKubeError("Could not make '{$bucket}' public-read, so Storage::url() links won't load. Re-run this command to retry.");
+            foreach (array_slice(explode("\n", $error), -4) as $line) {
+                $this->laraKubeLine('    '.$line);
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     protected function printNext(string $env): void

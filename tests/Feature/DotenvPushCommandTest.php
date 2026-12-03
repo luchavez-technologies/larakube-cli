@@ -152,7 +152,7 @@ test('dotenv:push sends Plex Commons S3 keys read from the cluster, never the .e
         'AWS_SECRET_ACCESS_KEY' => 'stale-secret',
     ]);
     $config = ConfigData::loadFromFile($this->tempDir);
-    $config->setObjectStorage(\App\Enums\StorageDriver::SEAWEEDFS);
+    $config->setObjectStorage(App\Enums\StorageDriver::SEAWEEDFS);
     $config->saveToFile($this->tempDir);
 
     Process::fake([

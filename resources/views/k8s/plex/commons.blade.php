@@ -612,12 +612,24 @@ spec:
         # broke uploads for every tool leasing a Commons bucket.
         # Built here from the plex-admin Secret so the keys never land in a
         # ConfigMap.
+        # Once any identity exists, unsigned requests are refused, so an app's
+        # Storage::url() links would never load. Buckets listed in the
+        # {{ \App\Services\PlexService::PUBLIC_BUCKETS_CONFIGMAP }} ConfigMap get an anonymous
+        # identity that may only read objects in those buckets: no listing, no
+        # writes, and every other tenant's bucket stays private.
         - name: s3-identities
           image: {{ $spec['services']['seaweedfs']['image'] }}
           command: ["sh", "-c"]
           args:
             - |
               set -e
+              ANONYMOUS=""
+              if [ -s /public/buckets ]; then
+                ACTIONS=$(grep -E '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' /public/buckets | sed 's/.*/"Read:&"/' | tr '\n' ',' | sed 's/,$//')
+                if [ -n "$ACTIONS" ]; then
+                  ANONYMOUS=", { \"name\": \"anonymous\", \"actions\": [${ACTIONS}] }"
+                fi
+              fi
               cat > /s3/config.json <<JSON
               {
                 "identities": [
@@ -627,7 +639,7 @@ spec:
                       { "accessKey": "${S3_ACCESS_KEY}", "secretKey": "${S3_SECRET_KEY}" }
                     ],
                     "actions": ["Admin", "Read", "Write", "List", "Tagging"]
-                  }
+                  }${ANONYMOUS}
                 ]
               }
               JSON
@@ -645,6 +657,8 @@ spec:
           volumeMounts:
             - name: s3-config
               mountPath: /s3
+            - name: public-buckets
+              mountPath: /public
       containers:
         - name: seaweedfs
           image: {{ $spec['services']['seaweedfs']['image'] }}
@@ -674,6 +688,10 @@ spec:
             claimName: seaweedfs-data
         - name: s3-config
           emptyDir: {}
+        - name: public-buckets
+          configMap:
+            name: {{ \App\Services\PlexService::PUBLIC_BUCKETS_CONFIGMAP }}
+            optional: true
 ---
 apiVersion: v1
 kind: Service

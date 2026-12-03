@@ -26,6 +26,9 @@ final class PlexService
     /** The namespace that hosts the shared Commons services. */
     public const NAMESPACE = 'larakube-plex';
 
+    /** Buckets whose objects anyone may read (see the s3-identities init container in the Commons). */
+    public const PUBLIC_BUCKETS_CONFIGMAP = 'plex-public-buckets';
+
     public function __construct(
         /** Null means the current kube-context. */
         private readonly ?string $context = null,
@@ -529,6 +532,57 @@ final class PlexService
         $registry['tenants'][$tenant]['db'] = $tenant;
         $registry['tenants'][$tenant]['db_service'] = $driver->value;
         $this->saveRegistry($registry);
+    }
+
+    /**
+     * Buckets whose objects the Commons serves without a signature.
+     *
+     * @return list<string>
+     */
+    public function publicBuckets(): array
+    {
+        $raw = Process::run(
+            $this->kubectl().' get configmap '.self::PUBLIC_BUCKETS_CONFIGMAP.' -n '.self::NAMESPACE.' -o jsonpath='.escapeshellarg('{.data.buckets}'),
+        )->output();
+
+        return array_values(array_filter(array_map('trim', explode("\n", $raw)), fn (string $bucket): bool => $bucket !== ''));
+    }
+
+    /**
+     * Let anyone read the objects in $bucket, so an app's Storage::url() links load in a browser.
+     * Listing and writing still need the Commons keys, and other buckets are untouched. SeaweedFS
+     * reads its identities at start, so it restarts when the list changes: a few seconds without
+     * S3 for every tenant. Nothing restarts when $bucket is already public.
+     *
+     * @return string|null why it failed, or null on success
+     */
+    public function makeBucketPublic(string $bucket): ?string
+    {
+        $buckets = $this->publicBuckets();
+
+        if (in_array($bucket, $buckets, true)) {
+            return null;
+        }
+
+        $buckets[] = $bucket;
+        sort($buckets);
+
+        $write = Kubectl::forContext($this->context)->putConfigMap(self::NAMESPACE, self::PUBLIC_BUCKETS_CONFIGMAP, ['buckets' => implode("\n", $buckets)]);
+
+        if (! $write->ok) {
+            return trim($write->error.' '.$write->output);
+        }
+
+        $kubectl = $this->kubectl();
+        $restart = Process::run("{$kubectl} rollout restart deploy/seaweedfs -n ".self::NAMESPACE);
+
+        if (! $restart->successful()) {
+            return trim($restart->errorOutput().' '.$restart->output());
+        }
+
+        $ready = Process::timeout(300)->run("{$kubectl} rollout status deploy/seaweedfs -n ".self::NAMESPACE.' --timeout=240s');
+
+        return $ready->successful() ? null : trim($ready->errorOutput().' '.$ready->output());
     }
 
     /** Record a bucket allocation in the registry, keyed by the bucket name. */
