@@ -142,6 +142,49 @@ test('dotenv:push writes each secret key into OpenBao, scoped by app, when OpenB
         && $request->body()->get('data')['value'] === 'base64:abc');
 });
 
+test('dotenv:push sends Plex Commons S3 keys read from the cluster, never the .env copy, when OpenBao is present', function (): void {
+    openBaoRegistered();
+    savePushTestConfig($this->tempDir, ['plex' => ['postgres', 'seaweedfs']]);
+    writePushEnvFile($this->tempDir, [
+        'APP_KEY' => 'base64:abc',
+        'FILESYSTEM_DISK' => 's3',
+        'AWS_ACCESS_KEY_ID' => 'stale-access',
+        'AWS_SECRET_ACCESS_KEY' => 'stale-secret',
+    ]);
+    $config = ConfigData::loadFromFile($this->tempDir);
+    $config->setObjectStorage(\App\Enums\StorageDriver::SEAWEEDFS);
+    $config->saveToFile($this->tempDir);
+
+    Process::fake([
+        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
+        '*get secret plex-admin*S3_ACCESS_KEY*' => Process::result(output: base64_encode('commons-access')),
+        '*get secret plex-admin*S3_SECRET_KEY*' => Process::result(output: base64_encode('commons-secret')),
+        '*port-forward*' => Process::result(output: ''),
+        '*create namespace*' => Process::result(output: 'configured'),
+        '*apply -f *' => Process::result(output: 'applied'),
+        '*' => Process::result(),
+    ]);
+
+    Saloon::fake([
+        DynamicRequest::class => MockResponse::make([]),
+        DynamicNoBodyRequest::class => openBaoFake([
+            '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => ['APP_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']]],
+        ], default: ['data' => ['data' => ['value' => 'x']]]),
+    ]);
+
+    $this->artisan('dotenv:push', ['environment' => 'production'])
+        ->assertExitCode(0)
+        ->expectsOutputToContain('AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY — read from the Plex Commons');
+
+    $sent = fn (string $key, string $value) => fn ($request): bool => $request instanceof DynamicRequest
+        && str_ends_with($request->resolveEndpoint(), "/production/push-test/{$key}")
+        && $request->body()->get('data')['value'] === $value;
+
+    Saloon::assertSent($sent('AWS_ACCESS_KEY_ID', 'commons-access'));
+    Saloon::assertSent($sent('AWS_SECRET_ACCESS_KEY', 'commons-secret'));
+    Saloon::assertNotSent($sent('AWS_SECRET_ACCESS_KEY', 'stale-secret'));
+});
+
 test('dotenv:push on a static site uploads PRODUCTION_BUILD_ENV to Forgejo without writing cluster secrets', function (): void {
     $config = ConfigData::from([
         'name' => 'docs',

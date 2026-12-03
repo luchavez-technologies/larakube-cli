@@ -4,6 +4,7 @@ namespace App\Commands;
 
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Services\PlexService;
 use App\Support\EnvKeyClassifier;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithProjectConfig;
@@ -172,11 +173,32 @@ class DotenvPushCommand extends Command
             array_keys($toPush),
             fn (string $key): bool => $classified[$key]->managed && $classifier->isPlexManaged($key),
         ));
-        if ($plexManaged !== []) {
-            if (! $this->option('json')) {
+        $toPush = array_diff_key($toPush, array_flip($plexManaged));
+
+        // Shared Commons credentials (S3 keys, the search key) have no OpenBao source of their own, so
+        // the cluster's live value is pushed in place of the local copy; without it they never arrive.
+        $fromCommons = $classifier->plexManagedKeys() === [] ? [] : array_intersect_key(
+            (new PlexService($context))->sharedTenantSecrets(),
+            array_flip($classifier->plexManagedKeys()),
+        );
+        $toPush = [...$toPush, ...$fromCommons];
+        $plexManaged = array_values(array_diff($plexManaged, array_keys($fromCommons)));
+
+        if (! $this->option('json')) {
+            if ($fromCommons !== []) {
+                $this->laraKubeInfo(implode(', ', array_keys($fromCommons)).' — read from the Plex Commons, not .env.'.$env.'.');
+            }
+            if ($plexManaged !== []) {
                 $this->laraKubeWarn(implode(', ', $plexManaged).' — managed by Plex/OpenBao, excluded from push (the local value is never authoritative for these).');
             }
-            $toPush = array_diff_key($toPush, array_flip($plexManaged));
+        }
+
+        $missingFromCommons = array_values(array_diff(
+            array_intersect(['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'MEILISEARCH_KEY'], $classifier->plexManagedKeys()),
+            array_keys($fromCommons),
+        ));
+        if ($missingFromCommons !== [] && ! $this->option('json')) {
+            $this->laraKubeWarn(implode(', ', $missingFromCommons).' — could not be read from the Plex Commons (plex-admin), so the app will not have them.');
         }
 
         if ($toPush === [] && $settings === []) {
