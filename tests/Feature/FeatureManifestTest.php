@@ -74,5 +74,5 @@ test('cloud workloads keep bootstrap/cache in the image, so a new package is loa
     $mounting = array_keys(array_filter($files, fn (string $yaml): bool => str_contains($yaml, 'mountPath: /var/www/html/bootstrap/cache')));
 
     expect($files)->not->toBeEmpty()
-        ->and(array_filter($mounting, fn (string $name): bool => ! str_starts_with($name, 'overlays/local/')))->toBe([]);
+        ->and(array_filter($mounting, fn (string $name): bool => ! str_starts_with($name, 'overlays/local/')))->toBeEmpty();
 });
