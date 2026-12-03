@@ -59,3 +59,20 @@ test('Feature: SSR (Inertia Server-Side Rendering)', function (): void {
         ->and($manifests)->toContain('imagePullPolicy: Always')
         ->and($manifests)->toMatchSnapshot();
 });
+
+test('cloud workloads keep bootstrap/cache in the image, so a new package is loaded on the next deploy', function (): void {
+    $config = new ConfigData(name: 'bootstrap-cache');
+    $config->setServerVariation(ServerVariation::FPM_NGINX);
+    $config->setDatabase(DatabaseDriver::POSTGRESQL);
+    $config->addFeature(LaravelFeature::HORIZON, LaravelFeature::TASK_SCHEDULING, LaravelFeature::REVERB, LaravelFeature::QUEUES);
+
+    $files = [];
+    foreach (preg_split('/^--- FILE: (.+) ---$/m', generateManifests($config), -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) as $i => $part) {
+        $i % 2 === 0 ? $name = trim($part) : $files[$name] = $part;
+    }
+
+    $mounting = array_keys(array_filter($files, fn (string $yaml): bool => str_contains($yaml, 'mountPath: /var/www/html/bootstrap/cache')));
+
+    expect($files)->not->toBeEmpty()
+        ->and(array_filter($mounting, fn (string $name): bool => ! str_starts_with($name, 'overlays/local/')))->toBe([]);
+});

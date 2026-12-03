@@ -76,9 +76,6 @@ spec:
               mountPath: /var/www/html/storage/logs
               subPath: logs
             - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
-            - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
             - name: storage
