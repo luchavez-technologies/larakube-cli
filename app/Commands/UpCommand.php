@@ -49,7 +49,7 @@ class UpCommand extends Command
      *
      * @var string
      */
-    protected $signature = 'up {environment=local : The environment to orchestrate (default: local)}
+    protected $signature = 'up {environment=local : Only local; other environments are accepted with --dry-run to check their manifests}
                             {--console : Open the LaraKube Console after deployment}
                             {--no-console : Disable the console prompt}
                             {--no-k8s : Skip syncing local Kubernetes manifests}
@@ -77,6 +77,18 @@ class UpCommand extends Command
         $this->renderHeader();
 
         if (! $this->isLaraKubeProject()) {
+            return 1;
+        }
+
+        // up only ever runs on this machine's cluster. Given another environment it would apply that
+        // environment's manifests here, not to its server; cloud:deploy is what deploys there.
+        $environment = (string) ($this->argument('environment') ?? 'local');
+
+        if ($environment !== 'local' && ! $this->option('dry-run')) {
+            $this->laraKubeError("`larakube up` runs your local cluster only, so it won't touch '{$environment}'.");
+            $this->line("  To deploy '{$environment}' to its server, run: <fg=yellow>larakube cloud:deploy {$environment}</>");
+            $this->line("  To only check '{$environment}' manifests, run: <fg=yellow>larakube up {$environment} --dry-run</>");
+
             return 1;
         }
 
