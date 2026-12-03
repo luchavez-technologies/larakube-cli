@@ -90,3 +90,12 @@ Today `ReconcileBillingPayment.php:60-100` overwrites Pro with Scale starting no
 
 ## Order
 A (4, 11, 1, 13, 5), then B (2, 10, 6, 8), then C (3, 9, 7). Item 12 is done. Each item ships with feature tests; the Cloud hook runs the full suite.
+
+## Pricing change: DONE (Cloud `605d98a`)
+Free / Solo ₱199 / Team ₱499 / Business (quoted on request). Pro became Team and Scale became Business in place. The "Talk to us" form at `/contact-sales` saves the inquiry (Filament: Billing > Business inquiries) and emails `BILLING_SALES_EMAIL`. The footer has a Community column with the social pages.
+
+Follow-ups:
+- **Enforce plan limits.** `limits.servers` and `limits.team_seats` are shown but nothing checks them yet (`TeamEntitlements` says "upcoming paywall enforcement"). Gate server create/attach and team invitations, and decide what happens to a team already over its limit when it moves down a plan: keep what it has, block adding more.
+- **Invite banner contrast.** The referral banner's green title is almost invisible on its green background in dark mode.
+- **Referral code in the discount box.** `/pricing?ref=CODE` puts the referral code in the discount field, which rejects it with "not found". Either accept referral codes there or keep them out of the field.
+- **Contact chat box (later).** A floating "Contact us" chat on public pages; any admin answers from Filament, with replies emailed back when the visitor has left. Start from the `SalesInquiry` pattern: a conversation model plus messages, Reverb for live replies (already configured), and a Filament inbox. Check whether an open-source widget fits before building one, e.g. Chatwoot, which LaraKube could run as an app.
