@@ -73,7 +73,7 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
      * conventional local/production pair:
      *
      *   - local-only tooling (boost, ai, mcp) → only 'local'
-     *   - ssr → every cloud (non-local) env
+     *   - ssr, seed-on-deploy → every cloud (non-local) env
      *   - everything else (horizon, queues, reverb, scheduler, …) → all envs
      *
      * Per-environment addFeatures/excludeFeatures on EnvironmentData override
@@ -83,7 +83,7 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
     {
         return match ($this) {
             self::BOOST, self::AI, self::MCP => $environment === 'local',
-            self::SSR => $environment !== 'local',
+            self::SSR, self::SEED_ON_DEPLOY => $environment !== 'local',
             default => true,
         };
     }
@@ -102,6 +102,7 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
             self::MCP => 'Laravel MCP',
             self::BOOST => 'Laravel Boost',
             self::MEET => 'Video Meetings (LiveKit)',
+            self::SEED_ON_DEPLOY => 'Seed on Deploy (runs DatabaseSeeder after each migration)',
         };
     }
 
@@ -706,4 +707,5 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
     case MCP = 'mcp';
     case BOOST = 'boost';
     case MEET = 'meet';
+    case SEED_ON_DEPLOY = 'seed-on-deploy';
 }

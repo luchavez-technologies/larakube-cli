@@ -34,6 +34,12 @@ spec:
       containers:
         - name: php
           imagePullPolicy: IfNotPresent
+@if($name === 'web' && $config->hasFeature(\App\Enums\LaravelFeature::SEED_ON_DEPLOY, $environment))
+          {{-- Only web runs migrations at start, so only web seeds; DatabaseSeeder must be idempotent. --}}
+          env:
+            - name: AUTORUN_LARAVEL_MIGRATION_SEED
+              value: "true"
+@endif
 @php($resources = $config->getResources($environment, $name))
 @if(!empty($resources['requests']) || !empty($resources['limits']))
           resources:

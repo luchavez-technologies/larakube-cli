@@ -76,3 +76,34 @@ test('cloud workloads keep bootstrap/cache in the image, so a new package is loa
     expect($files)->not->toBeEmpty()
         ->and(array_filter($mounting, fn (string $name): bool => ! str_starts_with($name, 'overlays/local/')))->toBeEmpty();
 });
+
+/** @return array<string, string> manifest path => YAML */
+function manifestFiles(ConfigData $config): array
+{
+    $files = [];
+    foreach (preg_split('/^--- FILE: (.+) ---$/m', generateManifests($config), -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) as $i => $part) {
+        $i % 2 === 0 ? $name = trim($part) : $files[$name] = $part;
+    }
+
+    return $files;
+}
+
+test('seed-on-deploy seeds from the web pod in cloud environments only', function (): void {
+    $config = new ConfigData(name: 'seed-on-deploy');
+    $config->setServerVariation(ServerVariation::FPM_NGINX);
+    $config->setDatabase(DatabaseDriver::POSTGRESQL);
+    $config->addFeature(LaravelFeature::HORIZON, LaravelFeature::SEED_ON_DEPLOY);
+
+    $files = manifestFiles($config);
+    $cloudPatch = $files['overlays/production/deployment-patch.yaml'];
+    $webPatch = preg_split('/^---$/m', $cloudPatch)[0];
+
+    expect(substr_count($cloudPatch, 'AUTORUN_LARAVEL_MIGRATION_SEED'))->toBe(1)
+        ->and($webPatch)->toContain('name: web')->toContain('AUTORUN_LARAVEL_MIGRATION_SEED')
+        ->and(implode("\n", array_filter($files, fn (string $yaml, string $name): bool => ! str_starts_with($name, 'overlays/production/'), ARRAY_FILTER_USE_BOTH)))
+        ->not->toContain('AUTORUN_LARAVEL_MIGRATION_SEED');
+
+    $config->removeFeature(LaravelFeature::SEED_ON_DEPLOY);
+
+    expect(generateManifests($config))->not->toContain('AUTORUN_LARAVEL_MIGRATION_SEED');
+});
