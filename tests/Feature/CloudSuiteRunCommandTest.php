@@ -506,6 +506,55 @@ test('sso status and create-user capture generated password and prune/delete-org
         ->and(cloudSuiteResult(Artisan::output())['error'])->toContain('confirmation');
 });
 
+test('sso reset-password hands back the new password once, and never prints it', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+    ]);
+
+    app(Kernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'sso:status {environment=local} {--context=} {--json}';
+
+        public function handle(): int
+        {
+            $this->line((string) json_encode(['success' => true, 'installed' => true]));
+
+            return 0;
+        }
+    });
+
+    app(Kernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'sso:password {environment=local} {--context=} {--email=} {--password=}';
+
+        public function handle(): int
+        {
+            $this->line('Password: '.$this->option('password'));
+
+            return 0;
+        }
+    });
+
+    $payload = $directory->path('sso-reset.json');
+    file_put_contents($payload, json_encode(['email' => 'dave@example.com', 'password' => 'Chosen-Password-42']));
+
+    $exit = Artisan::call('cloud:suite:run', [
+        'suite' => 'sso',
+        '--action' => 'reset-password',
+        '--kubeconfig' => cloudSuiteKubeconfig($directory),
+        '--payload-file' => $payload,
+        '--json' => true,
+    ]);
+    $result = cloudSuiteResult(Artisan::output());
+
+    expect($exit)->toBe(0)
+        ->and($result['credentials'])->toBe(['kind' => 'sso_password_reset', 'email' => 'dave@example.com', 'password' => 'Chosen-Password-42'])
+        ->and(json_encode($result['log'] ?? ''))->not->toContain('Chosen-Password-42');
+});
+
 test('openbao seal requires confirm, grant validates role, and status returns snapshot', function (): void {
     $directory = TemporaryDirectory::make();
     Process::preventStrayProcesses();

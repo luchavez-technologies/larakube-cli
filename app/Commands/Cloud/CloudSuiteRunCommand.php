@@ -39,7 +39,7 @@ class CloudSuiteRunCommand extends Command
         'drive' => ['status', 'office-deploy', 'ext-add', 'ext-remove', 'restart'],
         'backups' => ['status', 'init', 'schedule', 'unschedule', 'run', 'check', 'restore', 'prune-preview', 'prune'],
         'mail' => ['status', 'create-account', 'reset-password', 'delete-account', 'sync-sso', 'add-domain', 'remove-domain', 'configure-relay', 'send-test', 'check-dns', 'restart'],
-        'sso' => ['status', 'wire', 'unwire', 'grant', 'revoke', 'create-user', 'create-org', 'org-grant', 'delete-org', 'prune'],
+        'sso' => ['status', 'wire', 'unwire', 'grant', 'revoke', 'create-user', 'reset-password', 'create-org', 'org-grant', 'delete-org', 'prune'],
         'openbao' => ['status', 'seal', 'unseal', 'rotate', 'wire', 'unwire', 'grant', 'revoke'],
     ];
 
@@ -884,6 +884,27 @@ class CloudSuiteRunCommand extends Command
             if ($ok) {
                 $credentials = [
                     'kind' => 'sso_user_created',
+                    'email' => $email,
+                    'password' => $password,
+                ];
+            }
+        } elseif ($action === 'reset-password') {
+            $email = $this->requireEmail($payload['email'] ?? null);
+            $password = trim((string) ($payload['password'] ?? '')) ?: Str::password(24);
+            $output->redact($password);
+
+            $exit = $this->runSubcommand('sso:password', [
+                'environment' => 'production',
+                '--context' => $context,
+                '--email' => $email,
+                '--password' => $password,
+                '--no-interaction' => true,
+            ], $output);
+            $ok = $exit === 0;
+            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to change the SSO password.');
+            if ($ok) {
+                $credentials = [
+                    'kind' => 'sso_password_reset',
                     'email' => $email,
                     'password' => $password,
                 ];
