@@ -6,7 +6,7 @@
 
 ## Settled decisions
 
-- **Codebase:** `cloud/` (git initialized). The old repos are archived in `archive/cloud-old/`; `larakube-cloud-salvage.md` lists what to port.
+- **Codebase:** `cloud/` (git initialized). The old repos are archived in `archive/cloud-old/`; `cloud/plans/active/larakube-cloud-salvage.md` lists what to port.
 - **Execution:** one disposable Kubernetes Job per operation, running the `larakube` CLI.
 - **Runner:** its own public repo in `runner/`, publishing a public image. It holds no secrets, the CLI it packages is already public (GPL-3.0), and customer clusters can later pull it with no registry credentials.
 - **SSH:** the customer's public key is required. A throwaway key provisions the server and is removed afterwards. Only a public key is accepted; a pasted private key is rejected and never stored.
@@ -76,7 +76,7 @@ To solve before managed ships:
 
 **Today there are three looks:** Desktop (Geist, red `#d1261b`, paper and surface tokens), `cloud` (stock shadcn black and white), and the docs site (Kubernetes blue `#326CE5`). `cloud-v1` has a fourth, blue-anchored token set and about 2,350 lines of marketing pages.
 
-**Open brand decision: blue or red.** `cloud-v1`'s design system set a written rule: blue-anchored (`#2563EB`), "never Laravel coral". The docs site is also blue. Desktop's red came later, with its Figma restyle. See `larakube-cloud-salvage.md`.
+**Open brand decision: blue or red.** `cloud-v1`'s design system set a written rule: blue-anchored (`#2563EB`), "never Laravel coral". The docs site is also blue. Desktop's red came later, with its Figma restyle. See `cloud/plans/active/larakube-cloud-salvage.md`.
 
 **Decision proposed: Desktop is the source of truth for structure and components; the accent follows the brand decision.**
 
@@ -100,10 +100,10 @@ To solve before managed ships:
 |---|---|---|
 | `plans/active/larakube-cloud.md` | Product plan (July) | Positioning, Cloud/CLI portability, Teams, support boundary |
 | `cli/plans/active/larakube-cloud-architecture-and-zero-trust-agent.md` | Security architecture | No stored root credentials, OpenBao custody, the agent |
-| `cli/plans/active/larakube-cloud-mvp-execution-plan.md` | Schema and pages | `cloud_credentials`, `servers`, `audit_logs`, page list |
+| `cloud/plans/active/larakube-cloud-mvp-execution-plan.md` | Schema and pages | `cloud_credentials`, `servers`, `audit_logs`, page list |
 | `cli/plans/completed/cloud-headless-execution.md` | CLI prerequisite | `cloud:create --json`, flags, remote state. Marked as never manually verified |
 | `cli/plans/active/cloudflare-r2-tofu-state.md` | R2 state | Proposed; the S3 backend it builds on already exists |
-| `plans/active/monetization-strategy.md`, `larakube-cloud-pricing-worksheet.md`, `cli/plans/active/cloud-pricing-tiers-draft.md` | Pricing | Later milestone |
+| `plans/active/monetization-strategy.md`, `larakube-cloud-pricing-worksheet.md`, `cloud/plans/active/cloud-pricing-tiers-draft.md` | Pricing | Later milestone |
 | `cli/plans/active/larakube-mobile-incident-response.md`, `oauth-provider-connect.md` | Adjacent ideas | Later |
 
 ## What exists today

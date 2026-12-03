@@ -65,8 +65,9 @@ Running targeted tests (e.g. `pest tests/Feature/SpecificTest.php`) during activ
 - **Environment Context**: The CLI determines the target namespace and pod based on the `.larakube.json` file in the current working directory.
 
 ### 📋 Plan Artifact Location Standard (Mandatory Audit Trail)
-- **Always Save Plans in `cli/plans/`**: Whenever creating, writing, or updating an architectural or implementation plan (e.g. via `/plan` or tool artifacts), AI agents MUST ALWAYS save a copy of the plan document inside the repository at `cli/plans/active/<plan-name>.md` (or `cli/plans/` directory).
-- **Zero Scattered Plans**: NEVER output plan markdown files outside of `cli/plans/`. All plans must be persisted in the repo's `cli/plans/` directory for historical tracking and auditing purposes.
+- **Plans live in the repo they are about**: Whenever creating, writing, or updating an architectural or implementation plan (e.g. via `/plan` or tool artifacts), AI agents MUST save it in that repo's `plans/active/<plan-name>.md`: `cloud/plans/active/` for LaraKube Cloud (the web app), `desktop/plans/active/` for LaraKube Desktop, `cli/plans/active/` for the LaraKube CLI, `runner/plans/active/` for the runner.
+- **Plans spanning repos**: Save the plan in the repo that does most of the work, and add a one-line pointer to it in the other repos' plans folders.
+- **Zero Scattered Plans**: Never save plan markdown files outside a repo's `plans/` folder (no workspace root, no scratch folders, no home directory).
 
 ### 📦 Development Tooling
 -   **Standalone**: Distributed as a Mach-O/Linux binary with embedded PHP runtime.

@@ -24,4 +24,4 @@ LaraKube Cloud is adding an app store, and non-developers are its first audience
 - The docs page `architecture/cluster-tools-and-your-apps` is retitled "Apps and Projects". Its URL stays the same, so existing links keep working.
 - For a while the CLI's command names say "tool" while its docs say "app". The docs explain this once, where the two meet.
 - ADR 0014's split stands unchanged: apps are installed and updated with `{tool}:init`, with no CI/CD, and projects deploy through CI/CD. Only the names change.
-- Community apps are published as data-only YAML, never Blade, because Blade runs as PHP on the installer's machine. See `plans/active/cloud-catalog-and-entitlements.md`.
+- Community apps are published as data-only YAML, never Blade, because Blade runs as PHP on the installer's machine. See the Cloud repo's `plans/active/cloud-catalog-and-entitlements.md`.

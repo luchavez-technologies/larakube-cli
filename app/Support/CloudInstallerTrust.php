@@ -8,7 +8,7 @@ use InvalidArgumentException;
  * Lets LaraKube Cloud install apps on a server without holding standing admin access. The k3s API
  * server trusts short-lived tokens from one issuer, for one audience (this server only), for one
  * subject (the customer's cloud identity). Those tokens map to a group bound to cluster-admin, so
- * deleting that binding revokes Cloud at once. See plans/active/cloud-installs-with-short-lived-tokens.md.
+ * deleting that binding revokes Cloud at once. See the Cloud repo: plans/active/cloud-installs-with-short-lived-tokens.md.
  */
 final readonly class CloudInstallerTrust
 {
