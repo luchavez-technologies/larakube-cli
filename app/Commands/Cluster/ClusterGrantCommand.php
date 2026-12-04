@@ -310,8 +310,12 @@ class ClusterGrantCommand extends Command
 
         // 1. Identity — namespace + SA + bound-token Secret (idempotent; an
         //    existing teammate keeps the same token).
-        if (! $this->applyManifest($adminContext, $identityManifest)) {
-            $this->laraKubeError('Failed to create the teammate identity.');
+        $identityOutput = [];
+        if (! $this->applyManifest($adminContext, $identityManifest, $identityOutput)) {
+            // Keep kubectl's own reason (auth plugin missing, RBAC denied, API unreachable): without it
+            // Cloud only records that the step failed, not why.
+            $reason = trim(implode(' ', array_filter($identityOutput)));
+            $this->laraKubeError('Failed to create the teammate identity'.($reason !== '' ? ": {$reason}" : '.'));
 
             return 1;
         }
