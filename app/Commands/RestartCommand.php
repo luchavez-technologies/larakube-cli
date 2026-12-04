@@ -8,9 +8,10 @@ use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesEnvironmentContext;
 use Illuminate\Support\Facades\Process;
-use LaravelZero\Framework\Commands\Command;
 
 use function Laravel\Prompts\select;
+
+use LaravelZero\Framework\Commands\Command;
 
 /**
  * A rolling restart of a project's own workloads, so they start again with the environment's
@@ -20,13 +21,13 @@ class RestartCommand extends Command
 {
     use EmitsJsonOutput, InteractsWithEnvironments, InteractsWithProjectConfig, LaraKubeOutput, ResolvesEnvironmentContext;
 
+    private const int ROLLOUT_TIMEOUT_SECONDS = 300;
+
     protected $signature = 'restart
         {environment? : The environment whose app pods to restart}
         {--json : Emit machine-readable JSON output}';
 
     protected $description = "Restart a project's app pods (web, Horizon, Reverb, queues, SSR) one by one, without downtime where the app allows it";
-
-    private const int ROLLOUT_TIMEOUT_SECONDS = 300;
 
     public function handle(): int
     {

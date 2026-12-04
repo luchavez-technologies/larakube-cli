@@ -27,7 +27,7 @@ function restartCommandDeployments(): array
 
 test('only the Deployments running the app image are restarted, web first, never databases or previews', function (): void {
     expect(RestartCommand::appDeployments(restartCommandDeployments(), 'web'))->toBe(['web', 'horizon', 'reverb'])
-        ->and(RestartCommand::appDeployments(['items' => []], 'web'))->toBe([]);
+        ->and(RestartCommand::appDeployments(['items' => []], 'web'))->toBeEmpty();
 });
 
 test('restart rolls each app Deployment and waits until it is ready', function (): void {
