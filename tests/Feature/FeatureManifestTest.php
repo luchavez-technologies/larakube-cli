@@ -107,3 +107,20 @@ test('seed-on-deploy seeds from the web pod in cloud environments only', functio
 
     expect(generateManifests($config))->not->toContain('AUTORUN_LARAVEL_MIGRATION_SEED');
 });
+
+test('every Laravel workload restarts when its secrets or settings change, so a rotated database password is picked up', function (): void {
+    $config = new ConfigData(name: 'reloads-on-rotation');
+    $config->setServerVariation(ServerVariation::FPM_NGINX);
+    $config->setDatabase(DatabaseDriver::POSTGRESQL);
+    $config->addFeature(LaravelFeature::HORIZON, LaravelFeature::REVERB, LaravelFeature::QUEUES);
+
+    $deployments = array_filter(manifestFiles($config), fn (string $yaml, string $name): bool => str_starts_with($name, 'base/')
+        && preg_match('/^kind: Deployment$/m', $yaml) === 1
+        && str_contains($yaml, 'image: reloads-on-rotation:'), ARRAY_FILTER_USE_BOTH);
+
+    expect(array_keys($deployments))->toContain('base/laravel.yaml', 'base/horizon-deployment.yaml', 'base/reverb-deployment.yaml');
+
+    foreach ($deployments as $name => $yaml) {
+        expect($yaml)->toContain('reloader.stakater.com/auto: "true"');
+    }
+});
