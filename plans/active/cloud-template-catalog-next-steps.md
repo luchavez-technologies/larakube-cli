@@ -1,5 +1,8 @@
 # Plan: Completing the LaraKube Cloud Template Catalog & Live App Installs
 
+> **Superseded in part by [`apps-as-data.md`](apps-as-data.md)** (2026-12-04): the one plan for adding apps without a LaraKube CLI release. Read it first.
+
+
 ## Goal Description
 
 Batches 1 & 2 (21 standalone apps), the removal of the LaraKube CLI unshipped gate (`ClusterTool::PLAUSIBLE` dropped), and Cloud's idempotent deploy-time catalog seeding (`AUTORUN_LARAVEL_MIGRATION_SEED="true"`) are committed in `cli` (`c0ff49d5`) and `cloud` (`454bfbf`), and the parallel backup work in `cli` has also landed (`032a055b`).

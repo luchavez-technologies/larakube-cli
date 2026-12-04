@@ -1,5 +1,8 @@
 # Report: Cloud Template Catalog Apps (all batches)
 
+> **Superseded in part by [`apps-as-data.md`](apps-as-data.md)** (2026-12-04): the one plan for adding apps without a LaraKube CLI release. Read it first.
+
+
 For review by Claude. Nothing is pushed. Nothing is published to any Cloud.
 
 ## 1. Read this first

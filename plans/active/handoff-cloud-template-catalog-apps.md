@@ -1,5 +1,8 @@
 # Handoff: move the remaining apps into LaraKube Cloud's template catalog
 
+> **Superseded in part by [`apps-as-data.md`](apps-as-data.md)** (2026-12-04): the one plan for adding apps without a LaraKube CLI release. Read it first.
+
+
 For Antigravity. Claude reviews the result next session. Read this whole file first.
 
 ## Context (what is already done)

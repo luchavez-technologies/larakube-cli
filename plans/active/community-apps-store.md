@@ -1,5 +1,8 @@
 # Community apps in the LaraKube Cloud app store (ON HOLD)
 
+> **Superseded in part by [`apps-as-data.md`](apps-as-data.md)** (2026-12-04): the one plan for adding apps without a LaraKube CLI release. Read it first.
+
+
 ## Context
 A user who built a Laravel app with LaraKube should be able to publish it to the store, and other users install it on their own servers. Open source first; paid apps come later. The goal: the publisher's repo is the source of truth, the publisher's CI pays for builds, and Cloud stores and serves nothing but verified metadata and its signature.
 

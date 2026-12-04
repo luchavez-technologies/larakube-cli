@@ -1,5 +1,8 @@
 # LaraKube Template Marketplace — database-driven Cluster Tool templates
 
+> **Superseded in part by [`apps-as-data.md`](apps-as-data.md)** (2026-12-04): the one plan for adding apps without a LaraKube CLI release. Read it first.
+
+
 ## Context
 
 Every Cluster Tool's deployable spec (`mail:init`, `sso:wire`, `crm:init`, etc.)
