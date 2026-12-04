@@ -118,9 +118,17 @@ test('every Laravel workload restarts when its secrets or settings change, so a 
         && preg_match('/^kind: Deployment$/m', $yaml) === 1
         && str_contains($yaml, 'image: reloads-on-rotation:'), ARRAY_FILTER_USE_BOTH);
 
-    expect(array_keys($deployments))->toContain('base/laravel.yaml', 'base/horizon-deployment.yaml', 'base/reverb-deployment.yaml');
-
-    foreach ($deployments as $name => $yaml) {
-        expect($yaml)->toContain('reloader.stakater.com/auto: "true"');
-    }
+    expect(array_keys($deployments))->toContain('base/laravel.yaml', 'base/horizon-deployment.yaml', 'base/reverb-deployment.yaml')
+        ->and($deployments)->each->toContain('reloader.stakater.com/auto: "true"');
 });
+
+test('the web pod rolls without a gap, except on SQLite where only one pod may open the database', function (DatabaseDriver $database, string $strategy): void {
+    $config = new ConfigData(name: 'web-rollout');
+    $config->setServerVariation(ServerVariation::FPM_NGINX);
+    $config->setDatabase($database);
+
+    expect(manifestFiles($config)['base/laravel.yaml'])->toContain($strategy);
+})->with([
+    'postgres' => [DatabaseDriver::POSTGRESQL, "type: RollingUpdate\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0"],
+    'sqlite' => [DatabaseDriver::SQLITE, 'type: Recreate'],
+]);

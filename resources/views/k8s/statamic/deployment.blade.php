@@ -8,7 +8,18 @@ metadata:
 spec:
   replicas: {{ $config->getReplicas($environment ?? 'local', 'web') }}
   strategy:
+@if($config->hasDatabase(\App\Enums\DatabaseDriver::SQLITE))
+    # SQLite is one file, so only one pod may have it open: stop the old pod first.
     type: Recreate
+@else
+    # Start the new pod and wait until it's ready before stopping the old one: no gap on a
+    # deploy, a dotenv:push or a rotated database password. The storage PVC is shared the
+    # same way Horizon already shares it (same node for ReadWriteOnce, any node for NFS).
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+@endif
   selector:
     matchLabels:
       app: {{ $config->getName() }}-statamic

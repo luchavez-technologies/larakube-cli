@@ -121,6 +121,7 @@ metadata:
 spec:
   replicas: 1
   strategy:
+    # SQLite is one file, so only one pod may have it open: stop the old pod first.
     type: Recreate
   selector:
     matchLabels:
