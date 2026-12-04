@@ -99,3 +99,25 @@ test('an unparseable server block falls back to the advisory', function (): void
     expect(viteMergeHarness()->merge("export default defineConfig({\n    server: {\n        watch: {\n", 'vite.app.test'))
         ->toBeNull();
 });
+
+test('polling is added once to the watch block, so edits from the Mac reach Vite', function (): void {
+    $harness = new class
+    {
+        use GeneratesProjectInfrastructure;
+
+        public function poll(string $content): string
+        {
+            return $this->ensureVitePolling($content);
+        }
+    };
+
+    $merged = (string) viteMergeHarness()->merge(vitePlusConfig(), 'vite.app.test');
+    $polled = $harness->poll($merged);
+
+    expect($polled)->toContain("        watch: {\n            usePolling: true,\n            interval: 300,\n            ignored: [")
+        ->and(substr_count($polled, 'usePolling'))->toBe(1)
+        ->and($harness->poll($polled))->toBe($polled);
+
+    $other = "export default defineConfig({\n    build: {\n        watch: {\n        },\n    },\n});\n";
+    expect($harness->poll($other))->toBe($other);
+});

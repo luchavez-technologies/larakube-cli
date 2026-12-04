@@ -11,7 +11,11 @@
         // Traefik-proxied hostname must be declared here or every request is
         // rejected with "Blocked request. This host is not allowed."
         allowedHosts: ['{{ $viteHost }}'],
+        // File-change events from the Mac don't reliably cross the VirtioFS
+        // mount into the cluster, so Vite would keep serving stale modules.
         watch: {
+            usePolling: true,
+            interval: 300,
             ignored: ['**/.infrastructure/volume_data/**'],
         },
     },

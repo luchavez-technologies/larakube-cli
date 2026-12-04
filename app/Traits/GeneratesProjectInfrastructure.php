@@ -224,6 +224,8 @@ trait GeneratesProjectInfrastructure
             // Without this, Vite 6+ rejects every request through Traefik with
             // "Blocked request. This host is not allowed." even though
             // origin/hmr.host both look correctly aligned.
+            $content = $this->ensureVitePolling($content);
+
             if (str_contains($content, 'allowedHosts:')) {
                 $content = preg_replace("/allowedHosts:\s*\[[^\]]*\]/", "allowedHosts: ['{$viteHost}']", $content, 1);
             } else {
@@ -242,7 +244,7 @@ trait GeneratesProjectInfrastructure
             // the "no server key" insert never fires and the config is not ours
             // either. Merge our keys in beside theirs rather than advising —
             // otherwise every new Laravel app silently loses HMR alignment.
-            file_put_contents($viteFile, $merged);
+            file_put_contents($viteFile, $this->ensureVitePolling($merged));
             $this->laraKubeInfo('Merged LaraKube HMR settings into the existing Vite server block.');
         } else {
             $harden = view('k8s.viteserver', ['viteHost' => $viteHost])->render();
@@ -393,6 +395,29 @@ trait GeneratesProjectInfrastructure
         $newBody = "\n".implode("\n", $additions).$body;
 
         return substr($content, 0, $open + 1).$newBody.substr($content, $close);
+    }
+
+    /**
+     * Make Vite poll for file changes inside LaraKube's `server.watch` block. File-change events
+     * from the Mac don't reliably cross the VirtioFS mount into the cluster, so without polling Vite
+     * keeps serving a stale module until something else nudges it. A block that already says
+     * usePolling is left as it is.
+     */
+    protected function ensureVitePolling(string $content): string
+    {
+        $server = strpos($content, 'server: {');
+        if ($server === false || str_contains(substr($content, $server), 'usePolling')) {
+            return $content;
+        }
+
+        if (preg_match('/^([ \t]*)watch:\s*\{[ \t]*$/m', $content, $match, PREG_OFFSET_CAPTURE, $server) !== 1) {
+            return $content;
+        }
+
+        $inner = $match[1][0].'    ';
+        $at = $match[0][1] + strlen($match[0][0]);
+
+        return substr($content, 0, $at)."\n{$inner}usePolling: true,\n{$inner}interval: 300,".substr($content, $at);
     }
 
     /** Index of the brace closing the one at $open, or null if unbalanced. */
