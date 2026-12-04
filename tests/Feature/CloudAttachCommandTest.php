@@ -254,3 +254,17 @@ test('cloud:attach rolls back k3s OIDC drop-in if k3s fails to come back ready a
 
     Process::assertRan(fn ($process): bool => is_string($process->input) && str_contains($process->input, 'rm -f /etc/rancher/k3s/config.yaml.d/50-larakube-cloud.yaml'));
 });
+
+test('cloud:attach reads the one-time code from LARAKUBE_ATTACH_TOKEN, so it stays out of process lists', function (): void {
+    Process::fake(['*' => Process::result(output: '', exitCode: 1)]);
+    putenv('LARAKUBE_ATTACH_TOKEN=lkc_attach_fromenvironment');
+
+    try {
+        $exit = Artisan::call('cloud:attach', ['--context' => 'plain-vps', '--no-interaction' => true, '--json' => true]);
+    } finally {
+        putenv('LARAKUBE_ATTACH_TOKEN');
+    }
+
+    expect($exit)->toBe(1)
+        ->and(Artisan::output())->toContain("context 'plain-vps'")->not->toContain('lkc_attach_fromenvironment');
+});

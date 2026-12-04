@@ -41,7 +41,7 @@ class CloudAttachCommand extends Command
     use EmitsJsonOutput, LaraKubeOutput, ManagesSshKeys, ReadsCommandOptions, RequiresFlagsWhenNonInteractive;
 
     protected $signature = 'cloud:attach
-        {--token= : One-time enrollment token from LaraKube Cloud}
+        {--token= : One-time enrollment token from LaraKube Cloud (or set LARAKUBE_ATTACH_TOKEN)}
         {--cloud-url=https://cloud.larakube.app : LaraKube Cloud base URL}
         {--context= : Kube-context of the existing cluster}
         {--ssh-host= : SSH host or IP for k3s OIDC setup (auto-detected if omitted)}
@@ -69,7 +69,8 @@ class CloudAttachCommand extends Command
             $cloudUrl = $this->validatedCloudUrl((string) $this->option('cloud-url'));
             $insecure = $this->canUseInsecureTls($cloudUrl, (bool) $this->flag('insecure'));
 
-            $token = trim($this->flagOrPrompt(
+            // LARAKUBE_ATTACH_TOKEN keeps the code out of process lists and run logs (LaraKube Desktop passes it this way).
+            $token = trim((string) getenv('LARAKUBE_ATTACH_TOKEN')) ?: trim($this->flagOrPrompt(
                 'token',
                 fn (): string => text(label: 'One-time enrollment token from LaraKube Cloud', required: true),
                 'the one-time enrollment token from LaraKube Cloud',
