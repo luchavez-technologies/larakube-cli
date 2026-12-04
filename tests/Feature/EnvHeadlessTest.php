@@ -275,9 +275,11 @@ test('env seeds .env.<env> from .env.example\'s defaults, never from local value
             ->and($seeded)->toMatch('/^BCRYPT_ROUNDS=12$/m')
             ->and($seeded)->toMatch('/^LOG_LEVEL=$/m')
             ->and($seeded)->toMatch('/^PAYMONGO_SECRET_KEY=$/m')
-            ->and($seeded)->not->toContain('fr')
-            ->and($seeded)->not->toContain('debug')
-            ->and($seeded)->not->toContain('COMMENTED');
+            // Line matches, not substrings: the seeded APP_KEY is random and can contain any letters.
+            ->and($seeded)->not->toMatch('/^APP_LOCALE=fr$/m')
+            ->and($seeded)->not->toMatch('/^LOG_LEVEL=debug$/m')
+            ->and($seeded)->not->toContain('sk_test_local')
+            ->and($seeded)->not->toMatch('/^#?\s*COMMENTED=/m');
     } finally {
         chdir($previous);
     }
