@@ -2,11 +2,13 @@
 
 namespace App\Commands;
 
+use App\Services\Kubectl;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesEnvironmentContext;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class ContextImportCommand extends Command
 {
@@ -15,6 +17,13 @@ class ContextImportCommand extends Command
     protected $signature = 'context:import {file : Path to the kubeconfig you were given (e.g. lloyd.kubeconfig)}';
 
     protected $description = 'Import a kubeconfig (from `cluster:grant`) into your ~/.kube/config and switch to it';
+
+    // alignContextToEnvironment() returns a bare path string (its return tuple
+    // is a public method contract), so the TemporaryDirectory holding that
+    // path must be kept alive on the command instance — a purely local
+    // variable would be garbage-collected (and its 0700 directory deleted)
+    // the moment the method returns, before the caller ever reads the file.
+    private ?TemporaryDirectory $importTemporaryDirectory = null;
 
     public function handle(): int
     {
@@ -32,7 +41,7 @@ class ContextImportCommand extends Command
         $local = $home.'/.kube/config';
 
         // Which context are we importing? (Deterministic name → re-import is idempotent.)
-        $incoming = trim(Process::run('kubectl config view --kubeconfig='.escapeshellarg($file).' -o jsonpath='.escapeshellarg('{.current-context}'))->output());
+        $incoming = trim(Process::run(Kubectl::forKubeconfig($file)->prefix().' config view -o jsonpath='.escapeshellarg('{.current-context}'))->output());
 
         // When run inside a project, align the imported context's NAME to what this
         // project's matching env resolves to — so the teammate gets the same
@@ -50,7 +59,7 @@ class ContextImportCommand extends Command
 
             // Merge with kubectl's own flatten engine — same-named entries are
             // overwritten (so re-importing the same file is a no-op refresh).
-            $merged = Process::run('KUBECONFIG='.escapeshellarg($local).':'.escapeshellarg($source).' kubectl config view --flatten')->output();
+            $merged = Process::run(Kubectl::forKubeconfig([$local, $source])->prefix().' config view --flatten')->output();
             if (trim($merged) === '') {
                 $this->laraKubeError('Failed to merge the kubeconfig. Is kubectl installed?');
                 $this->cleanupTemp($source, $file);
@@ -68,7 +77,7 @@ class ContextImportCommand extends Command
         $this->cleanupTemp($source, $file);
 
         if ($incoming !== '') {
-            Process::run('kubectl config use-context '.escapeshellarg($incoming));
+            Process::run(Kubectl::forKubeconfig($local)->prefix().' config use-context '.escapeshellarg($incoming));
             $this->laraKubeInfo("✅ Imported — you're now on context '{$incoming}'.");
         } else {
             $this->laraKubeInfo('✅ Kubeconfig imported.');
@@ -99,7 +108,7 @@ class ContextImportCommand extends Command
         }
 
         // The credential's namespace tells us which env it's for.
-        $namespace = trim(Process::run('kubectl config view --kubeconfig='.escapeshellarg($file).' --minify -o jsonpath='.escapeshellarg('{.contexts[0].context.namespace}'))->output());
+        $namespace = trim(Process::run(Kubectl::forKubeconfig($file)->prefix().' config view --minify -o jsonpath='.escapeshellarg('{.contexts[0].context.namespace}'))->output());
         if ($namespace === '') {
             return null;
         }
@@ -115,11 +124,12 @@ class ContextImportCommand extends Command
             return null;   // already aligned (VPS), or no env-specific context
         }
 
-        $tmp = tempnam(sys_get_temp_dir(), 'lk_import_');
+        $this->importTemporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $tmp = $this->importTemporaryDirectory->path().'/kubeconfig';
         copy($file, $tmp);
-        $success = Process::run('kubectl config rename-context '.escapeshellarg($incoming).' '.escapeshellarg($target).' --kubeconfig='.escapeshellarg($tmp))->successful();
+        $success = Process::run(Kubectl::forKubeconfig($tmp)->prefix().' config rename-context '.escapeshellarg($incoming).' '.escapeshellarg($target))->successful();
         if (! $success) {
-            @unlink($tmp);
+            $this->importTemporaryDirectory->delete();
 
             return null;
         }
@@ -130,8 +140,8 @@ class ContextImportCommand extends Command
     /** Remove the throwaway copy used for context-renaming (never the original). */
     protected function cleanupTemp(string $source, string $original): void
     {
-        if ($source !== $original && is_file($source)) {
-            @unlink($source);
+        if ($source !== $original) {
+            $this->importTemporaryDirectory?->delete();
         }
     }
 }

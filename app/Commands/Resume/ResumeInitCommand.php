@@ -1,0 +1,154 @@
+<?php
+
+namespace App\Commands\Resume;
+
+use App\Commands\Tool\AbstractToolInitCommand;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
+use App\Enums\DatabaseDriver;
+use App\Enums\SharedClusterService;
+use App\Enums\StorageDriver;
+use App\Services\Kubectl;
+use App\Traits\ConfirmsDestructiveAction;
+use App\Traits\DeploysClusterTool;
+use App\Traits\InteractsWithClusterContext;
+use App\Traits\InteractsWithIngressProxy;
+use App\Traits\InteractsWithPlex;
+use App\Traits\InteractsWithResume;
+use App\Traits\LaraKubeOutput;
+use App\Traits\RequiresFlagsWhenNonInteractive;
+use App\Traits\ResolvesToolEnvironment;
+use App\Traits\ResolvesToolHost;
+use App\Traits\StreamsProcessOutput;
+use App\Traits\SyncsClusterSecrets;
+use App\Traits\VerifiesKubernetesRollout;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Str;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+
+abstract class ResumeInitCommand extends AbstractToolInitCommand
+{
+    use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithClusterContext, InteractsWithIngressProxy, InteractsWithPlex, InteractsWithResume, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment, ResolvesToolHost, StreamsProcessOutput, SyncsClusterSecrets, VerifiesKubernetesRollout;
+
+    protected function runInit(): int
+    {
+        return $this->deployResume();
+    }
+
+    protected function deployResume(): int
+    {
+        $env = $this->resolveEnvironment();
+        $context = $this->resolveToolContext($env, $this->option('context'));
+        $this->plexContext = $context;
+        $kubectl = Kubectl::forContext($context)->prefix();
+        $host = $this->resolveToolHost(SharedClusterService::RESUME, ClusterTool::RESUME, $env, $kubectl);
+
+        $ns = $this->resumeNamespace();
+        $names = ToolInstance::forHost(ClusterTool::RESUME, $host);
+        $vpnOnly = (bool) $this->option('vpn-only');
+
+        if ($vpnOnly && ! $this->ensureVpnMiddleware(ClusterTool::RESUME, $kubectl, $names->instance)) {
+            $this->laraKubeError('Failed to create the VPN-only Middleware — check kubectl access to the cluster above and re-run.');
+
+            return 1;
+        }
+
+        if (! $this->ensureCommons(['postgres'])) {
+            return 1;
+        }
+
+        $s3Driver = StorageDriver::SEAWEEDFS;
+        if (! $this->ensureCommons([$s3Driver->value])) {
+            return 1;
+        }
+
+        $s3Creds = $this->readCommonsS3Credentials();
+        if ($s3Creds === null) {
+            $this->laraKubeError('Commons S3 credentials not found. Re-run `larakube plex:init`.');
+
+            return 1;
+        }
+        $s3Bucket = $names->bucket();
+        if (! $this->allocateStorageBucket($s3Driver, $s3Bucket)) {
+            return 1;
+        }
+
+        $s3Endpoint = $this->resolveCommonsS3Endpoints($s3Driver, 'Reactive Resume')['public'];
+
+        $dbPassword = $this->readResumeSecret($kubectl, $ns, $names->secret(), 'db-password') ?? Str::random(24);
+        $authSecret = $this->readResumeSecret($kubectl, $ns, $names->secret(), 'auth-secret') ?? Str::random(32);
+
+        $dbName = $names->database();
+        // Once OpenBao's database secrets engine already owns this static
+        // role, defer to ITS current password instead of re-affirming a
+        // locally-cached one that may predate OpenBao's own rotation — see
+        // resolveManagedDbPassword()'s docblock.
+        $dbPassword = $this->resolveManagedDbPassword($kubectl, $dbName, $dbPassword);
+
+        if (! $this->allocateDatabase(DatabaseDriver::POSTGRESQL, $dbName, $dbPassword)) {
+            return 1;
+        }
+
+        $this->withSpin("Ensuring namespace {$ns}...", fn () => Process::run(
+            "{$kubectl} create namespace {$ns} --dry-run=client -o yaml | {$kubectl} apply -f -",
+        ));
+
+        $clusterEnv = $env === 'local' ? 'dev' : $env;
+        $this->withSpin('Syncing secrets...', function () use ($kubectl, $ns, $names, $dbPassword, $authSecret, $clusterEnv): void {
+            Kubectl::fromPrefix($kubectl)->putSecret($ns, $names->secret(), ['db-password' => $dbPassword, 'auth-secret' => $authSecret]);
+
+            if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
+                // Rotation is wired by `secrets:wire`, which also creates the ExternalSecret
+                // that carries each rotated password back into this Secret. Registering the
+                // role here would rotate it with nothing to sync the new password.
+                if (! $this->databaseEngineMounted($kubectl)) {
+                    $this->pushClusterSecret($kubectl, 'RESUME_DB_PASSWORD', $dbPassword, $clusterEnv);
+                }
+            }
+        });
+
+        $manifest = view('k8s.resume.shared', [
+            'host' => $host,
+            'instance' => $names->instance,
+            'plexNamespace' => $this->plexNamespace(),
+            'vpnOnly' => $vpnOnly,
+            'isLocal' => $env === 'local',
+            'proxied' => $this->resolveProxied($env === 'local'),
+            's3Endpoint' => $s3Endpoint,
+            's3Bucket' => $s3Bucket,
+            'dbName' => $dbName,
+            's3AccessKey' => $s3Creds['access'],
+            's3SecretKey' => $s3Creds['secret'],
+        ])->render();
+
+        $temporaryDirectory = TemporaryDirectory::make();
+        $tmp = $temporaryDirectory->path('larakube-reactive.yaml');
+        file_put_contents($tmp, $manifest);
+
+        $rolledOut = $this->withSpin(
+            'Applying Reactive Resume manifests...',
+            fn () => $this->applyAndVerifyRollout($kubectl, $tmp, $ns, $names->deployment(), 180, tool: ClusterTool::RESUME),
+        );
+        $temporaryDirectory->delete();
+
+        if (! $rolledOut) {
+            return 1;
+        }
+
+        $this->registerDeployedTool(ClusterTool::RESUME, $kubectl, $host, $names->instance);
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo('✅ Reactive Resume is live.');
+        $this->newLine();
+        $this->line("  <fg=gray>Access URL:</>              <fg=blue>https://{$host}</>");
+        $this->line("  <fg=gray>Database:</>                <fg=blue>Commons Postgres</> · DB <fg=blue>{$dbName}</>");
+        $this->newLine();
+
+        return 0;
+    }
+
+    protected function resolveEnvironment(): string
+    {
+        return $this->resolveToolEnvironment(ClusterTool::RESUME);
+    }
+}

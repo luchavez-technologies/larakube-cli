@@ -1,6 +1,11 @@
 {{-- DigitalOcean Kubernetes (DOKS) managed cluster.
      Rendered by cloud:create into ~/.larakube/tofu/<stack>/main.tf.
-     The do_token is supplied at runtime via TF_VAR_do_token (never written here). --}}
+     The do_token is supplied at runtime via TF_VAR_do_token (never written here).
+
+     NOTE: We set `destroy_all_associated_resources = true` to guarantee that
+     DO cleans up Droplets, Volumes, and Load Balancers asynchronously when the
+     cluster is destroyed. Without this flag, DO's async cluster DELETE can
+     leave orphaned resources behind after `tofu destroy` finishes. --}}
 terraform {
   required_providers {
     digitalocean = {
@@ -28,13 +33,18 @@ resource "digitalocean_kubernetes_cluster" "larakube" {
   name    = "{{ $clusterName }}"
   region  = "{{ $region }}"
   version = data.digitalocean_kubernetes_versions.current.latest_version
+  ha      = {{ !empty($ha) ? 'true' : 'false' }}
 
-  tags = ["larakube"]
+  # Ensure DO cleans up Droplets, Volumes, and Load Balancers when the cluster is destroyed.
+  destroy_all_associated_resources = true
+
+  tags = ["larakube", "larakube-managed"]
 
   node_pool {
-    name       = "{{ $clusterName }}-pool"
+    name       = "{{ $clusterName }}-default"
     size       = "{{ $size }}"
     node_count = {{ (int) ($nodeCount ?? 2) }}
+    tags       = ["larakube", "larakube-managed", "larakube-default-pool"]
   }
 }
 

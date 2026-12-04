@@ -5,7 +5,7 @@ namespace App\Traits;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Enums\SharedClusterService;
-use Illuminate\Support\Facades\Process;
+use App\Services\Kubectl;
 
 trait InteractsWithUptime
 {
@@ -72,20 +72,10 @@ trait InteractsWithUptime
         return 'larakube-shared';
     }
 
-    /** Build the kubectl command, optionally scoped to a specific context. */
-    protected function uptimeKubectl(?string $context = null): string
-    {
-        $context = (string) ($context ?? '');
-
-        return $context !== '' ? "kubectl --context={$context}" : 'kubectl';
-    }
-
-    /** Uptime Kuma Deployment present? A cheap "is uptime installed" probe. */
+    /** Uptime Kuma Deployment present? A cheap "is uptime installed" probe, by identity label. */
     protected function isUptimeInstalled(string $kubectl, string $ns): bool
     {
-        $out = Process::run("{$kubectl} get deployment uptime-kuma -n {$ns} --no-headers")->output();
-
-        return trim($out) !== '';
+        return Kubectl::fromPrefix($kubectl)->hasDeploymentLabelled($ns, \App\Support\Labels::toolSelector(\App\Enums\ClusterTool::KUMA));
     }
 
     /**
@@ -112,7 +102,7 @@ trait InteractsWithUptime
      */
     protected function uptimeAccess(string $env, ?ConfigData $config, ?string $context = null): ?array
     {
-        $kubectl = $this->uptimeKubectl($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->uptimeNamespace();
 
         if (! $this->isUptimeInstalled($kubectl, $ns)) {

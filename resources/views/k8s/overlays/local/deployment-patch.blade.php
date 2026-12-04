@@ -16,6 +16,9 @@ spec:
       containers:
         - name: {{ $name === 'node' ? 'node' : 'php' }}
           imagePullPolicy: IfNotPresent
+@if($feature && $feature->getLocalK8sDeploymentArgs() !== null)
+          args: {!! $feature->getLocalK8sDeploymentArgs() !!}
+@endif
 @if($name !== 'node')
           # Local dev: service connection vars (DB_*, REDIS_*, etc.) come from
           # ConfigMap/Secret via envFrom; everything else reads from .env
@@ -63,7 +66,11 @@ spec:
           volumeMounts:
             - name: code
               mountPath: /var/www/html
-@if($name !== 'node')
+@if($name !== 'node' && $config->framework === \App\Enums\AppFramework::WORDPRESS)
+            - name: storage
+              mountPath: /var/www/html/web/app/uploads
+              subPath: uploads
+@elseif($name !== 'node')
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs

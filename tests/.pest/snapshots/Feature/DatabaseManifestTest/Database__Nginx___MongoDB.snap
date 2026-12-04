@@ -7,7 +7,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
-  - mongodb-statefulset.yaml
+  - mongodb-deployment.yaml
   - laravel.yaml
 
 
@@ -30,7 +30,9 @@ spec:
       labels:
         app: web
     spec:
-      # The app runs as www-data; mounted PVCs (storage/, bootstrap/cache) come up
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
+      # The app runs as www-data; mounted PVCs (storage/) come up
       # root-owned on real block storage (e.g. DOKS do-block-storage), so without
       # this they'd be read-only to the app. fsGroup makes the kubelet chown the
       # volume to this GID and add it to the container's supplementary groups, so
@@ -67,6 +69,16 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+          # Gate liveness/readiness behind startup so a slow first boot
+          # (composer/artisan migrate before the server binds) can't be
+          # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.
+          startupProbe:
+            httpGet:
+              path: /up
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 30
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /up
@@ -82,12 +94,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 30
           volumeMounts:
+            # bootstrap/cache stays in the image: its package list is built with this release's vendor/.
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -132,7 +142,7 @@ metadata:
     traefik.ingress.kubernetes.io/service.serversscheme: http
 spec:
   rules:
-    - host: mongodb-test.kube
+    - host: mongodb-test.test
       http:
         paths:
           - path: /
@@ -144,17 +154,18 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - mongodb-test.kube
+        - mongodb-test.test
 
 
---- FILE: base/mongodb-statefulset.yaml ---
+--- FILE: base/mongodb-deployment.yaml ---
 apiVersion: apps/v1
-kind: StatefulSet
+kind: Deployment
 metadata:
   name: mongodb
 spec:
-  serviceName: mongodb
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: mongodb
@@ -166,6 +177,8 @@ spec:
       containers:
         - name: mongodb
           image: mongo:7.0
+          ports:
+            - containerPort: 27017
           env:
             - name: MONGO_INITDB_ROOT_USERNAME
               value: "root"
@@ -174,19 +187,23 @@ spec:
                 secretKeyRef:
                   name: laravel-secrets
                   key: DB_PASSWORD
-          ports:
-            - containerPort: 27017
+          readinessProbe:
+            tcpSocket:
+              port: 27017
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 27017
+            initialDelaySeconds: 15
+            periodSeconds: 20
           volumeMounts:
             - name: db-data
               mountPath: /data/db
-  volumeClaimTemplates:
-    - metadata:
-        name: db-data
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: 5Gi
+      volumes:
+        - name: db-data
+          persistentVolumeClaim:
+            claimName: mongodb-test-mongodb-pvc
 ---
 apiVersion: v1
 kind: Service
@@ -237,8 +254,8 @@ kind: Namespace
 metadata:
   name: mongodb-test-local
   labels:
-    larakube.io/project: mongodb-test
-    larakube.io/managed-by: larakube
+    luchtech.dev/project: mongodb-test
+    luchtech.dev/managed-by: larakube
 
 ---
 
@@ -247,7 +264,7 @@ kind: PersistentVolume
 metadata:
   name: mongodb-test-laravel-storage-pv
   labels:
-    larakube-project: mongodb-test
+    luchtech.dev/project: mongodb-test
 spec:
   capacity:
     storage: 1Gi
@@ -268,6 +285,7 @@ namespace: mongodb-test-local
 
 resources:
   - app-volumes.yaml
+  - mongodb-volumes.yaml
   - ../../base
   - infrastructure.yaml
   - config-patch.yaml
@@ -279,6 +297,38 @@ images:
   - name: mongodb-test:latest
     newName: mongodb-test
     newTag: local
+
+
+--- FILE: overlays/local/mongodb-volumes.yaml ---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: mongodb-test-mongodb-pv
+  labels:
+    luchtech.dev/project: mongodb-test
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  hostPath:
+    path: /STABLE_TEST_PATH/.infrastructure/volume_data/mongodb
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mongodb-test-mongodb-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ""
+  volumeName: mongodb-test-mongodb-pv
+  resources:
+    requests:
+      storage: 5Gi
 
 
 --- FILE: overlays/local/patches.yaml ---
@@ -376,7 +426,7 @@ metadata:
 spec:
   tls:
     - hosts:
-        - mongodb-test.kube
+        - mongodb-test.test
 
 
 --- FILE: overlays/production/app-volumes.yaml ---
@@ -448,7 +498,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
 spec:
   rules:
-    - host: mongodb-test.kube
+    - host: mongodb-test.test
       http:
         paths:
           - path: /
@@ -460,7 +510,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - mongodb-test.kube
+        - mongodb-test.test
       secretName: mongodb-test-tls
 
 
@@ -472,6 +522,7 @@ namespace: mongodb-test-production
 
 resources:
   - app-volumes.yaml
+  - mongodb-volumes.yaml
   - ../../base
   - namespace.yaml
   - config-patch.yaml
@@ -485,6 +536,19 @@ images:
   - name: mongodb-test:latest
     newName: mongodb-test
     newTag: production-latest
+
+
+--- FILE: overlays/production/mongodb-volumes.yaml ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mongodb-test-mongodb-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
 
 
 --- FILE: overlays/production/namespace.yaml ---

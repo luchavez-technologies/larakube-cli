@@ -5,7 +5,9 @@ namespace App\Traits;
 use App\Data\ConfigData;
 use App\Enums\DeploymentStrategy;
 use App\Enums\ManagedProvider;
+use App\Services\Kubectl;
 use Illuminate\Support\Facades\Process;
+use InvalidArgumentException;
 
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
@@ -25,18 +27,12 @@ use function Laravel\Prompts\text;
  */
 trait ResolvesEnvironmentContext
 {
+    use InteractsWithProjectConfig, ManagesSshKeys;
+
     /** The kube-context cloud:init creates for a host. Pure. */
     public function environmentContextName(string $ip): string
     {
         return 'larakube-'.$ip;
-    }
-
-    /** A `kubectl` prefix scoped to a context (or plain kubectl when null). Pure. */
-    public function contextKubectl(?string $context): string
-    {
-        return $context !== null && $context !== ''
-            ? 'kubectl --context '.escapeshellarg($context)
-            : 'kubectl';
     }
 
     /**
@@ -80,16 +76,33 @@ trait ResolvesEnvironmentContext
         return $cloud?->ip ? $this->environmentContextName($cloud->ip) : null;
     }
 
+    /**
+     * environmentContextOrCurrent(), but an explicit --context option (when the
+     * calling command defines one) always wins. For "local" this is the ONLY
+     * way to avoid silently targeting kubectl's current context — which a
+     * concurrently-running tool can flip out from under you. Found live
+     * 2026-08-01: plex:init/plex:join for a "local" join landed on a
+     * production droplet because another CLI tool switched the default
+     * kubectl context mid-session; plex:leave/plex:destroy/plex:remove had no
+     * override to route around it. The using command must declare `--context=`.
+     */
+    protected function contextOverrideOr(ConfigData $config, string $environment): ?string
+    {
+        $override = (string) ($this->option('context') ?: '');
+
+        return $override !== '' ? $override : $this->environmentContextOrCurrent($config, $environment);
+    }
+
     /** `kubectl` scoped to an env's context (plain kubectl for local / no target). */
     protected function environmentKubectl(ConfigData $config, string $environment): string
     {
-        return $this->contextKubectl($this->environmentContextOrCurrent($config, $environment));
+        return Kubectl::forContext($this->environmentContextOrCurrent($config, $environment))->prefix();
     }
 
     /** Is the env's context present + reachable, without touching the global one? */
     protected function environmentContextReachable(?string $context): bool
     {
-        return Process::run($this->contextKubectl($context).' cluster-info --request-timeout=5s')->successful();
+        return Process::run(Kubectl::forContext($context)->prefix().' cluster-info --request-timeout=5s')->successful();
     }
 
     /**
@@ -116,6 +129,17 @@ trait ResolvesEnvironmentContext
         // Prefer picking an existing kube-context — that's the only way to record a
         // MANAGED cluster (DOKS/EKS/…, no IP), and it saves re-typing the IP of a
         // VPS you've already provisioned (its larakube-<ip> context is in kubeconfig).
+        $chosen = method_exists($this, 'hasOption') && $this->hasOption('context') ? trim((string) $this->option('context')) : '';
+        if ($chosen !== '') {
+            return $this->recordContextTarget($config, $environment, $projectPath, $chosen);
+        }
+
+        // Never guess the server: a headless select() would return the first
+        // kube-context on the machine, silently the wrong cluster.
+        if (isset($this->input) && ! $this->input->isInteractive()) {
+            throw new InvalidArgumentException("Pass --context=<kube-context> to choose the server for '{$environment}'.");
+        }
+
         $contexts = $this->availableKubeContexts();
         if (! empty($contexts)) {
             $choice = select(
@@ -133,9 +157,15 @@ trait ResolvesEnvironmentContext
 
         // New VPS: capture the SSH target (needed for sideload deploy / provision).
         $ip = text(label: 'Server IP or host', required: true);
-        $user = text(label: 'SSH user', default: 'larakube', required: true);
-        $port = (int) text(label: 'SSH port', default: '22', required: true);
-        $key = text(label: 'SSH private key path', default: home_path('.ssh/id_rsa'), required: true);
+        $resolved = $this->resolveSshDetails(trim($ip));
+
+        $defaultUser = $resolved['user'] ?? 'larakube';
+        $defaultPort = $resolved['port'] ?? 22;
+        $defaultKey = $resolved['key'] ?? (file_exists(home_path('.ssh/id_rsa')) ? home_path('.ssh/id_rsa') : (file_exists(home_path('.ssh/id_ed25519')) ? home_path('.ssh/id_ed25519') : home_path('.ssh/id_rsa')));
+
+        $user = text(label: 'SSH user', default: $defaultUser, required: true);
+        $port = (int) text(label: 'SSH port', default: (string) $defaultPort, required: true);
+        $key = text(label: 'SSH private key path', default: $defaultKey, required: true);
         $key = str_replace('~', home_path(), $key);
 
         $data = $config->toArray();
@@ -165,12 +195,13 @@ trait ResolvesEnvironmentContext
         if (! preg_match('/^larakube-(.+)$/', $context, $m)) {
             // Managed cluster — identified by the context name; no SSH. Ask which
             // provider, then delegate to the shared managed writer.
+            $defaultProvider = str_starts_with($context, 'gke_') ? ManagedProvider::GKE->value : ManagedProvider::DOKS->value;
             $provider = select(
                 label: 'Which managed Kubernetes provider is this?',
                 options: collect(ManagedProvider::cases())
                     ->mapWithKeys(fn (ManagedProvider $p) => [$p->value => $p->label()])
                     ->all(),
-                default: ManagedProvider::DOKS->value,
+                default: $defaultProvider,
             );
 
             return $this->recordManagedTarget($config, $environment, $projectPath, $context, ManagedProvider::from($provider));
@@ -178,14 +209,25 @@ trait ResolvesEnvironmentContext
 
         // A LaraKube VPS context — derive the ip and capture SSH so sideload deploys work.
         $this->laraKubeInfo("Detected a LaraKube VPS context ({$m[1]}). Confirm its SSH details:");
-        $user = text(label: 'SSH user', default: 'larakube', required: true);
-        $port = (int) text(label: 'SSH port', default: '22', required: true);
-        $key = text(label: 'SSH private key path', default: home_path('.ssh/id_rsa'), required: true);
-        $key = str_replace('~', home_path(), $key);
+        $ip = $m[1];
+        $resolved = $this->resolveSshDetails($ip, $context);
+
+        $keyOption = method_exists($this, 'hasOption') && $this->hasOption('ssh-key') ? $this->option('ssh-key') : (method_exists($this, 'hasOption') && $this->hasOption('key') ? $this->option('key') : null);
+        $userOption = method_exists($this, 'hasOption') && $this->hasOption('ssh-user') ? $this->option('ssh-user') : null;
+        $portOption = method_exists($this, 'hasOption') && $this->hasOption('ssh-port') ? $this->option('ssh-port') : null;
+
+        $defaultUser = $userOption ?: ($resolved['user'] ?? 'larakube');
+        $defaultPort = $portOption !== null && $portOption !== '' ? (int) $portOption : ($resolved['port'] ?? 22);
+        $defaultKey = $keyOption ?: ($resolved['key'] ?? (file_exists(home_path('.ssh/id_rsa')) ? home_path('.ssh/id_rsa') : (file_exists(home_path('.ssh/id_ed25519')) ? home_path('.ssh/id_ed25519') : home_path('.ssh/id_rsa'))));
+
+        $user = $userOption ?: text(label: 'SSH user', default: $defaultUser, required: true);
+        $port = $portOption !== null && $portOption !== '' ? (int) $portOption : (int) text(label: 'SSH port', default: (string) $defaultPort, required: true);
+        $key = $keyOption ?: text(label: 'SSH private key path', default: $defaultKey, required: true);
+        $key = str_replace('~', home_path(), (string) $key);
 
         $data['environments'][$environment]['cloud'] = [
-            'ip' => $m[1],
-            'user' => trim($user),
+            'ip' => $ip,
+            'user' => trim((string) $user),
             'port' => $port,
             'key' => $key,
         ];
@@ -361,7 +403,7 @@ trait ResolvesEnvironmentContext
     protected function clusterNodeCount(string $context): int
     {
         $out = trim(Process::run(
-            'kubectl --context '.escapeshellarg($context).' get nodes -o jsonpath='.escapeshellarg('{.items[*].metadata.name}'),
+            Kubectl::forContext($context)->prefix().' get nodes -o jsonpath='.escapeshellarg('{.items[*].metadata.name}'),
         )->output());
 
         return $out === '' ? 0 : count(preg_split('/\s+/', $out) ?: []);
@@ -375,7 +417,7 @@ trait ResolvesEnvironmentContext
      */
     protected function availableKubeContexts(): array
     {
-        $lines = explode("\n", Process::run('kubectl config get-contexts -o name')->output());
+        $lines = explode("\n", Process::run(Kubectl::forContext(null)->prefix().' config get-contexts -o name')->output());
 
         return array_values(array_filter(array_map('trim', $lines)));
     }
@@ -383,6 +425,6 @@ trait ResolvesEnvironmentContext
     /** The kubeconfig's currently active context, or '' when there isn't one. */
     protected function currentKubeContext(): string
     {
-        return trim(Process::run('kubectl config current-context')->output());
+        return trim(Process::run(Kubectl::forContext(null)->prefix().' config current-context')->output());
     }
 }

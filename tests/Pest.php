@@ -15,6 +15,7 @@ use App\Data\ConfigData;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\InteractsWithArchitecturalEngine;
 use Laravel\Prompts\Prompt;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
@@ -23,7 +24,18 @@ use Tests\TestCase;
 // global-namespace code in a matching `namespace { ... }` block).
 require_once __DIR__.'/Support/KubectlExecMock.php';
 
-uses(TestCase::class)->in('Feature', 'Unit');
+// openBaoFake() — path-pattern-keyed Saloon fake for openBaoApi(), used
+// across every test that exercises the OpenBao-backed secrets manager.
+require_once __DIR__.'/Support/OpenBaoFakes.php';
+
+pest()->extend(TestCase::class)->in('Feature', 'Unit', 'Integration');
+
+// Prompt::interactive(false) and Sleep::fake() both live in
+// Tests\TestCase::setUp(), not here — a standalone top-level beforeEach()
+// in this file did not reliably take effect for either (confirmed live:
+// real interactive prompts still rendered and blocked on Enter in a real
+// terminal, and polling loops still slept for real), while the identical
+// calls inside setUp() do. See TestCase.php for the full note.
 
 /**
  * Helper to generate manifests and return their content as a string for snapshotting.
@@ -33,11 +45,18 @@ function generateManifests(ConfigData $config): string
     // Bypass all interactive prompts during tests
     Prompt::fallbackUsing(fn () => true);
 
-    $tempDir = sys_get_temp_dir().'/larakube-snapshot-stable-test';
-    if (is_dir($tempDir)) {
-        exec('rm -rf '.escapeshellarg($tempDir));
-    }
-    mkdir($tempDir, 0755, true);
+    // A UNIQUE directory per call, not a shared fixed name — the old fixed
+    // 'larakube-snapshot-stable-test' path was never actually required for
+    // the snapshot normalization below (that already keys off the real
+    // $tempDir value, whatever it is), but it did mean two of these running
+    // concurrently under `pest --parallel` raced the same rm-rf/mkdir/write
+    // cycle (confirmed live: "No such file or directory" on
+    // kustomization.yaml, worker-order-dependent).
+    // deleteWhenDestroyed(): a safety net for the NO_MANIFESTS_GENERATED
+    // early return below, which (same as the pre-existing behavior) skips
+    // the explicit delete() at the bottom of this function.
+    $temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $tempDir = $temporaryDirectory->path();
 
     $config->setPath($tempDir);
 
@@ -108,8 +127,7 @@ function generateManifests(ConfigData $config): string
         $combined .= $content."\n\n";
     }
 
-    // Cleanup
-    exec('rm -rf '.escapeshellarg($tempDir));
+    $temporaryDirectory->delete();
 
     return $combined;
 }
@@ -122,8 +140,8 @@ function generateManifestsAsArray(ConfigData $config): array
     // Bypass all interactive prompts during tests
     Prompt::fallbackUsing(fn () => true);
 
-    $tempDir = sys_get_temp_dir().'/larakube-array-test-'.uniqid();
-    mkdir($tempDir, 0755, true);
+    $temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $tempDir = $temporaryDirectory->path();
 
     $config->setPath($tempDir);
     $config->resolveDependencies();
@@ -191,7 +209,7 @@ function generateManifestsAsArray(ConfigData $config): array
         }
     }
 
-    exec('rm -rf '.escapeshellarg($tempDir));
+    $temporaryDirectory->delete();
 
     return $manifests;
 }
@@ -225,4 +243,90 @@ expect()->extend('toBeOne', function () {
 function something(): void
 {
     // ..
+}
+
+/**
+ * Process fakes for a `{tool}:remove` run against one registered instance:
+ * removal targets come from the tool registry, so an empty registry means
+ * nothing to remove. Spread first into Process::fake() so these win.
+ *
+ * @return array<string, mixed>
+ */
+function registeredToolRemoveFakes(string $removeCommand, string $instance = '', string $host = 'tool.example.com'): array
+{
+    $tool = collect(App\Enums\ClusterTool::cases())->first(fn ($t) => $t->removeCommand() === $removeCommand || "{$t->value}:remove" === $removeCommand);
+
+    return [
+        '*get secret larakube-tools-registry*' => Illuminate\Support\Facades\Process::result(output: base64_encode(json_encode([
+            ['tool' => $tool->value, 'instance' => $instance, 'host' => $host],
+            ...($tool === App\Enums\ClusterTool::ZITADEL ? [] : [ssoRegistryRow()]),
+        ]))),
+        '*create namespace larakube-shared*' => Illuminate\Support\Facades\Process::result(),
+        '*create secret generic larakube-tools-registry*' => Illuminate\Support\Facades\Process::result(),
+    ];
+}
+
+/**
+ * The Secret a process applied on stdin (Kubectl::putSecret()), with its values
+ * decoded, or null when the process applied something else.
+ *
+ * @return array{name: string, namespace: string, data: array<string, string>, labels: array<string, string>}|null
+ */
+function appliedSecret(Illuminate\Process\PendingProcess $process): ?array
+{
+    $manifest = json_decode((string) $process->input, true);
+    if (! is_array($manifest) || ($manifest['kind'] ?? null) !== 'Secret') {
+        return null;
+    }
+
+    return [
+        'name' => (string) $manifest['metadata']['name'],
+        'namespace' => (string) ($manifest['metadata']['namespace'] ?? ''),
+        'data' => array_map(fn ($value) => (string) base64_decode((string) $value), $manifest['data'] ?? []),
+        'labels' => $manifest['metadata']['labels'] ?? [],
+    ];
+}
+
+/**
+ * Registers an OpenBao install in the fake tool registry, so the Secrets helpers
+ * resolve its names (openbao-secrets-example-com, openbao-secrets-secrets-example-com).
+ */
+function openBaoRegistered(string $host = 'secrets.example.com'): Tests\Support\FakeToolRegistry
+{
+    return Tests\Support\FakeToolRegistry::install([
+        ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => $host],
+        ssoRegistryRow(),
+    ]);
+}
+
+/**
+ * Registers a Zitadel install in the fake tool registry, so the SSO helpers
+ * resolve its names (zitadel-sso-example-com, zitadel-secrets-sso-example-com),
+ * beside the OpenBao one every Secrets helper needs.
+ */
+function ssoRegistered(): Tests\Support\FakeToolRegistry
+{
+    return openBaoRegistered();
+}
+
+/**
+ * The registry row for the Zitadel install ssoRegistered() fakes, for tests that
+ * feed the registry through a faked `get secret larakube-tools-registry`.
+ *
+ * @return array<string, string>
+ */
+function ssoRegistryRow(): array
+{
+    return ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'];
+}
+
+/**
+ * The registry row for the OpenBao install openBaoRegistered() fakes, for tests
+ * that feed the registry through a faked `get secret larakube-tools-registry`.
+ *
+ * @return array<string, string>
+ */
+function openBaoRegistryRow(): array
+{
+    return ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'];
 }

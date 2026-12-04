@@ -25,7 +25,10 @@ spec:
           args: ["/garage", "server"]
           env:
             - name: GARAGE_RPC_SECRET
-              value: "3e8d49cdaecefd63e56dc6d2f791cb60f856cd7471555b038bde1ac0751682a8"
+              valueFrom:
+                secretKeyRef:
+                  name: garage-rpc-secret
+                  key: GARAGE_RPC_SECRET
           ports:
             - name: s3
               containerPort: 3900
@@ -56,7 +59,6 @@ data:
     metadata_dir = "/data/meta"
     data_dir = "/data/data"
     rpc_bind_addr = "[::]:3901"
-    rpc_secret = "3e8d49cdaecefd63e56dc6d2f791cb60f856cd7471555b038bde1ac0751682a8"
 
     # Replication settings for v2.x (1 = single node local dev)
     replication_factor = 1
@@ -64,11 +66,11 @@ data:
     [s3_api]
     s3_region = "us-east-1"
     api_bind_addr = "[::]:3900"
-    root_domain = ".s3.garage-test.kube"
+    root_domain = ".s3.garage-test.test"
 
     [s3_web]
     bind_addr = "[::]:3902"
-    root_domain = ".s3.garage-test.kube"
+    root_domain = ".s3.garage-test.test"
     index = "index.html"
 
     [admin]
@@ -125,7 +127,9 @@ spec:
       labels:
         app: web
     spec:
-      # The app runs as www-data; mounted PVCs (storage/, bootstrap/cache) come up
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
+      # The app runs as www-data; mounted PVCs (storage/) come up
       # root-owned on real block storage (e.g. DOKS do-block-storage), so without
       # this they'd be read-only to the app. fsGroup makes the kubelet chown the
       # volume to this GID and add it to the container's supplementary groups, so
@@ -157,6 +161,16 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+          # Gate liveness/readiness behind startup so a slow first boot
+          # (composer/artisan migrate before the server binds) can't be
+          # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.
+          startupProbe:
+            httpGet:
+              path: /up
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 30
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /up
@@ -172,12 +186,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 30
           volumeMounts:
+            # bootstrap/cache stays in the image: its package list is built with this release's vendor/.
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -227,7 +239,7 @@ metadata:
     traefik.ingress.kubernetes.io/service.serversscheme: http
 spec:
   rules:
-    - host: garage-test.kube
+    - host: garage-test.test
       http:
         paths:
           - path: /
@@ -239,7 +251,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - garage-test.kube
+        - garage-test.test
 
 
 --- FILE: overlays/local/app-volumes.yaml ---
@@ -281,7 +293,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls: "true"
 spec:
   rules:
-    - host: s3.garage-test.kube
+    - host: s3.garage-test.test
       http:
         paths:
           - path: /
@@ -291,7 +303,7 @@ spec:
                 name: garage
                 port:
                   number: 3900
-    - host: s3-web.garage-test.kube
+    - host: s3-web.garage-test.test
       http:
         paths:
           - path: /
@@ -303,8 +315,8 @@ spec:
                   number: 3902
   tls:
     - hosts:
-        - s3.garage-test.kube
-        - s3-web.garage-test.kube
+        - s3.garage-test.test
+        - s3-web.garage-test.test
 
 
 --- FILE: overlays/local/garage-volumes.yaml ---
@@ -313,7 +325,7 @@ kind: PersistentVolume
 metadata:
   name: garage-test-garage-pv
   labels:
-    larakube-project: garage-test
+    luchtech.dev/project: garage-test
 spec:
   capacity:
     storage: 5Gi
@@ -345,8 +357,8 @@ kind: Namespace
 metadata:
   name: garage-test-local
   labels:
-    larakube.io/project: garage-test
-    larakube.io/managed-by: larakube
+    luchtech.dev/project: garage-test
+    luchtech.dev/managed-by: larakube
 
 ---
 
@@ -355,7 +367,7 @@ kind: PersistentVolume
 metadata:
   name: garage-test-laravel-storage-pv
   labels:
-    larakube-project: garage-test
+    luchtech.dev/project: garage-test
 spec:
   capacity:
     storage: 1Gi
@@ -372,7 +384,7 @@ kind: PersistentVolume
 metadata:
   name: garage-test-laravel-data-pv
   labels:
-    larakube-project: garage-test
+    luchtech.dev/project: garage-test
 spec:
   capacity:
     storage: 1Gi
@@ -508,7 +520,7 @@ metadata:
 spec:
   tls:
     - hosts:
-        - garage-test.kube
+        - garage-test.test
 
 
 --- FILE: overlays/production/app-volumes.yaml ---
@@ -593,7 +605,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
 spec:
   rules:
-    - host: garage-test.kube
+    - host: garage-test.test
       http:
         paths:
           - path: /
@@ -605,7 +617,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - garage-test.kube
+        - garage-test.test
       secretName: garage-test-tls
 
 

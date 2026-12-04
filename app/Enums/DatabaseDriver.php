@@ -27,6 +27,20 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
 {
     use GeneratesProjectInfrastructure, ProvidesCommandOptions, ProvidesSelectOptions;
 
+    /** What a tenant allocation prints when the Commons Postgres has no pgvector to turn on. */
+    public const PGVECTOR_MISSING = 'larakube: pgvector is not available on this Postgres';
+
+    /** Plain Postgres. Debian trixie, like the pgvector image below. */
+    public const POSTGRES_IMAGE = 'postgres:17.12';
+
+    /**
+     * Postgres with the pgvector extension's files added (built FROM
+     * postgres:17-trixie). Pinned to the same major and Debian release as
+     * POSTGRES_IMAGE, so a data folder moves between the two with no dump and
+     * no reindex. The extension does nothing until `CREATE EXTENSION vector`.
+     */
+    public const PGVECTOR_IMAGE = 'pgvector/pgvector:0.8.7-pg17-trixie';
+
     public function getPodName(?ConfigData $config = null): string
     {
         return $this->value;
@@ -97,7 +111,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
                 // Skip envs where this service is externally managed — it has
                 // no in-cluster volumes there (a delete-patch removes the
                 // workload instead).
-                if (in_array($this->value, $config->getManaged($env), true)) {
+                if (in_array($this->value, $config->getExternallyHosted($env), true)) {
                     continue;
                 }
                 $dest = "overlays/$env/{$storageDest}";
@@ -124,7 +138,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
             self::MYSQL => 'k8s.mysql.deployment',
             self::MARIADB => 'k8s.mariadb.deployment',
             self::POSTGRESQL => 'k8s.postgres.deployment',
-            self::MONGODB => 'k8s.mongodb.statefulset',
+            self::MONGODB => 'k8s.mongodb.deployment',
             self::SQLITE => null,
         };
     }
@@ -135,7 +149,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
             self::MYSQL => 'base/mysql-deployment.yaml',
             self::MARIADB => 'base/mariadb-deployment.yaml',
             self::POSTGRESQL => 'base/postgres-deployment.yaml',
-            self::MONGODB => 'base/mongodb-statefulset.yaml',
+            self::MONGODB => 'base/mongodb-deployment.yaml',
             self::SQLITE => null,
         };
     }
@@ -156,6 +170,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
             self::MYSQL => 'k8s.mysql.volumes',
             self::MARIADB => 'k8s.mariadb.volumes',
             self::POSTGRESQL => 'k8s.postgres.volumes',
+            self::MONGODB => 'k8s.mongodb.volumes',
             default => null,
         };
     }
@@ -166,6 +181,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
             self::MYSQL => 'mysql-volumes.yaml',
             self::MARIADB => 'mariadb-volumes.yaml',
             self::POSTGRESQL => 'postgres-volumes.yaml',
+            self::MONGODB => 'mongodb-volumes.yaml',
             default => null,
         };
     }
@@ -217,7 +233,9 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
                 'patches' => ['postgres-patch.yaml'],
             ],
             self::MONGODB => [
-                'base' => ['mongodb-statefulset.yaml'],
+                'base' => ['mongodb-deployment.yaml'],
+                'local' => ['mongodb-volumes.yaml'],
+                'cloud' => ['mongodb-volumes.yaml'],
             ],
             self::SQLITE => [],
         };
@@ -234,7 +252,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
         $name = $this->getPodName($config);
 
         return [
-            ['kind' => $this === self::MONGODB ? 'StatefulSet' : 'Deployment', 'name' => $name],
+            ['kind' => 'Deployment', 'name' => $name],
             ['kind' => 'Service', 'name' => $name],
         ];
     }
@@ -244,7 +262,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
         return match ($this) {
             self::MYSQL => 'mysql:8.4',
             self::MARIADB => 'mariadb:11.8',
-            self::POSTGRESQL => ($config?->hasFeature(LaravelFeature::AI)) ? 'pgvector/pgvector:pg17' : 'postgres:17.9',
+            self::POSTGRESQL => ($config?->hasFeature(LaravelFeature::AI)) ? self::PGVECTOR_IMAGE : self::POSTGRES_IMAGE,
             self::MONGODB => 'mongo:7.0',
             self::SQLITE => '',
         };
@@ -413,7 +431,13 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
 
     public function onPostInstall(string $projectPath, ?ConfigData $context = null): void
     {
-        $this->syncEnvFile($projectPath, $this->getEnvironmentVariables($context));
+        // Skipped when the Commons owns this driver: plex:join already wrote the
+        // tenant values, and this would overwrite them with a project-namespace
+        // pod that the overlay's delete-patch has removed. The rest of this hook
+        // still runs — it is not env wiring.
+        if (! $context?->isPlexBacked($this, 'local')) {
+            $this->syncEnvFile($projectPath, $this->getEnvironmentVariables($context));
+        }
 
         if ($this === self::MONGODB) {
             $configPath = "$projectPath/config/database.php";
@@ -487,12 +511,14 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
      * Commons, piped to this engine's admin client (commonsAdminClient). $db/$user
      * are pre-sanitized identifiers; the password is engine-escaped. Null for
      * engines that aren't a relational Commons backend (SQLite is a local file;
-     * MongoDB auto-creates and isn't wired). Pure.
+     * MongoDB auto-creates and isn't wired). `$withVector` also turns on
+     * pgvector in a Postgres tenant's database (Laravel AI): the extension is not
+     * trusted, so the tenant cannot create it and the admin does it here. Pure.
      */
-    public function commonsTenantSql(string $db, string $user, string $password): ?string
+    public function commonsTenantSql(string $db, string $user, string $password, bool $withVector = false): ?string
     {
         return match ($this) {
-            self::POSTGRESQL => $this->postgresCommonsCreateSql($db, $user, $password),
+            self::POSTGRESQL => $this->postgresCommonsCreateSql($db, $user, $password, $withVector),
             self::MYSQL, self::MARIADB => $this->mysqlCommonsCreateSql($db, $user, $password),
             default => null,
         };
@@ -506,8 +532,9 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
     {
         return match ($this) {
             self::POSTGRESQL => implode("\n", [
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{$db}' AND pid <> pg_backend_pid();",
-                "DROP DATABASE IF EXISTS \"{$db}\";",
+                // FORCE closes connections and drops in one step: a pooled
+                // app can't reconnect in between and block the drop.
+                "DROP DATABASE IF EXISTS \"{$db}\" WITH (FORCE);",
                 "DROP ROLE IF EXISTS \"{$user}\";",
             ]),
             self::MYSQL, self::MARIADB => implode("\n", [
@@ -596,6 +623,71 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
     }
 
     /**
+     * SQL prepended to a dump before it is replayed into an EXISTING database.
+     *
+     * Two problems, one preamble, Postgres only:
+     *
+     * 1. `pg_dump --no-owner` emits no DROP statements, so replaying it into a
+     *    populated database fails on the first CREATE TABLE ("already exists").
+     *    Clearing the schema is the only way to make an already-taken archive
+     *    restorable — adding --clean to the dump would only help future ones.
+     *
+     * 2. Objects are owned by whoever creates them, and Commons tenants own
+     *    their own schema (see postgresCommonsCreateSql). Restoring as the
+     *    superuser would leave every table owned by `postgres`, and the app —
+     *    which logs in as the tenant role — would get "permission denied" on
+     *    its own data. SET ROLE hands the session to the tenant for the rest of
+     *    the replay, without needing the tenant's password.
+     *
+     * MySQL and MariaDB need neither: mysqldump emits DROP TABLE IF EXISTS by
+     * default, and their privileges are GRANT-based on the database rather than
+     * per-object ownership.
+     *
+     * The database name IS the tenant role name — see postgresCommonsCreateSql.
+     */
+    public function commonsRestorePreamble(string $db): string
+    {
+        return match ($this) {
+            self::POSTGRESQL => implode("\n", [
+                'DROP SCHEMA IF EXISTS public CASCADE;',
+                "CREATE SCHEMA public AUTHORIZATION \"{$db}\";",
+                "SET ROLE \"{$db}\";",
+                '',
+            ]),
+            default => '',
+        };
+    }
+
+    /**
+     * The in-pod command that loads a SQL dump (piped on stdin) back into an
+     * existing Commons database, as the admin — the exact inverse of
+     * commonsBackupCommand(), which dumps as the admin too.
+     *
+     * Distinct from commonsRestoreCommand() above: that one connects as the
+     * tenant role so Postgres object ownership lands on the tenant, which is
+     * what plex:join needs. A backup dump is taken with --no-owner and restored
+     * by an operator during an incident, when the tenant password is exactly
+     * the sort of thing that may not be to hand.
+     */
+    public function commonsAdminRestoreCommand(string $db): string
+    {
+        return match ($this) {
+            // ON_ERROR_STOP is load-bearing: without it psql prints errors,
+            // continues, and still exits 0 — a failed restore reporting success.
+            //
+            // --single-transaction matters just as much, because the preamble
+            // DROPs the schema before the dump repopulates it. Statement-level
+            // autocommit would leave a failure halfway through as an emptied
+            // database with no way back; inside one transaction the DROP rolls
+            // back too, so a failed restore leaves the app exactly as it was.
+            self::POSTGRESQL => "psql -U postgres -v ON_ERROR_STOP=1 --single-transaction -d {$db}",
+            self::MYSQL => "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" {$db}",
+            self::MARIADB => "mariadb -uroot -p\"\$MYSQL_ROOT_PASSWORD\" {$db}",
+            default => '',
+        };
+    }
+
+    /**
      * The in-pod command that dumps a tenant database to stdout (the plex:leave
      * safety backup). $db is a sanitized identifier. Same sh -c invocation as
      * commonsAdminClient so the password env var expands in the pod.
@@ -608,6 +700,43 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
             self::MARIADB => "mariadb-dump -uroot -p\"\$MYSQL_ROOT_PASSWORD\" {$db}",
             default => '',
         };
+    }
+
+    /**
+     * List every non-system database in the Commons pod, one per line.
+     *
+     * The companion to commonsBackupCommand(): a backup that knows how to dump
+     * a database but not how to find one is only useful on the driver whose
+     * catalogue query happens to be hardcoded.
+     */
+    public function commonsListDatabasesCommand(): string
+    {
+        // Nowdocs: these carry both quote styles and a literal $VAR the pod's
+        // shell must expand, so nothing here may be interpolated by PHP.
+        return match ($this) {
+            self::POSTGRESQL => <<<'SQL'
+                psql -U postgres -tAc "select datname from pg_database where datistemplate = false and datname <> 'postgres'"
+                SQL,
+            self::MYSQL => <<<'SQL'
+                mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e "select schema_name from information_schema.schemata where schema_name not in ('mysql','information_schema','performance_schema','sys')"
+                SQL,
+            self::MARIADB => <<<'SQL'
+                mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e "select schema_name from information_schema.schemata where schema_name not in ('mysql','information_schema','performance_schema','sys')"
+                SQL,
+            default => '',
+        };
+    }
+
+    /**
+     * Whether this engine ships a Commons dump/list pair the backup job can run.
+     *
+     * Not a claim that the others are un-backupable: SQLite is a file the volume
+     * archive already captures, and MongoDB has mongodump. Neither is a Commons
+     * engine (see isPlexReady()), so neither has a command defined here.
+     */
+    public function hasCommonsDumpCommand(): bool
+    {
+        return $this->commonsBackupCommand('x') !== '' && $this->commonsListDatabasesCommand() !== '';
     }
 
     public function commonsServiceName(): ?string
@@ -636,15 +765,70 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
     }
 
     /**
+     * Whether this engine has a connection pooler wired into the Commons.
+     * See plans/active/commons-connection-pooling.md — MongoDB drivers pool
+     * client-side (max_connections isn't the same constraint there) and
+     * SQLite is a local file, so both are permanently false rather than a
+     * future TODO.
+     */
+    public function supportsPooling(): bool
+    {
+        return match ($this) {
+            self::POSTGRESQL => true,
+            // MySQL/MariaDB: ProxySQL is the pick (MaxScale is BSL — see
+            // oss-tools-licensing-audit.md), not wired until a MySQL/MariaDB
+            // Commons actually exists.
+            self::MYSQL, self::MARIADB, self::MONGODB, self::SQLITE => false,
+        };
+    }
+
+    public function poolerImage(): ?string
+    {
+        return match ($this) {
+            self::POSTGRESQL => 'edoburu/pgbouncer:v1.25.2-p0',
+            default => null,
+        };
+    }
+
+    public function poolerPort(): int
+    {
+        return match ($this) {
+            self::POSTGRESQL => 6432,
+            default => 0,
+        };
+    }
+
+    /**
+     * The Service name the pooler's own upstream connection (and any admin
+     * tooling that must bypass the pool) targets — never the tenant-facing
+     * `postgres` Service name, which the pooler occupies once enabled.
+     */
+    public function poolerPrimaryServiceName(): ?string
+    {
+        return match ($this) {
+            self::POSTGRESQL => 'postgres-primary',
+            default => null,
+        };
+    }
+
+    public function poolerConfigView(): ?string
+    {
+        return match ($this) {
+            self::POSTGRESQL => 'k8s.plex.pgbouncer-config',
+            default => null,
+        };
+    }
+
+    /**
      * Postgres: role first (the db is created OWNED BY it); the tenant owns its
      * database + the public schema so migrations can create tables (PG 15+ locks
      * `public` down for non-owners) — full per-tenant isolation, no shared grants.
      */
-    private function postgresCommonsCreateSql(string $db, string $role, string $password): string
+    private function postgresCommonsCreateSql(string $db, string $role, string $password, bool $withVector = false): string
     {
         $pw = str_replace("'", "''", $password);
 
-        return implode("\n", [
+        return implode("\n", array_filter([
             "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{$role}') THEN CREATE ROLE \"{$role}\" LOGIN PASSWORD '{$pw}'; END IF; END \$\$;",
             "ALTER ROLE \"{$role}\" PASSWORD '{$pw}';",
             "SELECT 'CREATE DATABASE \"{$db}\" OWNER \"{$role}\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{$db}')\\gexec",
@@ -652,7 +836,13 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
             "GRANT ALL PRIVILEGES ON DATABASE \"{$db}\" TO \"{$role}\";",
             "\\connect \"{$db}\"",
             "ALTER SCHEMA public OWNER TO \"{$role}\";",
-        ]);
+            // Only when this Postgres ships pgvector: a Commons still on the
+            // plain image would otherwise fail the whole allocation. The
+            // notice tells the caller to update the Commons.
+            $withVector
+                ? "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') THEN CREATE EXTENSION IF NOT EXISTS vector; ELSE RAISE NOTICE '".self::PGVECTOR_MISSING."'; END IF; END \$\$;"
+                : null,
+        ]));
     }
 
     /**

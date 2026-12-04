@@ -35,8 +35,20 @@ class StackData extends Data
          * @var array<int, string>
          */
         public array $bindings = [],
+        /** Cloud account identifier: AWS profile name or GCP account email. */
+        public ?string $account = null,
+        /** Cloud project identifier: GCP project ID. */
+        public ?string $projectId = null,
         /** ISO-8601 creation timestamp. */
         public ?string $createdAt = null,
+        /** Path to the SSH private key used to provision this stack (if VPS). */
+        public ?string $sshKey = null,
+        /** What the server is for: "deploy" (apps and tools run here) or "dev" (a development machine, no deploy cluster). */
+        public string $role = 'deploy',
+        /** For a dev box: the port on this computer that its cluster API is tunnelled to over SSH. */
+        public ?int $tunnelPort = null,
+        /** SSH port for a VPS or dev box (default 22). */
+        public int $port = 22,
     ) {}
 
     /** Add an "appName/env" binding (idempotent). */

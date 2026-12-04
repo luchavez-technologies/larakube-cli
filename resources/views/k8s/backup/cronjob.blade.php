@@ -1,0 +1,317 @@
+{{-- Folded into the config-checksum so a template-text-only edit still rolls
+     the CronJob's next Job — the script lives in the manifest, not a mounted
+     file, so nothing else would notice a change. --}}
+@php
+    $__tplHash = substr(hash_file('sha256', resource_path('views/k8s/backup/cronjob.blade.php')), 0, 12);
+
+    // Rendered from InteractsWithBackup::backupVolumeTargets() so the schedule
+    // and `backup:run` can never disagree about what is worth keeping.
+    $namespaces = collect($volumes)->pluck('namespace')->push('larakube-plex')->unique()->sort()->values();
+
+    $pruneAfterDays = $pruneAfterDays ?? 0;
+@endphp
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: larakube-backup
+  namespace: larakube-shared
+---
+# The job streams dumps out through `kubectl exec` rather than mounting the six
+# ReadWriteOnce volumes it would otherwise need — that would pin the job to one
+# node and couple it to every tool's storage layout.
+#
+# The cost is this permission set. `pods/exec` is effectively root inside those
+# pods, so it is scoped by RoleBinding to only the namespaces that actually hold
+# backed-up data, and to no others.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: larakube-backup
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list"]
+@foreach($namespaces as $ns)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: larakube-backup
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: larakube-backup
+subjects:
+  - kind: ServiceAccount
+    name: larakube-backup
+    namespace: larakube-shared
+@endforeach
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: larakube-backup
+  namespace: larakube-shared
+  labels:
+    app: larakube-backup
+spec:
+  schedule: "{{ $schedule }}"
+  # Without this, Kubernetes interprets the schedule in the
+  # kube-controller-manager's timezone — UTC on essentially every cluster. A
+  # "3am" backup then lands mid-morning for anyone east of London, running
+  # pg_dump and a multi-megabyte upload straight through their business hours.
+  # Requires Kubernetes >= 1.27.
+  timeZone: "{{ $timezone }}"
+  # Two concurrent backups would interleave dumps into one corrupt archive.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          annotations:
+            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).$pruneAfterDays), 0, 16) }}"
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: larakube-backup
+          volumes:
+            - name: work
+              emptyDir: {}
+          initContainers:
+            # Dump. kubectl reaches each tool's own pod, so pg_dump and tar run
+            # where the data already is — this image needs neither.
+            #
+            # Not bitnami/kubectl: Bitnami withdrew their Docker Hub images in
+            # 2025 and the tag now 404s. alpine/k8s is maintained and carries a
+            # shell, which the official registry.k8s.io/kubectl (distroless)
+            # does not.
+            - name: dump
+              image: alpine/k8s:1.34.1
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  set -euo pipefail
+                  cd /work
+
+                  # Every stage reads this. Generating the stamp at upload time
+                  # instead would name the prefix an hour after the dumps it
+                  # holds, and two stages could disagree about where they are.
+                  date +%Y-%m-%d-%H%M%S > STAMP
+                  echo "› backup $(cat STAMP)"
+
+                  echo "› databases ({{ $dbDriver }})"
+                  DBS=$(kubectl exec deploy/{{ $dbService }} -n larakube-plex -c {{ $dbService }} -- \
+                    sh -c {!! escapeshellarg($dbListCommand) !!})
+
+                  if [ -z "$DBS" ]; then
+                    echo "no databases found — refusing to upload an empty backup" >&2
+                    exit 1
+                  fi
+
+                  for db in $DBS; do
+                    db=$(echo "$db" | tr -d '\r')
+                    [ -z "$db" ] && continue
+                    echo "  $db"
+                    CMD=$(printf '%s' {!! escapeshellarg($dbDumpTemplate) !!} | sed "s|__DB__|$db|g")
+                    kubectl exec deploy/{{ $dbService }} -n larakube-plex -c {{ $dbService }} -- \
+                      sh -c "$CMD" | gzip > "db-$db.sql.gz"
+                    # A dump that exits 0 having written nothing is a real
+                    # failure mode; treat a stub file as one.
+                    [ "$(stat -c%s "db-$db.sql.gz")" -ge 100 ] || { echo "dump of $db is empty" >&2; exit 1; }
+                  done
+
+                  # A volume target is archived on its own terms: one that
+                  # cannot be reached is recorded in MISSING and skipped, and
+                  # the rest of the run continues.
+                  #
+                  # This list is frozen at `backup:schedule` time, so a tool
+                  # renamed afterwards points at a Deployment that no longer
+                  # exists. Aborting the whole run on the first such target is
+                  # how one rename cost three consecutive nights of backups —
+                  # databases already dumped, nothing uploaded, and the only
+                  # symptom a Failed Job nobody was watching. Now the archive
+                  # still lands, the manifest names what is absent from it, and
+                  # the Job still fails so the alarm is real.
+                  echo "› volumes"
+                  : > MISSING
+@foreach($volumes as $v)
+                  echo "  {{ $v['name'] }}"
+                  if kubectl exec deploy/{{ $v['deployment'] }} -n {{ $v['namespace'] }} -c {{ $v['container'] }} -- \
+                       tar czf - -C {{ dirname($v['paths'][0]) }} {{ implode(' ', array_map('basename', $v['paths'])) }} > "vol-{{ $v['name'] }}.tar.gz" 2> "err-{{ $v['name'] }}"; then
+                    [ "$(stat -c%s "vol-{{ $v['name'] }}.tar.gz")" -ge 50 ] && ARCHIVED=yes || ARCHIVED=no
+                  else
+                    ARCHIVED=no
+                  fi
+                  if [ "$ARCHIVED" = no ]; then
+                    echo "    ✗ {{ $v['name'] }}: $(tr '\n' ' ' < "err-{{ $v['name'] }}" | tail -c 200)" >&2
+                    rm -f "vol-{{ $v['name'] }}.tar.gz"
+                    echo "{{ $v['name'] }}" >> MISSING
+                  fi
+                  rm -f "err-{{ $v['name'] }}"
+@endforeach
+
+                  if [ -s MISSING ]; then
+                    echo "⚠ incomplete — could not archive: $(tr '\n' ' ' < MISSING)" >&2
+                  else
+                    rm -f MISSING
+                  fi
+
+                  ls -lh db-*.sql.gz vol-*.tar.gz
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+              resources:
+                requests: { memory: 128Mi, cpu: 100m }
+                limits: { memory: 1Gi, cpu: 1000m }
+            # Encrypt. A separate stage only because no maintained image ships
+            # both kubectl and the openssl CLI — alpine/k8s has no openssl and
+            # amazon/aws-cli has neither.
+            #
+            # Deliberately NOT the Commons database image: that would only be
+            # "already on the node" for whichever engine this cluster happens to
+            # run, and would need re-checking for openssl per driver.
+            #
+            # This is not an isolation boundary: every container here shares the
+            # same emptyDir, so the plaintext dumps are visible to all of them
+            # until this step replaces them. The boundary that matters is that
+            # nothing unencrypted is ever uploaded.
+            - name: encrypt
+              image: alpine/openssl:3.5.4
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  cd /work
+                  for f in db-*.sql.gz vol-*.tar.gz; do
+                    [ -e "$f" ] || continue
+                    openssl enc -aes-256-cbc -pbkdf2 -salt -pass "env:PASSPHRASE" \
+                      -in "$f" -out "$f.enc"
+                    rm -f "$f"
+                  done
+                  ls -lh ./*.enc
+              env:
+                - name: PASSPHRASE
+                  valueFrom:
+                    secretKeyRef: { name: larakube-backup-config, key: passphrase }
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+              resources:
+                requests: { memory: 64Mi, cpu: 100m }
+                limits: { memory: 512Mi, cpu: 1000m }
+          containers:
+            # Upload only. No plaintext dump exists by this point.
+            - name: upload
+              image: amazon/aws-cli:2.27.22
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  cd /work
+                  PREFIX="larakube/$(cat STAMP)"
+                  ITEMS=""
+
+                  for f in ./*.enc; do
+                    f="${f#./}"
+                    base="${f%.enc}"
+                    case "$base" in
+                      db-*)  KIND=database; NAME="${base#db-}";  NAME="${NAME%.sql.gz}" ;;
+                      vol-*) KIND=volume;   NAME="${base#vol-}"; NAME="${NAME%.tar.gz}" ;;
+                      *) continue ;;
+                    esac
+                    aws --endpoint-url "$ENDPOINT" --no-progress s3 cp "$f" "s3://$BUCKET/$PREFIX/$f"
+                    ITEMS="$ITEMS{\"kind\":\"$KIND\",\"name\":\"$NAME\",\"object\":\"$f\",\"bytes\":$(stat -c%s "$f")},"
+                  done
+
+                  # Volume targets the dump stage could not reach. Named in
+                  # the manifest so a restore can see what this archive is NOT
+                  # a complete copy of, rather than discovering it mid-recovery.
+                  MISSED=""
+                  if [ -f MISSING ]; then
+                    while IFS= read -r m; do
+                      [ -n "$m" ] && MISSED="$MISSED\"$m\","
+                    done < MISSING
+                  fi
+
+                  # LAST, and only if every object above landed: the manifest is
+                  # the commit marker. Without it this prefix is invisible to
+                  # backup:list and refused by backup:restore, which is exactly
+                  # what a half-uploaded backup should be.
+                  printf '{"version":1,"taken_at":"%s","engine":"%s","items":[%s],"missing":[%s]}' \
+                    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "{{ $dbDriver }}" "${ITEMS%,}" "${MISSED%,}" > manifest.json
+                  aws --endpoint-url "$ENDPOINT" --no-progress s3 cp manifest.json "s3://$BUCKET/$PREFIX/manifest.json"
+                  echo "stored s3://$BUCKET/$PREFIX/ ($(echo "$ITEMS" | tr -cd ',' | wc -c) objects)"
+
+@if($pruneAfterDays > 0)
+                  # Prune LAST and only after this run's own manifest is safely
+                  # uploaded — never risk deleting older archives before a
+                  # newer one is confirmed to exist. Age-based only: a real
+                  # GFS (daily/weekly/monthly) policy is `backup:prune`, run
+                  # separately by choice, not folded in here.
+                  echo "› pruning backups older than {{ $pruneAfterDays }}d"
+                  CUTOFF_EPOCH=$(date -u -d "-{{ $pruneAfterDays }} days" +%s)
+                  PREFIXES=$(aws --endpoint-url "$ENDPOINT" --no-progress s3api list-objects-v2 \
+                    --bucket "$BUCKET" --prefix "larakube/" --delimiter "/" \
+                    --query 'CommonPrefixes[].Prefix' --output text 2>/dev/null || true)
+                  [ "$PREFIXES" = "None" ] && PREFIXES=""
+                  for p in $PREFIXES; do
+                    STAMP_NAME=$(basename "$p")
+                    [ "$STAMP_NAME" = "$(cat STAMP)" ] && continue
+                    STAMP_ISO=$(echo "$STAMP_NAME" | sed -E 's/^([0-9]{4}-[0-9]{2}-[0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})$/\1 \2:\3:\4/')
+                    STAMP_EPOCH=$(date -u -d "$STAMP_ISO" +%s 2>/dev/null || echo 0)
+                    if [ "$STAMP_EPOCH" -gt 0 ] && [ "$STAMP_EPOCH" -lt "$CUTOFF_EPOCH" ]; then
+                      echo "  deleting $p"
+                      aws --endpoint-url "$ENDPOINT" --no-progress s3 rm "s3://$BUCKET/$p" --recursive >/dev/null \
+                        || echo "    ✗ failed to delete $p" >&2
+                    fi
+                  done
+@endif
+
+                  # Fail AFTER the upload, never before it. An incomplete backup
+                  # in the bucket beats no backup at all, but the Job must still
+                  # go red — a silent partial is how a gap survives unnoticed
+                  # until the restore that needed it.
+                  if [ -f MISSING ]; then
+                    echo "INCOMPLETE — not in this backup: $(tr '\n' ' ' < MISSING)" >&2
+                    exit 1
+                  fi
+              env:
+                - name: ENDPOINT
+                  valueFrom:
+                    secretKeyRef: { name: larakube-backup-config, key: endpoint }
+                - name: BUCKET
+                  valueFrom:
+                    secretKeyRef: { name: larakube-backup-config, key: bucket }
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: { name: larakube-backup-config, key: access-key }
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: { name: larakube-backup-config, key: secret-key }
+                - name: AWS_DEFAULT_REGION
+                  valueFrom:
+                    secretKeyRef: { name: larakube-backup-config, key: region }
+                # From aws-cli 2.23 the client sends x-amz-checksum-crc32 by
+                # default, which R2 and B2 reject with an opaque error.
+                - name: AWS_REQUEST_CHECKSUM_CALCULATION
+                  value: "when_required"
+                - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+                  value: "when_required"
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+              resources:
+                requests: { memory: 64Mi, cpu: 50m }
+                limits: { memory: 512Mi, cpu: 500m }

@@ -2,23 +2,28 @@
 
 namespace App\Commands;
 
-use App\Contracts\HasReloadCommand;
-use App\Data\ConfigData;
+use App\Enums\AppFramework;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
-use App\Enums\ScoutDriver;
+use App\Enums\SearchDriver;
 use App\Enums\StorageDriver;
+use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
+use App\Traits\CollectsReminders;
 use App\Traits\DeploysMonitoringExporters;
 use App\Traits\DetectsWsl;
 use App\Traits\EnsuresHostDependencies;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\HasConsoleInteraction;
+use App\Traits\InstallsPodman;
 use App\Traits\InteractsWithArchitecturalEngine;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithDocker;
 use App\Traits\InteractsWithEnvironments;
+use App\Traits\InteractsWithGlobalConfig;
 use App\Traits\InteractsWithHosts;
 use App\Traits\InteractsWithKustomize;
+use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithSslTrust;
 use App\Traits\InteractsWithTraefik;
@@ -33,17 +38,18 @@ use function Laravel\Prompts\info;
 use function Laravel\Prompts\select;
 
 use LaravelZero\Framework\Commands\Command;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class UpCommand extends Command
 {
-    use DeploysMonitoringExporters, DetectsWsl, EnsuresHostDependencies, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithClusterContext, InteractsWithDocker, InteractsWithEnvironments, InteractsWithHosts, InteractsWithKustomize, InteractsWithProjectConfig, InteractsWithSslTrust, InteractsWithTraefik, LaraKubeOutput, ManagesCompanions, ManagesLocalCa, StreamsProcessOutput;
+    use CollectsReminders, DeploysMonitoringExporters, DetectsWsl, EnsuresHostDependencies, GeneratesProjectInfrastructure, HasConsoleInteraction, InstallsPodman, InteractsWithArchitecturalEngine, InteractsWithClusterContext, InteractsWithDocker, InteractsWithEnvironments, InteractsWithGlobalConfig, InteractsWithHosts, InteractsWithKustomize, InteractsWithPlex, InteractsWithProjectConfig, InteractsWithSslTrust, InteractsWithTraefik, LaraKubeOutput, ManagesCompanions, ManagesLocalCa, StreamsProcessOutput;
 
     /**
      * The name and signature of the console command.
      *
      * @var string
      */
-    protected $signature = 'up {environment=local : The environment to orchestrate (default: local)}
+    protected $signature = 'up {environment=local : Only local; other environments are accepted with --dry-run to check their manifests}
                             {--console : Open the LaraKube Console after deployment}
                             {--no-console : Disable the console prompt}
                             {--no-k8s : Skip syncing local Kubernetes manifests}
@@ -74,6 +80,18 @@ class UpCommand extends Command
             return 1;
         }
 
+        // up only ever runs on this machine's cluster. Given another environment it would apply that
+        // environment's manifests here, not to its server; cloud:deploy is what deploys there.
+        $environment = (string) ($this->argument('environment') ?? 'local');
+
+        if ($environment !== 'local' && ! $this->option('dry-run')) {
+            $this->laraKubeError("`larakube up` runs your local cluster only, so it won't touch '{$environment}'.");
+            $this->line("  To deploy '{$environment}' to its server, run: <fg=yellow>larakube cloud:deploy {$environment}</>");
+            $this->line("  To only check '{$environment}' manifests, run: <fg=yellow>larakube up {$environment} --dry-run</>");
+
+            return 1;
+        }
+
         // --- 🐳 STALE DOCKER GROUP CHECK ---
         // Catches the exact trap SetupCommand's "run newgrp docker" reminder is
         // for: usermod added the user to the docker group, but this terminal
@@ -95,7 +113,7 @@ class UpCommand extends Command
             $currentContext = $this->kubectlCurrentContext();
 
             // Scenario A: a local-looking context already exists but isn't
-            // selected (e.g. a cloud context is active while OrbStack/k3s/k3d
+            // selected (e.g. a cloud context is active while OrbStack/k3s
             // sits unused). No single canonical name — findLocalClusterContext()
             // scans the kubeconfig rather than checking one hardcoded string.
             if ($localContext !== null && $currentContext !== $localContext) {
@@ -132,9 +150,8 @@ class UpCommand extends Command
                 $this->newLine();
                 $this->line('  👉 <fg=gray>Suggestions:</>');
                 $this->line('  1. Ensure your Docker daemon / cluster app (OrbStack, Docker Desktop) is running.');
-                $this->line('  2. If using k3d, run: <fg=yellow>k3d cluster start larakube</>');
-                $this->line('  3. If using native k3s, run: <fg=yellow>sudo systemctl start k3s</>');
-                $this->line('  4. If you want to use a different cluster, run: <fg=yellow>larakube context</>');
+                $this->line('  2. If using native k3s, run: <fg=yellow>sudo systemctl start k3s</>');
+                $this->line('  3. If you want to use a different cluster, run: <fg=yellow>larakube context</>');
                 $this->newLine();
 
                 if (confirm('Would you like LaraKube to try starting it now?', true)) {
@@ -244,7 +261,25 @@ class UpCommand extends Command
             return 0;
         }
 
-        $this->ensureHostsAreSet();
+        // Local-only: cloud environments use real domains, not this .kube-style
+        // hosts-file plumbing. Previously called unconditionally regardless of
+        // $environment — ensureHostsAreSet() always operates on the LOCAL host
+        // list internally, so a `larakube up production` run was redundantly
+        // (and confusingly) re-checking/re-prompting about local dev hosts.
+        if ($environment === 'local') {
+            if ($hostsWarning = $this->ensureHostsAreSet()) {
+                $this->reminders[] = $hostsWarning;
+            }
+
+            // Mirrored networking was configured (e.g. by `setup`) but isn't live
+            // yet — the Windows browser won't get its stable 127.0.0.1 until a
+            // one-time `wsl --shutdown`. Re-surface that here so a forgotten
+            // restart doesn't silently leave the churning node-IP hosts entry in
+            // place while everything looks fine.
+            if ($this->mirroredRestartPending()) {
+                $this->reminders[] = 'Mirrored networking is set in ~/.wslconfig but not active yet — run <fg=cyan>wsl --shutdown</> from Windows PowerShell, then reopen your terminal for a stable 127.0.0.1 to the cluster.';
+            }
+        }
 
         $projectPath = getcwd();
         $config = $this->getProjectConfig($projectPath);
@@ -269,8 +304,12 @@ class UpCommand extends Command
 
         // --- 🏗 ARCHITECTURAL SYNC (Local Only) ---
         // Every time we run 'up' locally, we ensure the local overlays
-        // match the current machine's paths (e.g. hostPath code mounts).
+        // match the current machine's paths (e.g. hostPath code mounts)
+        // and ensure any required Plex Commons services are provisioned and live.
         if ($environment === 'local') {
+            // Only wake the Commons services this project already joined; never allocate here.
+            $this->wakeJoinedCommonsServices($config);
+
             $syncK8s = ! $this->option('no-k8s');
             $syncEnv = ! $this->option('no-env');
 
@@ -283,20 +322,24 @@ class UpCommand extends Command
             }
         }
 
+        $framework = $config->framework ?? AppFramework::LARAVEL;
+
         if ($environment === 'local') {
             // 🔒 1. Handle missing .env
             if (! file_exists($projectPath.'/.env')) {
                 if (file_exists($projectPath.'/.env.example')) {
                     $this->laraKubeInfo('No .env file found. Creating from .env.example...');
                     @copy($projectPath.'/.env.example', $projectPath.'/.env');
-                    $this->runStreaming('php artisan key:generate --no-interaction');
-                } else {
+                    if ($postEnvCmd = $framework->postEnvSetupCommand()) {
+                        $this->runStreaming($postEnvCmd);
+                    }
+                } elseif ($framework->requiresEnvFile()) {
                     $this->laraKubeError('No .env or .env.example found! Deployment may fail.');
                 }
             }
 
             // 📦 2. Handle missing dependencies (Surgical)
-            if (! is_dir($projectPath.'/vendor') || ! is_dir($projectPath.'/node_modules')) {
+            if ($framework->hasMissingDependencies($projectPath, $config)) {
                 $this->laraKubeInfo('Missing local dependencies. Orchestrating installation...');
                 $this->installComponents($config);
             }
@@ -309,7 +352,7 @@ class UpCommand extends Command
 
         if (! is_dir(getcwd().'/'.$path)) {
             $this->laraKubeError("Environment '{$environment}' configuration not found!");
-            info('Make sure you are in the root of your Laravel project and the environment exists.');
+            info("Make sure you are in the root of your {$framework->getLabel()} project and the environment exists.");
 
             return 1;
         }
@@ -317,13 +360,15 @@ class UpCommand extends Command
         $this->laraKubeInfo("Targeting environment: {$environment}");
 
         if ($environment === 'local') {
-            $this->withSpin('Ensuring local infrastructure directories exist...', function () use ($projectPath) {
+            $this->withSpin('Ensuring local infrastructure directories exist...', function () use ($projectPath, $framework, $config): void {
                 @mkdir($projectPath.'/.infrastructure/volume_data', 0777, true);
-                $dbFile = $projectPath.'/.infrastructure/volume_data/database.sqlite';
-                if (! file_exists($dbFile)) {
-                    touch($dbFile);
+                if ($framework->usesLocalSqlite($config)) {
+                    $dbFile = $projectPath.'/.infrastructure/volume_data/database.sqlite';
+                    if (! file_exists($dbFile)) {
+                        touch($dbFile);
+                    }
+                    chmod($dbFile, 0666); // User/Group/Others can read/write
                 }
-                chmod($dbFile, 0666); // User/Group/Others can read/write
             });
         }
 
@@ -332,7 +377,9 @@ class UpCommand extends Command
             if (! $this->isTraefikInstalled()) {
                 $this->laraKubeInfo('No Ingress Controller detected in your local cluster.');
                 if (confirm('LaraKube works best with Traefik. Would you like us to install it for you?', true)) {
-                    $this->setupTraefik();
+                    if (! $this->setupTraefik()) {
+                        $this->laraKubeWarn('Traefik install failed — re-run `larakube traefik:setup` to retry.');
+                    }
                 }
             }
 
@@ -352,28 +399,37 @@ class UpCommand extends Command
         // 1. Build image if local (Docker-Compose logic: only if missing or forced)
         if ($environment === 'local' && ! $this->option('no-build')) {
             $imageTag = "{$appName}:local";
+            $imageReady = true;
 
             if ($this->option('build') || ! $this->imageExists($imageTag)) {
                 // Forced, or no image in Docker yet → build (which also sideloads).
-                $this->buildImage($config);
+                $imageReady = $this->buildImage($config);
             } elseif ($this->imageInActiveCluster($imageTag) === false) {
                 // Image is in Docker but the active cluster can't see it — typically
                 // the cluster was recreated or you switched contexts. Import it
                 // without a needless rebuild so pods don't hit ImagePullBackOff.
                 $this->laraKubeInfo("Image '$imageTag' exists but is missing from the active cluster — importing...");
-                $this->sideloadToActiveCluster($imageTag);
+                $imageReady = $this->sideloadToActiveCluster($imageTag);
             } else {
                 $this->laraKubeInfo("Using existing image '$imageTag' (Use --build to force a rebuild)");
+            }
+
+            if (! $imageReady) {
+                $this->laraKubeError('The app image could not be loaded into the cluster, so the app cannot start. Fix the error above, then run larakube up again.');
+
+                return 1;
             }
         }
 
         // 1b. Ensure host has vendor/, node_modules/, and SSR bundle before pods start.
         // Pod start commands assume these are present (via hostPath mount in local).
-        $this->ensureHostDependencies($config, $environment);
+        if (! $framework->isStaticSpa()) {
+            $this->ensureHostDependencies($config, $environment);
+        }
 
         // 2. Ensure Namespace exists
-        $this->withSpin("Ensuring namespace '$namespace' exists...", function () use ($namespace) {
-            Process::run("kubectl create namespace $namespace --dry-run=client -o yaml | kubectl apply -f -");
+        $this->withSpin("Ensuring namespace '$namespace' exists...", function () use ($namespace): void {
+            Process::run(Kubectl::current()->prefix()." create namespace $namespace --dry-run=client -o yaml | kubectl apply -f -");
         });
 
         // 3. Handle .env injection
@@ -385,15 +441,15 @@ class UpCommand extends Command
         // hostPath mount for instant edits without larakube up.
         // REMOTE: ConfigMap/Secret contain all variables (no hostPath mount exists).
         if (file_exists($envPath)) {
-            $this->withSpin('Injecting configuration and blueprint...', function () use ($namespace, $envPath, $projectPath, $config, $environment) {
+            $this->withSpin('Injecting configuration and blueprint...', function () use ($namespace, $envPath, $projectPath, $config, $environment): void {
                 $envLines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-                $publicLiterals = '';
-                $secretLiterals = '';
+                $public = [];
+                $secret = [];
 
                 $serviceConnectionNames = $environment === 'local'
                     ? $config->getServiceConnectionVariableNames($environment)
                     : [];
-                $knownSecrets = array_keys($config->getAllSecretEnvironmentVariables($environment));
+                $classifier = new EnvKeyClassifier($config, $environment);
 
                 foreach ($envLines as $line) {
                     if (str_starts_with(trim($line), '#')) {
@@ -414,11 +470,7 @@ class UpCommand extends Command
                     }
 
                     // HEURISTIC GUARD: Is it a known secret OR does it look like one?
-                    $isSecret = in_array($key, $knownSecrets) ||
-                                str_contains($key, 'PASSWORD') ||
-                                str_contains($key, 'SECRET') ||
-                                str_contains($key, 'KEY') ||
-                                str_contains($key, 'TOKEN');
+                    $isSecret = $classifier->classify($key, $value)->secret;
 
                     // LOCAL only: public (non-secret) vars are filtered to service connection
                     // variables — the rest come from the .env file mount. Secret vars always
@@ -427,29 +479,36 @@ class UpCommand extends Command
                         continue;
                     }
 
-                    $literal = ' --from-literal='.escapeshellarg("$key=$value");
-
                     if ($isSecret) {
-                        $secretLiterals .= $literal;
+                        $secret[$key] = $value;
                     } else {
-                        $publicLiterals .= $literal;
+                        $public[$key] = $value;
                     }
                 }
 
-                // 1. Create Public ConfigMap
-                if (! empty($publicLiterals)) {
-                    Process::run("kubectl create configmap laravel-config -n $namespace $publicLiterals --dry-run=client -o yaml | kubectl apply -f -");
+                // Values go on stdin, never in argv.
+                $configName = $config->getConfigMapName();
+                $secretName = $config->getSecretName();
+                if ($public !== []) {
+                    Kubectl::current()->putConfigMap($namespace, $configName, $public);
+                    if ($configName !== $config->getLegacyConfigMapName()) {
+                        Kubectl::current()->putConfigMap($namespace, $config->getLegacyConfigMapName(), $public);
+                    }
                 }
-
-                // 2. Create Sensitive Secret
-                if (! empty($secretLiterals)) {
-                    Process::run("kubectl create secret generic laravel-secrets -n $namespace $secretLiterals --dry-run=client -o yaml | kubectl apply -f -");
+                if ($secret !== []) {
+                    Kubectl::current()->putSecret($namespace, $secretName, $secret);
+                    if ($secretName !== $config->getLegacySecretName()) {
+                        Kubectl::current()->putSecret($namespace, $config->getLegacySecretName(), $secret);
+                    }
                 }
 
                 // Persist locally and sync blueprint to cluster for resilience
                 $this->saveProjectConfig($projectPath, $config, $environment);
             });
-        } else {
+        } elseif ($framework->requiresEnvFile()) {
+            // A static site legitimately has no .env — create-vite emits none and
+            // a landing page has nothing to configure. Only a server-rendered app
+            // is actually broken by a missing one.
             $this->laraKubeError("Environment file $envFile not found! Deployment may fail due to missing configuration.");
         }
 
@@ -460,41 +519,38 @@ class UpCommand extends Command
         // If a PersistentVolume's path has changed (e.g. cloned to a new location),
         // we must delete the old one because K8s spec.hostPath is immutable.
         if ($environment === 'local') {
-            $this->withSpin('Optimizing local storage bindings...', function () use ($config) {
+            $this->withSpin('Optimizing local storage bindings...', function () use ($config, $framework) {
                 $appName = $config->getName();
-                $pvNames = [
-                    "{$appName}-laravel-storage-pv",
-                    "{$appName}-laravel-data-pv",
-                ];
+                $pvNames = $framework->localPersistentVolumeNames($appName, $config);
 
                 foreach ($pvNames as $pvName) {
-                    $currentPath = Process::run("kubectl get pv {$pvName} -o jsonpath='{.spec.hostPath.path}'")->output();
+                    $currentPath = Process::run(Kubectl::current()->prefix()." get pv {$pvName} -o jsonpath='{.spec.hostPath.path}'")->output();
                     if ($currentPath !== '' && trim($currentPath) !== $config->getPath()) {
                         // Path mismatch! Delete the PV (data is safe because it's a hostPath)
-                        Process::run("kubectl delete pv {$pvName} --grace-period=0 --force");
+                        Process::run(Kubectl::current()->prefix()." delete pv {$pvName} --grace-period=0 --force");
                     }
                 }
 
-                // Driver-managed services (Postgres, MySQL, MariaDB, MinIO,
+                // Driver-managed services (Postgres, MySQL, MariaDB,
                 // SeaweedFS, Garage, Meilisearch, Typesense) each get their own
                 // static hostPath PV named {appName}-{driver}-pv, at
                 // .infrastructure/volume_data/{driver}. Redis has none — a
                 // missing PV just yields an empty jsonpath below, a no-op.
                 foreach ($config->getComponents() as $component) {
                     if (! ($component instanceof DatabaseDriver || $component instanceof CacheDriver
-                        || $component instanceof ScoutDriver || $component instanceof StorageDriver)) {
+                        || $component instanceof SearchDriver || $component instanceof StorageDriver)) {
                         continue;
                     }
 
                     $pvName = "{$appName}-{$component->value}-pv";
-                    $currentPath = trim(Process::run("kubectl get pv {$pvName} -o jsonpath='{.spec.hostPath.path}'")->output());
+                    $currentPath = trim(Process::run(Kubectl::current()->prefix()." get pv {$pvName} -o jsonpath='{.spec.hostPath.path}'")->output());
 
                     if ($currentPath === '') {
                         continue; // no such PV — nothing to check
                     }
 
                     $expectedPath = "{$config->getPath()}/.infrastructure/volume_data/{$component->value}";
-                    $status = trim(Process::run("kubectl get pv {$pvName} -o jsonpath='{.status.phase}'")->output());
+                    $status = trim(Process::run(Kubectl::current()->prefix()." get pv {$pvName} -o jsonpath='{.status.phase}'")->output());
 
                     // Released: its old PVC was deleted (e.g. Plex join/leave
                     // tearing the self-hosted service down and back) but Retain
@@ -505,7 +561,7 @@ class UpCommand extends Command
                     // re-applying recreates an Available PV the new PVC binds
                     // to immediately.
                     if ($status === 'Released' || $currentPath !== $expectedPath) {
-                        Process::run("kubectl delete pv {$pvName} --grace-period=0 --force");
+                        Process::run(Kubectl::current()->prefix()." delete pv {$pvName} --grace-period=0 --force");
                     }
                 }
 
@@ -513,23 +569,37 @@ class UpCommand extends Command
             });
         }
 
-        // Scale down to release file locks (Safe transition)
-        $this->withSpin('Preparing cluster for architectural update...', function () use ($namespace) {
-            Process::run("kubectl scale deployment --all --replicas=0 -n $namespace");
+        // Scale down to release file locks (Safe transition).
+        //
+        // The selector spares a `preview:up` workload: it lives in this same
+        // namespace but not in this overlay, so `--all` would park it at zero
+        // replicas with nothing here to restore it. `!=` also matches objects
+        // lacking the label, so every other workload scales as it did before.
+        // The same goes for a share's tunnel connector, which this overlay does not contain either.
+        $this->withSpin('Preparing cluster for architectural update...', function () use ($namespace): void {
+            Process::run(Kubectl::current()->prefix().' scale deployment --replicas=0 -l '.Kubectl::arg(\App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share')." -n $namespace");
         });
+
+        StorageDriver::ensureStandaloneGarageSecret(Kubectl::current(), $config, $namespace, $environment);
 
         $this->runStreaming($this->kustomizeApplyCommand($path));
 
         // 5a. If monitoring is active, deploy service-level exporters into this namespace
         if ($this->isMonitoringActive()) {
-            $this->withSpin('Wiring monitoring exporters...', function () use ($config, $namespace) {
+            $this->withSpin('Wiring monitoring exporters...', function () use ($config, $namespace): void {
                 $this->ensureMonitoringExporters($config, $namespace);
             });
         }
 
         // 5. Restart deployments to pick up new ConfigMap/Secret changes
         $this->laraKubeInfo('Restarting deployments to apply potential configuration changes...');
-        $this->runStreaming("kubectl rollout restart deployment -n $namespace");
+        $this->runStreaming(Kubectl::current()->prefix().' rollout restart deployment -l '.Kubectl::arg(\App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share')." -n $namespace");
+
+        // The links and the route check below describe a running app, so wait for it. A project that is shared
+        // also answers 502 through its tunnel until its pods are ready.
+        $this->withSpin('Waiting for the app to be ready...', function () use ($namespace): bool {
+            return Process::timeout(150)->run(Kubectl::current()->prefix().' rollout status deployment -l '.Kubectl::arg(\App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share')." -n $namespace --timeout=120s")->successful();
+        });
 
         // 6. Proactive HTTPS Trust Check
         if ($environment === 'local' && str_starts_with($config->getAppUrl(), 'https://') && ! $this->isSslTrusted()) {
@@ -546,57 +616,31 @@ class UpCommand extends Command
             $this->call('console', ['environment' => $environment]);
         }
 
-        $this->renderHotReloadTip($config, $environment);
-
         if ($environment === 'local') {
             $this->ensureProjectCompanions($config, $appName);
             $this->syncCompanionHosts($config);
         }
 
-        $this->newLine();
-        $this->showServiceLinks($config, $environment);
+        // A project made public by `share` keeps its tunnel: the scale-down above spares the connector, and a
+        // stop that left it at zero is undone here. The names are already the project's hosts.
+        if ($environment === 'local' && ($config->getEnvironment('local')?->publicHosts ?? []) !== []) {
+            Process::run(Kubectl::current()->prefix().' scale deployment/larakube-share --replicas=1 -n '.escapeshellarg($namespace));
+        }
 
-        $this->showCompanionAccess($config, $appName, $environment);
+        $reloadable = array_keys(WatchCommand::reloadTargets($config));
+        if ($environment === 'local' && $reloadable !== []) {
+            $this->newLine();
+            $this->laraKubeInfo(ucfirst(implode(', ', $reloadable)).' keep your code in memory and won\'t see edits on their own. '
+                .'Run `larakube watch` to reload them gracefully whenever you save (LaraKube Desktop does this for you).');
+        }
 
-        $this->showArchitecturalInstructions($config);
-
-        $this->renderStarPrompt();
+        $this->renderReminders();
 
         if ($config->id) {
             $this->logToConsole($config->id, 'up', "Deployed project '{$config->getName()}' to {$environment} environment.");
         }
 
         return 0;
-    }
-
-    /**
-     * Print a one-line tip about `larakube watch` if the project has anything
-     * that benefits from hot-reload (Octane workers, Horizon, queues). Skipped
-     * for non-local environments and projects with nothing to reload.
-     */
-    protected function renderHotReloadTip(ConfigData $config, string $environment): void
-    {
-        if ($environment !== 'local') {
-            return;
-        }
-
-        $services = [];
-        foreach ([$config->getServerVariation(), ...$config->getFeatures()] as $candidate) {
-            if (! $candidate instanceof HasReloadCommand) {
-                continue;
-            }
-            if ($candidate->getReloadCommand() === null) {
-                continue;
-            }
-            $services[] = $candidate->getPodName($config);
-        }
-
-        if (empty($services)) {
-            return;
-        }
-
-        $this->newLine();
-        $this->line('  <fg=cyan>💡 Hot-reload tip:</> run <fg=yellow;options=bold>larakube watch</> in another terminal to auto-reload '.implode(' + ', $services).' on PHP code changes.');
     }
 
     /**
@@ -662,23 +706,31 @@ class UpCommand extends Command
             return 1;
         }
 
-        // No Docker at all — offer Docker CLI install or k3s.
-        $this->line('  Neither Docker nor a Kubernetes cluster was found on this WSL2 distro.');
+        // Nothing installed — offer the full WSL runtime picture.
+        $this->line('  Neither a container runtime nor a Kubernetes cluster was found on this WSL2 distro.');
         $this->newLine();
         $this->line('  <fg=gray>Your options:</>');
-        $this->line('  1. <fg=yellow>Install k3s</> — a standalone Kubernetes cluster (recommended, includes its own container runtime).');
-        $this->line('  2. Install Docker Engine — gives you `docker` on WSL2, then use k3s or Docker Desktop.');
+        $this->line('  1. <fg=yellow>Rootless Podman + k3s</> — daemonless build runtime plus a standalone cluster (recommended).');
+        $this->line('  2. Install k3s only — the cluster brings its own containerd; add a build runtime later.');
+        $this->line('  3. Install Docker Engine — gives you `docker` on WSL2, then use k3s or Docker Desktop.');
         $this->newLine();
 
         $choice = select(
             label: 'What would you like to do?',
             options: [
-                'k3s' => 'Install k3s (recommended)',
+                'podman' => 'Install rootless Podman + k3s (recommended)',
+                'k3s' => 'Install k3s only',
                 'docker' => 'Install Docker CLI',
                 'skip' => 'Skip for now',
             ],
-            default: 'k3s',
+            default: 'podman',
         );
+
+        if ($choice === 'podman') {
+            // A build runtime with no cluster still can't run `up`, so follow a
+            // successful Podman install straight into the cluster install.
+            return $this->installRootlessPodman() ? $this->call('cluster:setup') : 1;
+        }
 
         if ($choice === 'k3s') {
             return $this->call('cluster:setup');
@@ -729,8 +781,8 @@ class UpCommand extends Command
         }
 
         // Pre-warm sudo so the credential prompt is interactive.
-        passthru('sudo -v');
-        if ((int) shell_exec('sudo -n true 2>/dev/null; echo $?') !== 0) {
+        $this->warmSudo();
+        if (! Process::run('sudo -n true')->successful()) {
             $this->laraKubeError('sudo authentication failed. Docker installation requires elevated privileges.');
 
             return 1;
@@ -775,12 +827,23 @@ systemctl enable docker 2>/dev/null || true
 systemctl start docker 2>/dev/null || true
 BASH;
 
-        $tmpFile = tempnam(sys_get_temp_dir(), 'larakube_docker_install');
+        // A hardcoded /tmp path would let any local user race it with a
+        // symlink before `sudo bash` executes it. A 0700 directory (no
+        // group/other execute bit — no traversal, so nothing to symlink
+        // over) plus a cryptographically random name (not TemporaryDirectory's
+        // default mt_rand()+microtime(), which a local attacker could
+        // feasibly predict) closes that race.
+        $temporaryDirectory = (new TemporaryDirectory)
+            ->name(bin2hex(random_bytes(16)))
+            ->permission(0700)
+            ->deleteWhenDestroyed()
+            ->create();
+        $tmpFile = $temporaryDirectory->path().'/docker-install.sh';
         file_put_contents($tmpFile, $installScript);
 
         $code = 0;
-        passthru('sudo bash '.escapeshellarg($tmpFile), $code);
-        @unlink($tmpFile);
+        $code = $this->runInteractive('sudo bash '.escapeshellarg($tmpFile));
+        $temporaryDirectory->delete();
 
         if ($code !== 0) {
             $this->laraKubeError('Docker installation failed. Please review the output above.');

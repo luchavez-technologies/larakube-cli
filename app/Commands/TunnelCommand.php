@@ -3,9 +3,11 @@
 namespace App\Commands;
 
 use App\Enums\DatabaseDriver;
+use App\Services\Kubectl;
 use App\Traits\InteractsWithEnvironments;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
+use App\Traits\StreamsProcessOutput;
 use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\multiselect;
@@ -14,7 +16,7 @@ use LaravelZero\Framework\Commands\Command;
 
 class TunnelCommand extends Command
 {
-    use InteractsWithEnvironments, InteractsWithProjectConfig, LaraKubeOutput;
+    use InteractsWithEnvironments, InteractsWithProjectConfig, LaraKubeOutput, StreamsProcessOutput;
 
     /**
      * The name and signature of the console command.
@@ -99,14 +101,14 @@ class TunnelCommand extends Command
             }
             $this->line('');
 
-            $kubectlCmds[] = "kubectl port-forward svc/{$tunnel['svc']} {$tunnel['localPort']}:{$tunnel['targetPort']} -n {$namespace}";
+            $kubectlCmds[] = Kubectl::current()->prefix()." port-forward svc/{$tunnel['svc']} {$tunnel['localPort']}:{$tunnel['targetPort']} -n {$namespace}";
         }
 
         $this->laraKubeInfo('Tunnels active. Press Ctrl+C to stop all.');
 
         // Run all port-forwards in parallel and wait
         $fullCmd = implode(' & ', $kubectlCmds).' & wait';
-        passthru($fullCmd);
+        $this->runInteractive($fullCmd);
 
         return 0;
     }
@@ -114,7 +116,7 @@ class TunnelCommand extends Command
     protected function getAvailableServices(string $namespace): array
     {
         $services = [];
-        $output = Process::run("kubectl get svc -n {$namespace} -o json")->output();
+        $output = Process::run(Kubectl::current()->prefix()." get svc -n {$namespace} -o json")->output();
         if ($output === '') {
             return [];
         }

@@ -9,6 +9,7 @@ use App\Data\RegistryData;
 use App\Enums\IngressController;
 use App\Enums\RegistryProvider;
 use App\Enums\SharedClusterService;
+use App\Services\PlexService;
 use Illuminate\Support\Facades\Process;
 use InvalidArgumentException;
 
@@ -28,6 +29,7 @@ use function Laravel\Prompts\text;
  */
 trait GathersEnvironmentData
 {
+    use PromptsForHosts;
     use ReadsCommandOptions;
 
     /**
@@ -95,6 +97,49 @@ trait GathersEnvironmentData
     }
 
     /**
+     * Prompt for which Plex-eligible backing services should reuse the cluster's
+     * shared Plex Commons in this env (instead of running their own pods inside
+     * the app namespace). Returns [] when the project has no eligible services.
+     *
+     * @return array<int, string>
+     */
+    protected function gatherEnvironmentPlex(ConfigData $config, string $envName): array
+    {
+        $eligible = (new PlexService)->projectCommonsServices($config);
+
+        if (($flag = $this->flag('plex')) !== null) {
+            $chosen = array_values(array_unique(array_filter(array_map('trim', explode(',', (string) $flag)))));
+            $invalid = array_diff($chosen, $eligible);
+
+            if ($invalid !== []) {
+                throw new InvalidArgumentException(
+                    "Invalid --plex service(s): '".implode("', '", $invalid)."'."
+                    .($eligible === [] ? ' This project has no Plex-eligible services.' : ' Use any of: '.implode(', ', $eligible).'.'),
+                );
+            }
+
+            return $chosen;
+        }
+
+        if ($eligible === []) {
+            return [];
+        }
+
+        $labels = $config->getManageableServices();
+        $options = [];
+        foreach ($eligible as $slug) {
+            $options[$slug] = $labels[$slug] ?? ucfirst($slug);
+        }
+
+        return multiselect(
+            label: "Which services should reuse Plex Commons in {$envName} (instead of deploying their own pod in the app namespace)?",
+            options: $options,
+            default: $config->getPlex($envName),
+            hint: 'Selected services will reuse the shared cluster Commons on deploy; unselected services deploy their own pod.',
+        );
+    }
+
+    /**
      * The full environment wizard: ingress, managed services, client-facing
      * hosts, and (for non-local envs) a container registry. All optional —
      * defaults produce an env that uses Traefik, deploys everything locally,
@@ -104,11 +149,32 @@ trait GathersEnvironmentData
      * review/edit flow — `larakube env {name} --edit` does exactly this,
      * prefilled instead of blank.
      */
+    /**
+     * A service is either hosted outside the cluster or shared from Plex Commons, never both:
+     * each needs different connection values.
+     *
+     * @param  list<string>  $managed
+     * @param  list<string>  $plex
+     */
+    protected function rejectManagedAndPlexOverlap(array $managed, array $plex): void
+    {
+        $both = array_values(array_intersect($managed, $plex));
+        if ($both !== []) {
+            throw new InvalidArgumentException(
+                "Service(s) '".implode("', '", $both)."' can't be both externally managed (--managed) and shared from Plex Commons (--plex). Pick one.",
+            );
+        }
+    }
+
     protected function gatherEnvironmentData(ConfigData $config, string $envName): EnvironmentData
     {
         $envData = new EnvironmentData;
         $envData->ingress = $this->gatherEnvironmentIngress($config, $envName);
         $envData->managed = $this->gatherEnvironmentManaged($config, $envName);
+        if ($envName !== 'local' || $this->flag('plex') !== null) {
+            $envData->plex = $this->gatherEnvironmentPlex($config, $envName);
+        }
+        $this->rejectManagedAndPlexOverlap($envData->managed, $envData->plex);
 
         // Client-facing hosts — the optional web host plus any HasPromptableHosts
         // service overrides (Reverb WS, object-storage S3/CDN). Shared via
@@ -190,8 +256,9 @@ trait GathersEnvironmentData
         $providerOptions = [
             RegistryProvider::GHCR->value => RegistryProvider::GHCR->label(),
             RegistryProvider::DOCKERHUB->value => RegistryProvider::DOCKERHUB->label(),
+            RegistryProvider::GAR->value => RegistryProvider::GAR->label(),
             RegistryProvider::GITLAB->value => RegistryProvider::GITLAB->label(),
-            RegistryProvider::GITEA->value => RegistryProvider::GITEA->label(),
+            RegistryProvider::FORGEJO->value => RegistryProvider::FORGEJO->label(),
         ];
 
         // Auto-detect CI platform to pre-select native registry
@@ -199,13 +266,13 @@ trait GathersEnvironmentData
         $remoteUrl = trim(Process::run('git remote get-url origin')->output());
         if (str_contains($remoteUrl, 'gitlab.com')) {
             $detectedPlatform = 'gitlab';
-        } elseif (str_contains($remoteUrl, 'gitea') || str_contains($remoteUrl, 'git.')) {
-            $detectedPlatform = 'gitea';
+        } elseif (str_contains($remoteUrl, 'forgejo') || str_contains($remoteUrl, 'git.')) {
+            $detectedPlatform = 'forgejo';
         }
 
         $defaultRegistry = match ($detectedPlatform) {
             'gitlab' => RegistryProvider::GITLAB->value,
-            'gitea' => RegistryProvider::GITEA->value,
+            'forgejo' => RegistryProvider::FORGEJO->value,
             default => RegistryProvider::GHCR->value,
         };
 
@@ -272,24 +339,64 @@ trait GathersEnvironmentData
             );
         }
 
-        $giteaHost = null;
-        if ($registryProvider === RegistryProvider::GITEA) {
+        $forgejoHost = null;
+        if ($registryProvider === RegistryProvider::FORGEJO) {
             $envObj = $envData ?? $config->getEnvironment($envName);
-            $giteaHost = $envObj?->hosts[SharedClusterService::GITEA->value] ?? null;
-            if (! $giteaHost) {
+            $forgejoHost = $envObj?->hosts[SharedClusterService::FORGEJO->value] ?? null;
+            if (! $forgejoHost) {
                 if ($envName === 'local') {
-                    $giteaHost = SharedClusterService::GITEA->hostFor(GlobalConfigData::load()->getLocalTld());
+                    $forgejoHost = SharedClusterService::FORGEJO->hostFor(GlobalConfigData::load()->getLocalTld());
                 } else {
-                    $giteaHost = $config->getSharedServiceHost(SharedClusterService::GITEA, $envName);
+                    $forgejoHost = $config->getSharedServiceHost(SharedClusterService::FORGEJO, $envName);
                 }
+            }
+
+            // getSharedServiceHost() falls back to the LOCAL tld when a cloud
+            // env has no web host recorded yet, so a production registry could
+            // silently end up as `git.test` — confirmed live: the deploy only
+            // failed much later, at `docker login git.test`, after a full image
+            // build. A registry a cloud cluster cannot reach is never right, so
+            // ask rather than record a host that cannot work.
+            if ($envName !== 'local' && $this->isLocalRegistryHost((string) $forgejoHost)) {
+                $forgejoHost = trim(text(
+                    label: "Forgejo registry host for '{$envName}'",
+                    placeholder: 'git.example.com',
+                    hint: "'{$forgejoHost}' is a local host — a remote cluster cannot pull from it.",
+                    required: true,
+                    validate: fn (string $v) => $this->isLocalRegistryHost(trim($v))
+                        ? 'That is still a local host. Use the registry\'s real, publicly resolvable domain.'
+                        : null,
+                ));
             }
         }
 
         return new RegistryData(
             provider: $registryProvider,
             image: trim($image) !== '' ? trim($image) : null,
-            host: $giteaHost,
+            host: $forgejoHost,
         );
+    }
+
+    /**
+     * A registry host on a local TLD. Deliberately its own method rather than
+     * reusing EnsuresRealHosts::isLocalDomain(): this trait does not compose
+     * that one, and a registry host is a different question from a web host.
+     */
+    protected function isLocalRegistryHost(string $host): bool
+    {
+        $host = trim($host);
+
+        if ($host === '' || str_contains($host, '.dev.test')) {
+            return true;
+        }
+
+        foreach (GlobalConfigData::ALLOWED_TLDS as $tld) {
+            if (str_ends_with($host, '.'.$tld)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

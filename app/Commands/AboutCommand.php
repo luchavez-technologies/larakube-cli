@@ -143,7 +143,8 @@ class AboutCommand extends Command
         $this->newLine();
         $this->laraKubeInfo("Live Cluster Status ($environment)");
 
-        $output = Process::run("kubectl get pods -n {$namespace} -o json")->output();
+        $cluster = $this->environmentCluster($config, $environment);
+        $output = $cluster !== null ? Process::run("{$cluster->prefix()} get pods -n {$namespace} -o json")->output() : '';
         $pods = $output !== '' ? (json_decode($output, true)['items'] ?? []) : [];
 
         if (empty($pods)) {
@@ -196,19 +197,19 @@ class AboutCommand extends Command
         // 6e. GlitchTip (cluster-wide, larakube-shared) — shown only when installed.
         $this->showErrorsAccess($environment, $config);
 
-        // 6f. Infisical (cluster-wide, larakube-secrets) — shown only when installed.
+        // 6f. OpenBao (cluster-wide, larakube-secrets) — shown only when installed.
         $this->showSecretsAccess($environment, $config);
 
-        // 6g. Gitea (cluster-wide, larakube-shared) — shown only when installed.
+        // 6g. Forgejo (cluster-wide, larakube-shared) — shown only when installed.
         $this->showGitAccess($environment, $config);
 
         // 7. Plex Commons credentials this project joined (read from the env's
         // .env file). Only shown when the project is a tenant for this env.
         $this->showPlexCredentials($config, $environment);
 
-        // 8. One-time architectural steps (e.g. MinIO's bucket-creation walkthrough)
+        // 8. One-time architectural steps (e.g. SeaweedFS's bucket-creation walkthrough)
         // — the same ones `new`/`up` print, resurfaced here so they're not lost.
-        $this->showArchitecturalInstructions($config);
+        $this->showArchitecturalInstructions($config, $environment);
 
         return 0;
     }
@@ -331,7 +332,7 @@ class AboutCommand extends Command
     }
 
     /**
-     * Render the cluster-wide Infisical stack's URL when installed.
+     * Render the cluster-wide OpenBao stack's URL when installed.
      */
     protected function showSecretsAccess(string $environment, ConfigData $config): void
     {
@@ -342,17 +343,17 @@ class AboutCommand extends Command
         }
 
         $this->newLine();
-        $this->laraKubeInfo('Infisical (Secrets Manager)');
+        $this->laraKubeInfo('OpenBao (Secrets Manager)');
 
         $secretsUrl = $access['host'] ? "<fg=blue>https://{$access['host']}</>" : '<fg=gray>host not configured</>';
 
         table(['Component', 'Access'], [
-            ['Infisical Admin', $secretsUrl],
+            ['OpenBao Admin', $secretsUrl],
         ]);
     }
 
     /**
-     * Render the cluster-wide Gitea stack's URL when installed.
+     * Render the cluster-wide Forgejo stack's URL when installed.
      */
     protected function showGitAccess(string $environment, ConfigData $config): void
     {
@@ -363,12 +364,12 @@ class AboutCommand extends Command
         }
 
         $this->newLine();
-        $this->laraKubeInfo('Gitea (Forge & Registry)');
+        $this->laraKubeInfo('Forgejo (Forge & Registry)');
 
         $gitUrl = $access['host'] ? "<fg=blue>https://{$access['host']}</>" : '<fg=gray>host not configured</>';
 
         table(['Component', 'Access'], [
-            ['Gitea Web', $gitUrl],
+            ['Forgejo Web', $gitUrl],
         ]);
     }
 
@@ -376,7 +377,7 @@ class AboutCommand extends Command
      * Render the Plex Commons credentials this project joined for the env (DB,
      * Redis, S3) — read from .env / .env.{env}. Silent no-op when the project
      * isn't a Plex tenant for this env, so it only appears when relevant. This is
-     * another place to recover the joined Commons secrets, alongside plex:status.
+     * another place to recover the joined Commons secrets, alongside plex:show.
      */
     protected function showPlexCredentials(ConfigData $config, string $environment): void
     {

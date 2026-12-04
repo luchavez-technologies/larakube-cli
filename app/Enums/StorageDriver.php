@@ -18,6 +18,7 @@ use App\Contracts\PlexProvisionable;
 use App\Contracts\RemovableWhenManaged;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
+use App\Services\Kubectl;
 use App\Traits\DerivesHostsFromServices;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\ProvidesCommandOptions;
@@ -35,7 +36,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getLabel(): string
     {
         return match ($this) {
-            self::MINIO => 'MinIO (Legacy / AGPL)',
             self::SEAWEEDFS => 'SeaweedFS (High Performance)',
             self::GARAGE => 'Garage (Modern/Rust)',
         };
@@ -58,7 +58,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function port(): int
     {
         return match ($this) {
-            self::MINIO => 9000,
             self::SEAWEEDFS => 8333,
             self::GARAGE => 3900,
         };
@@ -67,7 +66,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function consolePort(): int
     {
         return match ($this) {
-            self::MINIO => 9001,
             self::SEAWEEDFS => 8888,
             self::GARAGE => 3902,
         };
@@ -76,8 +74,7 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getDockerImage(?ConfigData $config = null): string
     {
         return match ($this) {
-            self::MINIO => 'minio/minio:RELEASE.2025-09-07T16-13-09Z',
-            self::SEAWEEDFS => 'chrislusf/seaweedfs:4.20',
+            self::SEAWEEDFS => 'chrislusf/seaweedfs:4.56',
             self::GARAGE => 'dxflrs/garage:v2.1.0',
         };
     }
@@ -98,7 +95,7 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
         // Write storage
         if ($viewName = $this->getStorageViewName()) {
             foreach (array_merge(['local'], $config->getCloudEnvironments()) as $env) {
-                if (in_array($this->value, $config->getManaged($env), true)) {
+                if (in_array($this->value, $config->getExternallyHosted($env), true)) {
                     continue;
                 }
                 @mkdir("$k8sPath/overlays/$env", 0755, true);
@@ -123,7 +120,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getWorkloadViewName(): ?string
     {
         return match ($this) {
-            self::MINIO => 'k8s.minio.deployment',
             self::SEAWEEDFS => 'k8s.seaweedfs.deployment',
             self::GARAGE => 'k8s.garage.deployment',
         };
@@ -132,7 +128,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getWorkloadYamlDestination(): ?string
     {
         return match ($this) {
-            self::MINIO => 'base/minio-deployment.yaml',
             self::SEAWEEDFS => 'base/seaweedfs-deployment.yaml',
             self::GARAGE => 'base/garage-deployment.yaml',
         };
@@ -141,7 +136,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getNetworkViewName(): ?string
     {
         return match ($this) {
-            self::MINIO => 'k8s.minio.ingress',
             self::SEAWEEDFS => 'k8s.seaweedfs.ingress',
             self::GARAGE => 'k8s.garage.ingress',
         };
@@ -150,7 +144,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getNetworkYamlDestination(): ?string
     {
         return match ($this) {
-            self::MINIO => 'overlays/local/minio-ingress.yaml',
             self::SEAWEEDFS => 'overlays/local/seaweedfs-ingress.yaml',
             self::GARAGE => 'overlays/local/garage-ingress.yaml',
         };
@@ -159,7 +152,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getStorageViewName(): ?string
     {
         return match ($this) {
-            self::MINIO => 'k8s.minio.volumes',
             self::SEAWEEDFS => 'k8s.seaweedfs.volumes',
             self::GARAGE => 'k8s.garage.volumes',
         };
@@ -168,7 +160,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getStorageYamlDestination(): ?string
     {
         return match ($this) {
-            self::MINIO => 'minio-volumes.yaml',
             self::SEAWEEDFS => 'seaweedfs-volumes.yaml',
             self::GARAGE => 'garage-volumes.yaml',
         };
@@ -187,7 +178,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getK8sDeploymentArgs(): string
     {
         return match ($this) {
-            self::MINIO => '["server", "/data", "--console-address", ":9001"]',
             self::SEAWEEDFS => '["server", "-dir=/data", "-s3"]',
             self::GARAGE => '["server"]',
         };
@@ -200,7 +190,10 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
 
     public function onPostInstall(string $projectPath, ?ConfigData $context = null): void
     {
-        $this->syncEnvFile($projectPath, $this->getEnvironmentVariables($context));
+        // See DatabaseDriver::onPostInstall() — the Commons owns these once joined.
+        if (! $context?->isPlexBacked($this, 'local')) {
+            $this->syncEnvFile($projectPath, $this->getEnvironmentVariables($context));
+        }
 
         if ($this === self::GARAGE) {
             // Garage requires explicit key and bucket creation via its CLI.
@@ -239,7 +232,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
         $host = $config ? $config->getInternalFqdn($this, $environment) : $this->getPodName();
         $endpoint = match ($this) {
             self::SEAWEEDFS => "http://{$host}:8333",
-            self::MINIO => "http://{$host}:9000",
             self::GARAGE => "http://{$host}:3900",
         };
 
@@ -261,10 +253,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getHostServices(): array
     {
         return match ($this) {
-            self::MINIO => [
-                's3' => 'MinIO S3 API',
-                's3-console' => 'MinIO Console',
-            ],
             self::SEAWEEDFS => [
                 's3' => 'SeaweedFS S3 API',
                 's3-admin' => 'SeaweedFS Filer UI',
@@ -285,7 +273,6 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getPromptableHostServices(): array
     {
         return match ($this) {
-            self::MINIO => ['s3' => 'MinIO S3 API'],
             self::SEAWEEDFS => ['s3' => 'SeaweedFS S3 API'],
             self::GARAGE => ['s3' => 'Garage S3 API'],
         };
@@ -299,40 +286,35 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function getPostInstallInstructions(?ConfigData $config = null): array
     {
         return match ($this) {
-            self::MINIO => [
-                'MinIO requires a one-time bucket creation:',
-                '1. Visit the Console: https://'.$config->getServiceHost('s3-console'),
-                '2. Login with: larakube / larakubesecretpassword',
-                '3. Create a bucket named "laravel"',
-                '4. To make it (or just a folder in it) public, open a shell in the pod:',
-                '     larakube shell minio',
-                '   then, inside it:',
-                '     mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"',
-                '     mc anonymous set download local/laravel',
-                '   (append a path for just a folder, e.g. local/laravel/public; use "public" instead of "download" to also allow public uploads)',
-                $this->temporaryUrlTip(),
-            ],
             self::SEAWEEDFS => [
                 'SeaweedFS requires a one-time bucket creation after "larakube up":',
-                '1. Create Bucket: larakube exec --service=seaweedfs "echo s3.bucket.create -name laravel | /usr/bin/weed shell"',
+                '1. Open a shell in the SeaweedFS pod:',
+                '     larakube shell seaweedfs',
+                '2. Create Bucket: inside the shell, run:',
+                '     echo "s3.bucket.create -name laravel" | weed shell',
                 'You can monitor your storage at: https://'.$config->getServiceHost('s3-admin'),
-                'To make it public, SeaweedFS has no single-command bucket ACL like MinIO — check the exact',
-                'subcommand for your version with: larakube exec --service=seaweedfs "echo help | /usr/bin/weed shell"',
+                'To make it public, SeaweedFS has no single-command bucket ACL — check the exact',
+                'subcommand for your version inside `larakube shell seaweedfs` by running:',
+                '     echo "help" | weed shell',
                 '(look for an s3.bucket.policy / s3.configure entry), or configure anonymous access via the Filer UI above.',
                 $this->temporaryUrlTip(),
             ],
             self::GARAGE => [
                 'Garage requires a one-time manual initialization after "larakube up":',
-                '1. Get Node ID: larakube exec --service=garage "/garage status"',
-                '2. Assign Layout: larakube exec --service=garage "/garage layout assign <ID_PREFIX> --capacity 1GB --zone local --tag default"',
-                '3. Apply Layout: larakube exec --service=garage "/garage layout apply --version 1"',
-                '4. Create Key: larakube exec --service=garage "/garage key create larakube"',
-                '5. Create Bucket: larakube exec --service=garage "/garage bucket create laravel"',
-                '6. Link Key/Bucket: larakube exec --service=garage "/garage bucket allow --read --write laravel --key larakube"',
-                '7. Update your .env: Copy the machine-generated "Key ID" to AWS_ACCESS_KEY_ID and the "Secret key" to AWS_SECRET_ACCESS_KEY.',
-                '8. Sync to cluster: larakube up',
-                '9. Garage has no bucket ACL — publish it as a static website instead to make it public:',
-                '   larakube exec --service=garage "/garage bucket website --allow laravel"',
+                '1. Open a shell in the Garage pod:',
+                '     larakube shell garage',
+                '2. Inside the shell, run the following commands in order:',
+                '     # Get Node ID to copy and use in the next step (use the prefix of the ID)',
+                '     /garage status',
+                '     /garage layout assign <ID_PREFIX> --capacity 1GB --zone local --tag default',
+                '     /garage layout apply --version 1',
+                '     /garage key create larakube',
+                '     /garage bucket create laravel',
+                '     /garage bucket allow --read --write laravel --key larakube',
+                '3. Update your .env: Copy the machine-generated "Key ID" to AWS_ACCESS_KEY_ID and the "Secret key" to AWS_SECRET_ACCESS_KEY.',
+                '4. Sync to cluster: larakube up',
+                '5. Garage has no bucket ACL — publish it as a static website instead to make it public (inside the shell):',
+                '     /garage bucket website --allow laravel',
                 '   Files are then served, unauthenticated, from: https://'.$config->getServiceHost('s3-web'),
                 $this->temporaryUrlTip(),
             ],
@@ -382,9 +364,9 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
         // Wired Commons S3 backends (deployment + per-tenant bucket provisioning
         // via commonsBucketCreateCommand). Garage uses a shared "commons-admin"
         // key created once at Commons bootstrap (see PlexInitCommand) instead of
-        // a single root credential like MinIO/SeaweedFS.
+        // a single root credential like SeaweedFS.
         return match ($this) {
-            self::SEAWEEDFS, self::MINIO, self::GARAGE => true,
+            self::SEAWEEDFS, self::GARAGE => true,
             default => false,
         };
     }
@@ -397,30 +379,17 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
      */
     public function isMigratable(): bool
     {
-        return match ($this) {
-            self::MINIO => true,
-            default => false,
-        };
+        return false;
     }
 
     /**
      * Shell command — run via `kubectl exec` INSIDE the SELF-HOSTED pod —
      * that mirrors this driver's self-hosted "laravel" bucket into a Commons
-     * tenant bucket. Both the self-hosted server (reachable at 127.0.0.1
-     * inside its own pod, using its own root creds) and the Commons server
-     * (reachable cross-namespace via cluster DNS) are S3 endpoints the pod's
-     * own `mc` binary can talk to directly, so this is a single hop with no
-     * local staging file. Null for engines without a migrate path yet.
+     * tenant bucket. Null for engines without a migrate path yet.
      */
     public function selfHostedMirrorCommand(string $targetBucket, string $commonsHost, string $accessKey, string $secretKey): ?string
     {
-        return match ($this) {
-            self::MINIO => 'export MC_CONFIG_DIR=/tmp/mc; '.
-                'mc alias set src http://127.0.0.1:'.$this->port().' "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && '.
-                'mc alias set dst http://'.$commonsHost.' '.escapeshellarg($accessKey).' '.escapeshellarg($secretKey).' >/dev/null 2>&1 && '.
-                'mc mirror --overwrite src/laravel dst/'.$targetBucket,
-            default => null,
-        };
+        return null;
     }
 
     /**
@@ -431,50 +400,123 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
      */
     public function commonsToSelfHostedMirrorCommand(string $sourceBucket, string $commonsHost, string $accessKey, string $secretKey): ?string
     {
+        return null;
+    }
+
+    public function requiresShell(): bool
+    {
         return match ($this) {
-            self::MINIO => 'export MC_CONFIG_DIR=/tmp/mc; '.
-                'mc alias set dst http://127.0.0.1:'.$this->port().' "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && '.
-                'mc alias set src http://'.$commonsHost.' '.escapeshellarg($accessKey).' '.escapeshellarg($secretKey).' >/dev/null 2>&1 && '.
-                'mc mirror --overwrite src/'.$sourceBucket.' dst/laravel',
-            default => null,
+            self::SEAWEEDFS => true,
+            self::GARAGE => false,
         };
+    }
+
+    /**
+     * Idempotently ensure the standalone Garage RPC Secret (`garage-rpc-secret`)
+     * exists in the project namespace before manifests referencing it are applied.
+     */
+    public static function ensureStandaloneGarageSecret(
+        Kubectl $kubectl,
+        ConfigData $config,
+        string $namespace,
+        string $environment,
+    ): void {
+        if (! in_array(self::GARAGE, $config->getObjectStorages(), true)) {
+            return;
+        }
+        if ($config->isPlexBacked(self::GARAGE, $environment) || in_array(self::GARAGE->value, $config->getExternallyHosted($environment), true)) {
+            return;
+        }
+
+        $existing = $kubectl->secretValue($namespace, 'garage-rpc-secret', 'GARAGE_RPC_SECRET');
+        if ($existing !== null && $existing !== '') {
+            return;
+        }
+
+        $kubectl->putSecret($namespace, 'garage-rpc-secret', [
+            'GARAGE_RPC_SECRET' => bin2hex(random_bytes(32)),
+        ]);
     }
 
     /**
      * Shell command — run via `kubectl exec deploy/<value> -- sh -c '<this>'` —
      * that idempotently creates a tenant's bucket on this Commons S3 backend.
-     * Bucket-per-tenant isolation under the shared admin key. The pod's shell
-     * expands the credential env vars (MinIO's root user/pass), so they stay out
-     * of the local process. Garage has no single root credential like MinIO's —
-     * instead every tenant bucket is explicitly granted to the one shared
-     * "commons-admin" key created at bootstrap (see PlexInitCommand), referenced
-     * by NAME (Garage resolves an unambiguous key name to its id) so this
-     * command never needs to know the generated key id/secret itself. `;`
-     * (not `&&`) between steps: a bucket that already exists makes `create`
-     * exit non-zero, but `allow` must still run so re-provisioning stays
-     * idempotent — the final exit code reflects `allow`, the real outcome.
+     * For Garage (which lacks `/bin/sh` in its official container image), callers
+     * MUST invoke direct-argv steps via `PlexService::createBucket()` rather than
+     * wrapping in `sh -c`.
      */
     public function commonsBucketCreateCommand(string $bucket): string
     {
         return match ($this) {
             self::SEAWEEDFS => "echo 's3.bucket.create -name {$bucket}' | weed shell",
-            self::MINIO => $this->minioMcCommand('mb --ignore-existing local/'.$bucket),
-            self::GARAGE => "/garage bucket create {$bucket} 2>/dev/null; ".
+            self::GARAGE => "/garage bucket create {$bucket}; ".
                 "/garage bucket allow --read --write {$bucket} --key commons-admin",
         };
     }
 
     /**
      * Inverse of commonsBucketCreateCommand — drops a tenant's bucket (the
-     * plex:leave/remove teardown). Same sh -c invocation contract.
+     * plex:leave/remove teardown). Callers on Garage MUST execute
+     * `commonsBucketDeleteSteps()` directly without `sh -c`.
      */
     public function commonsBucketDeleteCommand(string $bucket): string
     {
         return match ($this) {
             self::SEAWEEDFS => "echo 's3.bucket.delete -name {$bucket}' | weed shell",
-            self::MINIO => $this->minioMcCommand('rb --force local/'.$bucket),
-            self::GARAGE => "/garage bucket deny --read --write {$bucket} --key commons-admin 2>/dev/null; ".
+            self::GARAGE => "/garage bucket deny --read --write {$bucket} --key commons-admin; ".
                 "/garage bucket delete --yes {$bucket}",
+        };
+    }
+
+    /**
+     * Direct-argv steps to drop a bucket on this backend.
+     *
+     * @return list<list<string>>
+     */
+    public function commonsBucketDeleteSteps(string $bucket): array
+    {
+        return match ($this) {
+            self::SEAWEEDFS => [['sh', '-c', $this->commonsBucketDeleteCommand($bucket)]],
+            self::GARAGE => [
+                ['/garage', 'bucket', 'deny', '--read', '--write', $bucket, '--key', 'commons-admin'],
+                ['/garage', 'bucket', 'delete', '--yes', $bucket],
+            ],
+        };
+    }
+
+    public function commonsBucketListCommand(): string
+    {
+        return match ($this) {
+            self::SEAWEEDFS => "echo 's3.bucket.list' | weed shell",
+            self::GARAGE => '/garage bucket list',
+        };
+    }
+
+    /** @return list<string> */
+    public function commonsBucketListArgs(): array
+    {
+        return match ($this) {
+            self::SEAWEEDFS => ['sh', '-c', $this->commonsBucketListCommand()],
+            self::GARAGE => ['/garage', 'bucket', 'list'],
+        };
+    }
+
+    public function commonsObjectListCommand(string $bucket, ?string $path = null): string
+    {
+        $sub = $path !== null && $path !== '' ? '/'.ltrim($path, '/') : '';
+
+        return match ($this) {
+            self::SEAWEEDFS => "echo 'fs.ls /buckets/'.$bucket.$sub | weed shell",
+            self::GARAGE => "/garage bucket info {$bucket}",
+        };
+    }
+
+    /** @return list<string> */
+    public function commonsObjectListArgs(string $bucket, ?string $path = null): array
+    {
+        return match ($this) {
+            self::SEAWEEDFS => ['sh', '-c', $this->commonsObjectListCommand($bucket, $path)],
+            self::GARAGE => ['/garage', 'bucket', 'info', $bucket],
         };
     }
 
@@ -496,23 +538,9 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
      */
     private function temporaryUrlTip(): string
     {
-        return 'Tip: Storage::temporaryUrl() needs a small config change to work outside the cluster — see https://cli.larakube.app/docs/storage/overview#temporary-urls-need-a-separate-disk';
-    }
-
-    /**
-     * A `mc` invocation against the in-pod MinIO. Configures a throwaway alias
-     * first (the server image ships `mc` at /usr/bin/mc but unconfigured), using
-     * the root creds the Commons deployment injects from the plex-admin Secret.
-     * MC_CONFIG_DIR keeps the alias out of an unwritable $HOME.
-     */
-    private function minioMcCommand(string $mc): string
-    {
-        return 'export MC_CONFIG_DIR=/tmp/mc; '.
-            'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && '.
-            'mc '.$mc;
+        return 'Tip: Storage::temporaryUrl() needs a small config change to work outside the cluster — see https://docs.larakube.app/docs/storage/overview#temporary-urls-need-a-separate-disk';
     }
 
     case SEAWEEDFS = 'seaweedfs';
-    case MINIO = 'minio';
     case GARAGE = 'garage';
 }

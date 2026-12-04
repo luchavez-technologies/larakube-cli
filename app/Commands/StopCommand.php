@@ -6,12 +6,12 @@ use App\Traits\HasConsoleInteraction;
 use App\Traits\InteractsWithEnvironments;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
-use Illuminate\Support\Facades\Process;
+use App\Traits\RemembersAppReplicaCounts;
 use LaravelZero\Framework\Commands\Command;
 
 class StopCommand extends Command
 {
-    use HasConsoleInteraction, InteractsWithEnvironments, InteractsWithProjectConfig, LaraKubeOutput;
+    use HasConsoleInteraction, InteractsWithEnvironments, InteractsWithProjectConfig, LaraKubeOutput, RemembersAppReplicaCounts;
 
     /**
      * The name and signature of the console command.
@@ -32,16 +32,19 @@ class StopCommand extends Command
 
         $environment = $this->argument('environment');
         $namespace = $this->getNamespace($environment);
+        $config = $this->getProjectConfig();
+        if (($cluster = $this->environmentCluster($config, $environment)) === null) {
+            return 1;
+        }
 
         $this->laraKubeInfo("Pausing services in '{$environment}'...");
 
-        $this->withSpin('Scaling down application pods to zero...', function () use ($namespace) {
-            Process::run("kubectl scale deployment --all --replicas=0 -n {$namespace}");
+        $this->withSpin('Scaling down application pods to zero...', function () use ($cluster, $namespace) {
+            $this->stopNamespaceDeployments($cluster, $namespace);
 
             return true;
         });
 
-        $config = $this->getProjectConfig();
         if ($config && $config->getId()) {
             $this->logToConsole($config->getId(), 'stop', 'Services paused (scaled to zero)', ['environment' => $environment]);
         }

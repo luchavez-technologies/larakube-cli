@@ -7,34 +7,32 @@ use App\Enums\Blueprint;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
-use App\Enums\ScoutDriver;
+use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 
-test('every host-publishing component declares its overrideable services', function () {
+test('every host-publishing component declares its overrideable services', function (): void {
     // Cloud-overrideable components — must have entries in getHostServices.
     expect(LaravelFeature::REVERB->getHostServices())->toHaveKey('reverb')
-        ->and(ScoutDriver::MEILISEARCH->getHostServices())->toHaveKey('meilisearch')
-        ->and(ScoutDriver::TYPESENSE->getHostServices())
-        ->toHaveKey('typesense')
-        ->toHaveKey('typesense-dashboard')
-        ->and(StorageDriver::MINIO->getHostServices())
-        ->toHaveKey('s3')
-        ->toHaveKey('s3-console');
+        ->and(SearchDriver::MEILISEARCH->getHostServices())->toHaveKey('meilisearch')
+        ->and(SearchDriver::TYPESENSE->getHostServices())
+        ->toHaveKeys(['typesense', 'typesense-dashboard'])
+        ->and(StorageDriver::SEAWEEDFS->getHostServices())
+        ->toHaveKeys(['s3', 's3-admin']);
 });
 
-test('local-console components opt out of host overrides via empty getHostServices', function () {
+test('local-console components opt out of host overrides via empty getHostServices', function (): void {
     // DB and Cache consoles are local-only with baked-in .kube domains;
     // they MUST NOT show up in the env wizard's host-override prompts.
-    expect(DatabaseDriver::MYSQL->getHostServices())->toBe([])
-        ->and(DatabaseDriver::POSTGRESQL->getHostServices())->toBe([])
-        ->and(CacheDriver::REDIS->getHostServices())->toBe([])
-        ->and(CacheDriver::MEMCACHED->getHostServices())->toBe([])
-        ->and(ServerVariation::FRANKENPHP->getHostServices())->toBe([])
-        ->and(Blueprint::FILAMENT->getHostServices())->toBe([]);
+    expect(DatabaseDriver::MYSQL->getHostServices())->toBeEmpty()
+        ->and(DatabaseDriver::POSTGRESQL->getHostServices())->toBeEmpty()
+        ->and(CacheDriver::REDIS->getHostServices())->toBeEmpty()
+        ->and(CacheDriver::MEMCACHED->getHostServices())->toBeEmpty()
+        ->and(ServerVariation::FRANKENPHP->getHostServices())->toBeEmpty()
+        ->and(Blueprint::FILAMENT->getHostServices())->toBeEmpty();
 });
 
-test('databases publish no ingress host — consoles are shared companions, not per-project routes', function () {
+test('databases publish no ingress host — consoles are shared companions, not per-project routes', function (): void {
     $config = ConfigData::from([
         'name' => 'demo',
         'databases' => ['mysql'],
@@ -46,15 +44,15 @@ test('databases publish no ingress host — consoles are shared companions, not 
 
     // The DB console moved to the shared CompanionDriver apps (phpmyadmin.kube
     // in larakube-companions); the driver itself no longer publishes a host in any env.
-    expect(DatabaseDriver::MYSQL->getHosts($config, 'local'))->toBe([])
-        ->and(DatabaseDriver::MYSQL->getHosts($config, 'production'))->toBe([]);
+    expect(DatabaseDriver::MYSQL->getHosts($config, 'local'))->toBeEmpty()
+        ->and(DatabaseDriver::MYSQL->getHosts($config, 'production'))->toBeEmpty();
 
     // ...so nothing DB-shaped leaks into the merged host map either.
     expect(array_keys($config->getAllHosts('local')))->not->toContain('mysql.demo.kube');
     expect(array_keys($config->getAllHosts('production')))->not->toContain('mysql.demo.kube');
 });
 
-test('DerivesHostsFromServices trait honours per-env overrides through getServiceHost', function () {
+test('DerivesHostsFromServices trait honours per-env overrides through getServiceHost', function (): void {
     $config = ConfigData::from([
         'name' => 'demo',
         'features' => ['reverb'],
@@ -73,7 +71,7 @@ test('DerivesHostsFromServices trait honours per-env overrides through getServic
     expect($hosts)->toHaveKey('ws.example.com', 'Reverb WebSocket');
 });
 
-test('DerivesHostsFromServices trait falls back to prefix pattern when no override', function () {
+test('DerivesHostsFromServices trait falls back to prefix pattern when no override', function (): void {
     $config = ConfigData::from([
         'name' => 'demo',
         'features' => ['reverb'],
@@ -87,46 +85,46 @@ test('DerivesHostsFromServices trait falls back to prefix pattern when no overri
     expect($hosts)->toHaveKey('reverb-example.com', 'Reverb WebSocket');
 });
 
-test('storage driver exposes both s3 and console as overrideable services', function () {
+test('storage driver exposes both s3 and admin as overrideable services', function (): void {
     $config = ConfigData::from([
         'name' => 'demo',
-        'objectStorage' => 'minio',
+        'objectStorage' => 'seaweedfs',
         'environments' => [
             'production' => [
                 'hosts' => [
                     'web' => 'example.com',
                     's3' => 'cdn.example.com',
-                    // s3-console intentionally omitted — falls back to prefix.
+                    // s3-admin intentionally omitted — falls back to prefix.
                 ],
             ],
         ],
     ]);
 
-    $hosts = StorageDriver::MINIO->getHosts($config, 'production');
+    $hosts = StorageDriver::SEAWEEDFS->getHosts($config, 'production');
 
     expect($hosts)
-        ->toHaveKey('cdn.example.com', 'MinIO S3 API')
-        ->toHaveKey('s3-console-example.com', 'MinIO Console');
+        ->toHaveKey('cdn.example.com', 'SeaweedFS S3 API')
+        ->toHaveKey('s3-admin-example.com', 'SeaweedFS Filer UI');
 });
 
-test('storage driver skips its manifests in envs where it is externally managed', function () {
+test('storage driver skips its manifests in envs where it is externally managed', function (): void {
     $config = ConfigData::from([
         'name' => 'demo',
-        'objectStorage' => 'minio',
+        'objectStorage' => 'seaweedfs',
         'environments' => [
             'local' => [],
-            'production' => ['managed' => ['minio']],
+            'production' => ['managed' => ['seaweedfs']],
         ],
     ]);
 
-    $files = StorageDriver::MINIO->getManifestFiles($config);
+    $files = StorageDriver::SEAWEEDFS->getManifestFiles($config);
 
-    // Local still deploys MinIO; production is skipped (managed via S3/Spaces).
+    // Local still deploys SeaweedFS; production is skipped (managed via S3/Spaces).
     expect($files)->toHaveKey('local')
         ->and($files)->not->toHaveKey('production');
 });
 
-test('database and cache consoles never appear in getAllHosts — shared companions own them now', function () {
+test('database and cache consoles never appear in getAllHosts — shared companions own them now', function (): void {
     $config = ConfigData::from([
         'name' => 'demo',
         'databases' => ['mysql'],
@@ -140,7 +138,7 @@ test('database and cache consoles never appear in getAllHosts — shared compani
         ->and($hosts)->not->toContain('redis.demo.kube');
 });
 
-test('getAllHosts includes additionalWebHosts, labeled distinctly from the primary application host', function () {
+test('getAllHosts includes additionalWebHosts, labeled distinctly from the primary application host', function (): void {
     $config = ConfigData::from([
         'name' => 'demo',
         'environments' => [
@@ -158,29 +156,29 @@ test('getAllHosts includes additionalWebHosts, labeled distinctly from the prima
         ->and($hosts)->toHaveKey('mybrand.io', 'Web (alias)');
 });
 
-test('only client-facing endpoints are promptable for custom hosts', function () {
+test('only client-facing endpoints are promptable for custom hosts', function (): void {
     // Reverb (ws) and S3 are worth a vanity subdomain prompt...
     expect(LaravelFeature::REVERB)->toBeInstanceOf(HasPromptableHosts::class)
         ->and(LaravelFeature::REVERB->getPromptableHostServices())->toHaveKey('reverb')
-        ->and(StorageDriver::MINIO)->toBeInstanceOf(HasPromptableHosts::class)
-        ->and(StorageDriver::MINIO->getPromptableHostServices())->toHaveKey('s3');
+        ->and(StorageDriver::SEAWEEDFS)->toBeInstanceOf(HasPromptableHosts::class)
+        ->and(StorageDriver::SEAWEEDFS->getPromptableHostServices())->toHaveKey('s3');
 
-    // The MinIO admin console is not promptable; only the S3 API is.
-    expect(StorageDriver::MINIO->getPromptableHostServices())->not->toHaveKey('s3-console');
+    // The SeaweedFS admin UI is not promptable; only the S3 API is.
+    expect(StorageDriver::SEAWEEDFS->getPromptableHostServices())->not->toHaveKey('s3-admin');
 
     // Search drivers do NOT implement HasPromptableHosts at all, so the env
     // wizard never prompts for a Meilisearch/Typesense console host (they
     // still publish a derived ingress host via getHostServices()).
-    expect(ScoutDriver::MEILISEARCH)->not->toBeInstanceOf(HasPromptableHosts::class)
-        ->and(ScoutDriver::TYPESENSE)->not->toBeInstanceOf(HasPromptableHosts::class);
+    expect(SearchDriver::MEILISEARCH)->not->toBeInstanceOf(HasPromptableHosts::class)
+        ->and(SearchDriver::TYPESENSE)->not->toBeInstanceOf(HasPromptableHosts::class);
 
 });
 
-test('all HasHosts implementers conform to the new contract', function () {
+test('all HasHosts implementers conform to the new contract', function (): void {
     // Catches future enums that implement HasHosts but forget getHostServices.
     $implementers = [
         LaravelFeature::REVERB,
-        ScoutDriver::DATABASE,
+        SearchDriver::DATABASE,
         StorageDriver::GARAGE,
         DatabaseDriver::SQLITE,
         CacheDriver::DATABASE,
@@ -189,7 +187,37 @@ test('all HasHosts implementers conform to the new contract', function () {
     ];
 
     foreach ($implementers as $component) {
-        expect($component)->toBeInstanceOf(HasHosts::class);
-        expect($component->getHostServices())->toBeArray();
+        expect($component)->toBeInstanceOf(HasHosts::class)
+            ->and($component->getHostServices())->toBeArray();
     }
+});
+
+test('an externally hosted component publishes no project-scoped host', function (): void {
+    $config = ConfigData::from([
+        'name' => 'demo',
+        'objectStorage' => 'seaweedfs',
+        'scoutDriver' => 'meilisearch',
+        'environments' => ['local' => [
+            'managed' => ['seaweedfs', 'meilisearch'],
+            'plex' => ['seaweedfs', 'meilisearch'],
+        ]],
+    ]);
+
+    expect(StorageDriver::SEAWEEDFS->getHosts($config, 'local'))->toBeEmpty()
+        ->and(SearchDriver::MEILISEARCH->getHosts($config, 'local'))->toBeEmpty()
+        ->and(array_values($config->getAllHosts('local')))
+        ->not->toContain('SeaweedFS S3 API')
+        ->not->toContain('Meilisearch Console');
+});
+
+test('a self-hosted component still publishes its hosts', function (): void {
+    $config = ConfigData::from([
+        'name' => 'demo',
+        'objectStorage' => 'seaweedfs',
+        'scoutDriver' => 'meilisearch',
+        'environments' => ['local' => []],
+    ]);
+
+    expect(StorageDriver::SEAWEEDFS->getHosts($config, 'local'))->not->toBeEmpty()
+        ->and(SearchDriver::MEILISEARCH->getHosts($config, 'local'))->not->toBeEmpty();
 });

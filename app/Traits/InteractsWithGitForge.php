@@ -4,41 +4,44 @@ namespace App\Traits;
 
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
 use App\Enums\SharedClusterService;
+use App\Services\Kubectl;
+use App\Support\ForgejoRegistryLogin;
 use Illuminate\Support\Facades\Process;
 
 trait InteractsWithGitForge
 {
-    /** The shared namespace Gitea lives in. */
+    use ReadsClusterSecrets;
+
+    /** The shared namespace Forgejo lives in. */
     protected function gitNamespace(): string
     {
-        return 'larakube-shared';
-    }
-
-    /** Build the kubectl command, optionally scoped to a specific context. */
-    protected function gitKubectl(?string $context = null): string
-    {
-        $context = (string) ($context ?? '');
-
-        return $context !== '' ? "kubectl --context={$context}" : 'kubectl';
-    }
-
-    /** Gitea Deployment present? A cheap "is Gitea installed" probe. */
-    protected function isGitInstalled(string $kubectl, string $ns): bool
-    {
-        $out = Process::run("{$kubectl} get deployment gitea -n {$ns} --no-headers")->output();
-
-        return trim($out) !== '';
+        return ClusterTool::FORGEJO->namespace();
     }
 
     /**
-     * Read-only Gitea host for an env: local → git.{dev tld}; a cloud env →
+     * Forgejo Deployment present? With an instance, probes that exact
+     * Deployment; without one, any Deployment carrying the git tool label.
+     */
+    protected function isGitInstalled(string $kubectl, string $ns, ?string $instance = null): bool
+    {
+        $target = $instance !== null
+            ? 'deployment '.ClusterTool::FORGEJO->deploymentName($instance)
+            : 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::FORGEJO);
+
+        return trim(Process::run("{$kubectl} get {$target} -n {$ns} --no-headers")->output()) !== '';
+    }
+
+    /**
+     * Read-only Forgejo host for an env: local → git.{dev tld}; a cloud env →
      * the host persisted in .larakube.json (null when not configured yet). Never
      * prompts or persists.
      */
     protected function resolveGitHostReadOnly(string $env, ?ConfigData $config): ?string
     {
-        $service = SharedClusterService::GITEA;
+        $service = SharedClusterService::FORGEJO;
 
         if ($env === 'local') {
             return $service->hostFor(GlobalConfigData::load()->getLocalTld());
@@ -48,59 +51,66 @@ trait InteractsWithGitForge
     }
 
     /**
-     * Resolve Gitea's access details for display.
-     * Returns null when Gitea isn't installed.
+     * Resolve Forgejo's access details for display.
+     * Returns null when Forgejo isn't installed.
      *
      * @return array{host: ?string, label: string}|null
      */
     protected function gitAccess(string $env, ?ConfigData $config, ?string $context = null): ?array
     {
-        $kubectl = $this->gitKubectl($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->gitNamespace();
 
-        if (! $this->isGitInstalled($kubectl, $ns)) {
+        $host = $this->resolveGitHostReadOnly($env, $config);
+        $instance = $host !== null ? ClusterTool::FORGEJO->instanceSlugFromHost($host) : null;
+
+        if (! $this->isGitInstalled($kubectl, $ns, $instance)) {
             return null;
         }
 
         return [
-            'host' => $this->resolveGitHostReadOnly($env, $config),
-            'label' => 'Gitea',
+            'host' => $host,
+            'label' => 'Forgejo',
         ];
     }
 
     /**
-     * Copy registry credentials from the shared `gitea-admin` secret in the
-     * `larakube-shared` namespace and create a local namespace-scoped pull-secret
-     * named `gitea-login` so project pods can pull private registry images.
+     * Copy the registry credentials `tool:init --tool=forgejo` minted for the registry host, from
+     * whichever managed server runs that Forgejo, into the project namespace as `forgejo-login`.
      */
-    protected function ensureGiteaPullSecret(string $context, string $namespace): void
+    protected function ensureForgejoPullSecret(string $context, string $namespace, string $environment): void
     {
-        $kubectl = $this->gitKubectl($context);
-        $sharedNs = $this->gitNamespace();
+        $config = $this->getProjectConfigObject(getcwd());
+        $registryHost = $config->getRegistry($environment)?->host;
 
-        // Read username and registry-token from gitea-admin secret
-        $usernameRaw = Process::run("{$kubectl} get secret gitea-admin -n {$sharedNs} -o jsonpath='{.data.username}'")->output();
-        $tokenRaw = Process::run("{$kubectl} get secret gitea-admin -n {$sharedNs} -o jsonpath='{.data.registry-token}'")->output();
-
-        $username = trim((string) base64_decode(trim($usernameRaw)));
-        $token = trim((string) base64_decode(trim($tokenRaw)));
-
-        if ($username === '' || $token === '') {
-            $this->laraKubeWarn('Skipped Gitea pull secret — could not read gitea-admin credentials from '.$sharedNs);
+        if (! $registryHost) {
+            $this->laraKubeWarn("Skipped Forgejo pull secret — the environment's Forgejo registry has no host.");
 
             return;
         }
 
-        $config = $this->getProjectConfigObject(getcwd());
-        $registry = $config->getRegistry($this->environmentContextName($namespace));
-        $registryHost = $registry ? $registry->getRegistryHost() : 'git.dev.test';
+        $kubectl = Kubectl::forContext($context)->prefix();
+        $login = ForgejoRegistryLogin::find(
+            $registryHost,
+            $context,
+            fn (string $kubectl, string $namespace, string $secret, string $key): ?string => $this->readClusterSecretKey($kubectl, $namespace, $secret, $key),
+        );
+
+        if ($login === null) {
+            $secret = ToolInstance::forHost(ClusterTool::FORGEJO, $registryHost)->secret();
+            $this->laraKubeWarn("Skipped Forgejo pull secret — no server LaraKube manages has {$secret} for {$registryHost}.");
+
+            return;
+        }
+
+        ['username' => $username, 'token' => $token] = $login;
 
         $ns = escapeshellarg($namespace);
 
         // Recreate the secret in the project namespace
-        Process::run("{$kubectl} delete secret gitea-login -n {$ns} --ignore-not-found");
+        Process::run("{$kubectl} delete secret forgejo-login -n {$ns} --ignore-not-found");
         Process::run(
-            "{$kubectl} create secret docker-registry gitea-login -n {$ns} ".
+            "{$kubectl} create secret docker-registry forgejo-login -n {$ns} ".
             '--docker-server='.escapeshellarg($registryHost).' '.
             '--docker-username='.escapeshellarg($username).' '.
             '--docker-password='.escapeshellarg($token).' '.

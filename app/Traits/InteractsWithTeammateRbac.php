@@ -34,11 +34,18 @@ trait InteractsWithTeammateRbac
     /**
      * Preset flags → a built-in ClusterRole. Default is `edit` (operate the app,
      * but can't manage RBAC). `--read` = `view` (no exec, no secrets), `--admin` =
-     * `admin` (edit + manage access within the namespace).
+     * `admin` (edit + manage access within the namespace) — EXCEPT when granting
+     * cluster-wide ($clusterWide): the built-in `admin` ClusterRole deliberately
+     * excludes cluster-scoped resources (Nodes, PersistentVolumes, StorageClasses,
+     * CustomResourceDefinitions, ClusterRoles/Bindings) even when bound via a
+     * ClusterRoleBinding, so binding it cluster-wide silently under-delivers on
+     * what "admin across the whole cluster" implies. `cluster-admin` is the only
+     * built-in role that actually reaches those — use it instead in that case.
      */
-    public function presetClusterRole(bool $read, bool $edit, bool $admin): string
+    public function presetClusterRole(bool $read, bool $edit, bool $admin, bool $clusterWide = false): string
     {
         return match (true) {
+            $admin && $clusterWide => 'cluster-admin',
             $admin => 'admin',
             $read => 'view',
             default => 'edit',
@@ -75,9 +82,9 @@ metadata:
   namespace: {$accessNs}
   labels:
     app.kubernetes.io/managed-by: larakube
-    larakube.dev/access-user: {$sa}
+    {$this->labelKey('ACCESS_USER')}: {$sa}
   annotations:
-    larakube.dev/person: "{$person}"
+    {$this->labelKey('PERSON')}: "{$person}"
 ---
 apiVersion: v1
 kind: Secret
@@ -86,7 +93,7 @@ metadata:
   namespace: {$accessNs}
   labels:
     app.kubernetes.io/managed-by: larakube
-    larakube.dev/access-user: {$sa}
+    {$this->labelKey('ACCESS_USER')}: {$sa}
   annotations:
     kubernetes.io/service-account.name: {$sa}
 type: kubernetes.io/service-account-token
@@ -110,7 +117,48 @@ metadata:
   namespace: {$appNs}
   labels:
     app.kubernetes.io/managed-by: larakube
-    larakube.dev/access-user: {$sa}
+    {$this->labelKey('ACCESS_USER')}: {$sa}
+subjects:
+  - kind: ServiceAccount
+    name: {$sa}
+    namespace: {$accessNs}
+roleRef:
+  kind: ClusterRole
+  name: {$clusterRole}
+  apiGroup: rbac.authorization.k8s.io
+YAML;
+    }
+
+    /** The labeled ClusterRoleBinding name for a person granted cluster-wide. */
+    public function teammateClusterBindingName(string $sa): string
+    {
+        return 'larakube-cluster-user-'.$sa;
+    }
+
+    /**
+     * ClusterRoleBinding → a built-in ClusterRole across EVERY namespace, subject
+     * = the person's central SA. The cluster-wide counterpart of
+     * teammateBindingManifest(); separate name so a person can hold both a
+     * cluster grant and per-namespace ones without the two clobbering each other.
+     *
+     * Read the security note on ClusterGrantCommand's --cluster flag before
+     * reaching for this: bound to `edit` or `admin` it reaches every Secret in
+     * every namespace, which on this cluster includes the Commons Postgres
+     * superuser, the secrets-backend bootstrap and Zitadel's machine PAT. Pure.
+     */
+    public function teammateClusterBindingManifest(string $accessNs, string $sa, string $clusterRole): string
+    {
+        $binding = $this->teammateClusterBindingName($sa);
+
+        return <<<YAML
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {$binding}
+  labels:
+    app.kubernetes.io/managed-by: larakube
+    {$this->labelKey('ACCESS_USER')}: {$sa}
+    {$this->labelKey('ACCESS_SCOPE')}: cluster
 subjects:
   - kind: ServiceAccount
     name: {$sa}
@@ -149,5 +197,11 @@ users:
     user:
       token: {$token}
 YAML;
+    }
+
+    /** A `Labels` key by constant name — heredoc YAML can call a method but not read a class constant. */
+    private function labelKey(string $name): string
+    {
+        return (string) constant(\App\Support\Labels::class.'::'.$name);
     }
 }

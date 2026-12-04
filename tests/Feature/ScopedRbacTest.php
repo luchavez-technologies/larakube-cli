@@ -11,7 +11,12 @@ function scopedRbac(): object
     };
 }
 
-test('rbac manifest contains SA + namespaced Role + RoleBinding, all scoped to the namespace', function () {
+function scopedRbacKubectl(): string
+{
+    return 'KUBECONFIG='.escapeshellarg(home_path('.kube/config'))." kubectl --context 'admin-ctx'";
+}
+
+test('rbac manifest contains SA + namespaced Role + RoleBinding, all scoped to the namespace', function (): void {
     $yaml = scopedRbac()->scopedRbacManifest('myapp-production', 'myapp', 'production');
 
     expect($yaml)
@@ -19,12 +24,12 @@ test('rbac manifest contains SA + namespaced Role + RoleBinding, all scoped to t
         ->toContain('kind: Role')
         ->toContain('kind: RoleBinding')
         ->toContain('namespace: myapp-production')
-        ->toContain('larakube.dev/app: myapp')
-        ->toContain('larakube.dev/env: production')
+        ->toContain('luchtech.dev/app: myapp')
+        ->toContain('luchtech.dev/env: production')
         ->toContain('app.kubernetes.io/managed-by: larakube');
 });
 
-test('rbac manifest never grants cluster-scoped power', function () {
+test('rbac manifest never grants cluster-scoped power', function (): void {
     $yaml = scopedRbac()->scopedRbacManifest('myapp-production', 'myapp', 'production');
 
     // A leaked token must not be able to escalate beyond its namespace.
@@ -33,7 +38,7 @@ test('rbac manifest never grants cluster-scoped power', function () {
         ->not->toContain('kind: ClusterRoleBinding');
 });
 
-test('role grants the namespaced Kinds a cloud overlay emits', function () {
+test('role grants the namespaced Kinds a cloud overlay emits', function (): void {
     $yaml = scopedRbac()->scopedRbacManifest('myapp-production', 'myapp', 'production');
 
     foreach (['deployments', 'statefulsets', 'cronjobs', 'services', 'configmaps', 'secrets', 'persistentvolumeclaims', 'ingresses'] as $resource) {
@@ -43,7 +48,7 @@ test('role grants the namespaced Kinds a cloud overlay emits', function () {
     expect($yaml)->toContain('pods/exec');
 });
 
-test('create token command targets the SA in the namespace via the admin context', function () {
+test('create token command targets the SA in the namespace via the admin context', function (): void {
     $cmd = scopedRbac()->createTokenCommand('larakube-1.2.3.4', 'myapp-production');
 
     expect($cmd)
@@ -55,13 +60,13 @@ test('create token command targets the SA in the namespace via the admin context
         ->toContain('deployer');
 });
 
-test('create token command honours an explicit duration', function () {
+test('create token command honours an explicit duration', function (): void {
     $cmd = scopedRbac()->createTokenCommand('ctx', 'ns', 'deployer', 3600);
 
     expect($cmd)->toContain('--duration=3600s');
 });
 
-test('token secret manifest is the SA-token type bound to the SA', function () {
+test('token secret manifest is the SA-token type bound to the SA', function (): void {
     $yaml = scopedRbac()->tokenSecretManifest('myapp-production');
 
     expect($yaml)
@@ -70,7 +75,7 @@ test('token secret manifest is the SA-token type bound to the SA', function () {
         ->toContain('namespace: myapp-production');
 });
 
-test('scoped kubeconfig embeds server, CA, token and pins the namespace', function () {
+test('scoped kubeconfig embeds server, CA, token and pins the namespace', function (): void {
     $kubeconfig = scopedRbac()->assembleScopedKubeconfig(
         clusterName: 'larakube-1.2.3.4',
         server: 'https://1.2.3.4:6443',
@@ -87,33 +92,36 @@ test('scoped kubeconfig embeds server, CA, token and pins the namespace', functi
         ->toContain('current-context: myapp-production');
 });
 
-test('server and CA extraction read from the minified admin context', function () {
-    $rbac = scopedRbac();
+test('server and CA extraction read from the minified admin context', function (): void {
+    $kubectl = scopedRbacKubectl();
 
-    expect($rbac->clusterServerCommand('admin-ctx'))
-        ->toContain('--minify')
-        ->toContain('--flatten')
-        ->toContain('admin-ctx')
-        ->toContain('clusters[0].cluster.server');
+    Process::fake([
+        "{$kubectl} config view --minify --flatten -o jsonpath='{.clusters[0].cluster.server}'" => 'https://1.2.3.4:6443',
+        "{$kubectl} config view --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}'" => 'CA==',
+    ]);
 
-    expect($rbac->clusterCaDataCommand('admin-ctx'))
-        ->toContain('certificate-authority-data');
+    expect(scopedRbac()->clusterServer('admin-ctx'))->toBe('https://1.2.3.4:6443')
+        ->and(scopedRbac()->clusterCaData('admin-ctx'))->toBe('CA==');
 });
 
-test('ensureScopedRbac reflects whether the apply succeeded', function () {
-    Process::fake(["kubectl --context 'admin-ctx' apply -f *" => Process::result(exitCode: 0)]);
+test('ensureScopedRbac reflects whether the apply succeeded', function (): void {
+    $kubectl = scopedRbacKubectl();
+
+    Process::fake(["{$kubectl} apply -f -" => Process::result(exitCode: 0)]);
     expect(scopedRbac()->ensureScopedRbac('admin-ctx', 'myapp-production', 'myapp', 'production'))->toBeTrue();
 
-    Process::fake(["kubectl --context 'admin-ctx' apply -f *" => Process::result(exitCode: 1)]);
+    Process::fake(["{$kubectl} apply -f -" => Process::result(exitCode: 1)]);
     expect(scopedRbac()->ensureScopedRbac('admin-ctx', 'myapp-production', 'myapp', 'production'))->toBeFalse();
 });
 
-test('mintScopedKubeconfig assembles a kubeconfig once the bound token appears', function () {
+test('mintScopedKubeconfig assembles a kubeconfig once the bound token appears', function (): void {
+    $kubectl = scopedRbacKubectl();
+
     Process::fake([
-        "kubectl --context 'admin-ctx' apply -f *" => Process::result(exitCode: 0),
-        "kubectl --context 'admin-ctx' -n 'myapp-production' get secret 'deployer-token' -o jsonpath='{.data.token}'" => base64_encode('tok3n'),
-        "kubectl --context 'admin-ctx' -n 'myapp-production' get secret 'deployer-token' -o jsonpath='{.data.ca\\.crt}'" => base64_encode('CADATA'),
-        "kubectl config view --minify --flatten --context 'admin-ctx' -o jsonpath='{.clusters[0].cluster.server}'" => 'https://1.2.3.4:6443',
+        "{$kubectl} apply -f -" => Process::result(exitCode: 0),
+        "{$kubectl} -n myapp-production get secret deployer-token -o jsonpath='{.data.token}'" => base64_encode('tok3n'),
+        "{$kubectl} -n myapp-production get secret deployer-token -o jsonpath='{.data.ca\\.crt}'" => base64_encode('CADATA'),
+        "{$kubectl} config view --minify --flatten -o jsonpath='{.clusters[0].cluster.server}'" => 'https://1.2.3.4:6443',
     ]);
 
     $kubeconfig = scopedRbac()->mintScopedKubeconfig('admin-ctx', 'myapp-production');
@@ -124,19 +132,21 @@ test('mintScopedKubeconfig assembles a kubeconfig once the bound token appears',
         ->toContain('namespace: myapp-production');
 });
 
-test('mintScopedKubeconfig returns null when the Secret apply fails', function () {
-    Process::fake(["kubectl --context 'admin-ctx' apply -f *" => Process::result(exitCode: 1)]);
+test('mintScopedKubeconfig returns null when the Secret apply fails', function (): void {
+    Process::fake([scopedRbacKubectl().' apply -f -' => Process::result(exitCode: 1)]);
 
     expect(scopedRbac()->mintScopedKubeconfig('admin-ctx', 'myapp-production'))->toBeNull();
 });
 
-test('mintScopedKubeconfig falls back to the admin context CA when the Secret has none', function () {
+test('mintScopedKubeconfig falls back to the admin context CA when the Secret has none', function (): void {
+    $kubectl = scopedRbacKubectl();
+
     Process::fake([
-        "kubectl --context 'admin-ctx' apply -f *" => Process::result(exitCode: 0),
-        "kubectl --context 'admin-ctx' -n 'myapp-production' get secret 'deployer-token' -o jsonpath='{.data.token}'" => base64_encode('tok3n'),
-        "kubectl --context 'admin-ctx' -n 'myapp-production' get secret 'deployer-token' -o jsonpath='{.data.ca\\.crt}'" => Process::result(output: '', exitCode: 1),
-        "kubectl config view --minify --flatten --context 'admin-ctx' -o jsonpath='{.clusters[0].cluster.certificate-authority-data}'" => base64_encode('FALLBACK-CA'),
-        "kubectl config view --minify --flatten --context 'admin-ctx' -o jsonpath='{.clusters[0].cluster.server}'" => 'https://1.2.3.4:6443',
+        "{$kubectl} apply -f -" => Process::result(exitCode: 0),
+        "{$kubectl} -n myapp-production get secret deployer-token -o jsonpath='{.data.token}'" => base64_encode('tok3n'),
+        "{$kubectl} -n myapp-production get secret deployer-token -o jsonpath='{.data.ca\\.crt}'" => Process::result(output: '', exitCode: 1),
+        "{$kubectl} config view --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}'" => base64_encode('FALLBACK-CA'),
+        "{$kubectl} config view --minify --flatten -o jsonpath='{.clusters[0].cluster.server}'" => 'https://1.2.3.4:6443',
     ]);
 
     $kubeconfig = scopedRbac()->mintScopedKubeconfig('admin-ctx', 'myapp-production');
@@ -146,27 +156,29 @@ test('mintScopedKubeconfig falls back to the admin context CA when the Secret ha
         ->toContain('server: https://1.2.3.4:6443');
 });
 
-test('pollSecretToken decodes the token once it appears, null on timeout', function () {
+test('pollSecretToken decodes the token once it appears, null on timeout', function (): void {
     Process::fake([
-        "kubectl --context 'admin-ctx' -n 'myapp-production' get secret 'deployer-token' -o jsonpath='{.data.token}'" => base64_encode('tok3n'),
+        scopedRbacKubectl()." -n myapp-production get secret deployer-token -o jsonpath='{.data.token}'" => base64_encode('tok3n'),
     ]);
     expect(scopedRbac()->pollSecretToken('admin-ctx', 'myapp-production', 'deployer-token'))->toBe('tok3n');
 });
 
-test('readSecretCaData prefers the Secret CA, falling back to the admin context CA', function () {
+test('readSecretCaData prefers the Secret CA, falling back to the admin context CA', function (): void {
+    $kubectl = scopedRbacKubectl();
+
     Process::fake([
-        "kubectl --context 'admin-ctx' -n 'myapp-production' get secret 'deployer-token' -o jsonpath='{.data.ca\\.crt}'" => 'SECRETCA==',
+        "{$kubectl} -n myapp-production get secret deployer-token -o jsonpath='{.data.ca\\.crt}'" => 'SECRETCA==',
     ]);
     expect(scopedRbac()->readSecretCaData('admin-ctx', 'myapp-production', 'deployer-token'))->toBe('SECRETCA==');
 
     Process::fake([
-        "kubectl --context 'admin-ctx' -n 'myapp-production' get secret 'deployer-token' -o jsonpath='{.data.ca\\.crt}'" => Process::result(output: '', exitCode: 1),
-        "kubectl config view --minify --flatten --context 'admin-ctx' -o jsonpath='{.clusters[0].cluster.certificate-authority-data}'" => 'FALLBACKCA==',
+        "{$kubectl} -n myapp-production get secret deployer-token -o jsonpath='{.data.ca\\.crt}'" => Process::result(output: '', exitCode: 1),
+        "{$kubectl} config view --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}'" => 'FALLBACKCA==',
     ]);
     expect(scopedRbac()->readSecretCaData('admin-ctx', 'myapp-production', 'deployer-token'))->toBe('FALLBACKCA==');
 });
 
-test('kubectlSupportsTokens parses the client minor version from JSON or plain output', function () {
+test('kubectlSupportsTokens parses the client minor version from JSON or plain output', function (): void {
     Process::fake(['kubectl version --client -o json' => '{"clientVersion":{"major":"1","minor":"28"}}']);
     expect(scopedRbac()->kubectlSupportsTokens())->toBeTrue();
 

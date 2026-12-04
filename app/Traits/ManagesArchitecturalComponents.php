@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Contracts\HasComposerDependencies;
 use App\Data\ConfigData;
 use App\Enums\Blueprint;
 use App\Enums\CacheDriver;
@@ -9,7 +10,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
 use App\Enums\OperatingSystem;
 use App\Enums\PhpVersion;
-use App\Enums\ScoutDriver;
+use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 
@@ -23,6 +24,7 @@ use function Laravel\Prompts\select;
  */
 trait ManagesArchitecturalComponents
 {
+    use GathersEnvironmentData;
     use GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithProjectConfig, LaraKubeOutput;
 
     protected function addDatabase(DatabaseDriver $engine, ConfigData $config, bool $skipConfirm = false): void
@@ -63,7 +65,7 @@ trait ManagesArchitecturalComponents
             return;
         }
 
-        $this->withSpin("Adding database '$engine->value'...", function () use ($engine, $config) {
+        $this->withSpin("Adding database '$engine->value'...", function () use ($engine, $config): void {
             $engine->updateK8s($config);
             if ($config->id) {
                 $this->logToConsole($config->id, 'add', "Added database '{$engine->value}'");
@@ -109,7 +111,7 @@ trait ManagesArchitecturalComponents
             return;
         }
 
-        $this->withSpin("Adding cache driver '{$driver->value}'...", function () use ($driver, $config) {
+        $this->withSpin("Adding cache driver '{$driver->value}'...", function () use ($driver, $config): void {
             $driver->updateK8s($config);
             if ($config->id) {
                 $this->logToConsole($config->id, 'add', "Added cache driver '{$driver->value}'");
@@ -151,7 +153,7 @@ trait ManagesArchitecturalComponents
             return;
         }
 
-        $this->withSpin("Adding storage '{$storage->value}'...", function () use ($storage, $config) {
+        $this->withSpin("Adding storage '{$storage->value}'...", function () use ($storage, $config): void {
             $storage->updateK8s($config);
             if ($config->id) {
                 $this->logToConsole($config->id, 'add', "Added storage '{$storage->value}'");
@@ -169,7 +171,7 @@ trait ManagesArchitecturalComponents
         $this->installComponent($config, $storage);
     }
 
-    protected function addScoutDriver(ScoutDriver $scout, ConfigData $config, bool $skipConfirm = false): void
+    protected function addScoutDriver(SearchDriver $scout, ConfigData $config, bool $skipConfirm = false): void
     {
         $projectPath = $config->getPath();
         if (in_array($scout, $config->getScoutDrivers())) {
@@ -236,7 +238,25 @@ trait ManagesArchitecturalComponents
     protected function addFeature(LaravelFeature $feature, ConfigData $config, bool $skipConfirm = false): void
     {
         $projectPath = $config->getPath();
-        if (in_array($feature, $config->getFeatures())) {
+        $missingComposerDeps = false;
+
+        if ($feature instanceof HasComposerDependencies && file_exists("$projectPath/composer.json")) {
+            $composerJson = json_decode((string) file_get_contents("$projectPath/composer.json"), true);
+            if (is_array($composerJson)) {
+                $required = array_merge(
+                    array_keys($composerJson['require'] ?? []),
+                    array_keys($composerJson['require-dev'] ?? []),
+                );
+                foreach ($feature->getComposerDependencies($config) as $pkg) {
+                    if (! in_array($pkg, $required, true)) {
+                        $missingComposerDeps = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (in_array($feature, $config->getFeatures()) && ! $missingComposerDeps) {
             $this->laraKubeInfo("Feature '{$feature->value}' is already added. Skipping...");
 
             return;
@@ -250,7 +270,7 @@ trait ManagesArchitecturalComponents
             return;
         }
 
-        $this->withSpin("Adding feature '{$feature->value}'...", function () use ($feature, $config) {
+        $this->withSpin("Adding feature '{$feature->value}'...", function () use ($feature, $config): void {
             $feature->updateK8s($config);
             if ($config->id) {
                 $this->logToConsole($config->id, 'add', "Added feature '{$feature->value}'");
@@ -335,7 +355,7 @@ trait ManagesArchitecturalComponents
     {
         $projectPath = $config->getPath();
 
-        $this->withSpin('Updating project DNA and manifests...', function () use ($config, $projectPath) {
+        $this->withSpin('Updating project DNA and manifests...', function () use ($config, $projectPath): void {
             $this->saveProjectConfig($projectPath, $config);
             $this->orchestrateProjectScaffolding($config, false, false);
             $this->generateDockerfiles($config);

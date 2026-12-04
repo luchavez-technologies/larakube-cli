@@ -7,7 +7,7 @@ use RuntimeException;
 
 trait ClonesRepositories
 {
-    use StreamsProcessOutput;
+    use ResolvesContainerRuntime, StreamsProcessOutput;
 
     /**
      * Resolve a raw repo argument to a full git-clonable URL.
@@ -55,6 +55,15 @@ trait ClonesRepositories
      */
     protected function runGitClone(string $url, string $directory, ?string $branch = null): int
     {
+        if (trim(Process::run('command -v git')->output()) === '') {
+            if (method_exists($this, 'laraKubeError')) {
+                $this->laraKubeError('git is not installed on this system.');
+                $this->line('  <fg=gray>Please install Git and try again.</>');
+            }
+
+            return 1;
+        }
+
         $cmd = 'git clone '.escapeshellarg($url);
 
         if ($branch !== null && $branch !== '') {
@@ -91,10 +100,11 @@ trait ClonesRepositories
             }
         }
 
-        // Docker fallback (same philosophy as gh)
+        // Containerised fallback (same philosophy as gh) — runs under whichever
+        // runtime is active (Podman or Docker).
         $wd = escapeshellarg($workDir);
 
-        return "docker run --rm -v {$wd}:/app -w /app composer:latest";
+        return $this->runContainerCommand("--rm -v {$wd}:/app -w /app composer:latest");
     }
 
     /**

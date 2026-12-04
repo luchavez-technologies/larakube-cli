@@ -1,29 +1,32 @@
 {
-    "name": "laravel-zero/laravel-zero",
-    "description": "The Laravel Zero Framework.",
-    "keywords": ["framework", "laravel", "laravel zero", "console", "cli"],
-    "homepage": "https://laravel-zero.com",
+    "name": "larakube/cli",
+    "description": "The Professional Kubernetes Orchestrator for Laravel.",
+    "keywords": [
+        "laravel",
+        "kubernetes",
+        "k3s",
+        "cli",
+        "orchestrator"
+    ],
     "type": "project",
-    "license": "MIT",
-    "support": {
-        "issues": "https://github.com/laravel-zero/laravel-zero/issues",
-        "source": "https://github.com/laravel-zero/laravel-zero"
-    },
+    "license": "FSL-1.1-MIT",
     "authors": [
         {
-            "name": "Nuno Maduro",
-            "email": "enunomaduro@gmail.com"
+            "name": "LuchTech Web Development Services",
+            "email": "james@luchtech.dev"
         }
     ],
     "require": {
-        "php": "^8.2",
-        "illuminate/http": "^12.17",
-        "illuminate/view": "^12.17",
-        "intonate/tinker-zero": "^1.2",
-        "laravel-zero/framework": "^12.0.2",
-        "laravel/mcp": "^0.7.0",
+        "php": "^8.3",
+        "illuminate/http": "^13.24",
+        "illuminate/view": "^13.24",
+        "laravel-zero/framework": "^13.0",
         "laravel/prompts": "^0.3.16",
+        "saloonphp/laravel-plugin": "^4.0",
+        "saloonphp/saloon": "^4.0",
         "spatie/laravel-data": "^4.23",
+        "spatie/temporary-directory": "^2.4",
+        "symfony/uid": "^8.1",
         "symfony/yaml": "^8.0"
     },
     "require-dev": {
@@ -31,10 +34,14 @@
         "laravel/pao": "^1.0",
         "laravel/pint": "^1.25.1",
         "mockery/mockery": "^1.6.12",
-        "pestphp/pest": "^3.8.4|^4.1.2",
-        "phpstan/phpstan-strict-rules": "^2.0",
+        "pestphp/pest": "^5.0",
+        "pestphp/pest-plugin-agent": "^5.0",
+        "pestphp/pest-plugin-phpstan": "^5.0",
+        "pestphp/pest-plugin-rector": "^5.0",
         "phpacker/phpacker": "^0.6.4",
-        "spatie/pest-plugin-snapshots": "^2.3"
+        "phpstan/phpstan": "^2.2",
+        "phpstan/phpstan-strict-rules": "^2.0",
+        "rector/rector": "^2.6"
     },
     "autoload": {
         "psr-4": {
@@ -53,14 +60,27 @@
         "preferred-install": "dist",
         "sort-packages": true,
         "optimize-autoloader": true,
+        "process-timeout": 0,
         "allow-plugins": {
             "pestphp/pest-plugin": true
         }
     },
     "scripts": {
-        "analyse": "phpstan analyse --memory-limit=2G"
+        "analyse": "phpstan analyse --memory-limit=2G",
+        "format": [
+            "rector process",
+            "pint"
+        ],
+        "test": "pest --parallel --processes=4",
+        "build": [
+            "@format",
+            "@test",
+            "./build"
+        ]
     },
     "minimum-stability": "stable",
     "prefer-stable": true,
-    "bin": ["larakube"]
+    "bin": [
+        "larakube"
+    ]
 }

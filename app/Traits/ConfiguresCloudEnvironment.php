@@ -3,13 +3,22 @@
 namespace App\Traits;
 
 use App\Contracts\PlexProvisionable;
+use App\Data\ConfigData;
 use App\Data\EnvironmentData;
-use App\Data\GlobalConfigData;
+use App\Data\RegistryData;
+use App\Enums\AppFramework;
+use App\Enums\CliTool;
 use App\Enums\RegistryProvider;
+use App\Exceptions\MissingFlagException;
+use App\Services\Kubectl;
+use App\Services\Project\BackingServices;
+use App\Support\EnvKeyClassifier;
+use App\Support\ForgejoRegistryLogin;
 use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\password;
+use function Laravel\Prompts\table;
 use function Laravel\Prompts\text;
 
 /**
@@ -27,13 +36,16 @@ use function Laravel\Prompts\text;
  */
 trait ConfiguresCloudEnvironment
 {
+    use EnsuresNamespace;
+
     // The deploy-target picker (managed kube-context or VPS) lives here, so
     // configureBase can record a managed cluster without hand-edited config.
     // GathersEnvironmentData is the same ingress/managed-services/registry
     // wizard `larakube env` uses, so an environment created on demand here
     // (§ below) is indistinguishable from one created via `env`. EnsuresRealHosts
     // is the same local/placeholder-host guard `cloud:deploy` uses.
-    use EnsuresRealHosts, GathersEnvironmentData, ResolvesEnvironmentContext;
+    use EnsuresRealHosts, GathersEnvironmentData, InteractsWithVpn, PushesBuildEnvToCi, ReadsEnvSources, ReconcilesPendingPlexCommons, ResolvesEnvironmentContext;
+    use GeneratesProjectInfrastructure, InteractsWithScopedRbac;
     use StreamsProcessOutput;
 
     /**
@@ -80,12 +92,19 @@ trait ConfiguresCloudEnvironment
         // just a blueprint entry with no manifests.
         if ($isNewEnvironment) {
             $this->laraKubeInfo("Environment '{$environment}' isn't in your blueprint yet — let's set it up.");
+            $plex = $this->flag('plex') !== null ? $this->gatherEnvironmentPlex($config, $environment) : [];
+            $managed = $this->gatherEnvironmentManaged($config, $environment);
+            $this->rejectManagedAndPlexOverlap($managed, $plex);
             $config->addEnvironment($environment, new EnvironmentData(
                 ingress: $this->gatherEnvironmentIngress($config, $environment),
-                managed: $this->gatherEnvironmentManaged($config, $environment),
+                managed: $managed,
+                plex: $plex,
                 additionalWebHosts: $this->gatherAdditionalWebHosts($config, $environment),
             ));
             $this->saveProjectConfig($projectPath, $config);
+            if ($this->seedEnvironmentEnvFile($config, $environment)) {
+                $this->laraKubeInfo(".env.{$environment} created — fill in your app's own keys (left blank) before deploying.");
+            }
 
             $newEnvFile = ".env.{$environment}";
             if (! file_exists("{$projectPath}/{$newEnvFile}") && file_exists("{$projectPath}/.env")) {
@@ -101,6 +120,18 @@ trait ConfiguresCloudEnvironment
                     $this->laraKubeInfo('Updated .gitignore to exclude .env.* files');
                 }
             }
+        } elseif ($this->flag('plex') !== null) {
+            $previousPlex = $config->getPlex($environment);
+            $selectedPlex = $this->gatherEnvironmentPlex($config, $environment);
+            $removedFromPlex = array_values(array_diff($previousPlex, $selectedPlex));
+            $config->environments[$environment]->plex = $selectedPlex;
+            if ($removedFromPlex !== []) {
+                $config->environments[$environment]->managed = array_values(array_diff(
+                    $config->environments[$environment]->managed,
+                    $removedFromPlex,
+                ));
+            }
+            $this->saveProjectConfig($projectPath, $config);
         }
 
         $this->laraKubeInfo("Configuring the deploy target for '{$environment}'...");
@@ -110,14 +141,43 @@ trait ConfiguresCloudEnvironment
         // for confirmation first — everything else here is idempotent (skips
         // re-prompting when a real value already exists), this is the one step
         // that isn't, so it needs its own guard against an accidental reset.
+        //
+        // Non-interactively, that confirm() used to silently default to "no"
+        // and exit 0 — a caller passing --context=<new> on an already-bound
+        // environment got told nothing happened, with no way to actually force
+        // it short of hand-editing .larakube.local.json. --rebind is the
+        // explicit, auditable way to say "yes, move it" without a human present
+        // (this repo's own Strict Non-Interactive Flag Rule: never guess,
+        // never silently no-op — fail loudly and name the flag instead).
         $existingCloud = $config->getCloud($environment);
         $hasExistingTarget = $existingCloud !== null && ($existingCloud->ip !== null || $existingCloud->context !== null);
 
-        if (! $hasExistingTarget || confirm(
-            "'{$environment}' already targets '".($existingCloud->context ?? $existingCloud->ip)."' — reconfigure the deploy target?",
-            false,
-        )) {
+        if (! $hasExistingTarget) {
             $config = $this->promptCloudTarget($config, $environment, $projectPath);
+        } else {
+            $currentTarget = $existingCloud->context ?? $this->environmentContextName((string) $existingCloud->ip);
+            $requestedTarget = method_exists($this, 'hasOption') && $this->hasOption('context') ? trim((string) $this->option('context')) : '';
+            $rebind = method_exists($this, 'hasOption') && $this->hasOption('rebind') && (bool) $this->option('rebind');
+            $interactive = ! isset($this->input) || $this->input->isInteractive();
+
+            if ($requestedTarget !== '' && $requestedTarget === $currentTarget) {
+                // Already correct — idempotent no-op, no flag or prompt needed
+                // just to re-assert the value that's already saved.
+            } elseif ($rebind) {
+                $config = $this->promptCloudTarget($config, $environment, $projectPath);
+            } elseif ($interactive) {
+                if (confirm("'{$environment}' already targets '{$currentTarget}' — reconfigure the deploy target?", false)) {
+                    $config = $this->promptCloudTarget($config, $environment, $projectPath);
+                }
+            } elseif ($requestedTarget !== '') {
+                throw new MissingFlagException(
+                    'rebind',
+                    "confirmation that '{$environment}' should move from '{$currentTarget}' to '{$requestedTarget}'",
+                    "larakube cloud:configure {$environment} --context={$requestedTarget} --rebind",
+                );
+            }
+            // else: non-interactive, no --rebind, no new --context given at
+            // all — nothing was asked for, leave the existing target as-is.
         }
 
         // 🌐 Ensure a real web host + every client-facing non-web host (Reverb WS,
@@ -128,13 +188,14 @@ trait ConfiguresCloudEnvironment
 
         $this->saveProjectConfig($projectPath, $config);
 
-        // New environments need their manifests generated at least once — an
-        // existing env's overlays are already current (every `up`/`env`/`heal`
-        // regenerates them), so this only fires when there's actually something
-        // missing on disk.
-        if ($isNewEnvironment) {
-            $this->withSpin("Generating manifests for '{$environment}'...", function () use ($config) {
+        // New environments (or updates passing --plex=) need their manifests
+        // regenerated so overlays immediately reflect the backing-service choice.
+        if ($isNewEnvironment || $this->flag('plex') !== null) {
+            $this->withSpin("Generating manifests for '{$environment}'...", function () use ($config, $isNewEnvironment) {
                 $this->orchestrateProjectScaffolding($config, false, false);
+                if (! $isNewEnvironment) {
+                    $this->pruneStaleManifests($config);
+                }
 
                 return true;
             });
@@ -169,56 +230,32 @@ trait ConfiguresCloudEnvironment
         $this->ensureHosts($config, $environment);
         $config->environments[$environment]->additionalWebHosts = $this->gatherAdditionalWebHosts($config, $environment);
         $this->saveProjectConfig($projectPath, $config);
-        $this->laraKubeInfo("✅ Hosts saved for '{$environment}'.");
+
+        // A host change must flow into the committed Ingress manifest, not
+        // just the blueprint — CI applies whatever's already on disk, it
+        // never reads .larakube.json, so the overlay has to be regenerated
+        // right here or a deploy ships the previous host.
+        $this->withSpin("Regenerating manifests for '{$environment}'...", function () use ($config) {
+            $this->generateK8sManifests($config);
+
+            return true;
+        });
+
+        $this->laraKubeInfo("✅ Hosts saved and manifests regenerated for '{$environment}'. Commit and push (or deploy) to apply this change.");
 
         return 0;
     }
 
     /**
-     * Detect which CI forge this project's git remote points at, so the guided
-     * flow and `--only=ci` call the right existing workflow generator without
-     * a `--platform` flag — that's the bigger forge/registry axis from
-     * paas-core-expansion.md §7.1, deferred. Defaults to GitHub when the
-     * remote is missing/unrecognized, matching today's behavior.
-     */
-    protected function detectCiPlatform(): string
-    {
-        $platform = $this->flag('platform');
-        if ($platform) {
-            return $platform;
-        }
-
-        $remote = $this->gitRemoteUrl();
-        if (str_contains($remote, 'gitlab.com')) {
-            return 'gitlab';
-        }
-
-        if (str_contains($remote, 'gitea') || str_contains($remote, 'git.')) {
-            return 'gitea';
-        }
-
-        return 'github';
-    }
-
-    /**
-     * The project's `origin` remote URL, or '' if there's none (or no git
-     * repo at all). Split out from detectCiPlatform() so tests can simulate
-     * a remote by overriding this one method — no real git binary/repo
-     * needed to exercise the actual GitHub/GitLab dispatch logic.
-     */
-    protected function gitRemoteUrl(): string
-    {
-        return trim(Process::run('git remote get-url origin')->output());
-    }
-
-    /**
      * Dispatch to the right CI workflow generator for the detected forge —
-     * the `--only=ci` step of `cloud:configure` (replaces the old
-     * `cloud:configure:gha` / `:gitlab`).
+     * the `--only=ci` step of `cloud:configure`. GitLab has its own pipeline
+     * format; GitHub and Forgejo share the GitHub Actions one.
      */
     protected function configureCi(?string $environment, bool $rotate): int
     {
-        return $this->detectCiPlatform() === 'gitlab'
+        $config = $this->getProjectConfig(getcwd());
+
+        return $this->detectCiPlatform($config, $environment) === 'gitlab'
             ? $this->configureGitlab($environment, $rotate)
             : $this->configureGha($environment, $rotate);
     }
@@ -257,15 +294,112 @@ trait ConfiguresCloudEnvironment
     }
 
     /**
+     * Configure which eligible backing services in an environment should reuse
+     * Plex Commons vs deploy their own pods inside the app namespace — the
+     * `--only=plex` step of `cloud:configure`. Saves intent in `.larakube.json`
+     * and regenerates/prunes manifests immediately; cluster provisioning runs
+     * automatically on the next `cloud:deploy` or `cloud:configure --only=ci`.
+     */
+    protected function configurePlex(?string $environment = null): int
+    {
+        $environment ??= $this->askForCloudEnvironment(
+            label: 'Which environment are you configuring backing services for?',
+        );
+
+        if ($environment === 'local') {
+            $this->laraKubeError('Use `larakube plex:join local` or `larakube plex:leave local` for local development.');
+
+            return 1;
+        }
+
+        $projectPath = getcwd();
+        $config = $this->getProjectConfigObject($projectPath);
+
+        if (! $config->hasEnvironment($environment)) {
+            $this->laraKubeError("Environment '{$environment}' is not in your blueprint. Run `larakube cloud:configure {$environment}` first.");
+
+            return 1;
+        }
+
+        $selected = $this->gatherEnvironmentPlex($config, $environment);
+        $previousPlex = $config->getPlex($environment);
+        $removedFromPlex = array_values(array_diff($previousPlex, $selected));
+
+        $config->environments[$environment]->plex = $selected;
+
+        if ($removedFromPlex !== []) {
+            $config->environments[$environment]->managed = array_values(array_diff(
+                $config->environments[$environment]->managed,
+                $removedFromPlex,
+            ));
+        }
+
+        // `--managed=` alongside `--only=plex` also sets which services are hosted outside the
+        // cluster (e.g. AWS RDS). Plex services keep their own `managed` entries.
+        if ($this->flag('managed') !== null) {
+            $external = $this->gatherEnvironmentManaged($config, $environment);
+            $this->rejectManagedAndPlexOverlap($external, $selected);
+            $config->environments[$environment]->managed = array_values(array_unique([
+                ...$external,
+                ...array_intersect($config->environments[$environment]->managed, $selected),
+            ]));
+        }
+
+        $this->saveProjectConfig($projectPath, $config);
+
+        $this->withSpin("Regenerating manifests for '{$environment}'...", function () use ($config) {
+            $this->generateK8sManifests($config);
+            $this->pruneStaleManifests($config);
+
+            return true;
+        });
+
+        $pending = $this->pendingPlexServices($config, $environment);
+
+        if ($selected === []) {
+            $this->laraKubeInfo("All backing services for '{$environment}' are configured to run as own pods in the app namespace.");
+        } else {
+            $this->laraKubeInfo("Plex Commons enabled in '{$environment}' blueprint for: ".implode(', ', $selected).'.');
+        }
+
+        if ($pending !== []) {
+            $this->line('  <fg=gray>Pending Plex Commons services ('.implode(', ', $pending).') will be provisioned automatically on your next deploy or CI/CD configure.</>');
+        }
+
+        if ($removedFromPlex !== []) {
+            $this->laraKubeWarn('Self-hosted pods will return on next deploy for: '.implode(', ', $removedFromPlex).'.');
+            $this->line("  <fg=gray>Existing Commons data is kept untouched until you run</> <fg=yellow>larakube plex:leave {$environment} --restore</><fg=gray>.</>");
+        }
+
+        return 0;
+    }
+
+    /**
      * Prompt to join a shared Commons when the project's drivers map to a
      * plex-ready Commons service (a Postgres/MySQL/MariaDB database, Redis,
-     * Meilisearch, or S3 via SeaweedFS/MinIO). plex:join rewrites .env and
+     * Meilisearch, or S3 via SeaweedFS/Garage). plex:join rewrites .env and
      * regenerates manifests, so it must run before the CI secret upload reads
      * the .env.
      */
     protected function maybeJoinCommons(string $environment): void
     {
         $config = $this->getProjectConfigObject(getcwd());
+
+        $pending = $this->pendingPlexServices($config, $environment);
+        if ($pending !== []) {
+            $this->newLine();
+            $this->line('  This environment is configured to use Plex Commons for: <fg=cyan>'.implode(', ', $pending).'</>');
+            if (confirm('Provision and join these Plex Commons services now?', true)) {
+                $context = $this->environmentContextOrCurrent($config, $environment);
+                $this->call('plex:join', array_filter([
+                    'environment' => $environment,
+                    '--context' => $context,
+                    '--service' => $pending,
+                ], fn (mixed $v): bool => $v !== null && $v !== ''));
+            }
+
+            return;
+        }
 
         $shareable = [];
         foreach (array_filter([
@@ -292,52 +426,130 @@ trait ConfiguresCloudEnvironment
 
     protected function configureGha(?string $environment = null, bool $rotate = false): int
     {
+        $projectPath = getcwd();
+        $initialConfig = $this->getProjectConfig($projectPath);
+        $initialPlatform = $this->detectCiPlatform($initialConfig, $environment);
+        $initialForgeLabel = $initialPlatform === 'forgejo' ? 'Forgejo' : 'GitHub';
+
         $environment ??= $this->askForCloudEnvironment(
-            label: 'Which environment are you configuring for GitHub Actions?',
+            label: "Which environment are you configuring for {$initialForgeLabel} Actions?",
         );
 
-        $projectPath = getcwd();
-        $envFile = ".env.{$environment}";
+        $resolvedPlatform = $this->detectCiPlatform($initialConfig, $environment);
+        $isForgejo = $resolvedPlatform === 'forgejo';
+        $forgeLabel = $isForgejo ? 'Forgejo' : 'GitHub';
 
-        // GitHub repo guard — fail fast before any prompts.
-        $remote = $this->gitRemoteUrl();
+        // Repo guard — fail fast before any prompts.
+        $remote = $this->resolveEnvironmentRemoteUrl($initialConfig, $environment);
         if (empty($remote)) {
-            $this->laraKubeError('No GitHub remote found. Create a GitHub repository and add it as origin first:');
-            $this->line('    git remote add origin git@github.com:<owner>/<repo>.git');
+            $this->laraKubeError("No git remote found. Create a {$forgeLabel} repository and add it as origin first:");
+            $this->line('    git remote add origin git@'.($isForgejo ? 'git.example.com' : 'github.com').':<owner>/<repo>.git');
 
             return 1;
         }
 
-        $repoFlag = '';
-        if (preg_match('/(?:github\.com|github)[:\/](.*?)(?:\.git)?$/', $remote, $m)) {
-            $repoFlag = '-R '.$m[1];
-            $this->info("  🛰 Targeting repository: {$m[1]}");
+        $repository = $this->parseGitRemote($remote);
+
+        if ($isForgejo) {
+            if ($repository === null) {
+                $this->laraKubeError("Could not parse a Forgejo repository from remote URL: {$remote}");
+
+                return 1;
+            }
+
+            if (! CliTool::TEA->isAvailable()) {
+                $this->laraKubeError('Tea CLI (tea) is required to configure Forgejo repository secrets.');
+                $this->line('  Install it by running: <fg=yellow>larakube setup --tools=tea</>');
+
+                return 1;
+            }
+
+            $tea = $this->getTeaCommand();
+            $preferredLogin = $initialConfig->getEnvironment($environment)?->teaLogin;
+            $teaLogin = $this->resolveTeaLoginName($tea, $repository['host'], $preferredLogin);
+            if ($teaLogin === null) {
+                $this->laraKubeError("tea is not logged in to {$repository['host']}.");
+                $this->line("   <fg=gray>Run</> <fg=yellow>larakube git:login {$environment}</> <fg=gray>first, then re-run this command.</>");
+
+                return 1;
+            }
+
+            $this->info("  🛰 Targeting repository: {$repository['host']}/{$repository['slug']}");
+            $setSecret = fn (string $name, string $value) => $this->setTeaSecret($tea, $name, $value, $repository['slug'], $teaLogin);
         } else {
-            $this->laraKubeWarn("Could not parse GitHub repository from remote URL: {$remote}");
+            $repoFlag = '';
+            if ($repository !== null && str_contains($repository['host'], 'github')) {
+                $repoFlag = '-R '.$repository['slug'];
+                $this->info("  🛰 Targeting repository: {$repository['slug']}");
+            } else {
+                $this->laraKubeWarn("Could not parse GitHub repository from remote URL: {$remote}");
+            }
+
+            if (! CliTool::GH->isAvailable()) {
+                $this->laraKubeError('GitHub CLI (gh) is required to configure GitHub repository secrets.');
+                $this->line('  Install it by running: <fg=yellow>larakube setup --tools=gh</>');
+
+                return 1;
+            }
+
+            $gh = $this->getGhCommand();
+            $setSecret = fn (string $name, string $value) => $this->setGithubSecret($gh, $name, $value, $repoFlag);
         }
 
-        $this->laraKubeWarn("🛡 SECURITY CHECK: GitHub Actions will use your local '{$envFile}' as the source of truth.");
-
         // Domain guard — same check as cloud:deploy and configureBase. Fires when
-        // the web host is missing or still a local .kube/.dev.test value. Rewrites
-        // APP_URL + ASSET_URL in the env file before uploading, so the secret
-        // never ships a local URL.
+        // the web host is missing or still a local .kube/.dev.test value.
         $config = $this->getProjectConfigObject($projectPath);
+        $isStatic = (bool) $config->framework?->isStaticSpa();
+        // Neither PHP nor static: Next.js, and the server frameworks as they
+        // become deployable. A project with no framework recorded is Laravel.
+        $isServerApp = $config->framework !== null && ! $isStatic && ! $config->framework->isPhp();
         $previousHost = $config->getHost($environment, 'web');
 
         $host = $this->ensureHosts($config, $environment);
 
-        if ($host !== $previousHost) {
+        // APP_URL/ASSET_URL are Laravel's; a static site's bundle reads neither.
+        if ($host !== $previousHost && ! $isStatic) {
             $this->syncEnvFile($projectPath, ['APP_URL' => 'https://'.$host], false, $environment);
             $this->alignEnvironmentAssetUrl($projectPath, $environment, $host);
             $this->laraKubeInfo("Updated APP_URL and ASSET_URL to https://{$host}");
-        } else {
-            $this->line('  Please ensure you have set your production-ready values (APP_KEY, APP_URL, etc.) in this file.');
         }
 
+        // A Forgejo remote publishes to that same forge's registry unless the
+        // environment already names one.
+        if ($isForgejo && $config->getRegistry($environment) === null) {
+            $config->environments[$environment]->registry = new RegistryData(
+                provider: RegistryProvider::FORGEJO,
+                image: strtolower($repository['slug']),
+                host: $repository['host'],
+            );
+            $this->laraKubeInfo("Images will be pushed to {$repository['host']}/".strtolower($repository['slug']).'.');
+            $this->saveProjectConfig($projectPath, $config);
+
+            // The overlay CI applies has to name the registry's pull secret.
+            $this->withSpin("Regenerating manifests for '{$environment}'...", function () use ($config) {
+                $this->orchestrateProjectScaffolding($config, installFeatures: false, buildImage: false, syncEnv: false);
+
+                return true;
+            });
+        }
+
+        $config->environments[$environment]->ciPlatform = $isForgejo ? 'forgejo' : 'github';
         $this->saveProjectConfig($projectPath, $config);
 
-        if (! confirm("Upload '{$envFile}' and your Kubeconfig to GitHub?", true)) {
+        if ($this->pendingPlexServices($config, $environment) !== []) {
+            $plexContext = $this->environmentContextOrCurrent($config, $environment);
+            if (! $plexContext) {
+                $this->laraKubeError("No cluster target for '{$environment}' — link a server before provisioning Plex Commons.");
+                $this->line('  Run <fg=yellow;options=bold>larakube cloud:configure '.$environment.' --only=target</> first.');
+
+                return 1;
+            }
+            if (! $this->reconcilePendingPlexCommons($config, $environment, $plexContext, $projectPath)) {
+                return 1;
+            }
+        }
+
+        if (! confirm("Upload the deploy credentials for '{$environment}' to {$forgeLabel}?", true)) {
             $this->laraKubeInfo('Action cancelled.');
 
             return 0;
@@ -345,9 +557,9 @@ trait ConfiguresCloudEnvironment
 
         // 1. Upload secrets (env file + scoped kubeconfig). Abort if this fails —
         //    there's no point generating a workflow with no/broken credentials.
-        $this->laraKubeInfo("Step 1: Configuring GitHub Secrets for '{$environment}'...");
-        if ($this->uploadGhaSecrets($projectPath, $environment, $repoFlag, $rotate) !== 0) {
-            $this->laraKubeError('GitHub secret configuration failed — aborting before generating the workflow.');
+        $this->laraKubeInfo("Step 1: Configuring {$forgeLabel} Secrets for '{$environment}'...");
+        if ($this->uploadGhaSecrets($projectPath, $environment, $setSecret, $rotate) !== 0) {
+            $this->laraKubeError("{$forgeLabel} secret configuration failed — aborting before generating the workflow.");
 
             return 1;
         }
@@ -356,6 +568,16 @@ trait ConfiguresCloudEnvironment
         //    API (works on VPS and managed clusters; self-skips for public registries).
         $this->laraKubeInfo('Step 2: Ensuring private-registry pull access...');
         $this->setupRegistrySecret($environment);
+
+        // 2.5. Offer to connect CI to the environment's NetBird VPN — a no-op
+        //      unless one is actually installed (self-skips silently).
+        //      The Forgejo runner already runs inside a cluster, so it skips this.
+        $vpnHost = $isForgejo ? null : $this->ensureCiVpnSecret(
+            $this->getProjectConfigObject($projectPath),
+            $environment,
+            $projectPath,
+            $setSecret,
+        );
 
         // 3. Generate Workflow
         $config = $this->getProjectConfigObject(getcwd());
@@ -369,7 +591,7 @@ trait ConfiguresCloudEnvironment
 
         $appName = $config->getName();
         $namespace = $appName.'-'.$environment;
-        $podName = $config->getServerVariation()->getPodName($config);
+        $podName = $this->deploymentPodName($config);
         $upperEnv = strtoupper($environment);
 
         $workflowPath = getcwd()."/.github/workflows/larakube-deploy-{$environment}.yml";
@@ -383,7 +605,59 @@ trait ConfiguresCloudEnvironment
         $registryHost = $registry ? $registry->getRegistryHost() : 'ghcr.io';
         $imageName = $registry ? ($registry->image ?? '${{ github.repository }}') : '${{ github.repository }}';
 
-        $workflowContent = view('k8s.cloud-pilot-deploy', [
+        if (($isStatic || $isServerApp) && $this->flag('with-tests')) {
+            $this->laraKubeWarn("--with-tests has no effect on a {$config->framework->getLabel()} project — there is no test suite convention to run.");
+        }
+
+        // Resolve security audit configuration — CLI flags override persisted
+        // config when explicitly passed. Persist back so heal / re-runs stay
+        // consistent.
+        $auditConfig = $config->getSecurityAudit($environment);
+
+        if ($this->flag('skip-audit')) {
+            $auditConfig->skip = true;
+        }
+        if ($this->flag('strict')) {
+            $auditConfig->strict = true;
+        }
+        if ($this->flag('with-tests')) {
+            $auditConfig->withTests = true;
+        }
+
+        // Per-gate opt-outs. Only applied when the flag is actually passed, so
+        // a re-run without them keeps whatever the blueprint already persisted.
+        foreach ([
+            'no-gitleaks' => 'gitleaks',
+            'no-semgrep' => 'semgrep',
+            'no-dependency-audit' => 'dependencyAudit',
+            'no-trivy' => 'trivy',
+        ] as $flag => $property) {
+            if ($this->flag($flag)) {
+                $auditConfig->{$property} = false;
+            }
+        }
+
+        $config->environments[$environment]->securityAudit = $auditConfig;
+        $this->saveProjectConfig($projectPath, $config);
+
+        table(
+            headers: ['Security Gate', 'Status'],
+            rows: array_values(array_filter([
+                ['Gitleaks (secret scan)', $auditConfig->runsGitleaks() ? '✅ Enabled' : '⏭ Skipped'],
+                ['Semgrep (SAST)', $auditConfig->runsSemgrep() ? '✅ ERROR-only' : '⏭ Skipped'],
+                [$isStatic || $isServerApp ? 'NPM audit' : 'Composer / NPM audit', $auditConfig->runsDependencyAudit() ? '✅ '.$auditConfig->auditLevel() : '⏭ Skipped'],
+                ['Trivy filesystem scan', $auditConfig->runsTrivy() ? '📊 Report-only' : '⏭ Skipped'],
+                ['Trivy image scan', $auditConfig->runsTrivy() ? '🚦 '.$auditConfig->failOnSeverity() : '⏭ Skipped'],
+                $isStatic || $isServerApp ? null : ['Application tests', $auditConfig->runsTests() ? '✅ Enabled' : '⏭ Skipped'],
+                ['Severity policy', $auditConfig->strict ? '🔒 Strict (HIGH+CRITICAL)' : '🛡 Default (CRITICAL)'],
+            ])),
+        );
+
+        $workflowContent = view(match (true) {
+            $isStatic => 'k8s.cloud-pilot-deploy-static',
+            $isServerApp => 'k8s.cloud-pilot-deploy-server',
+            default => 'k8s.cloud-pilot-deploy',
+        }, [
             'config' => $config,
             'environment' => $environment,
             'branch' => $branch,
@@ -391,11 +665,15 @@ trait ConfiguresCloudEnvironment
             'namespace' => $namespace,
             'podName' => $podName,
             'upperEnv' => $upperEnv,
+            'vpnHost' => $vpnHost,
+            'publicEnvScript' => $isStatic || $isServerApp
+                ? $this->buildStaticPublicEnvScript($config, $environment)
+                : $this->buildPublicEnvScript($config, $environment),
             'secrets' => [
                 'k_env' => '${{ secrets.'.$upperEnv.'_KUBECONFIG }}',
                 'k_base' => '${{ secrets.KUBECONFIG }}',
-                'e_env' => '${{ secrets.'.$upperEnv.'_ENV_FILE_BASE64 }}',
-                'e_base' => '${{ secrets.ENV_FILE_BASE64 }}',
+                'vpn_key' => '${{ secrets.'.$upperEnv.'_NETBIRD_SETUP_KEY }}',
+                'build_env' => '${{ secrets.'.$upperEnv.'_BUILD_ENV }}',
             ],
             'gha' => [
                 'repository' => '${{ github.repository }}',
@@ -406,24 +684,115 @@ trait ConfiguresCloudEnvironment
                 'registry_host' => $registryHost,
                 'image_name' => $imageName,
                 'k_data' => '${{ env.K_DATA }}',
-                'e_data' => '${{ env.E_DATA }}',
                 // GitHub expressions must be passed as values (not hardcoded as
                 // literal text in the Blade), or Blade mangles the inner {{ }}.
                 'image_latest' => '${{ env.REGISTRY_HOST }}/${{ env.IMAGE_NAME }}:latest',
                 'image_sha' => '${{ env.REGISTRY_HOST }}/${{ env.IMAGE_NAME }}:${{ github.sha }}',
+                'forge' => $isForgejo ? 'forgejo' : 'github',
+                'push_ref_output' => '${{ steps.push.outputs.ref }}',
+                'image_ref' => '${{ needs.build.outputs.image_ref }}',
                 'composer_cache_key' => "composer-\${{ hashFiles('composer.lock') }}",
                 'registry_user' => '${{ secrets.'.$upperEnv.'_REGISTRY_USERNAME }}',
                 'registry_password' => '${{ secrets.'.$upperEnv.'_REGISTRY_PASSWORD }}',
+                'trivy_cache_key' => '${{ runner.os }}-trivy-db',
+                'trivy_restore_key' => '${{ runner.os }}-trivy-',
+            ],
+            'audit' => [
+                'skip' => $auditConfig->skip,
+                'strict' => $auditConfig->strict,
+                // Per-gate, with the master `skip` already folded in, so the
+                // template never has to combine the two itself.
+                'gitleaks' => $auditConfig->runsGitleaks(),
+                'semgrep' => $auditConfig->runsSemgrep(),
+                'dependencyAudit' => $auditConfig->runsDependencyAudit(),
+                'trivy' => $auditConfig->runsTrivy(),
+                'withTests' => ! $isStatic && ! $isServerApp && $auditConfig->runsTests(),
+                'failOn' => $auditConfig->failOnSeverity(),
+                'auditLevel' => $auditConfig->auditLevel(),
             ],
         ])->render();
 
         file_put_contents($workflowPath, $workflowContent);
 
-        $this->laraKubeInfo("✅ GitHub Actions configured successfully for '{$environment}'!");
+        $this->laraKubeInfo("✅ {$forgeLabel} Actions configured successfully for '{$environment}'!");
         $this->info("Workflow saved to: .github/workflows/larakube-deploy-{$environment}.yml");
         $this->line("Push to '{$branch}' to trigger your Cloud Pilot deployment.");
 
         return 0;
+    }
+
+    /**
+     * Offer to connect CI to this environment's NetBird VPN, when one is
+     * installed — for a cloud:harden'd server whose k3s API (6443) is
+     * VPN-only, a GitHub-hosted runner can't reach it at all otherwise.
+     * Mints an ephemeral+reusable setup key (one CI runner "identity" that
+     * every job reuses; NetBird auto-removes each throwaway peer once its
+     * ephemeral runner is destroyed) and hands it to $uploadSecret to store
+     * however the calling forge does (gh secret set / glab variable set).
+     *
+     * Non-interactive/declined/no-VPN-installed all return null, meaning
+     * "the workflow should dial the cluster directly" — the existing,
+     * unaffected default. Once accepted, ciVpn is persisted on the
+     * environment so a later re-run doesn't re-prompt.
+     *
+     * @param  callable(string, string): void  $uploadSecret
+     */
+    protected function ensureCiVpnSecret(ConfigData $config, string $environment, string $projectPath, callable $uploadSecret): ?string
+    {
+        $context = $this->environmentContextOrCurrent($config, $environment);
+        if (! $context) {
+            return null;
+        }
+
+        $vpnKubectl = Kubectl::forContext($context)->prefix();
+        $vpnNamespace = $this->vpnNamespace();
+        if (! $this->isVpnInstalled($vpnKubectl, $vpnNamespace)) {
+            return null;
+        }
+
+        $host = $this->resolveVpnHostReadOnly($environment, $config);
+        if (! $host) {
+            return null;
+        }
+
+        $alreadyEnabled = $config->getEnvironment($environment)?->ciVpn ?? false;
+        if (! $alreadyEnabled) {
+            if ($this->flag('no-interaction')) {
+                return null;
+            }
+            if (! confirm(
+                "This environment's cluster has a NetBird VPN — connect CI to it before deploying? (needed if cloud:harden restricted the k3s API to the VPN)",
+                true,
+            )) {
+                return null;
+            }
+        }
+
+        $pat = $this->fetchVpnPat($vpnKubectl, $vpnNamespace);
+        if ($pat === null) {
+            $this->laraKubeWarn('Could not fetch the NetBird admin token — skipping CI VPN setup.');
+
+            return null;
+        }
+
+        $minted = $this->mintVpnSetupKey($host, $pat, "ci-{$environment}", reusable: true, days: 365, ephemeral: true);
+        if ($minted === null) {
+            $this->laraKubeWarn('Could not mint a NetBird setup key for CI — skipping.');
+
+            return null;
+        }
+
+        $key = (string) $minted['key'];
+        $this->registerSecret($key);
+        $uploadSecret(strtoupper($environment).'_NETBIRD_SETUP_KEY', $key);
+
+        if (! $alreadyEnabled) {
+            $data = $config->toArray();
+            $data['environments'][$environment]['ciVpn'] = true;
+            ConfigData::from($data)->saveToFile($projectPath);
+        }
+
+        return $host;
     }
 
     protected function setupRegistrySecret(string $environment): void
@@ -480,11 +849,26 @@ trait ConfiguresCloudEnvironment
             $token = password(label: 'GitLab Password (or deploy token)', required: true);
             $server = 'https://registry.gitlab.com';
             $secretName = 'gitlab-login';
-        } elseif ($provider === RegistryProvider::GITEA) {
-            $username = text(label: 'Gitea Username', required: true);
-            $token = password(label: 'Gitea Password (or Personal Access Token)', required: true);
-            $server = 'https://'.($registry->host ?? 'git.dev.test');
-            $secretName = 'gitea-login';
+        } elseif ($provider === RegistryProvider::FORGEJO) {
+            if (! $registry?->host) {
+                $this->laraKubeError("The Forgejo registry for '{$environment}' has no host — run `larakube cloud:configure {$environment} --only=registry`.");
+
+                return;
+            }
+
+            $credentials = $this->forgejoRegistryCredentials($config, $environment, $registry->host);
+            $username = $credentials['username'] ?? text(label: 'Forgejo Username', required: true);
+            $token = $credentials['token'] ?? password(label: 'Forgejo Password (or Personal Access Token)', required: true);
+            $server = 'https://'.$registry->host;
+            $secretName = 'forgejo-login';
+        } elseif ($provider === RegistryProvider::GAR) {
+            $username = '_json_key';
+            $keyPath = $this->getGcpCredentials() ?? text(label: 'Path to GCP Service Account JSON key', required: true);
+            $keyPathResolved = str_replace('~', home_path(), trim($keyPath));
+            $token = file_exists($keyPathResolved) ? trim((string) file_get_contents($keyPathResolved)) : $keyPath;
+            $garHost = $registry?->getRegistryHost() ?? 'us-central1-docker.pkg.dev';
+            $server = 'https://'.$garHost;
+            $secretName = 'gar-login';
         }
 
         if (! $username || ! $token || ! $server || ! $secretName) {
@@ -492,16 +876,16 @@ trait ConfiguresCloudEnvironment
         }
 
         $namespace = $config->getName().'-'.$environment;
-        $ctx = '--context '.escapeshellarg($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = escapeshellarg($namespace);
 
-        Process::run("kubectl {$ctx} create namespace {$ns} --dry-run=client -o yaml | kubectl {$ctx} apply -f -");
+        $this->ensureNamespace($kubectl, $namespace);
         Process::run(
-            "kubectl {$ctx} create secret docker-registry ".escapeshellarg($secretName)." -n {$ns}"
+            "{$kubectl} create secret docker-registry ".escapeshellarg($secretName)." -n {$ns}"
             .' --docker-server='.escapeshellarg($server)
             .' --docker-username='.escapeshellarg($username)
             .' --docker-password='.escapeshellarg($token)
-            ." --dry-run=client -o yaml | kubectl {$ctx} apply -f -",
+            ." --dry-run=client -o yaml | {$kubectl} apply -f -",
         );
 
         $this->laraKubeInfo("✅ Image pull secret '{$secretName}' created in '{$namespace}' (context: {$context}).");
@@ -512,50 +896,45 @@ trait ConfiguresCloudEnvironment
      * Backs `cloud:configure --only=ci`'s GitHub Actions path end-to-end with no
      * sub-command indirection.
      */
-    protected function uploadGhaSecrets(string $projectPath, string $environment, string $repoFlag, bool $rotate = false): int
+    /**
+     * @param  callable(string, string): void  $setSecret  Stores one repository secret on the forge.
+     */
+    protected function uploadGhaSecrets(string $projectPath, string $environment, callable $setSecret, bool $rotate = false): int
     {
-        $gh = $this->getGhCommand();
         $upperEnv = strtoupper($environment);
-        $envFile = ".env.{$environment}";
 
-        // Env file check.
-        if (! file_exists($projectPath.'/'.$envFile)) {
-            $this->laraKubeError("Crucial file '{$envFile}' is missing!");
-
-            return 1;
-        }
-
-        $envContent = (string) file_get_contents($projectPath.'/'.$envFile);
-        if (empty(trim($envContent))) {
-            $this->laraKubeError("File '{$envFile}' is empty! Cannot upload an empty environment.");
-
-            return 1;
-        }
-
-        // Local-URL scan — catches any remaining local values (localhost, 127.0.0.1)
-        // that the domain guard above didn't fix. Local TLD domains are already
-        // resolved by the domain guard that runs before this point.
-        if (! $this->confirmNoLocalUrls($envFile, $envContent)) {
-            return 1;
-        }
-
-        $base64Env = base64_encode($envContent);
-        $this->info('  📦 Env size: '.strlen($base64Env).' bytes (base64)');
-        $this->setGithubSecret($gh, "{$upperEnv}_ENV_FILE_BASE64", $base64Env, $repoFlag);
-
+        // No .env content of any kind is uploaded to GitHub — not even a
+        // public-only subset. The generated workflow bakes public/build
+        // values as literal `echo` lines (see configureGha()'s $publicEnv),
+        // computed straight from the blueprint at generation time; runtime
+        // credentials only ever reach the cluster via `dotenv:push`, run
+        // from this machine. See plans/active/secrets-out-of-ci.md.
         $config = $this->getProjectConfigObject($projectPath);
+
         $registry = $config->getRegistry($environment);
         if ($registry && $registry->provider !== RegistryProvider::GHCR) {
-            $regUser = text(label: 'Registry Username for '.$registry->provider->label(), required: true);
-            $regPass = password(label: 'Registry Password/Token for '.$registry->provider->label(), required: true);
+            // A LaraKube-managed Forgejo already holds a push token; anything
+            // else is the operator's own account.
+            $forgejoCredentials = $registry->provider === RegistryProvider::FORGEJO
+                ? $this->forgejoRegistryCredentials($config, $environment, $registry->getRegistryHost())
+                : null;
 
-            $this->setGithubSecret($gh, "{$upperEnv}_REGISTRY_USERNAME", $regUser, $repoFlag);
-            $this->setGithubSecret($gh, "{$upperEnv}_REGISTRY_PASSWORD", $regPass, $repoFlag);
+            $regUser = $forgejoCredentials['username'] ?? $this->registryCredential('USERNAME', 'Registry Username for '.$registry->provider->label(), secret: false);
+            $regPass = $forgejoCredentials['token'] ?? $this->registryCredential('TOKEN', 'Registry Password/Token for '.$registry->provider->label(), secret: true);
+
+            if ($regUser === null || $regPass === null) {
+                $this->laraKubeError("No registry credentials for {$registry->getRegistryHost()}, and this run can't ask for them.");
+                $this->line('  Set <fg=yellow>LARAKUBE_REGISTRY_USERNAME</> and <fg=yellow>LARAKUBE_REGISTRY_TOKEN</> for this run, or run the command in a terminal.');
+
+                return 1;
+            }
+
+            $setSecret("{$upperEnv}_REGISTRY_USERNAME", $regUser);
+            $setSecret("{$upperEnv}_REGISTRY_PASSWORD", $regPass);
         }
 
         // Mint + upload a namespace-scoped kubeconfig.
         $this->laraKubeInfo("Minting a namespace-scoped KUBECONFIG for {$environment}...");
-        $config = $this->getProjectConfigObject($projectPath);
         $adminContext = $this->environmentContextOrCurrent($config, $environment);
 
         if (! $adminContext) {
@@ -572,10 +951,10 @@ trait ConfiguresCloudEnvironment
         }
 
         $namespace = $config->getName().'-'.$environment;
-        $ctx = escapeshellarg($adminContext);
+        $kubectl = Kubectl::forContext($adminContext)->prefix();
         $ns = escapeshellarg($namespace);
 
-        Process::run("kubectl --context {$ctx} create namespace {$ns} --dry-run=client -o yaml | kubectl --context {$ctx} apply -f -");
+        $this->ensureNamespace($kubectl, $namespace);
 
         if (! $this->ensureScopedRbac($adminContext, $namespace, $config->getName(), $environment)) {
             $this->laraKubeError('Failed to create the namespace-scoped ServiceAccount/Role in the cluster.');
@@ -585,7 +964,7 @@ trait ConfiguresCloudEnvironment
 
         if ($rotate) {
             $this->laraKubeInfo('Rotating: revoking the current deploy token before minting a fresh one...');
-            Process::run("kubectl --context {$ctx} -n {$ns} delete secret ".escapeshellarg($this->deployerName().'-token').' --ignore-not-found');
+            Process::run("{$kubectl} -n {$ns} delete secret ".escapeshellarg($this->deployerName().'-token').' --ignore-not-found');
         }
 
         $kubeConfigContent = $this->mintScopedKubeconfig($adminContext, $namespace);
@@ -601,77 +980,137 @@ trait ConfiguresCloudEnvironment
             $this->info("  🔗 Server Target: <fg=cyan>{$matches[1]}</>");
         }
 
-        $this->setGithubSecret($gh, "{$upperEnv}_KUBECONFIG", $kubeConfigContent, $repoFlag);
+        $setSecret("{$upperEnv}_KUBECONFIG", $kubeConfigContent);
+
+        if (($buildEnv = $this->buildEnvPayload($config, $environment, $projectPath)) !== '') {
+            $setSecret("{$upperEnv}_BUILD_ENV", $buildEnv);
+        }
 
         // Stamp when the scoped CI credential was minted.
         $data = $config->toArray();
         $data['environments'][$environment]['cloud']['rbacGrantedAt'] = gmdate('c');
-        \App\Data\ConfigData::from($data)->saveToFile($projectPath);
+        ConfigData::from($data)->saveToFile($projectPath);
 
-        $this->laraKubeInfo("GitHub Secrets configured successfully for '{$environment}' (namespace-scoped).");
+        $this->laraKubeInfo("Secrets configured successfully for '{$environment}' (namespace-scoped).");
 
         return 0;
     }
 
-    protected function setGithubSecret(string $gh, string $name, string $value, string $repoFlag): void
+    /**
+     * The package-registry credentials `tool:init --tool=forgejo` minted for a LaraKube-managed
+     * Forgejo, read from the env's cluster. Null when that forge isn't one.
+     *
+     * @return array{username: string, token: string}|null
+     */
+    protected function forgejoRegistryCredentials(ConfigData $config, string $environment, string $registryHost): ?array
     {
-        $tmpFile = tempnam(sys_get_temp_dir(), 'gh_secret');
-        file_put_contents($tmpFile, $value);
+        $login = ForgejoRegistryLogin::find(
+            $registryHost,
+            $this->environmentContextOrCurrent($config, $environment),
+            fn (string $kubectl, string $namespace, string $secret, string $key): ?string => $this->readClusterSecretKey($kubectl, $namespace, $secret, $key),
+        );
 
-        $command = 'cat '.escapeshellarg($tmpFile)." | {$gh} secret set ".escapeshellarg($name)." {$repoFlag}";
-        $result = Process::run($command);
-        @unlink($tmpFile);
-
-        if (! $result->successful()) {
-            $this->laraKubeError("Failed to set GitHub secret: {$name}");
-            foreach (explode("\n", trim($result->output().$result->errorOutput())) as $line) {
-                $this->line("  <fg=red>{$line}</>");
-            }
-            exit(1);
+        if ($login === null) {
+            return null;
         }
 
-        $this->info("  ✅ Secret '{$name}' uploaded successfully.");
+        $this->registerSecret($login['token']);
+        $this->info("  🔑 Using the registry token LaraKube created for {$registryHost}.");
+
+        return ['username' => $login['username'], 'token' => $login['token']];
     }
 
-    protected function confirmNoLocalUrls(string $envFile, string $envContent): bool
+    /**
+     * A registry credential LaraKube didn't create: from LARAKUBE_REGISTRY_USERNAME/TOKEN, else
+     * asked for in a terminal. Null when neither is possible, e.g. when LaraKube Desktop runs this.
+     */
+    protected function registryCredential(string $which, string $label, bool $secret): ?string
     {
-        $localTldPatterns = [];
-        foreach (GlobalConfigData::ALLOWED_TLDS as $tld) {
-            $escaped = preg_quote($tld, '/');
-            $localTldPatterns["/\\.{$escaped}(\\/|:|$)/"] = ".{$tld} (local dev domain)";
+        $value = trim((string) (getenv('LARAKUBE_REGISTRY_'.$which) ?: ''));
+        if ($value !== '') {
+            if ($secret) {
+                $this->registerSecret($value);
+            }
+
+            return $value;
         }
 
-        $localPatterns = array_merge($localTldPatterns, [
-            '/\blocalhost\b/' => 'localhost',
-            '/\b127\.0\.0\.1\b/' => '127.0.0.1',
-        ]);
+        if ($this->option('no-interaction') || app()->runningUnitTests() || ! stream_isatty(STDIN)) {
+            return null;
+        }
 
-        $hits = [];
-        foreach (explode("\n", $envContent) as $line) {
-            $line = trim($line);
-            if ($line === '' || str_starts_with($line, '#')) {
+        return $secret ? password(label: $label, required: true) : text(label: $label, required: true);
+    }
+
+    /**
+     * Build-time variables for a static site's bundle: the `.env.{env}` keys
+     * the framework compiles into browser code (VITE_*, PUBLIC_*). They end up
+     * public in the bundle anyway; nothing else from the file reaches CI.
+     */
+    protected function buildStaticPublicEnvScript(ConfigData $config, string $environment, string $indent = '          '): string
+    {
+        $envPath = $config->getPath().'/.env.'.$environment;
+
+        if (! is_file($envPath)) {
+            return '';
+        }
+
+        $fileVars = array_filter(
+            BackingServices::readEnv($envPath),
+            fn (string $key): bool => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key) === 1,
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        if ($fileVars === []) {
+            return '';
+        }
+
+        $classified = (new EnvKeyClassifier($config, $environment))->classifyAll($fileVars);
+        $lines = [];
+
+        foreach ($classified as $key => $class) {
+            if ($class->build && (str_starts_with($class->reason, 'framework-prefix:') || $class->reason === 'override')) {
+                $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => $fileVars[$key]])).' >> .env';
+            }
+        }
+
+        return implode("\n{$indent}", $lines);
+    }
+
+    /**
+     * A shell script fragment, one `echo 'KEY=VALUE' >> .env` line per value the image build needs,
+     * baked as literal text into the generated CI workflow (GHA + GitLab). Only what the frontend
+     * build compiles in: the `VITE_*` keys, plus any key their values refer to (`VITE_APP_NAME=
+     * "${APP_NAME}"`). None of it is secret; it ships in a public JS bundle anyway. Runtime settings
+     * never take this path: `dotenv:push` sends them to the cluster (ADR 0041).
+     */
+    protected function buildPublicEnvScript(ConfigData $config, string $environment, string $indent = '          '): string
+    {
+        $vars = $config->getAllPublicEnvironmentVariables($environment);
+        $envPath = $config->getPath().'/'.($environment === 'local' ? '.env' : ".env.{$environment}");
+        $fileVars = is_file($envPath)
+            ? array_filter(
+                BackingServices::readEnv($envPath),
+                fn (string $key): bool => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key) === 1,
+                ARRAY_FILTER_USE_KEY,
+            )
+            : [];
+
+        $allPairs = $vars + $fileVars;
+        $classified = (new EnvKeyClassifier($config, $environment))->classifyAll($allPairs);
+
+        $lines = [];
+        foreach ($classified as $key => $class) {
+            if (! $class->build) {
                 continue;
             }
-            [$key, $value] = array_pad(explode('=', $line, 2), 2, '');
-            foreach ($localPatterns as $pattern => $label) {
-                if (preg_match($pattern, $value)) {
-                    $hits[] = [$key, $value, $label];
-                    break;
-                }
+            if (! str_starts_with($class->reason, 'framework-prefix:') && ! str_starts_with($class->reason, 'reference-of:') && $class->reason !== 'override') {
+                continue;
             }
+            $lines[] = 'echo '.escapeshellarg($this->formatBuildEnvPayload([$key => (string) $allPairs[$key]])).' >> .env';
         }
 
-        if (empty($hits)) {
-            return true;
-        }
-
-        $this->laraKubeWarn("{$envFile} contains local-only URLs — these won't work in production:");
-        foreach ($hits as [$key, $value, $label]) {
-            $this->line("    <fg=yellow>{$key}</>=<fg=red>{$value}</> <fg=gray>({$label})</>");
-        }
-        $this->newLine();
-
-        return confirm('Upload anyway?', false);
+        return implode("\n{$indent}", $lines);
     }
 
     protected function runRemoteCommand(array $cloud, string $remoteCommand): int
@@ -695,9 +1134,10 @@ trait ConfiguresCloudEnvironment
 
         $projectPath = getcwd();
         $envFile = ".env.{$environment}";
+        $initialConfig = $this->getProjectConfig($projectPath);
 
         // GitLab remote guard
-        $remote = $this->gitRemoteUrl();
+        $remote = $this->resolveEnvironmentRemoteUrl($initialConfig, $environment);
         if (empty($remote)) {
             $this->laraKubeError('No git remote found. Add your GitLab repo as origin first:');
             $this->line('    git remote add origin git@gitlab.com:<group>/<repo>.git');
@@ -706,8 +1146,12 @@ trait ConfiguresCloudEnvironment
         }
 
         $projectGitlabPath = '';
+        $parsedRemote = $this->parseGitRemote($remote);
         if (preg_match('/gitlab\.com[:\\/]([^:]+?)(?:\.git)?$/', $remote, $m)) {
             $projectGitlabPath = $m[1];
+            $this->line("  <fg=gray>Targeting GitLab project:</> <fg=cyan>{$projectGitlabPath}</>");
+        } elseif ($parsedRemote !== null) {
+            $projectGitlabPath = $parsedRemote['slug'];
             $this->line("  <fg=gray>Targeting GitLab project:</> <fg=cyan>{$projectGitlabPath}</>");
         } else {
             $this->laraKubeWarn("Could not parse a GitLab project path from remote: {$remote}");
@@ -717,6 +1161,7 @@ trait ConfiguresCloudEnvironment
         // client-facing non-web host (Reverb, S3/CDN, …), which this GitLab
         // path used to skip.
         $config = $this->getProjectConfigObject($projectPath);
+        $config->environments[$environment]->ciPlatform = 'gitlab';
         $previousHost = $config->getHost($environment, 'web');
 
         $host = $this->ensureHosts($config, $environment);
@@ -728,6 +1173,19 @@ trait ConfiguresCloudEnvironment
         }
 
         $this->saveProjectConfig($projectPath, $config);
+
+        if ($this->pendingPlexServices($config, $environment) !== []) {
+            $plexContext = $this->environmentContextOrCurrent($config, $environment);
+            if (! $plexContext) {
+                $this->laraKubeError("No cluster target for '{$environment}' — link a server before provisioning Plex Commons.");
+                $this->line('  Run <fg=yellow;options=bold>larakube cloud:configure '.$environment.' --only=target</> first.');
+
+                return 1;
+            }
+            if (! $this->reconcilePendingPlexCommons($config, $environment, $plexContext, $projectPath)) {
+                return 1;
+            }
+        }
 
         // Upload secrets via glab (if available) or print manual instructions
         $this->laraKubeInfo("Step 1: Uploading CI/CD variables for '{$environment}'...");
@@ -753,7 +1211,6 @@ trait ConfiguresCloudEnvironment
     protected function uploadGitlabVariables(string $projectPath, string $environment, string $projectPath2, bool $rotate): void
     {
         $upperEnv = strtoupper($environment);
-        $envFile = ".env.{$environment}";
 
         // Try glab CLI first
         $glabPath = $this->resolveGlabCommand();
@@ -770,7 +1227,7 @@ trait ConfiguresCloudEnvironment
 
         if ($context !== '') {
             $kubeconfig = trim(Process::run(
-                'kubectl config view --context '.escapeshellarg($context).' --minify --raw',
+                Kubectl::forContext($context)->prefix().' config view --minify --raw',
             )->output());
             $kubeconfigB64 = base64_encode($kubeconfig);
 
@@ -784,19 +1241,16 @@ trait ConfiguresCloudEnvironment
             $this->laraKubeWarn("No cluster context for '{$environment}' — skipping kubeconfig upload. Run `larakube cloud:init` first.");
         }
 
-        // Env file secret
-        $envFilePath = $projectPath.'/'.$envFile;
-        if (file_exists($envFilePath)) {
-            $envB64 = base64_encode((string) file_get_contents($envFilePath));
-
+        // Runtime credentials never enter CI; only build-time variables
+        // (.env.{env} for static sites, or VITE_*/PUBLIC_*/NEXT_PUBLIC_* for
+        // hybrid apps) are uploaded as {ENV}_BUILD_ENV when present.
+        if (($buildEnv = $this->buildEnvPayload($config, $environment, $projectPath)) !== '') {
             if ($glabPath) {
-                Process::run("{$glabPath} variable set {$upperEnv}_ENV_FILE_BASE64 ".escapeshellarg($envB64).' --masked --protected');
-                $this->line("  <fg=gray>Uploaded</> {$upperEnv}_ENV_FILE_BASE64");
+                Process::run("{$glabPath} variable set {$upperEnv}_BUILD_ENV ".escapeshellarg($buildEnv));
+                $this->line("  <fg=gray>Uploaded</> {$upperEnv}_BUILD_ENV");
             } else {
-                $this->line("  <fg=yellow>{$upperEnv}_ENV_FILE_BASE64</> = <fg=gray>(base64 of {$envFile} — run: base64 {$envFile})</>");
+                $this->line("  <fg=yellow>{$upperEnv}_BUILD_ENV</> = <fg=gray>(build-time variables from .env.{$environment})</>");
             }
-        } else {
-            $this->laraKubeWarn("{$envFile} not found — create it before uploading.");
         }
 
         // Upload registry secrets if using a non-native (non-GitLab) private registry
@@ -816,10 +1270,23 @@ trait ConfiguresCloudEnvironment
         }
     }
 
-    protected function generateGitlabPipeline(string $projectPath, \App\Data\ConfigData $config): int
+    /**
+     * Deployment name CI waits on. getServerVariation() is null for every
+     * static-SPA project — those deploy a Caddy Deployment named `web`, not a
+     * PHP pod — so dereferencing it unguarded fataled before any workflow was
+     * written.
+     */
+    protected function deploymentPodName(ConfigData $config): string
+    {
+        return $config->getServerVariation()?->getPodName($config)
+            ?? $config->framework?->workloadName((string) $config->getName())
+            ?? 'web';
+    }
+
+    protected function generateGitlabPipeline(string $projectPath, ConfigData $config): int
     {
         $appName = $config->getName();
-        $podName = $config->getServerVariation()->getPodName($config);
+        $podName = $this->deploymentPodName($config);
         $cloudEnvs = [];
 
         foreach ($config->getCloudEnvironments() as $envName) {
@@ -833,8 +1300,6 @@ trait ConfiguresCloudEnvironment
             $registryHost = $registry?->getRegistryHost() ?? '$CI_REGISTRY';
             $imagePath = $registry?->image ?? '$CI_PROJECT_PATH';
 
-            $webHost = (string) $config->getWebHost($envName);
-
             $cloudEnvs[$envName] = [
                 'branch' => 'main',
                 'upperName' => strtoupper($envName),
@@ -847,7 +1312,13 @@ trait ConfiguresCloudEnvironment
                 'imageSha' => $registryProvider === 'gitlab'
                     ? '$CI_REGISTRY/$CI_PROJECT_PATH:$CI_COMMIT_SHA'
                     : "{$registryHost}/{$imagePath}:\$CI_COMMIT_SHA",
-                'webHost' => $webHost,
+                'static' => (bool) $config->framework?->isStaticSpa(),
+                'php' => $config->framework === null || $config->framework->isPhp(),
+                'dockerfile' => ($config->framework ?? AppFramework::LARAVEL)->dockerfile(),
+                'target' => ($config->framework ?? AppFramework::LARAVEL)->buildTarget(),
+                'publicEnvScript' => $config->framework !== null && ! $config->framework->isPhp()
+                    ? $this->buildStaticPublicEnvScript($config, $envName, '      ')
+                    : $this->buildPublicEnvScript($config, $envName, '      '),
             ];
         }
 
@@ -880,23 +1351,5 @@ trait ConfiguresCloudEnvironment
         $this->line('  <fg=gray>Pipeline written to:</> .gitlab-ci.yml');
 
         return 0;
-    }
-
-    protected function resolveGlabCommand(): ?string
-    {
-        $candidates = array_filter([
-            trim(Process::run('command -v glab')->output()),
-            '/usr/local/bin/glab',
-            '/opt/homebrew/bin/glab',
-            '/home/linuxbrew/.linuxbrew/bin/glab',
-        ]);
-
-        foreach ($candidates as $path) {
-            if ($path !== '' && @is_executable($path)) {
-                return $path;
-            }
-        }
-
-        return null;
     }
 }

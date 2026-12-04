@@ -82,7 +82,7 @@ function trustHelperOnDarwin(): object
     };
 }
 
-test('isDnsmasqInstalled reflects whether the dnsmasq binary is on PATH', function () {
+test('isDnsmasqInstalled reflects whether the dnsmasq binary is on PATH', function (): void {
     Process::fake(['which dnsmasq' => "/usr/sbin/dnsmasq\n"]);
     expect(trustHelperOnLinux()->dnsmasqInstalled())->toBeTrue();
 
@@ -90,16 +90,58 @@ test('isDnsmasqInstalled reflects whether the dnsmasq binary is on PATH', functi
     expect(trustHelperOnLinux()->dnsmasqInstalled())->toBeFalse();
 });
 
-test('isCaTrusted on Linux checks for the installed cert files, no shell-out', function () {
+test('isCaTrusted on Linux checks for the installed cert files, no shell-out', function (): void {
     expect(trustHelperOnLinux()->caTrusted())->toBeFalse();
 });
 
-test('getDnsmasqConfPath on macOS resolves under the brew prefix', function () {
+test('getDnsmasqConfPath on macOS resolves under the brew prefix', function (): void {
     Process::fake(['brew --prefix' => "/opt/homebrew\n"]);
 
     expect(trustHelperOnDarwin()->dnsmasqConfPath())->toBe('/opt/homebrew/etc/dnsmasq.d/larakube.conf');
 });
 
-test('isDnsmasqConfigured is false on Linux when the larakube.conf drop-in does not exist', function () {
+test('isDnsmasqConfigured is false on Linux when the larakube.conf drop-in does not exist', function (): void {
     expect(trustHelperOnLinux()->dnsmasqConfigured())->toBeFalse();
+});
+
+function trustHelperOnWsl(bool $mirrored): object
+{
+    return new class($mirrored)
+    {
+        use InteractsWithTrust;
+
+        public function __construct(private bool $mirrored) {}
+
+        public function dnsmasqConfigured(): bool
+        {
+            return $this->isDnsmasqConfigured();
+        }
+
+        protected function isWsl(): bool
+        {
+            return true;
+        }
+
+        protected function isDarwin(): bool
+        {
+            return false;
+        }
+
+        protected function isLinux(): bool
+        {
+            return true;
+        }
+
+        protected function mirroredNetworkingActive(): bool
+        {
+            return $this->mirrored;
+        }
+    };
+}
+
+test('isDnsmasqConfigured on WSL is always false because WSL uses the Windows hosts file', function (): void {
+    Process::fake(['*' => fn () => throw new RuntimeException('should not be called')]);
+
+    expect(trustHelperOnWsl(true)->dnsmasqConfigured())->toBeFalse();
+    Process::assertNothingRan();
 });

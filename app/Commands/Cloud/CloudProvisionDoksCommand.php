@@ -5,6 +5,7 @@ namespace App\Commands\Cloud;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Enums\ManagedProvider;
+use App\Services\Kubectl;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithEnvironments;
 use App\Traits\InteractsWithGlobalConfig;
@@ -12,21 +13,26 @@ use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PromotesIngressDns;
 use App\Traits\ResolvesEnvironmentContext;
-use App\Traits\StreamsProcessOutput;
+use App\Traits\VerifiesKubernetesRollout;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class CloudProvisionDoksCommand extends Command
 {
-    use InteractsWithClusterContext, InteractsWithEnvironments, InteractsWithGlobalConfig, InteractsWithProjectConfig, LaraKubeOutput, PromotesIngressDns, ResolvesEnvironmentContext, StreamsProcessOutput;
+    use InteractsWithClusterContext, InteractsWithEnvironments, InteractsWithGlobalConfig, InteractsWithProjectConfig, LaraKubeOutput, PromotesIngressDns, ResolvesEnvironmentContext, VerifiesKubernetesRollout;
 
     protected $signature = 'cloud:init:doks
+        {environment? : Inside a project, the environment to bind to this cluster.}
         {--context= : Target a specific kube-context}
-        {--email= : Email for Let\'s Encrypt certificate notices}';
+        {--email= : Email for Let\'s Encrypt certificate notices}
+        {--skip-dns : Skip automating external-dns records}
+        {--skip-tls : Skip issuing Let\'s Encrypt certificates through DNS-01 challenge}';
 
     /**
      * Backward-compatible alias for the pre-rename command name.
@@ -56,6 +62,7 @@ class CloudProvisionDoksCommand extends Command
         // Load the project config once (null when run outside a project) — drives
         // both the email prefill and the optional auto-configure offer below.
         $projectConfig = $this->getProjectConfig(getcwd());
+        $environment = $this->argument('environment');
 
         // Idempotent rerun: if Traefik is already installed, don't re-prompt for an
         // email or reinstall — just re-surface the IP (and still offer to wire up
@@ -63,18 +70,18 @@ class CloudProvisionDoksCommand extends Command
         if ($this->traefikInstalled($context)) {
             $this->laraKubeInfo('ℹ️  Traefik is already installed on this cluster — skipping install.');
 
-            return $this->reportIpAndOffer($context, $this->waitForLoadBalancerIp($context), $projectConfig);
+            return $this->reportIpAndOffer($context, $this->waitForLoadBalancerIp($context), $projectConfig, $environment);
         }
 
         // Collected up front — the ACME resolver is configured at install time.
         // Prefill from the project's .larakube.json email, else the global config
         // email, so the common case is just Enter.
-        $projectEmail = $projectConfig?->email;
-        $globalEmail = $this->getEmail();
+        $projectEmail = $this->validStoredEmail($projectConfig?->email);
+        $globalEmail = $this->validStoredEmail($this->getEmail());
 
         $email = $this->option('email');
-        if ($email !== null && ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            $this->laraKubeError("Invalid --email '{$email}' — please pass a valid email address.");
+        if ($email !== null && ($emailError = $this->acmeEmailError($email))) {
+            $this->laraKubeError("Invalid --email '{$email}' — {$emailError}");
 
             return 1;
         }
@@ -82,17 +89,17 @@ class CloudProvisionDoksCommand extends Command
             // Headless without the flag: fall back to a stored email, never prompt.
             $email = $projectEmail ?: $globalEmail;
             if (! $email) {
-                $this->laraKubeError('No email available for Let\'s Encrypt — pass --email= when running non-interactively.');
+                $this->laraKubeError('No valid email available for Let\'s Encrypt — pass --email= when running non-interactively.');
 
                 return 1;
             }
         }
         $email ??= text(
             label: 'Email for Let\'s Encrypt certificate notices',
-            placeholder: 'you@example.com',
+            placeholder: 'you@yourdomain.com',
             default: $projectEmail ?: ($globalEmail ?? ''),
             required: true,
-            validate: fn (string $v) => filter_var($v, FILTER_VALIDATE_EMAIL) ? null : 'Please enter a valid email address.',
+            validate: fn (string $v) => $this->acmeEmailError($v),
         );
 
         // Remember the email wherever it wasn't set yet, so future runs prefill it
@@ -107,7 +114,7 @@ class CloudProvisionDoksCommand extends Command
             $this->laraKubeInfo('Saved email to your global LaraKube config.');
         }
 
-        if (! confirm('Install Traefik + Let\'s Encrypt (HTTP-01) on this cluster?', true)) {
+        if (! $this->option('no-interaction') && ! confirm('Install Traefik + Let\'s Encrypt (HTTP-01) on this cluster?', true)) {
             $this->laraKubeInfo('Cancelled.');
 
             return 0;
@@ -123,7 +130,7 @@ class CloudProvisionDoksCommand extends Command
 
         $this->laraKubeInfo('Waiting for the LoadBalancer IP...');
 
-        return $this->reportIpAndOffer($context, $this->waitForLoadBalancerIp($context), $projectConfig);
+        return $this->reportIpAndOffer($context, $this->waitForLoadBalancerIp($context), $projectConfig, $environment);
     }
 
     /**
@@ -131,7 +138,7 @@ class CloudProvisionDoksCommand extends Command
      * environment to this cluster (managed target + web host) — no hand-editing.
      * Otherwise print the manual next steps.
      */
-    private function reportIpAndOffer(string $context, ?string $ip, ?ConfigData $projectConfig): int
+    private function reportIpAndOffer(string $context, ?string $ip, ?ConfigData $projectConfig, ?string $environment = null): int
     {
         if (! $ip) {
             $this->laraKubeWarn('No LoadBalancer IP assigned yet — DigitalOcean may still be provisioning it. Re-run this command in a minute (or check the `traefik` service in the `traefik` namespace).');
@@ -142,13 +149,24 @@ class CloudProvisionDoksCommand extends Command
         $this->laraKubeInfo("✅ LoadBalancer IP: <fg=cyan>{$ip}</>");
         $this->newLine();
 
-        // The project-wiring branch stays interactive-only: headless it would
-        // auto-confirm (default true) straight into required prompts with no
-        // flag equivalents and throw instead of finishing.
-        if ($projectConfig && ! $this->option('no-interaction') && confirm('Configure an environment in this project to use this cluster now?', true)) {
-            $this->configureProjectEnvForCluster($projectConfig, $context, $ip);
+        if ($projectConfig) {
+            if ($environment) {
+                $this->configureProjectEnvForCluster($projectConfig, $context, $ip, $environment);
+            } elseif (! $this->option('no-interaction') && confirm('Configure an environment in this project to use this cluster now?', true)) {
+                $this->configureProjectEnvForCluster($projectConfig, $context, $ip);
+            } else {
+                $this->displayNextSteps($ip);
+            }
         } else {
             $this->displayNextSteps($ip);
+        }
+
+        if (! $this->option('no-interaction') && ! $this->option('skip-dns') && confirm('Would you like to automate DNS records with ExternalDNS for this cluster?')) {
+            $this->call('tool:init', ['--tool' => 'external-dns', 'environment' => $environment ?: 'production', '--context' => $context]);
+        }
+
+        if (! $this->option('no-interaction') && ! $this->option('skip-tls') && confirm('Would you like to enable a DNS-01 challenge for SSL certificates (so wildcard/proxied hosts keep renewing)?')) {
+            $this->call('tls:init', ['environment' => $environment ?: 'production', '--context' => $context]);
         }
 
         return 0;
@@ -159,10 +177,10 @@ class CloudProvisionDoksCommand extends Command
      * cluster — managed target (context + DOKS provider) + default storageClass +
      * web host — reusing the shared recorder so there's one source of truth.
      */
-    private function configureProjectEnvForCluster(ConfigData $config, string $context, string $ip): void
+    private function configureProjectEnvForCluster(ConfigData $config, string $context, string $ip, ?string $environment = null): void
     {
         $projectPath = getcwd();
-        $environment = $this->askForCloudEnvironment(label: 'Which environment runs on this DOKS cluster?');
+        $environment ??= $this->askForCloudEnvironment(label: 'Which environment runs on this DOKS cluster?');
 
         // Managed target + storageClass — no provider prompt, we know it's DOKS.
         $config = $this->recordManagedTarget($config, $environment, $projectPath, $context, ManagedProvider::DOKS);
@@ -210,7 +228,10 @@ class CloudProvisionDoksCommand extends Command
     /** Is Traefik already installed on this cluster? Keeps provision reruns safe. */
     private function traefikInstalled(string $context): bool
     {
-        return Process::run('kubectl --context '.escapeshellarg($context).' get deployment -n traefik traefik')->successful();
+        $kubectl = Kubectl::forContext(null)->prefix().' --context '.escapeshellarg($context);
+        $ready = trim(Process::run("{$kubectl} get deployment -n traefik traefik -o jsonpath=".escapeshellarg('{.status.readyReplicas}'))->output());
+
+        return (int) $ready > 0;
     }
 
     /**
@@ -230,19 +251,27 @@ class CloudProvisionDoksCommand extends Command
             return 0;
         }
 
+        $kubectl = Kubectl::forContext(null)->prefix().' --context '.escapeshellarg($context);
+
+        // If a previous attempt left an unbound Pending PVC, clean it up so apply succeeds.
+        $pvcStatus = trim(Process::run("{$kubectl} get pvc -n traefik traefik-acme -o jsonpath=".escapeshellarg('{.status.phase}'))->output());
+        if ($pvcStatus === 'Pending') {
+            Process::run("{$kubectl} delete pvc -n traefik traefik-acme --wait=false");
+        }
+
         $manifest = view('k8s.traefik-managed', [
             'email' => $email,
             'loadBalancerName' => $this->loadBalancerNameFor($context),
         ])->render();
-        $tmp = sys_get_temp_dir().'/larakube-traefik-managed.yaml';
+        $temporaryDirectory = TemporaryDirectory::make();
+        $tmp = $temporaryDirectory->path('larakube-traefik-managed.yaml');
         file_put_contents($tmp, $manifest);
 
-        $code = $this->runStreaming(
-            'kubectl --context '.escapeshellarg($context).' apply -f '.escapeshellarg($tmp).' --request-timeout=60s',
-        );
-        @unlink($tmp);
+        $ok = $this->applyAndVerifyRollout($kubectl, $tmp, 'traefik', 'traefik', extraApplyFlags: '--validate=false');
 
-        return $code === 0 ? 0 : 1;
+        $temporaryDirectory->delete();
+
+        return $ok ? 0 : 1;
     }
 
     private function waitForLoadBalancerIp(string $context): ?string
@@ -252,7 +281,7 @@ class CloudProvisionDoksCommand extends Command
 
         while ($attempt < $maxAttempts) {
             $ip = trim(Process::run(
-                'kubectl --context '.escapeshellarg($context)
+                Kubectl::forContext($context)->prefix()
                 .' get svc -n traefik traefik -o jsonpath=\'{.status.loadBalancer.ingress[0].ip}\'',
             )->output());
             if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
@@ -263,7 +292,7 @@ class CloudProvisionDoksCommand extends Command
             if ($attempt % 5 === 0) {
                 $this->line("  ⏳ Waiting... ({$attempt}s)");
             }
-            sleep(2);
+            Sleep::sleep(2);
         }
 
         return null;

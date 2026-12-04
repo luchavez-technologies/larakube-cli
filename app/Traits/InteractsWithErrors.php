@@ -4,38 +4,33 @@ namespace App\Traits;
 
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
 use App\Enums\SharedClusterService;
+use App\Services\Kubectl;
 use Illuminate\Support\Facades\Process;
 
 trait InteractsWithErrors
 {
+    use ReadsClusterSecrets;
+
     /** The namespace the GlitchTip stack lives in. */
     protected function errorsNamespace(): string
     {
-        return 'larakube-shared';
+        return ClusterTool::GLITCHTIP->namespace();
     }
 
-    /** Build the kubectl command, optionally scoped to a specific context. */
-    protected function errorsKubectl(?string $context = null): string
-    {
-        $context = (string) ($context ?? '');
-
-        return $context !== '' ? "kubectl --context={$context}" : 'kubectl';
-    }
-
-    /** GlitchTip web Deployment present? A cheap "is GlitchTip installed" probe. */
+    /** GlitchTip web Deployment present? A cheap "is GlitchTip installed" probe, by identity label. */
     protected function isErrorsInstalled(string $kubectl, string $ns): bool
     {
-        $out = Process::run("{$kubectl} get deployment glitchtip-web -n {$ns} --no-headers")->output();
-
-        return trim($out) !== '';
+        return Kubectl::fromPrefix($kubectl)->hasDeploymentLabelled($ns, \App\Support\Labels::toolSelector(ClusterTool::GLITCHTIP, 'glitchtip'));
     }
 
     /** Decrypt and read the GlitchTip admin password from the larakube Secret. */
-    protected function readErrorsAdminPassword(string $kubectl, string $ns): ?string
+    protected function readErrorsAdminPassword(string $kubectl, string $ns, string $secret): ?string
     {
         $out = trim(Process::run(
-            "{$kubectl} get secret glitchtip-admin -n {$ns} -o jsonpath='{.data.password}'",
+            "{$kubectl} get secret {$secret} -n {$ns} -o jsonpath=".escapeshellarg('{.data.password}'),
         )->output());
 
         return $out !== '' ? (string) base64_decode($out) : null;
@@ -65,7 +60,7 @@ trait InteractsWithErrors
      */
     protected function errorsAccess(string $env, ?ConfigData $config, ?string $context = null): ?array
     {
-        $kubectl = $this->errorsKubectl($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->errorsNamespace();
 
         if (! $this->isErrorsInstalled($kubectl, $ns)) {
@@ -74,7 +69,7 @@ trait InteractsWithErrors
 
         return [
             'host' => $this->resolveErrorsHostReadOnly($env, $config),
-            'password' => $this->readErrorsAdminPassword($kubectl, $ns),
+            'password' => ($names = ToolInstance::first($kubectl, ClusterTool::GLITCHTIP)) === null ? null : $this->readErrorsAdminPassword($kubectl, $ns, $names->secret()),
             'label' => 'GlitchTip',
         ];
     }

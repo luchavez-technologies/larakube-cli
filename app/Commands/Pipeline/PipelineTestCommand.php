@@ -14,12 +14,12 @@ use App\Traits\InteractsWithScopedRbac;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesEnvironmentContext;
 use App\Traits\StreamsProcessOutput;
-use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\select;
 
 use LaravelZero\Framework\Commands\Command;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class PipelineTestCommand extends Command
 {
@@ -57,9 +57,8 @@ class PipelineTestCommand extends Command
             return 1;
         }
 
-        $dockerCheck = Process::run('docker info');
-        if (! $dockerCheck->successful()) {
-            $this->laraKubeError('Docker daemon is not running. Please start Docker and try again.');
+        if (! $this->containerRuntimeIsResponding()) {
+            $this->laraKubeError('No container runtime is responding. Start Podman or Docker and try again.');
 
             return 1;
         }
@@ -123,15 +122,10 @@ class PipelineTestCommand extends Command
             $this->info("  ℹ️ No --job specified — running only the safe 'build' job to prevent accidental deploy.");
         }
 
-        // 4. Construct mock secrets
-        $envFile = getcwd().'/.env.'.$environment;
-        $base64Env = '';
-        if (file_exists($envFile)) {
-            $base64Env = base64_encode(file_get_contents($envFile));
-        } else {
-            $this->laraKubeWarn("Environment file '.env.{$environment}' not found. Secrets/env vars might not resolve correctly.");
-        }
-
+        // 4. Construct mock secrets. No .env content is a workflow secret
+        // anymore — public/build vars are baked as literal `echo` lines in
+        // the generated workflow itself, so the only secret `act` needs to
+        // resolve is KUBECONFIG.
         $config = $this->getProjectConfigObject(getcwd());
         $adminContext = $this->environmentContextOrCurrent($config, $environment);
         $namespace = $config->getName().'-'.$environment;
@@ -147,13 +141,12 @@ class PipelineTestCommand extends Command
 
         $upperEnv = strtoupper($environment);
         $secretsContent = implode("\n", [
-            "{$upperEnv}_ENV_FILE_BASE64={$base64Env}",
             "{$upperEnv}_KUBECONFIG={$kubeconfig}",
-            "ENV_FILE_BASE64={$base64Env}",
             "KUBECONFIG={$kubeconfig}",
         ]);
 
-        $secretsFile = tempnam(sys_get_temp_dir(), 'act_secrets');
+        $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $secretsFile = $temporaryDirectory->path().'/act-secrets';
         file_put_contents($secretsFile, $secretsContent);
 
         // 5. Build and execute act command
@@ -168,7 +161,7 @@ class PipelineTestCommand extends Command
         $this->laraKubeInfo("Executing local 'act' runner for job '{$job}'...");
         $exitCode = $this->runStreaming($actCmd);
 
-        @unlink($secretsFile);
+        $temporaryDirectory->delete();
 
         if ($exitCode === 0) {
             $this->laraKubeInfo('✅ Local act workflow completed successfully.');

@@ -2,7 +2,7 @@
 
 use Illuminate\Support\Facades\Process;
 
-test('errors:init deploys glitchtip using plex commons postgres and redis', function () {
+test('tool:init --tool=glitchtip deploys glitchtip using plex commons postgres and redis', function (): void {
     Process::fake([
         '*get configmap plex-commons*' => json_encode([
             'version' => 1,
@@ -20,9 +20,10 @@ test('errors:init deploys glitchtip using plex commons postgres and redis', func
         '*rollout *' => Process::result(output: 'rollout success'),
     ]);
 
-    $this->artisan('errors:init local')
+    $this->artisan('tool:init --tool=glitchtip local --admin-email=admin@example.com')
         ->assertExitCode(0)
-        ->expectsOutputToContain('Allocating database \'glitchtip\' in the Commons...')
+        // Per instance, from ToolInstance: never a fixed name every instance shares.
+        ->expectsOutputToContain("Allocating database 'glitchtip_errors_")
         ->expectsOutputToContain('Applying GlitchTip manifests...')
         ->expectsOutputToContain('Waiting for database migrations...')
         ->expectsOutputToContain('Waiting for GlitchTip Web...')
@@ -30,7 +31,7 @@ test('errors:init deploys glitchtip using plex commons postgres and redis', func
         ->expectsOutputToContain('GlitchTip stack is live.');
 });
 
-test('errors:init deploys standalone glitchtip when --no-plex is passed', function () {
+test('tool:init --tool=glitchtip deploys standalone glitchtip when --no-plex is passed', function (): void {
     Process::fake([
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*delete job*' => Process::result(output: 'deleted'),
@@ -40,7 +41,7 @@ test('errors:init deploys standalone glitchtip when --no-plex is passed', functi
         '*rollout *' => Process::result(output: 'rollout success'),
     ]);
 
-    $this->artisan('errors:init local --no-plex')
+    $this->artisan('tool:init --tool=glitchtip local --no-plex --admin-email=admin@example.com')
         ->assertExitCode(0)
         ->expectsOutputToContain('Applying GlitchTip manifests...')
         ->expectsOutputToContain('Waiting for local database...')
@@ -51,29 +52,29 @@ test('errors:init deploys standalone glitchtip when --no-plex is passed', functi
         ->expectsOutputToContain('GlitchTip stack is live.');
 });
 
-test('errors:init removes glitchtip resources and drops database from plex', function () {
-    Process::fake([
-        '*get secret*' => Process::result(output: base64_encode('postgres://glitchtip@postgres.larakube-plex...')),
+test('glitchtip:remove --purge removes glitchtip resources and drops database from plex', function (): void {
+    Process::fake([...registeredToolRemoveFakes('glitchtip:remove', 'errors-example-com', 'errors.example.com'),
+        '*get secret*' => Process::result(output: base64_encode('postgres://glitchtip_errors_example_com@postgres.larakube-plex...')),
         '*exec *' => Process::result(output: 'success'),
         '*delete *' => Process::result(output: 'deleted'),
     ]);
 
-    $this->artisan('errors:init local --remove')
+    $this->artisan('glitchtip:remove local --force --purge')
         ->assertExitCode(0)
-        ->expectsOutputToContain('Dropping database \'glitchtip\' from the Commons...')
+        ->expectsOutputToContain('Dropping database \'glitchtip_errors_example_com\' from Plex Commons')
         ->expectsOutputToContain('Removing GlitchTip resources...')
-        ->expectsOutputToContain('GlitchTip removed from larakube-shared.');
+        ->expectsOutputToContain('removed from larakube-shared');
 });
 
-test('errors:init removes standalone glitchtip resources and skips plex database drop', function () {
-    Process::fake([
-        '*get secret*' => Process::result(output: base64_encode('postgres://glitchtip@glitchtip-db...')),
+test('glitchtip:remove removes standalone glitchtip resources and skips plex database drop', function (): void {
+    Process::fake([...registeredToolRemoveFakes('glitchtip:remove', 'errors-example-com', 'errors.example.com'),
+        '*get secret*' => Process::result(output: base64_encode('postgres://glitchtip_errors_example_com@glitchtip-db-errors-example-com...')),
         '*delete *' => Process::result(output: 'deleted'),
     ]);
 
-    $this->artisan('errors:init local --remove')
+    $this->artisan('glitchtip:remove local --force')
         ->assertExitCode(0)
-        ->doesntExpectOutputToContain('Dropping database \'glitchtip\' from the Commons...')
+        ->doesntExpectOutputToContain('Dropping database \'glitchtip_errors_example_com\' from Plex Commons')
         ->expectsOutputToContain('Removing GlitchTip resources...')
-        ->expectsOutputToContain('GlitchTip removed from larakube-shared.');
+        ->expectsOutputToContain('removed from larakube-shared');
 });

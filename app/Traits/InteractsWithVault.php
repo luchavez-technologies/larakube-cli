@@ -4,41 +4,60 @@ namespace App\Traits;
 
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
 use App\Enums\SharedClusterService;
-use Illuminate\Support\Facades\Process;
+use App\Services\Kubectl;
 
 trait InteractsWithVault
 {
+    use ReadsClusterSecrets, ResolvesEnvironmentContext;
+
     /** The dedicated namespace the Vaultwarden stack lives in. */
     protected function vaultNamespace(): string
     {
-        return 'larakube-vault';
-    }
-
-    /** Build the kubectl command, optionally scoped to a specific context. */
-    protected function vaultKubectl(?string $context = null): string
-    {
-        $context = (string) ($context ?? '');
-
-        return $context !== '' ? "kubectl --context={$context}" : 'kubectl';
+        return ClusterTool::VAULTWARDEN->namespace();
     }
 
     /** Vaultwarden Deployment present? A cheap "is Vaultwarden installed" probe. */
     protected function isVaultInstalled(string $kubectl, string $ns): bool
     {
-        $out = Process::run("{$kubectl} get deployment vaultwarden -n {$ns} --no-headers")->output();
+        // By label: the Deployment is named per instance.
+        $k = Kubectl::fromPrefix($kubectl);
+        $found = $k->raw(
+            ['get', 'deployment', '-l', \App\Support\Labels::toolSelector(ClusterTool::VAULTWARDEN), '-n', $ns, '--no-headers', '--ignore-not-found'],
+        );
+        if (trim($found->output) !== '') {
+            return true;
+        }
 
-        return trim($out) !== '';
+        return $k->hasDeploymentLabelled($ns, \App\Support\Labels::toolSelector(ClusterTool::VAULTWARDEN));
     }
 
-    /** The existing Vaultwarden admin token, or null when the secret isn't there. */
-    protected function readVaultAdminToken(string $kubectl, string $ns): ?string
+    /**
+     * The existing Vaultwarden admin token, or null when the secret isn't
+     * there. Without an $instance, the registered instance is used.
+     */
+    protected function readVaultAdminToken(string $kubectl, string $ns, ?string $instance = null): ?string
     {
-        $encoded = trim(Process::run(
-            "{$kubectl} get secret vault-admin -n {$ns} -o jsonpath='{.data.admin-token}'",
-        )->output());
+        $instance ??= ToolInstance::registered($kubectl, ClusterTool::VAULTWARDEN)[0]->instance ?? null;
+        if ($instance === null || $instance === '') {
+            return null;
+        }
 
-        return $encoded !== '' ? (string) base64_decode($encoded) : null;
+        $secret = ToolInstance::forInstance(ClusterTool::VAULTWARDEN, $instance)->secret();
+
+        $plain = $this->readClusterSecretKey($kubectl, $ns, $secret, 'plain-token');
+        if ($plain !== null) {
+            return $plain;
+        }
+
+        $legacy = $this->readClusterSecretKey($kubectl, $ns, $secret, 'admin-token');
+        if ($legacy === null) {
+            return null;
+        }
+
+        return str_starts_with($legacy, '$argon2') ? null : $legacy;
     }
 
     /**
@@ -65,7 +84,7 @@ trait InteractsWithVault
      */
     protected function vaultAccess(string $env, ?ConfigData $config, ?string $context = null): ?array
     {
-        $kubectl = $this->vaultKubectl($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->vaultNamespace();
 
         if (! $this->isVaultInstalled($kubectl, $ns)) {

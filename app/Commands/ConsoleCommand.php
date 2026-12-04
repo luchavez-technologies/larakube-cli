@@ -4,6 +4,8 @@ namespace App\Commands;
 
 use App\Data\GlobalConfigData;
 use App\Enums\SharedClusterService;
+use App\Services\BrowserOpener;
+use App\Services\Kubectl;
 use App\Traits\InteractsWithEnvironments;
 use App\Traits\InteractsWithHosts;
 use App\Traits\InteractsWithSslTrust;
@@ -14,6 +16,7 @@ use Illuminate\Support\Facades\Process;
 use function Laravel\Prompts\confirm;
 
 use LaravelZero\Framework\Commands\Command;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class ConsoleCommand extends Command
 {
@@ -106,13 +109,13 @@ class ConsoleCommand extends Command
             }
         }
 
-        $exists = Process::run('kubectl get namespace larakube-system --no-headers')->successful();
+        $exists = Process::run(Kubectl::current()->prefix().' get namespace larakube-system --no-headers')->successful();
 
         if (! $exists || $this->option('update')) {
             $label = $this->option('update') ? 'Updating LaraKube Console...' : 'The LaraKube Console is not installed. Would you like to install it now?';
 
             if (! $exists || $this->confirm($label, true)) {
-                $this->withSpin($this->option('update') ? 'Updating manifests...' : 'Installing LaraKube Console...', function () use ($workspace) {
+                $this->withSpin($this->option('update') ? 'Updating manifests...' : 'Installing LaraKube Console...', function () use ($workspace): void {
                     // Resolve the absolute path to the currently running LaraKube binary
                     $binaryPath = realpath($_SERVER['argv'][0]) ?: '/usr/local/bin/larakube';
 
@@ -128,10 +131,11 @@ class ConsoleCommand extends Command
                         'host' => $consoleHost,
                     ])->render();
 
-                    $tmp = sys_get_temp_dir().'/larakube-dashboard.yaml';
+                    $temporaryDirectory = TemporaryDirectory::make();
+                    $tmp = $temporaryDirectory->path('larakube-dashboard.yaml');
                     file_put_contents($tmp, $manifest);
-                    $this->runStreaming("kubectl apply -f {$tmp}");
-                    unlink($tmp);
+                    $this->runStreaming(Kubectl::current()->prefix()." apply -f {$tmp}");
+                    $temporaryDirectory->delete();
                 });
 
                 $this->laraKubeInfo($this->option('update') ? '✅ LaraKube Console updated.' : '✅ LaraKube Console installed.');
@@ -142,13 +146,7 @@ class ConsoleCommand extends Command
 
         $this->laraKubeInfo("Opening: {$url}");
 
-        $command = match (PHP_OS_FAMILY) {
-            'Darwin' => 'open',
-            'Windows' => 'start',
-            default => 'xdg-open',
-        };
-
-        Process::run("{$command} {$url}");
+        BrowserOpener::open($url);
 
         return 0;
     }
@@ -159,8 +157,8 @@ class ConsoleCommand extends Command
             return 0;
         }
 
-        $this->withSpin('Removing LaraKube Console resources...', function () {
-            $this->runStreaming('kubectl delete namespace larakube-system --wait=false');
+        $this->withSpin('Removing LaraKube Console resources...', function (): void {
+            $this->runStreaming(Kubectl::current()->prefix().' delete namespace larakube-system --wait=false');
         });
 
         $this->laraKubeInfo('✅ LaraKube Console removal initiated.');

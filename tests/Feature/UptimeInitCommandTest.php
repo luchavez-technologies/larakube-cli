@@ -2,28 +2,27 @@
 
 use Illuminate\Support\Facades\Process;
 
-test('uptime:init deploys uptime kuma to larakube-shared', function () {
+test('tool:init --tool=kuma deploys Uptime Kuma', function (): void {
     Process::fake([
-        'kubectl create namespace larakube-shared*' => Process::result(output: 'namespace/larakube-shared created'),
-        'kubectl apply -f *' => Process::result(output: 'applied'),
-        'kubectl rollout status deploy/uptime-kuma -n larakube-shared*' => Process::result(output: 'rollout success'),
+        '*create namespace*' => Process::result(output: 'namespace created'),
+        '*apply -f *' => Process::result(output: 'applied'),
+        '*rollout *' => Process::result(output: 'rolled out'),
+        '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('uptime:init local')
+    $this->artisan('tool:init local --tool=kuma --no-interaction')
         ->assertExitCode(0)
-        ->expectsOutputToContain('Ensuring namespace larakube-shared...')
-        ->expectsOutputToContain('Applying Uptime Kuma manifests...')
-        ->expectsOutputToContain('Waiting for Uptime Kuma...')
         ->expectsOutputToContain('Uptime Kuma stack is live.');
 });
 
-test('uptime:init removes uptime kuma from larakube-shared when --remove is passed', function () {
+test('kuma:remove tears down a registered Uptime Kuma instance', function (): void {
+    $registry = base64_encode(json_encode([['tool' => 'kuma', 'instance' => 'status-dev-test', 'host' => 'status.dev.test']]));
     Process::fake([
-        'kubectl delete deployment,svc,ingress,pvc uptime-kuma*' => Process::result(output: 'deleted'),
+        '*get secret larakube-tools-registry*' => Process::result(output: $registry),
+        '* delete *' => Process::result(output: 'deleted'),
+        '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('uptime:init local --remove')
-        ->assertExitCode(0)
-        ->expectsOutputToContain('Removing Uptime Kuma...')
-        ->expectsOutputToContain('Uptime Kuma removed from larakube-shared.');
+    $this->artisan('kuma:remove local --force --no-interaction')
+        ->assertExitCode(0);
 });

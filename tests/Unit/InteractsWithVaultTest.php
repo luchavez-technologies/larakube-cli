@@ -2,22 +2,18 @@
 
 use App\Data\ConfigData;
 use App\Data\EnvironmentData;
+use App\Traits\InteractsWithVault;
 use Illuminate\Support\Facades\Process;
 
 function vaultReader(): object
 {
     return new class
     {
-        use App\Traits\InteractsWithVault;
+        use InteractsWithVault;
 
         public function host(string $env, ?ConfigData $config): ?string
         {
             return $this->resolveVaultHostReadOnly($env, $config);
-        }
-
-        public function kubectlFor(?string $context): string
-        {
-            return $this->vaultKubectl($context);
         }
 
         public function installed(string $kubectl, string $ns): bool
@@ -25,9 +21,9 @@ function vaultReader(): object
             return $this->isVaultInstalled($kubectl, $ns);
         }
 
-        public function vaultToken(string $kubectl, string $ns): ?string
+        public function vaultToken(string $kubectl, string $ns, ?string $instance = null): ?string
         {
-            return $this->readVaultAdminToken($kubectl, $ns);
+            return $this->readVaultAdminToken($kubectl, $ns, $instance);
         }
 
         public function access(string $env, ?ConfigData $config, ?string $context = null): ?array
@@ -37,59 +33,69 @@ function vaultReader(): object
     };
 }
 
-test('local Vault host uses the vault subdomain on the dev TLD', function () {
+test('local Vault host uses the vault subdomain on the dev TLD', function (): void {
     expect(vaultReader()->host('local', null))->toStartWith('vault.');
 });
 
-test('cloud Vault host returns the host persisted for that env', function () {
+test('cloud Vault host returns the host persisted for that env', function (): void {
     $config = ConfigData::from(['name' => 'demo']);
     $config->environments['production'] = EnvironmentData::from(['hosts' => ['vault' => 'vault.example.com']]);
 
     expect(vaultReader()->host('production', $config))->toBe('vault.example.com');
 });
 
-test('cloud Vault host is null when none is configured for the env', function () {
+test('cloud Vault host is null when none is configured for the env', function (): void {
     $config = ConfigData::from(['name' => 'demo']);
     $config->environments['production'] = EnvironmentData::from([]);
 
     expect(vaultReader()->host('production', $config))->toBeNull();
 });
 
-test('vaultKubectl scopes to a context only when one is given', function () {
-    $reader = vaultReader();
-
-    expect($reader->kubectlFor('do-sfo3'))->toBe('kubectl --context=do-sfo3')
-        ->and($reader->kubectlFor(''))->toBe('kubectl')
-        ->and($reader->kubectlFor(null))->toBe('kubectl');
-});
-
-test('isVaultInstalled reflects whether the vaultwarden Deployment exists', function () {
-    Process::fake(['kubectl get deployment vaultwarden -n larakube-vault --no-headers' => 'vaultwarden   1/1   1   1   5d']);
+test('isVaultInstalled finds the Deployment by its identity label, whatever its instance name', function (): void {
+    Process::fake(['*get deployment -l luchtech.dev/tool=vaultwarden -n larakube-vault*' => 'vaultwarden-vault-example-com   1/1   1   1   5d']);
     expect(vaultReader()->installed('kubectl', 'larakube-vault'))->toBeTrue();
 
-    Process::fake(['kubectl get deployment vaultwarden -n larakube-vault --no-headers' => Process::result(output: '', exitCode: 1)]);
+    Process::fake([
+        '*get deployment -l luchtech.dev/tool=vaultwarden -n larakube-vault*' => Process::result(output: ''),
+        '*-l luchtech.dev/tool=vaultwarden*' => 'vaultwarden-vault-example-com   1/1   1   1   5d',
+    ]);
+    expect(vaultReader()->installed('kubectl', 'larakube-vault'))->toBeTrue();
+
+    Process::fake([
+        '*get deployment -l luchtech.dev/tool=vaultwarden -n larakube-vault*' => Process::result(output: '', exitCode: 1),
+        '*-l luchtech.dev/tool=vaultwarden*' => Process::result(output: '', exitCode: 1),
+    ]);
     expect(vaultReader()->installed('kubectl', 'larakube-vault'))->toBeFalse();
 });
 
-test('readVaultAdminToken decodes the admin secret, null when absent', function () {
+test('readVaultAdminToken reads the instance\'s credentials Secret', function (): void {
     Process::fake([
-        "kubectl get secret vault-admin -n larakube-vault -o jsonpath='{.data.admin-token}'" => base64_encode('s3cr3t-adm1n'),
+        "*get secret vaultwarden-secrets-vault-example-com -n larakube-vault -o jsonpath='{.data.plain-token}'*" => base64_encode('s3cr3t-adm1n'),
     ]);
-    expect(vaultReader()->vaultToken('kubectl', 'larakube-vault'))->toBe('s3cr3t-adm1n');
 
-    Process::fake([
-        "kubectl get secret vault-admin -n larakube-vault -o jsonpath='{.data.admin-token}'" => Process::result(output: '', exitCode: 1),
-    ]);
-    expect(vaultReader()->vaultToken('kubectl', 'larakube-vault'))->toBeNull();
+    expect(vaultReader()->vaultToken('kubectl', 'larakube-vault', 'vault-example-com'))->toBe('s3cr3t-adm1n');
 });
 
-test('vaultAccess is null when vault is not installed, populated when it is', function () {
-    Process::fake(['kubectl get deployment vaultwarden -n larakube-vault --no-headers' => Process::result(output: '', exitCode: 1)]);
+test('readVaultAdminToken is null when the Secret is absent', function (): void {
+    Process::fake([
+        '*get secret vaultwarden-secrets-vault-example-com*' => Process::result(output: '', exitCode: 1),
+    ]);
+
+    expect(vaultReader()->vaultToken('kubectl', 'larakube-vault', 'vault-example-com'))->toBeNull();
+});
+
+test('vaultAccess is null when vault is not installed, populated when it is', function (): void {
+    $registry = base64_encode((string) json_encode([
+        ['tool' => 'vaultwarden', 'instance' => 'vault-example-com', 'host' => 'vault.example.com'],
+    ]));
+
+    Process::fake(['*get deployment -l luchtech.dev/tool=vaultwarden*' => Process::result(output: '', exitCode: 1)]);
     expect(vaultReader()->access('local', null))->toBeNull();
 
     Process::fake([
-        'kubectl get deployment vaultwarden -n larakube-vault --no-headers' => 'vaultwarden   1/1   1   1   5d',
-        "kubectl get secret vault-admin -n larakube-vault -o jsonpath='{.data.admin-token}'" => base64_encode('s3cr3t-adm1n'),
+        '*get deployment -l luchtech.dev/tool=vaultwarden*' => 'vaultwarden-vault-example-com   1/1   1   1   5d',
+        '*get secret larakube-tools-registry*' => $registry,
+        "*get secret vaultwarden-secrets-vault-example-com -n larakube-vault -o jsonpath='{.data.plain-token}'*" => base64_encode('s3cr3t-adm1n'),
     ]);
     $access = vaultReader()->access('local', null);
 

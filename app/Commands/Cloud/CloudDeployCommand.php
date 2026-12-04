@@ -2,17 +2,20 @@
 
 namespace App\Commands\Cloud;
 
+use App\Data\ConfigData;
 use App\Data\RegistryData;
 use App\Enums\RegistryProvider;
 use App\Traits\EnsuresRealHosts;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\GuardsSharedStorage;
 use App\Traits\InteractsWithEnvironments;
+use App\Traits\InteractsWithKustomize;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithRemoteDeploy;
 use App\Traits\InteractsWithScopedRbac;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PromotesIngressDns;
+use App\Traits\ReconcilesPendingPlexCommons;
 use App\Traits\ResolvesEnvironmentContext;
 use Illuminate\Support\Facades\Process;
 
@@ -24,7 +27,7 @@ class CloudDeployCommand extends Command
 {
     // getGhCommand() comes via LaraKubeOutput → InteractsWithGlobalConfig.
     // EnsuresRealHosts is the same local/placeholder-host guard cloud:configure uses.
-    use EnsuresRealHosts, GeneratesProjectInfrastructure, GuardsSharedStorage, InteractsWithEnvironments, InteractsWithProjectConfig, InteractsWithRemoteDeploy, InteractsWithScopedRbac, LaraKubeOutput, PromotesIngressDns, ResolvesEnvironmentContext;
+    use EnsuresRealHosts, GeneratesProjectInfrastructure, GuardsSharedStorage, InteractsWithEnvironments, InteractsWithKustomize, InteractsWithProjectConfig, InteractsWithRemoteDeploy, InteractsWithScopedRbac, LaraKubeOutput, PromotesIngressDns, ReconcilesPendingPlexCommons, ResolvesEnvironmentContext;
 
     protected $signature = 'cloud:deploy
         {environment? : The environment to deploy to}
@@ -54,9 +57,40 @@ class CloudDeployCommand extends Command
         $projectPath = getcwd();
         $config = $this->getProjectConfig($projectPath);
 
+        // A static site has no image, no Dockerfile.php and no PHP pod, so it
+        // shares none of the path below: it builds a bundle, publishes it to the
+        // Commons bucket, and points the Caddy Deployment at the new release.
+        if ($config->framework?->isStaticSpa()) {
+            return $this->deployStaticSite($config, $environment, $projectPath);
+        }
+
         if ($config->hasGithubActions() && ! $this->option('no-interaction')) {
             $this->info('💡 CI/CD DETECTED: You have GitHub Actions enabled for this project.');
             if (confirm('Would you prefer to trigger a deployment via Git push instead?', true)) {
+                // CI applies whatever's already committed — it never reads
+                // .larakube.json — so regenerate the manifests here too and
+                // warn if that leaves anything uncommitted, or a push ships
+                // the previous configuration instead of the current blueprint.
+                $this->withSpin('Regenerating manifests from your blueprint...', function () use ($config) {
+                    $this->generateK8sManifests($config);
+
+                    return true;
+                });
+
+                $pending = $this->pendingPlexServices($config, $environment);
+                if ($pending !== []) {
+                    $this->laraKubeWarn('Pending Plex Commons services are not provisioned on the cluster yet: '.implode(', ', $pending).'.');
+                    $this->line("   <fg=gray>Run</> <fg=yellow>larakube cloud:configure {$environment} --only=ci</> <fg=gray>(or</> <fg=yellow>larakube plex:join {$environment}</><fg=gray>) before pushing.</>");
+                }
+
+                $dirty = trim(Process::run(['git', 'status', '--porcelain', '--', '.infrastructure', '.larakube.json'])->output());
+
+                if ($dirty !== '') {
+                    $this->laraKubeWarn('Your blueprint or manifests changed and are not committed yet:');
+                    $this->line($dirty);
+                    $this->laraKubeWarn('Commit and push these before (or with) your deploy — otherwise GitHub Actions will apply the previous configuration.');
+                }
+
                 $this->laraKubeInfo('Action cancelled. Run "git push" to deploy via GitHub.');
 
                 return 0;
@@ -72,6 +106,13 @@ class CloudDeployCommand extends Command
         // never ship to a remote environment.
         $previousHost = $config->getHost($environment, 'web');
         $host = $this->ensureHosts($config, $environment);
+
+        if ($this->seedEnvironmentEnvFile($config, $environment)) {
+            $this->saveProjectConfig($projectPath, $config);
+            $this->laraKubeWarn(".env.{$environment} was missing — created it with '{$environment}' values and your app's own keys left BLANK. Fill them in, then deploy again.");
+
+            return 1;
+        }
 
         if ($host !== $previousHost) {
             $this->saveProjectConfig($projectPath, $config);
@@ -94,11 +135,6 @@ class CloudDeployCommand extends Command
         // orchestrateProjectScaffolding's syncEnv:true below, which loops
         // over every configured cloud environment and would risk clobbering
         // already-deployed envs' Plex-managed values).
-        $envFilePath = $projectPath.'/.env.'.$environment;
-        if (! file_exists($envFilePath)) {
-            $this->laraKubeInfo("No .env.{$environment} found — seeding it with '{$environment}'-scoped values...");
-            $this->syncEnvFile($projectPath, $config->getAllEnvironmentVariables($environment), false, $environment);
-        }
 
         // Keep ASSET_URL aligned with this environment's web domain. @vite
         // prefixes asset URLs with ASSET_URL, so a leaked local "*.dev.test" or
@@ -123,6 +159,9 @@ class CloudDeployCommand extends Command
         // zero-prompt. Never the global current-context, so local dev pointed
         // elsewhere is undisturbed.
         [$config, $context] = $this->resolveEnvironmentContext($config, $environment, $projectPath);
+        if (! $this->reconcilePendingPlexCommons($config, $environment, $context, $projectPath)) {
+            return 1;
+        }
         $cloud = $config->getCloud($environment);
 
         // A managed cluster (context, no IP) can't be SSH-sideloaded, so it needs
@@ -150,7 +189,7 @@ class CloudDeployCommand extends Command
         }
         $this->newLine();
 
-        if (! confirm('Proceed?', true)) {
+        if (! $this->option('no-interaction') && ! confirm('Proceed?', true)) {
             $this->laraKubeInfo('Deployment cancelled.');
 
             return 0;
@@ -176,6 +215,73 @@ class CloudDeployCommand extends Command
         }
 
         return $result;
+    }
+
+    /**
+     * Deploy a static site.
+     *
+     * Goes through the SAME image path as every other framework — build, then
+     * either SSH-sideload into the node or push to a registry — rather than the
+     * bespoke S3 publish this used to have. The S3 design existed to avoid
+     * needing a registry, but LaraKube already deploys registry-less to a VPS
+     * via `docker save | ssh … ctr images import`, so it was solving a problem
+     * the codebase had solved more simply. Dropping it also removes the Commons
+     * dependency and makes `kubectl rollout undo` a real rollback.
+     */
+    protected function deployStaticSite(ConfigData $config, string $environment, string $projectPath): int
+    {
+        $host = $this->ensureHosts($config, $environment);
+        $this->saveProjectConfig($projectPath, $config);
+
+        // Vite compiles VITE_* values INTO the bundle at build time, so this
+        // file has to be right before the image is built — afterwards the bytes
+        // are fixed. Dockerfile.static fails the build if it finds local hosts.
+        $envFilePath = $projectPath.'/.env.'.$environment;
+        if (! file_exists($envFilePath) && file_exists($projectPath.'/.env')) {
+            copy($projectPath.'/.env', $envFilePath);
+            $this->laraKubeWarn("Created .env.{$environment} from .env — it still points at LOCAL hosts.");
+            $this->line("   <fg=gray>Run</> <fg=yellow>larakube data:wire {$environment}</> <fg=gray>before deploying.</>");
+        }
+
+        [$config, $context] = $this->resolveEnvironmentContext($config, $environment, $projectPath);
+        if (! $this->reconcilePendingPlexCommons($config, $environment, $context, $projectPath)) {
+            return 1;
+        }
+        $cloud = $config->getCloud($environment);
+        $registry = $config->getRegistry($environment);
+
+        if ($cloud && $cloud->isManaged() && ! $registry) {
+            $this->laraKubeError("'{$environment}' targets a managed cluster ('{$cloud->context}') but has no registry configured.");
+            $this->line("   <fg=gray>Managed clusters can't be SSH-sideloaded. Run</> <fg=yellow>larakube cloud:configure {$environment} --only=registry</> <fg=gray>first.</>");
+
+            return 1;
+        }
+
+        $this->laraKubeInfo("Deploying static site '{$config->getName()}' to '{$environment}' ({$host}).");
+        $this->line($registry
+            ? '   <fg=gray>Builds the bundle in Node, serves it from Caddy, pushes to '.$registry->getRegistryHost().'.</>'
+            : '   <fg=gray>Builds the bundle in Node, serves it from Caddy, sideloads into the node — no registry needed.</>');
+        $this->newLine();
+
+        if (! $this->option('no-interaction') && ! confirm('Proceed?', true)) {
+            $this->laraKubeInfo('Deployment cancelled.');
+
+            return 0;
+        }
+
+        $this->withSpin('Regenerating manifests from your blueprint...', function () use ($config) {
+            $this->orchestrateProjectScaffolding($config, installFeatures: false, buildImage: false, syncEnv: false);
+
+            return true;
+        });
+
+        if ($registry && ! $this->ensureRegistryLogin($registry)) {
+            return 1;
+        }
+
+        return $registry
+            ? $this->deployViaRegistry($config, $environment)
+            : $this->deployViaSshSideload($config, $environment);
     }
 
     /**
@@ -213,9 +319,10 @@ class CloudDeployCommand extends Command
 
         // Docker Hub / others: we can't mint a token — just verify a session exists.
         // </dev/null keeps a missing session from hanging on a credential prompt.
-        if (! Process::run('docker login '.escapeshellarg($host).' </dev/null')->successful()) {
+        $runtime = $this->containerRuntime();
+        if (! Process::run($runtime.' login '.escapeshellarg($host).' </dev/null')->successful()) {
             $this->laraKubeError("Not authenticated to {$host}.");
-            $this->line("   <fg=gray>Run</> <fg=yellow>docker login {$host}</> <fg=gray>then re-run the deploy.</>");
+            $this->line("   <fg=gray>Run</> <fg=yellow>{$runtime} login {$host}</> <fg=gray>then re-run the deploy.</>");
 
             return false;
         }

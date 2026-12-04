@@ -4,16 +4,19 @@ namespace App\Traits;
 
 use App\Data\GlobalConfigData;
 use Illuminate\Support\Facades\Process;
-
-use function Laravel\Prompts\confirm;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 trait InteractsWithTrust
 {
     use DetectsWsl, InteractsWithOs, LaraKubeOutput, ManagesLocalCa, StreamsProcessOutput;
 
+    /** Where systemd-resolved is told to ask dnsmasq for the local TLDs. */
+    protected const string RESOLVED_DROP_IN = '/etc/systemd/resolved.conf.d/larakube.conf';
+
     protected function installCaToKeychain(string $caPath): int
     {
-        $tmpCa = (string) tempnam(sys_get_temp_dir(), 'larakube-ca');
+        $caTemporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $tmpCa = $caTemporaryDirectory->path().'/larakube-ca.crt';
         file_put_contents($tmpCa, file_get_contents($caPath));
 
         $os = PHP_OS_FAMILY;
@@ -22,7 +25,7 @@ trait InteractsWithTrust
             @mkdir(home_path('.larakube'), 0755, true);
             $caFile = home_path('.larakube/larakube-local-ca.crt');
             file_put_contents($caFile, file_get_contents($caPath));
-            @unlink($tmpCa);
+            $caTemporaryDirectory->delete();
 
             if (! $this->hasWslInterop()) {
                 $this->warnWslInteropDown();
@@ -49,7 +52,7 @@ trait InteractsWithTrust
                 $certutilPath = $permanentWinPath;
             }
 
-            passthru('certutil.exe -user -addstore -f "Root" '.escapeshellarg($certutilPath), $code);
+            $code = $this->runStreaming('certutil.exe -user -addstore -f "Root" '.escapeshellarg($certutilPath));
 
             if ($stagePath !== null) {
                 @unlink($stagePath);
@@ -76,23 +79,32 @@ trait InteractsWithTrust
 
         if ($this->isDarwin()) {
             $this->info('  🔒 Installing to macOS System Keychain...');
-            passthru('sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain '.escapeshellarg($tmpCa));
+            $this->runInteractive('sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain '.escapeshellarg($tmpCa));
         } elseif ($this->isLinux()) {
             if (file_exists('/usr/local/share/ca-certificates/')) {
                 $this->info('  🔒 Installing to ca-certificates (Debian/Ubuntu)...');
-                passthru('sudo cp '.escapeshellarg($tmpCa).' /usr/local/share/ca-certificates/larakube-local-ca.crt');
-                passthru('sudo update-ca-certificates');
+                $this->runInteractive('sudo cp '.escapeshellarg($tmpCa).' /usr/local/share/ca-certificates/larakube-local-ca.crt');
+                $this->runInteractive('sudo update-ca-certificates');
             } elseif (file_exists('/etc/pki/ca-trust/source/anchors/')) {
                 $this->info('  🔒 Installing to ca-trust (Fedora/RHEL)...');
-                passthru('sudo cp '.escapeshellarg($tmpCa).' /etc/pki/ca-trust/source/anchors/larakube-local-ca.crt');
-                passthru('sudo update-ca-trust extract');
+                $this->runInteractive('sudo cp '.escapeshellarg($tmpCa).' /etc/pki/ca-trust/source/anchors/larakube-local-ca.crt');
+                $this->runInteractive('sudo update-ca-trust extract');
+            }
+        } elseif ($this->isWindows()) {
+            $this->info('  🔒 Windows host detected. Adding to Windows Root store...');
+            $code = $this->runStreaming('certutil.exe -user -addstore -f "Root" '.escapeshellarg($tmpCa));
+            if ($code !== 0) {
+                $this->laraKubeWarn('Could not add the CA to the Windows user store automatically.');
+                $this->line("  👉 Run in an elevated PowerShell terminal: certutil -addstore -f Root \"{$caPath}\"");
+            } else {
+                $this->laraKubeInfo('✅ CA added to the Windows current-user store. Restart your browser.');
             }
         } else {
             $this->warn("  ⚠ Automatic trust installation not supported for {$os}.");
             $this->info("  👉 Manually trust: {$caPath}");
         }
 
-        @unlink($tmpCa);
+        $caTemporaryDirectory->delete();
 
         return 0;
     }
@@ -109,7 +121,7 @@ trait InteractsWithTrust
             }
 
             $this->info('  🪟 WSL2 detected. Removing from Windows Root Store...');
-            passthru('certutil.exe -delstore "Root" "LaraKube Local CA"');
+            $this->runStreaming('certutil.exe -delstore "Root" "LaraKube Local CA"');
 
             return;
         }
@@ -119,29 +131,33 @@ trait InteractsWithTrust
             $caPath = $this->getLocalCaCertPath();
 
             if (file_exists($caPath)) {
-                $tmpCa = (string) tempnam(sys_get_temp_dir(), 'larakube-untrust');
+                $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+                $tmpCa = $temporaryDirectory->path().'/larakube-untrust.crt';
                 file_put_contents($tmpCa, file_get_contents($caPath));
                 $fingerprint = trim(Process::run("openssl x509 -noout -fingerprint -sha1 -in {$tmpCa} | cut -d'=' -f2 | sed 's/://g'")->output());
-                @unlink($tmpCa);
+                $temporaryDirectory->delete();
 
                 if ($fingerprint) {
-                    passthru("sudo security delete-certificate -Z {$fingerprint} /Library/Keychains/System.keychain 2>/dev/null || sudo security delete-certificate -c \"LaraKube Local CA\" /Library/Keychains/System.keychain");
+                    $this->runInteractive("sudo security delete-certificate -Z {$fingerprint} /Library/Keychains/System.keychain 2>/dev/null || sudo security delete-certificate -c \"LaraKube Local CA\" /Library/Keychains/System.keychain");
                 } else {
-                    passthru('sudo security delete-certificate -c "LaraKube Local CA" /Library/Keychains/System.keychain');
+                    $this->runInteractive('sudo security delete-certificate -c "LaraKube Local CA" /Library/Keychains/System.keychain');
                 }
             } else {
-                passthru('sudo security delete-certificate -c "LaraKube Local CA" /Library/Keychains/System.keychain');
+                $this->runInteractive('sudo security delete-certificate -c "LaraKube Local CA" /Library/Keychains/System.keychain');
             }
         } elseif ($this->isLinux()) {
             if (file_exists('/usr/local/share/ca-certificates/larakube-local-ca.crt')) {
                 $this->info('  🔓 Linux (Debian/Ubuntu) detected. Removing ca-certificate...');
-                passthru('sudo rm -f /usr/local/share/ca-certificates/larakube-local-ca.crt');
-                passthru('sudo update-ca-certificates --fresh');
+                $this->runInteractive('sudo rm -f /usr/local/share/ca-certificates/larakube-local-ca.crt');
+                $this->runInteractive('sudo update-ca-certificates --fresh');
             } elseif (file_exists('/etc/pki/ca-trust/source/anchors/larakube-local-ca.crt')) {
                 $this->info('  🔓 Linux (Fedora/RHEL) detected. Removing ca-trust...');
-                passthru('sudo rm -f /etc/pki/ca-trust/source/anchors/larakube-local-ca.crt');
-                passthru('sudo update-ca-trust extract');
+                $this->runInteractive('sudo rm -f /etc/pki/ca-trust/source/anchors/larakube-local-ca.crt');
+                $this->runInteractive('sudo update-ca-trust extract');
             }
+        } elseif ($this->isWindows()) {
+            $this->info('  🔓 Windows host detected. Removing from Windows Root Store...');
+            $this->runStreaming('certutil.exe -delstore "Root" "LaraKube Local CA"');
         } else {
             $this->warn("  ⚠ Automatic trust removal is not supported for {$os}.");
         }
@@ -152,27 +168,31 @@ trait InteractsWithTrust
         return trim(Process::run('which dnsmasq')->output()) !== '';
     }
 
+    /**
+     * dnsmasq is required (not opt-in) on macOS and Linux — wildcard *.{tld}
+     * resolution is what makes every host "just work" without per-hostname
+     * /etc/hosts entries, and every platform benefits equally from it.
+     *
+     * WSL2 is always the exception, even with mirrored networking active:
+     * Windows' own DNS Client service permanently owns UDP 0.0.0.0:53 on the
+     * host, so dnsmasq inside the WSL2 VM can never actually serve DNS to
+     * the Windows browser — host resolution falls back entirely to the
+     * Windows hosts file instead (see ensureWindowsHostsAreSet()). A
+     * dnsmasq-via-Windows-NRPT-rule approach was tried and reverted for
+     * exactly this reason; see git history around 2026-10-19.
+     */
     protected function setupDnsmasq(): void
     {
-        // dnsmasq runs inside the WSL2 VM — Windows browsers never see it.
-        // Hosts are managed via the Windows hosts file instead.
         if ($this->isWsl()) {
             return;
         }
 
         if (! $this->isDnsmasqInstalled()) {
-            $this->newLine();
-            $this->line('  <fg=yellow>💡 Optional:</> Install <fg=cyan>dnsmasq</> for automatic wildcard DNS resolution.');
-            $this->line('  <fg=gray>Without it, larakube up manages /etc/hosts entries for each hostname.</>');
-            $this->newLine();
-
-            if (! confirm('Install dnsmasq now?', false)) {
-                $this->line('  <fg=gray>Skipped — larakube up will manage /etc/hosts for you.</>');
-
-                return;
-            }
+            $this->laraKubeInfo('Installing dnsmasq for automatic wildcard DNS resolution...');
 
             if (! $this->installDnsmasq()) {
+                $this->laraKubeWarn('Could not install dnsmasq — larakube up will fall back to managing /etc/hosts entries per-hostname instead.');
+
                 return;
             }
         }
@@ -197,9 +217,9 @@ trait InteractsWithTrust
 
         if ($os === 'Linux') {
             if (file_exists('/usr/bin/apt-get')) {
-                passthru('sudo apt-get install -y dnsmasq', $code);
+                $code = $this->runInteractive('sudo apt-get install -y dnsmasq');
             } elseif (file_exists('/usr/bin/dnf')) {
-                passthru('sudo dnf install -y dnsmasq', $code);
+                $code = $this->runInteractive('sudo dnf install -y dnsmasq');
             } else {
                 $this->warn('  Could not detect package manager. Install dnsmasq manually.');
 
@@ -223,7 +243,7 @@ trait InteractsWithTrust
             return $brewPrefix.'/etc/dnsmasq.d/larakube.conf';
         }
 
-        if ($this->isLinux()) {
+        if ($this->isLinux() && ! $this->isWsl()) {
             return '/etc/dnsmasq.d/larakube.conf';
         }
 
@@ -236,6 +256,47 @@ trait InteractsWithTrust
         preg_match_all('/^address=\/\.([^\/]+)\/127\.0\.0\.1$/m', $confContent, $matches);
 
         return $matches[1] ?? [];
+    }
+
+    /**
+     * True on a Linux machine whose resolver is systemd-resolved (Ubuntu's default). It answers from its own
+     * stub and its upstream, so dnsmasq on 127.0.0.1 is never asked unless resolved is told to route the TLD there.
+     */
+    protected function systemdResolvedActive(): bool
+    {
+        return $this->isLinux() && Process::run('systemctl is-active --quiet systemd-resolved')->successful();
+    }
+
+    /** The drop-in that routes every given TLD (and only those) from systemd-resolved to dnsmasq. */
+    protected function buildResolvedDropIn(array $tlds): string
+    {
+        $domains = implode(' ', array_map(fn (string $tld): string => '~'.$tld, array_values(array_unique($tlds))));
+
+        return "[Resolve]\nDNS=127.0.0.1\nDomains={$domains}\n";
+    }
+
+    /** Every TLD an existing drop-in routes to dnsmasq. */
+    protected function parseResolvedDropInTlds(string $content): array
+    {
+        if (preg_match('/^Domains=(.*)$/m', $content, $line) !== 1) {
+            return [];
+        }
+
+        preg_match_all('/~([^\s~]+)/', $line[1], $matches);
+
+        return $matches[1];
+    }
+
+    /** True when systemd-resolved is in use and does not yet send $tld to dnsmasq. */
+    protected function resolvedMissingTld(string $tld): bool
+    {
+        if (! $this->systemdResolvedActive()) {
+            return false;
+        }
+
+        $existing = file_exists(self::RESOLVED_DROP_IN) ? (string) file_get_contents(self::RESOLVED_DROP_IN) : '';
+
+        return ! in_array($tld, $this->parseResolvedDropInTlds($existing), true);
     }
 
     /** dnsmasq conf content wildcarding every given TLD to 127.0.0.1. */
@@ -258,6 +319,10 @@ trait InteractsWithTrust
      */
     protected function configureDnsmasq(?string $tld = null): void
     {
+        if ($this->isWsl()) {
+            return;
+        }
+
         $tld = $tld ?? GlobalConfigData::load()->getLocalTld();
         $confPath = $this->getDnsmasqConfPath();
 
@@ -269,7 +334,9 @@ trait InteractsWithTrust
         $existingTlds = $this->parseDnsmasqTlds($existingConf);
         $tlds = array_unique(array_merge($existingTlds, [$tld]));
 
-        $resolverMissing = $this->isDarwin() && ! file_exists('/etc/resolver/'.$tld);
+        $resolverMissing = $this->isDarwin()
+            ? ! file_exists('/etc/resolver/'.$tld)
+            : $this->resolvedMissingTld($tld);
 
         if (in_array($tld, $existingTlds, true) && ! $resolverMissing) {
             return; // already covered — no sudo, no restart needed
@@ -281,33 +348,58 @@ trait InteractsWithTrust
             @mkdir(dirname($confPath), 0755, true);
             file_put_contents($confPath, $conf);
 
-            passthru('sudo mkdir -p /etc/resolver');
+            $this->runInteractive('sudo mkdir -p /etc/resolver');
             foreach ($tlds as $coveredTld) {
                 if (file_exists('/etc/resolver/'.$coveredTld)) {
                     continue;
                 }
-                $tmpResolver = (string) tempnam(sys_get_temp_dir(), 'lk-resolver');
+                $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+                $tmpResolver = $temporaryDirectory->path().'/resolver';
                 file_put_contents($tmpResolver, "nameserver 127.0.0.1\n");
-                passthru('sudo cp '.escapeshellarg($tmpResolver).' /etc/resolver/'.escapeshellarg($coveredTld));
-                @unlink($tmpResolver);
+                $this->runInteractive('sudo cp '.escapeshellarg($tmpResolver).' /etc/resolver/'.escapeshellarg($coveredTld));
+                $temporaryDirectory->delete();
             }
 
             // Stop any user-level instance first (can't bind port 53 without root).
             // Suppress output — it's fine if there's nothing to stop.
             Process::run('brew services stop dnsmasq');
             // Must run as root so dnsmasq can bind port 53.
-            passthru('sudo brew services restart dnsmasq');
+            $this->runInteractive('sudo brew services restart dnsmasq');
         } else {
-            $tmpConf = (string) tempnam(sys_get_temp_dir(), 'lk-dnsmasq');
+            $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+            $tmpConf = $temporaryDirectory->path().'/dnsmasq.conf';
             file_put_contents($tmpConf, $conf);
-            passthru('sudo mkdir -p /etc/dnsmasq.d');
-            passthru('sudo cp '.escapeshellarg($tmpConf).' '.escapeshellarg($confPath));
-            @unlink($tmpConf);
-            passthru('sudo systemctl restart dnsmasq');
+            $this->runInteractive('sudo mkdir -p /etc/dnsmasq.d');
+            $this->runInteractive('sudo cp '.escapeshellarg($tmpConf).' '.escapeshellarg($confPath));
+            $temporaryDirectory->delete();
+            $this->runInteractive('sudo systemctl restart dnsmasq');
+
+            if ($this->systemdResolvedActive()) {
+                $this->routeResolvedToDnsmasq($tlds);
+            }
         }
 
         $covered = implode(', ', array_map(fn (string $t) => "*.{$t}", $tlds));
         $this->laraKubeInfo("dnsmasq configured: {$covered} → 127.0.0.1");
+    }
+
+    /**
+     * Tell systemd-resolved to ask dnsmasq for these TLDs. Without it the system resolver never consults
+     * dnsmasq, and `*.kube` names do not resolve even though dnsmasq is running and configured.
+     */
+    protected function routeResolvedToDnsmasq(array $tlds): void
+    {
+        $existing = file_exists(self::RESOLVED_DROP_IN) ? (string) file_get_contents(self::RESOLVED_DROP_IN) : '';
+        $all = array_unique(array_merge($this->parseResolvedDropInTlds($existing), $tlds));
+
+        $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $tmp = $temporaryDirectory->path().'/larakube-resolved.conf';
+        file_put_contents($tmp, $this->buildResolvedDropIn($all));
+
+        $this->runInteractive('sudo mkdir -p '.escapeshellarg(dirname(self::RESOLVED_DROP_IN)));
+        $this->runInteractive('sudo cp '.escapeshellarg($tmp).' '.escapeshellarg(self::RESOLVED_DROP_IN));
+        $temporaryDirectory->delete();
+        $this->runInteractive('sudo systemctl restart systemd-resolved');
     }
 
     /**
@@ -345,6 +437,10 @@ trait InteractsWithTrust
 
     protected function isDnsmasqConfigured(): bool
     {
+        if ($this->isWsl()) {
+            return false;
+        }
+
         $tld = GlobalConfigData::load()->getLocalTld();
 
         if ($this->isDarwin()) {
@@ -365,13 +461,19 @@ trait InteractsWithTrust
         if ($this->isDarwin()) {
             $result = Process::run('dscacheutil -q host -a name larakube-probe.'.$tld)->output();
 
-            return str_contains($result, '127.0.0.1');
+            if (! str_contains($result, '127.0.0.1')) {
+                return false;
+            }
+        } else {
+            // Linux: getent respects /etc/resolv.conf + nsswitch.
+            $result = Process::run('getent hosts larakube-probe.'.$tld)->output();
+
+            if (! str_contains($result, '127.0.0.1')) {
+                return false;
+            }
         }
 
-        // Linux: use getent which respects /etc/resolv.conf + nsswitch
-        $result = Process::run('getent hosts larakube-probe.'.$tld)->output();
-
-        return str_contains($result, '127.0.0.1');
+        return true;
     }
 
     /**
@@ -408,7 +510,17 @@ trait InteractsWithTrust
 
         // DNS
         $dnsSection = "DNS (*.{$tld} → 127.0.0.1)";
-        if ($this->isDnsmasqConfigured()) {
+        if ($this->isWsl()) {
+            $winHosts = '/mnt/c/Windows/System32/drivers/etc/hosts';
+            $hostsHasKube = (file_exists($winHosts) && str_contains((string) file_get_contents($winHosts), '# LaraKube:'))
+                || (file_exists('/etc/hosts') && str_contains((string) file_get_contents('/etc/hosts'), '# LaraKube:'));
+            $items[] = [
+                'ok' => $hostsHasKube,
+                'section' => $dnsSection,
+                'label' => 'Windows hosts file managed by larakube up',
+                'fix' => $hostsHasKube ? null : 'larakube up  (to sync Windows hosts entries)',
+            ];
+        } elseif ($this->isDnsmasqConfigured()) {
             $items[] = ['ok' => true, 'section' => $dnsSection, 'label' => 'dnsmasq configured', 'fix' => null];
         } else {
             $hostsHasKube = str_contains((string) file_get_contents('/etc/hosts'), '# LaraKube:');
@@ -435,9 +547,14 @@ trait InteractsWithTrust
             $items[] = ['ok' => true, 'section' => $sysSection, 'label' => "Valid until {$this->certExpiryDate($sysCrt)}", 'fix' => null];
         }
 
-        // App certs
+        // App certs: a project's (`{name}-dev`, for `{name}.{tld}` and its
+        // subdomains) and a host's (`host-{host}-dev`, for exactly that host,
+        // issued per Ingress). A host cert's name is no host, so it is only
+        // checked for expiry; checking `{name}.{tld}` flagged every one.
         foreach ($this->getAllLocalAppCerts() as $appName => $paths) {
             $crt = $paths['crt'];
+            $isHostCert = str_starts_with($appName, 'host-');
+            $label = $isHostCert ? ($this->certHosts($crt)[0] ?? $appName) : $appName;
             // Each app's own pinned TLD (sidecar written alongside its cert), not
             // the global $tld — a project with a `config:tld --project` override
             // legitimately uses a different TLD than this machine's default.
@@ -447,21 +564,23 @@ trait InteractsWithTrust
                 $items[] = [
                     'ok' => false,
                     'section' => 'App certs',
-                    'label' => sprintf('  %-18s expired or expiring — run: larakube up', $appName),
-                    'fix' => 'larakube up',
+                    'label' => sprintf('  %-18s expired or expiring — run: larakube up, or larakube trust:prune if unused', $label),
+                    'fix' => 'larakube trust:prune',
                 ];
-            } elseif (! $this->certCoversHost($crt, "{$appName}.{$appTld}")) {
+            } elseif (! $isHostCert && ! $this->certCoversHost($crt, "{$appName}.{$appTld}")) {
                 $items[] = [
                     'ok' => false,
                     'section' => 'App certs',
-                    'label' => sprintf('  %-18s wrong TLD — run: larakube up (in that project)', $appName),
-                    'fix' => 'larakube up (in that project)',
+                    'label' => sprintf('  %-18s wrong TLD — run: larakube up in that project, or larakube trust:prune if unused', $label),
+                    'fix' => 'larakube trust:prune',
                 ];
             } else {
                 $items[] = [
                     'ok' => true,
                     'section' => 'App certs',
-                    'label' => sprintf('  %-18s valid until %s (.%s)', $appName, $this->certExpiryDate($crt), $appTld),
+                    'label' => $isHostCert
+                        ? sprintf('  %-18s valid until %s', $label, $this->certExpiryDate($crt))
+                        : sprintf('  %-18s valid until %s (.%s)', $label, $this->certExpiryDate($crt), $appTld),
                     'fix' => null,
                 ];
             }

@@ -4,10 +4,12 @@ namespace App\Traits;
 
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
+use App\Data\KubectlResult;
+use App\Data\ResourceRef;
 use App\Enums\CacheDriver;
 use App\Enums\CompanionDriver;
 use App\Enums\DatabaseDriver;
-use Illuminate\Support\Facades\Process;
+use App\Services\Kubectl;
 
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\table;
@@ -16,8 +18,18 @@ trait ManagesCompanions
 {
     use InteractsWithHosts, ReadsEnvSources;
 
-    protected function deployCompanion(CompanionDriver $companion): void
+    /**
+     * Deploy (or re-apply) a companion's Deployment/Service/Ingress. Ensures the
+     * larakube-companions namespace exists first — kubectl apply does not create
+     * a namespace for you, and a namespaced apply against one that doesn't exist
+     * yet fails outright, so every caller gets this for free instead of having
+     * to remember it (a standalone `companion:add` on a cluster that has never
+     * had a companion before is exactly the case that was silently failing).
+     */
+    protected function deployCompanion(CompanionDriver $companion, int $replicas = 1): KubectlResult
     {
+        $this->ensureCompanionNamespace();
+
         // Resolve the dev TLD fresh from disk rather than leaning on the shared
         // `$localTld` view var — that's set once at provider boot, so when
         // `config:tld` mutates the global TLD and chains `larakube up` in the SAME
@@ -28,18 +40,19 @@ trait ManagesCompanions
         $manifest = view('k8s.companion.global', [
             'companion' => $companion,
             'localTld' => GlobalConfigData::load()->getLocalTld(),
+            // companion:update re-applies a paused one with 0, so it stays paused.
+            'replicas' => $replicas,
         ])->render();
-        $tmp = sys_get_temp_dir().'/larakube-companion-'.$companion->value.'.yaml';
-        file_put_contents($tmp, $manifest);
-        Process::run('kubectl apply -f '.escapeshellarg($tmp));
-        @unlink($tmp);
+
+        return Kubectl::current()->apply($manifest);
     }
 
     protected function removeCompanion(CompanionDriver $companion): void
     {
-        foreach (['deployment', 'service', 'ingress'] as $kind) {
-            Process::run("kubectl delete {$kind} ".escapeshellarg($companion->value).' -n larakube-companions --ignore-not-found=true');
-        }
+        Kubectl::current()->delete(...array_map(
+            fn (string $kind) => new ResourceRef($kind, $companion->value, 'larakube-companions'),
+            ['deployment', 'service', 'ingress'],
+        ));
     }
 
     /**
@@ -51,7 +64,7 @@ trait ManagesCompanions
      */
     protected function scaleCompanion(CompanionDriver $companion, int $replicas): void
     {
-        Process::run('kubectl scale deployment '.escapeshellarg($companion->value)." --replicas={$replicas} -n larakube-companions");
+        Kubectl::current()->raw(['scale', "deployment/{$companion->value}", "--replicas={$replicas}", '-n', 'larakube-companions']);
     }
 
     /**
@@ -80,14 +93,12 @@ trait ManagesCompanions
 
     protected function isCompanionInstalled(CompanionDriver $companion): bool
     {
-        $result = Process::run('kubectl get deployment '.escapeshellarg($companion->value).' -n larakube-companions --no-headers')->output();
-
-        return trim($result) !== '';
+        return Kubectl::current()->exists(new ResourceRef('deployment', $companion->value, 'larakube-companions'));
     }
 
     protected function ensureCompanionNamespace(): void
     {
-        Process::run('kubectl create namespace larakube-companions --dry-run=client -o yaml | kubectl apply -f -');
+        Kubectl::current()->apply((string) json_encode(['apiVersion' => 'v1', 'kind' => 'Namespace', 'metadata' => ['name' => 'larakube-companions']]));
     }
 
     /**
@@ -200,6 +211,28 @@ trait ManagesCompanions
     }
 
     /**
+     * companionAccessRows(), shaped for JSON instead of a Prompts table: ANSI
+     * tags stripped from the URL and the em-dash placeholder back to null, so
+     * a consumer (Desktop's companion credentials panel) gets plain data.
+     *
+     * @return list<array{companion: string, url: string, host: ?string, user: ?string, password: ?string, database: ?string}>
+     */
+    protected function companionAccessJson(ConfigData $config, string $appName, string $environment): array
+    {
+        return array_map(
+            fn (array $row): array => [
+                'companion' => $row[0],
+                'url' => (string) preg_replace('/<[^>]+>/', '', $row[1]),
+                'host' => $row[2] === '—' ? null : $row[2],
+                'user' => $row[3] === '—' ? null : $row[3],
+                'password' => $row[4] === '—' ? null : $row[4],
+                'database' => $row[5] === '—' ? null : $row[5],
+            ],
+            $this->companionAccessRows($config, $appName, $environment),
+        );
+    }
+
+    /**
      * Resolve the service-connection env the local app pod actually consumes:
      * the live `laravel-config` ConfigMap + `laravel-secrets` Secret (which carry
      * self-hosted DB_ and REDIS_ vars via envFrom) overlaid on the project's
@@ -283,7 +316,6 @@ trait ManagesCompanions
                 continue;
             }
 
-            $this->ensureCompanionNamespace();
             $this->deployCompanion($companion);
         }
 
@@ -339,7 +371,22 @@ trait ManagesCompanions
 
         $appName = $config->getName();
 
-        if ($this->isWsl()) {
+        // dnsmasq already wildcards this TLD to 127.0.0.1 on macOS/Linux, so a
+        // static entry is redundant, and pins these hosts to an ingress IP that
+        // goes stale. Desktop relies on this: it grants no sudo for a local `up`
+        // when dnsmasq covers the TLD, so writing /etc/hosts here would wait on
+        // a password prompt nobody can answer. Same as syncClusterServiceHosts().
+        if (! $this->isWsl() && $this->dnsmasqCoversKube($tld)) {
+            $this->removeHostsBlock("{$appName}-companions");
+
+            return;
+        }
+
+        // Skip only once dnsmasq fully covers this TLD (on WSL that also
+        // means the Windows NRPT rule is in place, not just the Linux-side
+        // resolution) — the same wildcard already makes companion hosts
+        // resolve, same as macOS/Linux.
+        if ($this->isWsl() && ! $this->dnsmasqFullyCoversKube($tld)) {
             $this->syncWindowsHosts($hosts, "{$appName}-companions");
         }
 
@@ -367,7 +414,8 @@ trait ManagesCompanions
 
         $fqdn = "{$db->getPodName()}.{$appName}.svc.cluster.local";
 
-        $existing = trim(Process::run("kubectl get configmap phpmyadmin-hosts -n larakube-companions -o jsonpath='{.data.hosts}'")->output());
+        $kubectl = Kubectl::current();
+        $existing = trim((string) ($kubectl->get(new ResourceRef('configmap', 'phpmyadmin-hosts', 'larakube-companions'))['data']['hosts'] ?? ''));
 
         $hosts = $existing !== '' ? explode(',', $existing) : [];
         $hosts = array_values(array_unique(array_filter(array_map('trim', $hosts))));
@@ -378,22 +426,8 @@ trait ManagesCompanions
 
         $hostsStr = implode(',', $hosts);
 
-        $yaml = implode("\n", [
-            'apiVersion: v1',
-            'kind: ConfigMap',
-            'metadata:',
-            '  name: phpmyadmin-hosts',
-            '  namespace: larakube-companions',
-            'data:',
-            "  hosts: \"{$hostsStr}\"",
-        ]);
-
-        $tmp = sys_get_temp_dir().'/larakube-pma-hosts.yaml';
-        file_put_contents($tmp, $yaml);
-        Process::run('kubectl apply -f '.escapeshellarg($tmp));
-        @unlink($tmp);
-
-        Process::run('kubectl set env deployment/phpmyadmin PMA_HOSTS='.escapeshellarg($hostsStr).' -n larakube-companions');
-        Process::run('kubectl rollout restart deployment/phpmyadmin -n larakube-companions');
+        $kubectl->putConfigMap('larakube-companions', 'phpmyadmin-hosts', ['hosts' => $hostsStr]);
+        $kubectl->raw(['set', 'env', 'deployment/phpmyadmin', "PMA_HOSTS={$hostsStr}", '-n', 'larakube-companions']);
+        $kubectl->rolloutRestart('larakube-companions', 'phpmyadmin');
     }
 }

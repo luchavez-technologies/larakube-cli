@@ -3,9 +3,11 @@
 namespace App\Commands\Traefik;
 
 use App\Data\GlobalConfigData;
+use App\Services\BrowserOpener;
+use App\Services\Kubectl;
 use App\Traits\InteractsWithSslTrust;
 use App\Traits\LaraKubeOutput;
-use Illuminate\Support\Facades\Process;
+use App\Traits\StreamsProcessOutput;
 
 use function Laravel\Prompts\confirm;
 
@@ -13,7 +15,7 @@ use LaravelZero\Framework\Commands\Command;
 
 class DashboardCommand extends Command
 {
-    use InteractsWithSslTrust, LaraKubeOutput;
+    use InteractsWithSslTrust, LaraKubeOutput, StreamsProcessOutput;
 
     /**
      * The name and signature of the console command.
@@ -58,13 +60,7 @@ class DashboardCommand extends Command
 
         $this->laraKubeInfo("Opening: {$url}");
 
-        $command = match (PHP_OS_FAMILY) {
-            'Darwin' => 'open',
-            'Windows' => 'start',
-            default => 'xdg-open',
-        };
-
-        Process::run("{$command} {$url}");
+        BrowserOpener::open($url);
 
         return 0;
     }
@@ -80,7 +76,7 @@ class DashboardCommand extends Command
         $this->info('  Press Ctrl+C to stop.');
         $this->line('');
 
-        passthru('kubectl port-forward -n traefik svc/traefik 8080:8080');
+        $this->runInteractive(Kubectl::current()->prefix().' port-forward -n traefik svc/traefik 8080:8080');
 
         return 0;
     }

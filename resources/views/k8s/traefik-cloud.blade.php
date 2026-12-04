@@ -1,3 +1,4 @@
+@include('k8s.traefik-crds')
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -22,6 +23,7 @@ rules:
       - secrets
       - nodes
       - namespaces
+      - configmaps
     verbs:
       - get
       - list
@@ -57,12 +59,13 @@ rules:
       - ingressroutes
       - ingressroutetcps
       - ingressrouteudps
-      - middlewaress
       - middlewares
+      - middlewaretcps
       - tlsoptions
       - tlsstores
       - traefikservices
       - serverstransports
+      - serverstransporttcps
     verbs:
       - get
       - list
@@ -90,6 +93,12 @@ metadata:
     app: traefik
 spec:
   replicas: 1
+  # hostPort binds ports 80/443 directly on the host — only one pod can hold
+  # them at a time. RollingUpdate (default) would try to start the new pod
+  # before killing the old one, causing a permanent Pending deadlock on a
+  # single-node VPS. Recreate kills the old pod first (~15s downtime).
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: traefik
@@ -102,7 +111,17 @@ spec:
       hostNetwork: false
       containers:
         - name: traefik
-          image: traefik:v3.1
+          image: {{ \App\Data\ConfigData::TRAEFIK_IMAGE }}
+          # Requests make Traefik visible to the capacity guard (it used to
+          # declare none, so its memory counted as free). Sized from a live
+          # reading of ~50Mi at idle; no CPU limit, so ingress is never
+          # throttled under a traffic spike.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
           args:
             - --api.insecure
             - --accesslog
@@ -110,15 +129,70 @@ spec:
             - --entrypoints.web.http.redirections.entrypoint.to=websecure
             - --entrypoints.web.http.redirections.entrypoint.scheme=https
             - --entrypoints.websecure.Address=:443
+@if(! empty($trustedIps))
+            {{-- Cloudflare's edge: honor its X-Forwarded-For so apps see the
+                 visitor. ipAllowList (--vpn-only) still matches the real
+                 connection address, so this can't fake a VPN IP. --}}
+            - --entrypoints.web.forwardedHeaders.trustedIPs={{ implode(',', $trustedIps) }}
+            - --entrypoints.websecure.forwardedHeaders.trustedIPs={{ implode(',', $trustedIps) }}
+@endif
             - --entrypoints.websecure.http.tls=true
             - --providers.kubernetesingress
+            {{-- Without this Traefik ignores Middleware objects entirely, so
+                 vpn-only and ForwardAuth SSO annotations resolve to nothing. --}}
+            - --providers.kubernetescrd
+@if(isset($ip))
+            - --providers.kubernetesingress.ingressendpoint.ip={{ $ip }}
+@endif
             - --providers.file.directory=/config
             - --providers.file.watch=true
             - --serverstransport.insecureSkipVerify=true
 @if(isset($email))
             - --certificatesresolvers.letsencrypt.acme.email={{ $email }}
             - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+@if($dnsChallenge ?? false)
+            {{-- `larakube tls:init`: prove control through a provider TXT record,
+                 so renewal works for proxied/wildcard hosts too. Checked
+                 against public resolvers, not the node's. --}}
+            - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider={{ $dnsProvider->legoProviderFlag() }}
+            - --certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53
+@else
             - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+@endif
+@endif
+@if(($dnsChallenge ?? false) && isset($email))
+          env:
+@if($dnsProvider === \App\Enums\DnsProvider::CLOUDFLARE)
+            - name: CF_DNS_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-cloudflare
+                  key: token
+@elseif($dnsProvider === \App\Enums\DnsProvider::ROUTE53)
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-route53
+                  key: access_key_id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-route53
+                  key: secret_access_key
+            - name: AWS_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-route53
+                  key: region
+@elseif($dnsProvider === \App\Enums\DnsProvider::GOOGLE)
+            - name: GCE_PROJECT
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-google
+                  key: project_id
+            - name: GCE_SERVICE_ACCOUNT_FILE
+              value: /etc/traefik-acme/credentials.json
+@endif
 @endif
           ports:
             - name: web
@@ -138,6 +212,11 @@ spec:
             - name: acme
               mountPath: /acme
 @endif
+@if(($dnsChallenge ?? false) && $dnsProvider === \App\Enums\DnsProvider::GOOGLE)
+            - name: traefik-acme-google
+              mountPath: /etc/traefik-acme
+              readOnly: true
+@endif
       volumes:
         - name: config
           configMap:
@@ -150,6 +229,11 @@ spec:
           hostPath:
             path: /var/lib/larakube/traefik/acme
             type: DirectoryOrCreate
+@endif
+@if(($dnsChallenge ?? false) && $dnsProvider === \App\Enums\DnsProvider::GOOGLE)
+        - name: traefik-acme-google
+          secret:
+            secretName: traefik-acme-google
 @endif
 ---
 apiVersion: v1

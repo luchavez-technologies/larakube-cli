@@ -27,6 +27,7 @@ rules:
       - secrets
       - nodes
       - namespaces
+      - configmaps
     verbs:
       - get
       - list
@@ -105,7 +106,7 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 128Mi
+      storage: {{ $volumeSize('traefik-acme', '1Gi', false) }}
 @isset($storageClass)
   storageClassName: {{ $storageClass }}
 @endisset
@@ -132,16 +133,76 @@ spec:
       serviceAccountName: traefik-ingress-controller
       containers:
         - name: traefik
-          image: traefik:v3.1
+          image: {{ \App\Data\ConfigData::TRAEFIK_IMAGE }}
+          # Requests make Traefik visible to the capacity guard (it used to
+          # declare none, so its memory counted as free). Sized from a live
+          # reading of ~50Mi at idle; no CPU limit, so ingress is never
+          # throttled under a traffic spike.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
           args:
             - --accesslog
             - --entrypoints.web.Address=:80
             - --entrypoints.websecure.Address=:443
+@if(! empty($trustedIps))
+            {{-- Cloudflare's edge: honor its X-Forwarded-For so apps see the
+                 visitor. ipAllowList (--vpn-only) still matches the real
+                 connection address, so this can't fake a VPN IP. --}}
+            - --entrypoints.web.forwardedHeaders.trustedIPs={{ implode(',', $trustedIps) }}
+            - --entrypoints.websecure.forwardedHeaders.trustedIPs={{ implode(',', $trustedIps) }}
+@endif
             - --entrypoints.websecure.http.tls=true
             - --providers.kubernetesingress
+            - --providers.kubernetesingress.ingressendpoint.publishedservice=traefik/traefik
             - --certificatesresolvers.letsencrypt.acme.email={{ $email }}
             - --certificatesresolvers.letsencrypt.acme.storage=/data/acme.json
+@if($dnsChallenge ?? false)
+            {{-- `larakube tls:init`: prove control through a provider TXT record,
+                 so renewal works for proxied/wildcard hosts too. Checked
+                 against public resolvers, not the node's. --}}
+            - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider={{ $dnsProvider->legoProviderFlag() }}
+            - --certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53
+@else
             - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+@endif
+@if(($dnsChallenge ?? false) && isset($email))
+          env:
+@if($dnsProvider === \App\Enums\DnsProvider::CLOUDFLARE)
+            - name: CF_DNS_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-cloudflare
+                  key: token
+@elseif($dnsProvider === \App\Enums\DnsProvider::ROUTE53)
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-route53
+                  key: access_key_id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-route53
+                  key: secret_access_key
+            - name: AWS_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-route53
+                  key: region
+@elseif($dnsProvider === \App\Enums\DnsProvider::GOOGLE)
+            - name: GCE_PROJECT
+              valueFrom:
+                secretKeyRef:
+                  name: traefik-acme-google
+                  key: project_id
+            - name: GCE_SERVICE_ACCOUNT_FILE
+              value: /etc/traefik-acme/credentials.json
+@endif
+@endif
           ports:
             - name: web
               containerPort: 80
@@ -150,10 +211,20 @@ spec:
           volumeMounts:
             - name: acme
               mountPath: /data
+@if(($dnsChallenge ?? false) && $dnsProvider === \App\Enums\DnsProvider::GOOGLE)
+            - name: traefik-acme-google
+              mountPath: /etc/traefik-acme
+              readOnly: true
+@endif
       volumes:
         - name: acme
           persistentVolumeClaim:
             claimName: traefik-acme
+@if(($dnsChallenge ?? false) && $dnsProvider === \App\Enums\DnsProvider::GOOGLE)
+        - name: traefik-acme-google
+          secret:
+            secretName: traefik-acme-google
+@endif
 ---
 apiVersion: v1
 kind: Service

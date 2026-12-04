@@ -15,11 +15,16 @@
  */
 
 use App\Commands\Cloud\CloudConfigureCommand;
+use App\Data\CloudData;
 use App\Data\ConfigData;
 use App\Data\RegistryData;
 use App\Enums\IngressController;
 use App\Enums\RegistryProvider;
+use App\Exceptions\MissingFlagException;
+use App\Facades\State;
+use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Console\Input\ArrayInput;
 
 function cloudConfigureFlagRunner(array $options = []): CloudConfigureCommand
@@ -33,6 +38,10 @@ function cloudConfigureFlagRunner(array $options = []): CloudConfigureCommand
         public function bindOptions(array $options): void
         {
             $this->input = new ArrayInput($options, $this->getDefinition());
+            // ArrayInput doesn't go through Application::doRunCommand()'s own
+            // --no-interaction handling, so set it explicitly — this whole
+            // file is about non-interactive flag behavior (see docblock).
+            $this->input->setInteractive(false);
         }
 
         // --- public wrappers around the protected methods under test ---
@@ -56,6 +65,11 @@ function cloudConfigureFlagRunner(array $options = []): CloudConfigureCommand
         {
             return $this->promptRegistry($config, $envName, $required);
         }
+
+        public function base(?string $environment): int
+        {
+            return $this->configureBase($environment);
+        }
     };
 
     $command->bindOptions($options);
@@ -72,23 +86,28 @@ function nonInteractiveConfig(array $overrides = []): ConfigData
     ], $overrides));
 }
 
-beforeEach(function () {
+beforeEach(function (): void {
     Prompt::interactive(false);
 
-    $this->tempDir = sys_get_temp_dir().'/larakube-cloudconfigure-ni-'.uniqid();
-    mkdir($this->tempDir, 0755, true);
+    // --only=hosts now also regenerates K8s manifests (ingress-patch.yaml),
+    // which shells out to openssl for the local dev cert chain — fake it so
+    // no test here touches a real process.
+    Process::fake(['*openssl*' => '', '*kubectl*' => '', 'git *' => '']);
+
+    $this->temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $this->tempDir = $this->temporaryDirectory->path();
     $this->originalDir = getcwd();
     chdir($this->tempDir);
 });
 
-afterEach(function () {
+afterEach(function (): void {
     chdir($this->originalDir);
-    exec('rm -rf '.escapeshellarg($this->tempDir));
+    $this->temporaryDirectory->delete();
 });
 
 // --- flag parsing (direct harness) ---------------------------------------
 
-test('--ingress skips the prompt and rejects unknown slugs', function () {
+test('--ingress skips the prompt and rejects unknown slugs', function (): void {
     $config = nonInteractiveConfig();
 
     expect(cloudConfigureFlagRunner(['--ingress' => 'traefik'])->ingress($config, 'production'))
@@ -97,7 +116,7 @@ test('--ingress skips the prompt and rejects unknown slugs', function () {
         ->toThrow(InvalidArgumentException::class, "Invalid --ingress 'bogus'");
 });
 
-test('--managed accepts a csv of manageable services, empty means none, unknown services are rejected', function () {
+test('--managed accepts a csv of manageable services, empty means none, unknown services are rejected', function (): void {
     $config = nonInteractiveConfig();
     $manageable = array_keys($config->getManageableServices());
 
@@ -110,7 +129,7 @@ test('--managed accepts a csv of manageable services, empty means none, unknown 
         ->toThrow(InvalidArgumentException::class, 'bogus-service');
 });
 
-test('--web-hosts accepts a csv and an empty value clears', function () {
+test('--web-hosts accepts a csv and an empty value clears', function (): void {
     $config = nonInteractiveConfig();
 
     expect(cloudConfigureFlagRunner(['--web-hosts' => 'admin.example.com, api.example.com'])->webHosts($config, 'production'))
@@ -118,7 +137,7 @@ test('--web-hosts accepts a csv and an empty value clears', function () {
         ->and(cloudConfigureFlagRunner(['--web-hosts' => ''])->webHosts($config, 'production'))->toBe([]);
 });
 
-test('--registry-provider and --image skip both registry prompts', function () {
+test('--registry-provider and --image skip both registry prompts', function (): void {
     $config = nonInteractiveConfig();
 
     $registry = cloudConfigureFlagRunner(['--registry-provider' => 'dockerhub', '--image' => 'acme/flagtest'])
@@ -128,7 +147,7 @@ test('--registry-provider and --image skip both registry prompts', function () {
         ->and($registry->image)->toBe('acme/flagtest');
 });
 
-test('an ownerless --image is rejected when the registry is required', function () {
+test('an ownerless --image is rejected when the registry is required', function (): void {
     $config = nonInteractiveConfig();
 
     expect(fn () => cloudConfigureFlagRunner(['--registry-provider' => 'ghcr', '--image' => 'flagtest'])
@@ -136,7 +155,7 @@ test('an ownerless --image is rejected when the registry is required', function 
         ->toThrow(InvalidArgumentException::class, 'owner/repo');
 });
 
-test('an unknown --registry-provider is rejected', function () {
+test('an unknown --registry-provider is rejected', function (): void {
     $config = nonInteractiveConfig();
 
     expect(fn () => cloudConfigureFlagRunner(['--registry-provider' => 'quay'])->registry($config, 'production', required: true))
@@ -154,7 +173,58 @@ function saveNonInteractiveProject(string $dir): ConfigData
     return $config;
 }
 
-test('cloud:configure --only=registry with flags configures and persists headlessly', function () {
+// --- --context / --rebind (the rebind-no-op fix) ---------------------------
+
+function saveRebindProject(string $dir, string $existingContext): ConfigData
+{
+    $config = nonInteractiveConfig();
+    $config->setCloud('production', new CloudData(context: $existingContext, provider: 'doks'));
+    $config->setHost('production', 'web', 'rebindtest.example.com');
+    $config->setPath($dir);
+    $config->saveToFile($dir);
+
+    return $config;
+}
+
+test('non-interactive --context naming a DIFFERENT target without --rebind throws, naming the flag', function (): void {
+    saveRebindProject($this->tempDir, 'do-nyc1-old-cluster');
+
+    expect(fn () => cloudConfigureFlagRunner(['--context' => 'do-nyc1-new-cluster'])->base('production'))
+        ->toThrow(MissingFlagException::class, 'Missing required --rebind');
+
+    // Nothing was written — the old target survives the refused attempt.
+    $reloaded = ConfigData::loadFromFile($this->tempDir);
+    expect($reloaded->getCloud('production')->context)->toBe('do-nyc1-old-cluster');
+});
+
+test('non-interactive --context naming the SAME target already saved succeeds as a no-op, no --rebind needed', function (): void {
+    saveRebindProject($this->tempDir, 'do-nyc1-old-cluster');
+
+    expect(cloudConfigureFlagRunner(['--context' => 'do-nyc1-old-cluster'])->base('production'))->toBe(0);
+
+    $reloaded = ConfigData::loadFromFile($this->tempDir);
+    expect($reloaded->getCloud('production')->context)->toBe('do-nyc1-old-cluster');
+});
+
+test('non-interactive --context with --rebind actually moves the environment to the new target', function (): void {
+    saveRebindProject($this->tempDir, 'do-nyc1-old-cluster');
+
+    expect(cloudConfigureFlagRunner(['--context' => 'do-nyc1-new-cluster', '--rebind' => true])->base('production'))->toBe(0);
+
+    $reloaded = ConfigData::loadFromFile($this->tempDir);
+    expect($reloaded->getCloud('production')->context)->toBe('do-nyc1-new-cluster');
+});
+
+test('non-interactive re-run with no --context and no --rebind leaves an existing target alone', function (): void {
+    saveRebindProject($this->tempDir, 'do-nyc1-old-cluster');
+
+    expect(cloudConfigureFlagRunner([])->base('production'))->toBe(0);
+
+    $reloaded = ConfigData::loadFromFile($this->tempDir);
+    expect($reloaded->getCloud('production')->context)->toBe('do-nyc1-old-cluster');
+});
+
+test('cloud:configure --only=registry with flags configures and persists headlessly', function (): void {
     saveNonInteractiveProject($this->tempDir);
 
     $this->artisan('cloud:configure', [
@@ -170,7 +240,7 @@ test('cloud:configure --only=registry with flags configures and persists headles
         ->and($reloaded->environments['production']->registry->image)->toBe('acme/flagtest');
 });
 
-test('cloud:configure --only=registry with a bad flag exits 1 with a clear error, not a stack trace', function () {
+test('cloud:configure --only=registry with a bad flag exits 1 with a clear error, not a stack trace', function (): void {
     saveNonInteractiveProject($this->tempDir);
 
     $this->artisan('cloud:configure', [
@@ -180,5 +250,62 @@ test('cloud:configure --only=registry with a bad flag exits 1 with a clear error
         '--no-interaction' => true,
     ])->assertExitCode(1);
 
-    expect(App\State::$lastError)->toContain("Invalid --registry-provider 'bogus'");
+    expect(State::lastError())->toContain("Invalid --registry-provider 'bogus'");
+});
+
+function saveTargetOnlyProject(string $dir, string $existingContext): ConfigData
+{
+    $config = nonInteractiveConfig();
+    $config->setCloud('production', new CloudData(context: $existingContext, provider: 'doks'));
+    $config->setPath($dir);
+    $config->saveToFile($dir);
+
+    return $config;
+}
+
+test('non-interactive cloud:configure --only=target fails loudly naming --web-host when the environment has no real host yet, not a raw Prompts crash', function (): void {
+    // Confirmed live (2026-11-01): Desktop's "Link server" action dispatches
+    // exactly `cloud:configure {env} --only=target --context=... --rebind
+    // --web-hosts=` (note: the PLURAL --web-hosts, which only clears
+    // additional hostnames) and never the singular --web-host EnsuresRealHosts
+    // actually reads. Non-interactively, with the deploy target already
+    // resolved via --context, this used to fall through all the way to
+    // EnsuresRealHosts::ensureHosts()'s text(required: true) prompt, which
+    // Laravel Prompts' own non-interactive fallback (Interactivity::default())
+    // turns into a bare "Required." — no indication which flag was missing.
+    saveTargetOnlyProject($this->tempDir, 'do-nyc1-old-cluster');
+
+    expect(fn () => cloudConfigureFlagRunner(['--context' => 'do-nyc1-old-cluster'])->base('production'))
+        ->toThrow(MissingFlagException::class, 'Missing required --web-host');
+});
+
+test('cloud:configure --only=hosts with --web-host configures and persists headlessly', function (): void {
+    saveNonInteractiveProject($this->tempDir);
+
+    $this->artisan('cloud:configure', [
+        'environment' => 'production',
+        '--only' => 'hosts',
+        '--web-host' => 'app.example.com',
+        '--web-hosts' => '',
+        '--no-interaction' => true,
+    ])->assertExitCode(0);
+
+    $reloaded = ConfigData::loadFromFile($this->tempDir);
+    expect($reloaded->getHost('production', 'web'))->toBe('app.example.com');
+});
+
+test('cloud:configure --only=hosts with both --web-host and --web-hosts configures primary and additional hosts headlessly', function (): void {
+    saveNonInteractiveProject($this->tempDir);
+
+    $this->artisan('cloud:configure', [
+        'environment' => 'production',
+        '--only' => 'hosts',
+        '--web-host' => 'app.example.com',
+        '--web-hosts' => 'admin.example.com, api.example.com',
+        '--no-interaction' => true,
+    ])->assertExitCode(0);
+
+    $reloaded = ConfigData::loadFromFile($this->tempDir);
+    expect($reloaded->getHost('production', 'web'))->toBe('app.example.com')
+        ->and($reloaded->environments['production']->additionalWebHosts)->toBe(['admin.example.com', 'api.example.com']);
 });

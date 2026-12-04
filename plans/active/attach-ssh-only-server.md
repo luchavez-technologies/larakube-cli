@@ -1,0 +1,1 @@
+- See `cloud/plans/active/attach-ssh-only-server.md` (LaraKube CLI: local mode for cloud:init, cloud:attach on the server itself).

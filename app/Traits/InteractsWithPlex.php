@@ -4,13 +4,21 @@ namespace App\Traits;
 
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
-use App\Enums\CacheDriver;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
-use App\Enums\ScoutDriver;
 use App\Enums\StorageDriver;
+use App\Services\Kubectl;
+use App\Services\PlexService;
+use Illuminate\Process\FakeInvokedProcess;
+use Illuminate\Process\InvokedProcess;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 
 use function Laravel\Prompts\confirm;
+use function Laravel\Prompts\select;
+
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 /**
  * Shared helpers for the Plex feature — the multi-tenant "Commons" (shared
@@ -23,6 +31,8 @@ use function Laravel\Prompts\confirm;
  */
 trait InteractsWithPlex
 {
+    use RunsKubectlSteps;
+
     /**
      * Kube-context the plex commands operate against — the environment's OWN
      * context, set by the command (so we never switch the global context). Null
@@ -37,12 +47,7 @@ trait InteractsWithPlex
      */
     public function defaultCommonsSpec(): array
     {
-        return $this->normalizeCommonsSpec([
-            'services' => [
-                'postgres' => ['enabled' => true],
-                'redis' => ['enabled' => true],
-            ],
-        ]);
+        return $this->plex()->defaultCommonsSpec();
     }
 
     /**
@@ -52,37 +57,7 @@ trait InteractsWithPlex
      */
     public function normalizeCommonsSpec(array $spec): array
     {
-        // Images/ports are derived from the SAME driver enums the rest of LaraKube
-        // uses, so the Commons never drifts from the project defaults (e.g. Meili's
-        // version stays in lockstep with ScoutDriver instead of a stale literal).
-        $defaults = [
-            'postgres' => ['image' => DatabaseDriver::POSTGRESQL->getDockerImage(), 'port' => DatabaseDriver::POSTGRESQL->dbPort(), 'storage' => '10Gi', 'memory' => '1Gi'],
-            'mysql' => ['image' => DatabaseDriver::MYSQL->getDockerImage(),       'port' => DatabaseDriver::MYSQL->dbPort(),       'storage' => '10Gi', 'memory' => '1Gi'],
-            'mariadb' => ['image' => DatabaseDriver::MARIADB->getDockerImage(),     'port' => DatabaseDriver::MARIADB->dbPort(),     'storage' => '10Gi', 'memory' => '1Gi'],
-            'redis' => ['image' => CacheDriver::REDIS->getDockerImage(),          'port' => CacheDriver::REDIS->dbPort(),                               'memory' => '128Mi'],
-            'meilisearch' => ['image' => ScoutDriver::MEILISEARCH->getDockerImage(),    'port' => ScoutDriver::MEILISEARCH->port(),      'storage' => '5Gi',  'memory' => '512Mi'],
-            'seaweedfs' => ['image' => StorageDriver::SEAWEEDFS->getDockerImage(),    'port' => StorageDriver::SEAWEEDFS->port(),      'storage' => '10Gi', 'memory' => '512Mi'],
-            'minio' => ['image' => StorageDriver::MINIO->getDockerImage(),        'port' => StorageDriver::MINIO->port(),          'storage' => '10Gi', 'memory' => '512Mi'],
-            'garage' => ['image' => StorageDriver::GARAGE->getDockerImage(),       'port' => StorageDriver::GARAGE->port(),         'storage' => '10Gi', 'memory' => '512Mi'],
-        ];
-
-        $given = $spec['services'] ?? [];
-        $resolved = [];
-
-        foreach ($defaults as $name => $default) {
-            $service = is_array($given[$name] ?? null) ? $given[$name] : [];
-            $resolved[$name] = array_merge($default, $service);
-
-            // Postgres + Redis default-on; Meili default-off — unless the spec
-            // says otherwise explicitly.
-            $resolved[$name]['enabled'] = (bool) ($service['enabled']
-                ?? in_array($name, ['postgres', 'redis'], true));
-        }
-
-        return [
-            'version' => $spec['version'] ?? 1,
-            'services' => $resolved,
-        ];
+        return $this->plex()->normalizeCommonsSpec($spec);
     }
 
     /**
@@ -92,10 +67,7 @@ trait InteractsWithPlex
      */
     public function enabledCommonsServices(array $spec): array
     {
-        return array_keys(array_filter(
-            $spec['services'] ?? [],
-            fn ($service) => (bool) ($service['enabled'] ?? false),
-        ));
+        return $this->plex()->enabledCommonsServices($spec);
     }
 
     /**
@@ -109,28 +81,7 @@ trait InteractsWithPlex
      */
     public function commonsServiceCatalog(): array
     {
-        $drivers = array_merge(
-            DatabaseDriver::cases(),
-            CacheDriver::cases(),
-            ScoutDriver::cases(),
-            StorageDriver::cases(),
-        );
-
-        $catalog = [];
-        foreach ($drivers as $driver) {
-            $service = $driver->commonsServiceName();
-            if ($service === null) {
-                continue; // not a shareable service (SQLite, database cache/scout)
-            }
-
-            $catalog[$service] = [
-                'label' => $driver->getLabel() ?? $service,
-                'ready' => $driver->isPlexReady(),
-                'driver' => $driver,
-            ];
-        }
-
-        return $catalog;
+        return $this->plex()->commonsServiceCatalog();
     }
 
     /**
@@ -143,24 +94,7 @@ trait InteractsWithPlex
      */
     public function projectCommonsServices(ConfigData $config): array
     {
-        $drivers = array_filter([
-            $config->getDatabase(),
-            $config->getCacheDriver(),
-            $config->getScoutDriver(),
-            $config->getObjectStorage(),
-        ]);
-
-        $services = [];
-        foreach ($drivers as $driver) {
-            if ($driver instanceof PlexProvisionable && $driver->isPlexReady()) {
-                $name = $driver->commonsServiceName();
-                if ($name !== null) {
-                    $services[] = $name;
-                }
-            }
-        }
-
-        return array_values(array_unique($services));
+        return $this->plex()->projectCommonsServices($config);
     }
 
     /**
@@ -173,43 +107,108 @@ trait InteractsWithPlex
      */
     public function plexTenantIdentifier(string $appName, string $env = 'production'): string
     {
-        $id = strtolower(trim($appName));
-        $id = (string) preg_replace('/[^a-z0-9]+/', '_', $id);
-        $id = trim($id, '_');
+        return $this->plex()->plexTenantIdentifier($appName, $env);
+    }
 
-        // SQL identifiers must start with a letter; prefix if not.
-        if ($id === '' || ! preg_match('/^[a-z]/', $id)) {
-            $id = 'app_'.$id;
+    /**
+     * Resolve which environment a Plex operation (plex:init, plex:join, ...)
+     * targets — same UX as every other {tool}:init (tool:init --tool=stalwart, tool:init --tool=openbao,
+     * ...): explicit positional wins, --no-interaction defaults to local,
+     * otherwise a picker over local + this project's known cloud
+     * environments. Unlike resolveToolEnvironment(), this has no ClusterTool
+     * to hang a label on (Plex isn't a single deployable tool), so it's a
+     * smaller, Plex-specific mirror of that trait, shared here rather than
+     * duplicated per command. The point of asking rather than silently
+     * defaulting: a bare `plex:join` with no visible confirmation of WHICH
+     * environment it's about to touch is exactly the "hit and miss" failure
+     * mode ResolvesToolEnvironment's own docblock documents — a fat-fingered
+     * or forgotten positional silently doing something to the wrong
+     * Commons, local or cloud, is the risk this closes.
+     *
+     * $config is nullable — some Plex commands (plex:rotate) can run without
+     * a project in cwd at all; without one there's no cloud-env list to
+     * offer, but the prompt still confirms "local" rather than assuming it.
+     */
+    public function resolvePlexEnvironment(?ConfigData $config): string
+    {
+        $explicit = ($this->input && $this->input->hasArgument('environment'))
+            ? (string) ($this->input->getArgument('environment') ?: '')
+            : '';
+        if ($explicit !== '') {
+            return $explicit;
         }
 
-        // Non-production envs get an env suffix so staging/develop/etc. each
-        // get their own isolated DB, Redis slot, and S3 bucket on the Commons.
-        if ($env !== 'production') {
-            $suffix = '_'.preg_replace('/[^a-z0-9]+/', '_', strtolower(trim($env)));
-            $id = substr($id, 0, 63 - strlen($suffix)).$suffix;
+        if ($this->option('no-interaction')) {
+            return 'local';
         }
 
-        return substr($id, 0, 63); // Postgres identifier length cap.
+        $envs = array_merge(['local'], $config?->getCloudEnvironments() ?? []);
+
+        return select(
+            label: 'Which environment is this Plex operation for?',
+            options: array_combine($envs, $envs),
+            default: 'local',
+            hint: 'Local uses the current kube-context; a cloud env asks for + persists the Commons context.',
+        );
+    }
+
+    public function ensurePlexServiceRunning(string $service, string $kubectl, string $namespace = 'larakube-plex'): bool
+    {
+        $deployName = $service; // Commons Deployments are named after their service (postgres, redis, …).
+        $cluster = Kubectl::fromPrefix($kubectl);
+        $replicas = trim($cluster->raw(['get', "deployment/{$deployName}", '-n', $namespace, '-o', 'jsonpath={.spec.replicas}'])->output);
+
+        if ($replicas === '0') {
+            $cluster->raw(['scale', "deployment/{$deployName}", '--replicas=1', '-n', $namespace]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Delete a self-hosted PVC, scaling its deployment to 0 first if the
+     * delete doesn't complete immediately. A plain `kubectl delete pvc`
+     * blocks indefinitely via the pvc-protection finalizer while a pod is
+     * still mounting it, with zero feedback — issue the delete without
+     * waiting, then poll briefly and report what's actually true instead of
+     * assuming success. Shared by plex:migrate's own cleanup step and
+     * plex:join --fresh (discard instead of migrate).
+     */
+    public function releaseSelfHostedPvc(string $kubectl, string $namespace, string $pvc, string $deployment): bool
+    {
+        $cluster = Kubectl::fromPrefix($kubectl);
+        $cluster->raw(['delete', 'pvc', $pvc, '-n', $namespace, '--wait=false']);
+
+        $stillThere = trim($cluster->raw(['get', 'pvc', $pvc, '-n', $namespace, '-o', 'name'])->output) !== '';
+
+        if ($stillThere) {
+            $cluster->raw(['scale', "deployment/{$deployment}", '--replicas=0', '-n', $namespace]);
+
+            for ($i = 0; $i < 10; $i++) {
+                $stillThere = trim($cluster->raw(['get', 'pvc', $pvc, '-n', $namespace, '-o', 'name'])->output) !== '';
+
+                if (! $stillThere) {
+                    break;
+                }
+
+                Sleep::usleep(500_000);
+            }
+        }
+
+        return ! $stillThere;
     }
 
     /**
      * Turn a tenant identifier into a DNS-safe S3 bucket name (lowercase, hyphens,
-     * 3–63 chars) — MinIO/S3 reject the underscores plexTenantIdentifier produces,
+     * 3–63 chars) — S3 rejects the underscores plexTenantIdentifier produces,
      * and SeaweedFS tolerates either, so this one rule serves every backend
      * (e.g. "app_five" → "app-five"). Pure.
      */
     public function plexBucketName(string $tenant): string
     {
-        $name = strtolower($tenant);
-        $name = (string) preg_replace('/[^a-z0-9-]+/', '-', $name);
-        $name = (string) preg_replace('/-+/', '-', $name);
-        $name = trim($name, '-');
-
-        if (strlen($name) < 3) {
-            $name = 'lk-'.$name; // S3 requires ≥3 chars.
-        }
-
-        return substr($name, 0, 63);
+        return $this->plex()->plexBucketName($tenant);
     }
 
     /**
@@ -220,23 +219,21 @@ trait InteractsWithPlex
      */
     public function allocateRedisDbIndex(array $used, int $max = 16): ?int
     {
-        for ($i = 0; $i < $max; $i++) {
-            if (! in_array($i, $used, true)) {
-                return $i;
-            }
-        }
-
-        return null;
+        return $this->plex()->allocateRedisDbIndex($used, $max);
     }
 
     /**
      * Merge KEY=VALUE pairs into existing .env content — replacing a key in place
-     * (even if commented) or appending it. Pure, so it's unit-testable and works
-     * for any `.env.{env}` (syncEnvFile only handles .env / .env.production).
+     * (even if commented) or appending it. $removeKeys deletes a line outright
+     * instead of setting it — needed so a key that's no longer written (e.g.
+     * DB_PASSWORD once OpenBao owns it) doesn't leave a stale value from a
+     * previous run sitting in the file forever. Pure, so it's unit-testable and
+     * works for any `.env.{env}` (syncEnvFile only handles .env / .env.production).
      *
      * @param  array<string, int|string>  $values
+     * @param  list<string>  $removeKeys
      */
-    public function applyEnvValues(string $content, array $values): string
+    public function applyEnvValues(string $content, array $values, array $removeKeys = []): string
     {
         $lines = $content === '' ? [] : explode("\n", $content);
         $out = [];
@@ -244,6 +241,17 @@ trait InteractsWithPlex
 
         foreach ($lines as $line) {
             $matched = false;
+
+            foreach ($removeKeys as $key) {
+                if (preg_match('/^#?\s*'.preg_quote($key, '/').'=.*/', $line)) {
+                    $matched = true;
+                    break;
+                }
+            }
+            if ($matched) {
+                continue;
+            }
+
             foreach ($values as $key => $value) {
                 if (preg_match('/^#?\s*'.preg_quote($key, '/').'=.*/', $line)) {
                     $out[] = "{$key}={$value}";
@@ -272,61 +280,9 @@ trait InteractsWithPlex
      * @param  array<int, string>  $services
      * @return array<string, int|string>
      */
-    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null): array
+    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null): array
     {
-        $ns = $this->plexNamespace();
-        $values = [];
-
-        // Database. A tenant declares exactly one relational engine; point its
-        // DB_* at that engine's Commons service (host = service name, port from
-        // the driver). DB_CONNECTION is already correct in the app's own .env.
-        foreach (['postgres', 'mysql', 'mariadb'] as $dbService) {
-            if (! in_array($dbService, $services, true)) {
-                continue;
-            }
-            $driver = DatabaseDriver::tryFrom($dbService);
-            $values['DB_HOST'] = "{$dbService}.{$ns}.svc.cluster.local";
-            $values['DB_PORT'] = $driver?->dbPort() ?? 5432;
-            $values['DB_DATABASE'] = $tenant;
-            $values['DB_USERNAME'] = $tenant;
-            $values['DB_PASSWORD'] = $password;
-            break;
-        }
-
-        if (in_array('redis', $services, true)) {
-            $values['REDIS_HOST'] = "redis.{$ns}.svc.cluster.local";
-            $values['REDIS_PORT'] = 6379;
-            if ($redisIndex !== null) {
-                $values['REDIS_DB'] = $redisIndex;
-            }
-        }
-
-        // Object storage. The caller passes the tenant's chosen backend in $s3
-        // (service name + port + creds + optional public host), so this stays
-        // generic across S3 backends — SeaweedFS, MinIO, Garage — with no
-        // hardcoded service. The AWS_* keys are the standard Laravel S3 contract.
-        if ($s3 !== null) {
-            // DNS-safe bucket name (S3/MinIO reject the underscores a tenant id
-            // can carry); SeaweedFS tolerates either, so one rule fits all backends.
-            $bucket = $this->plexBucketName($tenant);
-            $values['FILESYSTEM_DISK'] = 's3';
-            $values['AWS_ACCESS_KEY_ID'] = $s3['access'];
-            $values['AWS_SECRET_ACCESS_KEY'] = $s3['secret'];
-            $values['AWS_DEFAULT_REGION'] = 'us-east-1';
-            $values['AWS_BUCKET'] = $bucket;
-            $values['AWS_ENDPOINT'] = 'http://'.$s3['service'].'.'.$ns.'.svc.cluster.local:'.$s3['port'];
-            $values['AWS_USE_PATH_STYLE_ENDPOINT'] = 'true';
-
-            // Public file URLs (Storage::url()) come from THIS backend's own public
-            // host (path-style → host/bucket), if one is configured. In-cluster
-            // access always works via AWS_ENDPOINT regardless.
-            if (! empty($s3['host'])) {
-                $values['AWS_URL'] = 'https://'.$s3['host'].'/'.$bucket;
-                $values['AWS_TEMPORARY_URL'] = 'https://'.$s3['host'].'/'.$bucket;
-            }
-        }
-
-        return $values;
+        return $this->plex()->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search);
     }
 
     /**
@@ -336,10 +292,7 @@ trait InteractsWithPlex
      */
     public function buildPostgresTenantSql(string $db, string $role, string $password): string
     {
-        // The per-engine tenant SQL lives on the DatabaseDriver enum now (so each
-        // Commons backend owns its own provisioning); this stays as the Postgres
-        // shorthand the unit tests pin.
-        return (string) DatabaseDriver::POSTGRESQL->commonsTenantSql($db, $role, $password);
+        return $this->plex()->buildPostgresTenantSql($db, $role, $password);
     }
 
     /**
@@ -348,7 +301,7 @@ trait InteractsWithPlex
      */
     public function buildDropTenantSql(string $db, string $role): string
     {
-        return (string) DatabaseDriver::POSTGRESQL->commonsDropSql($db, $role);
+        return $this->plex()->buildDropTenantSql($db, $role);
     }
 
     /**
@@ -357,16 +310,12 @@ trait InteractsWithPlex
      */
     public function registryAdd(array $registry, string $tenant, array $allocation): array
     {
-        $registry['tenants'][$tenant] = $allocation;
-
-        return $registry;
+        return $this->plex()->registryAdd($registry, $tenant, $allocation);
     }
 
     public function registryRemove(array $registry, string $tenant): array
     {
-        unset($registry['tenants'][$tenant]);
-
-        return $registry;
+        return $this->plex()->registryRemove($registry, $tenant);
     }
 
     /**
@@ -379,22 +328,7 @@ trait InteractsWithPlex
      */
     public function commonsServiceTenants(array $registry, string $service): array
     {
-        $users = [];
-        foreach ($registry['tenants'] ?? [] as $name => $alloc) {
-            $uses = match (true) {
-                $service === 'redis' => ($alloc['redis_index'] ?? null) !== null,
-                in_array($service, ['postgres', 'mysql', 'mariadb'], true) => ! empty($alloc['db'])
-                    && ($alloc['db_service'] ?? 'postgres') === $service,
-                ($alloc['s3_service'] ?? null) === $service => true,
-                default => false,
-            };
-
-            if ($uses) {
-                $users[] = $name;
-            }
-        }
-
-        return $users;
+        return $this->plex()->commonsServiceTenants($registry, $service);
     }
 
     /**
@@ -402,14 +336,87 @@ trait InteractsWithPlex
      */
     public function registryUsedRedisIndexes(array $registry): array
     {
-        $indexes = [];
-        foreach ($registry['tenants'] ?? [] as $alloc) {
-            if (isset($alloc['redis_index']) && is_int($alloc['redis_index'])) {
-                $indexes[] = $alloc['redis_index'];
+        return $this->plex()->registryUsedRedisIndexes($registry);
+    }
+
+    /**
+     * The domain object, built from the context this trait holds. Commands that
+     * construct their own `PlexService` pass it to the prompting helpers
+     * (ensureCommons, allocateDatabase, allocateStorageBucket) instead.
+     */
+    protected function plex(): PlexService
+    {
+        return new PlexService($this->plexContext);
+    }
+
+    /**
+     * Check if a specific Plex Commons service is scaled to 0, and if so, auto-resume it (scale to 1).
+     */
+    /**
+     * Hand the freshly scaffolded project to plex:join.
+     *
+     * Deliberately a delegation, not a reimplementation: plex:join owns tenant
+     * allocation, the .env rewrite, the `managed` list the deploy-skip checks
+     * read, and the manifest regeneration that follows. It resolves the project
+     * from the working directory, so this runs from inside it.
+     *
+     * Best-effort. A failure here (Commons unreachable, no eligible services,
+     * SQLite) must leave a perfectly good self-hosted project behind, never a
+     * failed scaffold.
+     */
+    /**
+     * Scale up the Commons services this project has already joined.
+     *
+     * `up` needs the Commons awake before the app starts, but it must not
+     * ALLOCATE: allocation is plex:join's job, keyed to the environment the
+     * user actually joined. Provisioning from here minted a second tenant under
+     * a different env suffix that nothing connected to.
+     */
+    protected function wakeJoinedCommonsServices(ConfigData $config, string $env = 'local'): void
+    {
+        $services = $config->getPlex($env);
+
+        if ($services === []) {
+            return;
+        }
+
+        if (! $this->plexContextReachable()) {
+            return;
+        }
+
+        $kubectl = $this->plexKubectl();
+
+        foreach ($services as $service) {
+            $this->ensurePlexServiceRunning($service, $kubectl);
+        }
+    }
+
+    protected function joinPlexCommons(ConfigData $config, string $projectPath): void
+    {
+        $eligible = $this->projectCommonsServices($config);
+
+        if ($eligible === []) {
+            return;
+        }
+
+        $previousDirectory = getcwd();
+        chdir($projectPath);
+
+        try {
+            $exit = $this->call('plex:join', [
+                'environment' => 'local',
+                '--no-interaction' => true,
+            ]);
+        } finally {
+            if ($previousDirectory !== false) {
+                chdir($previousDirectory);
             }
         }
 
-        return $indexes;
+        if ($exit !== 0) {
+            $this->laraKubeWarn('Could not join the Plex Commons — the project stays self-hosted.');
+            $this->laraKubeLine('  <fg=gray>Run</> <fg=cyan>larakube plex:join local</> <fg=gray>from the project once the Commons is reachable.</>');
+        }
     }
 
     /**
@@ -420,22 +427,65 @@ trait InteractsWithPlex
      *
      * @param  array<string, mixed>  $spec
      */
-    protected function applyCommonsManifest(array $spec): void
+    protected function applyCommonsManifest(array $spec): bool
     {
-        $json = (string) json_encode($spec, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-        $manifest = view('k8s.plex.commons', [
-            'spec' => $spec,
-            'specJsonIndented' => preg_replace('/^/m', '    ', $json),
-        ])->render();
+        return $this->applyCommons($spec, 'Applying Commons manifests...');
+    }
 
-        $ns = $this->plexNamespace();
-        $kubectl = $this->plexKubectl();
-        $tmp = sys_get_temp_dir().'/larakube-plex-commons.yaml';
-        file_put_contents($tmp, $manifest);
-        Process::run("{$kubectl} apply -n {$ns} -f ".escapeshellarg($tmp), function (string $type, string $output) {
-            echo $output;
-        });
-        @unlink($tmp);
+    /**
+     * Render and apply the Commons. Every Commons apply goes through here, so
+     * none can silently restart a stateful service: when the apply would
+     * replace a running Postgres/Redis/storage pod, it says which and asks.
+     *
+     * @param  array<string, mixed>  $spec
+     */
+    protected function applyCommons(array $spec, string $label, ?string $onlyService = null): bool
+    {
+        $plex = $this->plex();
+        $temporaryDirectory = TemporaryDirectory::make();
+        $tmp = $temporaryDirectory->path('larakube-plex-commons.yaml');
+        $manifest = $plex->renderCommonsManifest($spec, $this->targetsLocalCluster());
+        // One service's Deployment only (plex:update --service): the rest of
+        // the Commons, its spec ConfigMap included, stays as it runs.
+        file_put_contents($tmp, $onlyService !== null ? PlexService::manifestForService($manifest, $onlyService) : $manifest);
+
+        $restarts = $plex->restartsCausedBy($tmp);
+        if ($restarts !== [] && ! $this->confirmCommonsRestarts($restarts)) {
+            $temporaryDirectory->delete();
+
+            return false;
+        }
+
+        $manifest = (string) file_get_contents($tmp);
+        $temporaryDirectory->delete();
+
+        return $this->kubectlStep($label, fn () => Kubectl::fromPrefix($plex->kubectl())->apply($manifest, PlexService::NAMESPACE));
+    }
+
+    /**
+     * Whether the resolved Plex context is a local dev cluster — k3s, OrbStack,
+     * Docker Desktop, or any of the other local-cluster naming conventions
+     * isLocalContextName() knows, not just one specific hardcoded name.
+     *
+     * Lives here rather than on any one command because the Commons manifest
+     * itself needs it: a local cluster is served by the LaraKube Local CA, so
+     * its ingresses must NOT ask Traefik for a Let's Encrypt certificate.
+     */
+    protected function targetsLocalCluster(): bool
+    {
+        $context = $this->plexContext ?: trim(Process::run($this->plexKubectl().' config current-context')->output());
+
+        if (Kubectl::isLocalContextName($context)) {
+            return true;
+        }
+
+        // Fallback: a local API server (e.g. a raw k3s "default" context)
+        // regardless of what it's named — scoped to the resolved context via
+        // --context so an explicitly-picked context is checked, not just
+        // whatever the ambient kubectl context happens to be.
+        $server = trim(Process::run($this->plexKubectl().' config view --minify -o jsonpath='.escapeshellarg('{.clusters[0].cluster.server}'))->output());
+
+        return str_contains($server, '127.0.0.1') || str_contains($server, 'localhost');
     }
 
     /**
@@ -445,11 +495,16 @@ trait InteractsWithPlex
      *
      * @param  array<int, string>  $services
      */
-    protected function ensureCommons(array $services): bool
+    protected function ensureCommons(array $services, ?PlexService $plex = null): bool
     {
-        $spec = $this->getCommonsSpec();
+        $plex ??= $this->plex();
+        $spec = $plex->commonsSpec();
 
         if ($spec === null) {
+            if (method_exists($this, 'laraKubeStep')) {
+                $this->laraKubeStep('Setting up the shared Commons ('.implode(', ', $services).')');
+            }
+
             // Defaults to yes: bootstrapping the Commons is non-destructive
             // (plex:init is idempotent), so --no-interaction auto-proceeds
             // instead of auto-refusing.
@@ -460,11 +515,14 @@ trait InteractsWithPlex
             }
 
             $bootstrap = ['--services' => implode(',', $services)];
-            if ($this->plexContext) {
-                $bootstrap['--context'] = $this->plexContext;
+            if ($plex->context()) {
+                $bootstrap['--context'] = $plex->context();
+            }
+            if ($this->hasOption('confirm-commons-restart') && $this->option('confirm-commons-restart')) {
+                $bootstrap['--confirm-commons-restart'] = true;
             }
             $this->call('plex:init', $bootstrap);
-            $spec = $this->getCommonsSpec();
+            $spec = $plex->commonsSpec();
 
             if ($spec === null) {
                 $this->laraKubeError('Commons bootstrap failed. Run `larakube plex:init` and retry.');
@@ -473,8 +531,29 @@ trait InteractsWithPlex
             }
         }
 
-        $offered = $this->enabledCommonsServices($spec);
+        $offered = $plex->enabledCommonsServices($spec);
         $missing = array_diff($services, $offered);
+
+        if (! empty($missing)) {
+            if (method_exists($this, 'laraKubeStep')) {
+                $this->laraKubeStep('Adding '.implode(', ', $missing).' to the shared Commons');
+            }
+
+            if (confirm('The Commons is missing required service(s): '.implode(', ', $missing).'. Would you like to enable them now?', true)) {
+                $allServices = array_values(array_unique(array_merge($offered, $services)));
+                $bootstrap = ['--services' => implode(',', $allServices)];
+                if ($plex->context()) {
+                    $bootstrap['--context'] = $plex->context();
+                }
+                if ($this->hasOption('confirm-commons-restart') && $this->option('confirm-commons-restart')) {
+                    $bootstrap['--confirm-commons-restart'] = true;
+                }
+                $this->call('plex:init', $bootstrap);
+                $spec = $plex->commonsSpec();
+                $offered = $plex->enabledCommonsServices($spec);
+                $missing = array_diff($services, $offered);
+            }
+        }
 
         if (! empty($missing)) {
             $this->laraKubeError('The Commons does not offer: '.implode(', ', $missing).'.');
@@ -491,33 +570,22 @@ trait InteractsWithPlex
      * `kubectl exec`. The engine-specific SQL and admin client come from the
      * DatabaseDriver enum, so this single path serves Postgres, MySQL, and MariaDB.
      */
-    protected function allocateDatabase(DatabaseDriver $driver, string $tenant, string $password): bool
+    protected function allocateDatabase(DatabaseDriver $driver, string $tenant, string $password, ?PlexService $plex = null, bool $withVector = false): bool
     {
-        $ns = $this->plexNamespace();
-        $sql = $driver->commonsTenantSql($tenant, $tenant, $password);
+        $plex ??= $this->plex();
 
-        if ($sql === null) {
+        if ($driver->commonsTenantSql($tenant, $tenant, $password) === null) {
             return true;
         }
 
-        $tmp = tempnam(sys_get_temp_dir(), 'larakube_plex_sql');
-        file_put_contents($tmp, $sql);
-
-        $service = $driver->value;
-        $client = $driver->commonsAdminClient();
         $result = null;
-        $this->withSpin("Allocating database '{$tenant}' in the Commons...", function () use ($ns, $service, $client, $tmp, &$result) {
-            $result = Process::run(
-                $this->plexKubectl().' exec -i -n '.escapeshellarg($ns).' deploy/'.$service.' -- '.
-                'sh -c '.escapeshellarg($client).' < '.escapeshellarg($tmp),
-            );
+        $this->withSpin("Allocating database '{$tenant}' in the Commons...", function () use ($plex, $driver, $tenant, $password, $withVector, &$result) {
+            $result = $plex->runTenantDatabaseSql($driver, $tenant, $password, $withVector);
 
-            return $result->successful();
+            return $result === null || $result->successful();
         });
 
-        @unlink($tmp);
-
-        if (! $result->successful()) {
+        if ($result !== null && ! $result->successful()) {
             $this->laraKubeError("Could not allocate the tenant database in the Commons {$driver->getLabel()}.");
             $output = explode("\n", trim($result->output().$result->errorOutput()));
             foreach (array_slice($output, -4) as $line) {
@@ -527,7 +595,62 @@ trait InteractsWithPlex
             return false;
         }
 
+        if ($withVector && $result !== null && str_contains($result->output().$result->errorOutput(), DatabaseDriver::PGVECTOR_MISSING)) {
+            $this->laraKubeWarn("The Commons Postgres has no pgvector yet, so '{$tenant}' was set up without vector support (Laravel AI's embeddings need it).");
+            $this->laraKubeLine('    Update the Commons (larakube plex:update, or Update on the Plex Commons page), then run larakube plex:join again from this project.');
+        }
+
+        $plex->registerTenantDatabase($tenant, $driver);
+
         return true;
+    }
+
+    /**
+     * Register a tenant's database allocation in the Plex Registry ConfigMap.
+     */
+    protected function registerTenantDatabase(string $tenant, DatabaseDriver $driver): void
+    {
+        $this->plex()->registerTenantDatabase($tenant, $driver);
+    }
+
+    /**
+     * Register a tenant's S3 storage bucket allocation in the Plex Registry ConfigMap.
+     */
+    protected function registerTenantStorage(string $bucket, StorageDriver $driver): void
+    {
+        $this->plex()->registerTenantStorage($bucket, $driver);
+    }
+
+    /**
+     * Unregister a tenant from the Plex Registry ConfigMap.
+     */
+    protected function unregisterTenant(string $tenant): void
+    {
+        $this->plex()->unregisterTenant($tenant);
+    }
+
+    /**
+     * Grant CREATEDB to a Commons Postgres role. Most tools migrate INTO the
+     * database allocateDatabase() pre-creates and never need this — but Zitadel's
+     * init unconditionally runs a "verify database" step that issues CREATE
+     * DATABASE, so its role must have CREATEDB or it CrashLoopBackOffs with
+     * "permission denied to create database". The pre-created DB is fine: with
+     * CREATEDB the create returns "already exists" (42P04), which Zitadel's
+     * restart-safe init tolerates. Bounded: CREATEDB lets the role create NEW
+     * databases, never read another tenant's existing one, so cross-tenant
+     * isolation is unchanged. Idempotent — safe to re-run every deploy (and it
+     * MUST run every deploy, since a role recreation drops the attribute).
+     */
+    protected function grantPostgresCreateDb(string $role): bool
+    {
+        $ok = false;
+        $this->withSpin("Granting CREATEDB to '{$role}' in the Commons...", function () use ($role, &$ok) {
+            $ok = $this->plex()->grantPostgresCreateDb($role);
+
+            return $ok;
+        });
+
+        return $ok;
     }
 
     /**
@@ -564,19 +687,23 @@ trait InteractsWithPlex
      */
     protected function readCommonsS3Credentials(): ?array
     {
-        $ns = $this->plexNamespace();
-        $read = fn (string $key): string => trim(Process::run(
-            $this->plexKubectl()." get secret plex-admin -n {$ns} -o jsonpath=".escapeshellarg('{.data.'.$key.'}'),
-        )->output());
+        return $this->plex()->s3Credentials();
+    }
 
-        $access = $read('S3_ACCESS_KEY');
-        $secret = $read('S3_SECRET_KEY');
+    /** A Commons service's ClusterIP (see PlexService::serviceClusterIp()). */
+    protected function commonsServiceClusterIp(string $service): ?string
+    {
+        return $this->plex()->serviceClusterIp($service);
+    }
 
-        if ($access === '' || $secret === '') {
-            return null;
-        }
-
-        return ['access' => (string) base64_decode($access), 'secret' => (string) base64_decode($secret)];
+    /**
+     * The Commons Meilisearch master key from the plex-admin Secret. Every tenant
+     * shares it — isolation is by index name, so there's no per-tenant key to
+     * allocate the way a database gets its own login.
+     */
+    protected function readCommonsMeiliKey(): ?string
+    {
+        return $this->plex()->meiliKey();
     }
 
     /**
@@ -584,17 +711,22 @@ trait InteractsWithPlex
      * per-backend command (weed / mc / …) comes from the StorageDriver enum, run
      * via `kubectl exec deploy/<value> -- sh -c '…'` so the pod expands its creds.
      */
-    protected function allocateStorageBucket(StorageDriver $driver, string $bucket): bool
+    protected function allocateStorageBucket(StorageDriver $driver, string $bucket, ?PlexService $plex = null): bool
     {
-        $ns = $this->plexNamespace();
-        $service = $driver->value;
-        $cmd = $driver->commonsBucketCreateCommand($bucket);
+        $plex ??= $this->plex();
+        $isReattach = $plex->isBucketRegistered($bucket);
+
+        if (method_exists($this, 'laraKubeStep')) {
+            $this->laraKubeStep("Creating the storage bucket {$bucket}");
+        }
+
+        $spinLabel = $isReattach
+            ? "Reattaching to existing object-storage bucket '{$bucket}' in the Commons..."
+            : "Creating object-storage bucket '{$bucket}' in the Commons...";
 
         $result = null;
-        $this->withSpin("Creating object-storage bucket '{$bucket}' in the Commons...", function () use ($ns, $service, $cmd, &$result) {
-            $result = Process::run(
-                $this->plexKubectl().' exec -n '.escapeshellarg($ns).' deploy/'.$service.' -- sh -c '.escapeshellarg($cmd),
-            );
+        $this->withSpin($spinLabel, function () use ($plex, $driver, $bucket, &$result) {
+            $result = $plex->createBucket($driver, $bucket);
 
             return $result->successful();
         });
@@ -609,24 +741,84 @@ trait InteractsWithPlex
             return false;
         }
 
+        $plex->registerTenantStorage($bucket, $driver);
+
+        if ($isReattach) {
+            $this->laraKubeInfo("✅ Reattached to existing object-storage bucket '{$bucket}'.");
+        }
+
         return true;
+    }
+
+    /**
+     * Resolve both S3 endpoints a tool may need for a Commons storage backend:
+     * `internal` (cluster-DNS, for the tool's own server-to-S3 calls) and
+     * `public` (the browser-reachable host, if the Commons was given one via
+     * `plex:init --s3-host=`). A tool that hands presigned URLs to the browser
+     * (upload forms, direct S3 downloads) MUST sign against `public` — signing
+     * against `internal` produces a URL no browser can resolve. `public` falls
+     * back to `internal` when no public host is configured, with a warning,
+     * so the install still completes rather than half-failing silently.
+     *
+     * Lifted from Teable's original resolveSheetStorage() — the first tool
+     * this bug was fixed for — so Notes/Sign/Record don't hand-roll it again.
+     *
+     * @return array{internal: string, public: string}
+     */
+    protected function resolveCommonsS3Endpoints(StorageDriver $driver, string $toolLabel): array
+    {
+        $endpoints = $this->plex()->s3Endpoints($driver);
+
+        if ($endpoints['publicHost'] === null) {
+            $this->laraKubeWarn(
+                "The Commons '{$driver->value}' has no public host, so {$toolLabel}'s attachment links will not "
+                .'resolve from a browser. Set one with `larakube plex:init --s3-host=files.example.com`.',
+            );
+        }
+
+        return ['internal' => $endpoints['internal'], 'public' => $endpoints['public']];
     }
 
     /** A `kubectl` prefix scoped to the resolved plex context (current when null). */
     protected function plexKubectl(): string
     {
-        return $this->plexContext !== null && $this->plexContext !== ''
-            ? 'kubectl --context '.escapeshellarg($this->plexContext)
-            : 'kubectl';
+        return $this->plex()->kubectl();
+    }
+
+    /**
+     * Poll a local TCP port until something accepts a connection there.
+     */
+    protected function awaitPlexPort(int $port, ?InvokedProcess $tunnel = null, float $timeoutSeconds = 15.0): bool
+    {
+        $deadline = microtime(true) + $timeoutSeconds;
+
+        while (microtime(true) < $deadline) {
+            $socket = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.5);
+
+            if ($socket !== false) {
+                fclose($socket);
+
+                return true;
+            }
+
+            if ($tunnel instanceof FakeInvokedProcess) {
+                return true;
+            }
+
+            if ($tunnel !== null && ! $tunnel->running()) {
+                return false;
+            }
+
+            Sleep::usleep(200_000);
+        }
+
+        return false;
     }
 
     /** Whether the resolved plex context's API server is reachable. */
     protected function plexContextReachable(): bool
     {
-        // `cluster-info` is the reliable connectivity probe (matches the proven
-        // hasActiveCluster check). A short timeout keeps us from hanging on a
-        // down/unreachable cluster. (/readyz proved unreliable as a gate.)
-        return Process::run($this->plexKubectl().' cluster-info --request-timeout=8s')->successful();
+        return $this->plex()->contextReachable();
     }
 
     /**
@@ -634,7 +826,7 @@ trait InteractsWithPlex
      */
     protected function plexNamespace(): string
     {
-        return 'larakube-plex';
+        return PlexService::NAMESPACE;
     }
 
     /**
@@ -643,18 +835,7 @@ trait InteractsWithPlex
      */
     protected function getCommonsSpec(): ?array
     {
-        $ns = $this->plexNamespace();
-        $json = trim(Process::run(
-            $this->plexKubectl()." get configmap plex-commons -n {$ns} -o jsonpath='{.data.commons\\.json}'",
-        )->output());
-
-        if ($json === '') {
-            return null;
-        }
-
-        $spec = json_decode($json, true);
-
-        return is_array($spec) ? $spec : null;
+        return $this->plex()->commonsSpec();
     }
 
     /**
@@ -662,14 +843,28 @@ trait InteractsWithPlex
      */
     protected function getRegistry(): array
     {
-        $ns = $this->plexNamespace();
-        $json = trim(Process::run(
-            $this->plexKubectl()." get configmap plex-registry -n {$ns} -o jsonpath='{.data.registry\\.json}'",
-        )->output());
+        return $this->plex()->registry();
+    }
 
-        $registry = $json === '' ? [] : json_decode($json, true);
+    /**
+     * Allocate (idempotently) a dedicated Commons Redis logical-DB index for a
+     * shared-tool tenant and persist it to the registry. Re-runs return the same
+     * index; returns null only when all 16 indexes are taken. This lets a shared
+     * tool reuse the Commons Valkey instead of bundling its own —
+     * the dedicated index isolates its keys and FLUSHDB from other tenants.
+     */
+    protected function allocateCommonsRedisIndex(string $tenant): ?int
+    {
+        return $this->plex()->allocateRedisIndex($tenant);
+    }
 
-        return is_array($registry) ? $registry : [];
+    /**
+     * Release a shared-tool tenant's Commons Redis index so it can be reused.
+     * No-op when the tenant/index isn't recorded.
+     */
+    protected function releaseCommonsRedisIndex(string $tenant): void
+    {
+        $this->plex()->releaseRedisIndex($tenant);
     }
 
     /**
@@ -678,17 +873,248 @@ trait InteractsWithPlex
      */
     protected function saveRegistry(array $registry): void
     {
+        $this->plex()->saveRegistry($registry);
+    }
+
+    /**
+     * Print Stalwart store configuration hints for enabled Plex services —
+     * main store (PostgreSQL), blob store (SeaweedFS / Garage),
+     * cache (Valkey), and search (PostgreSQL).
+     */
+    protected function printPlexHint(string $kubectl, string $host, ?array $storeBootstrap = null): void
+    {
+        $storeAlreadyBootstrapped = $storeBootstrap !== null;
         $ns = $this->plexNamespace();
-        $tmp = tempnam(sys_get_temp_dir(), 'larakube_plex_registry');
-        file_put_contents($tmp, (string) json_encode($registry, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
-        $kubectl = $this->plexKubectl();
-        Process::run(
-            "{$kubectl} create configmap plex-registry -n {$ns} ".
-            '--from-file=registry.json='.escapeshellarg($tmp).
-            " --dry-run=client -o yaml | {$kubectl} apply -f -",
-        );
+        $spec = $this->getCommonsSpec();
+        if ($spec === null) {
+            // Previously a bare return, which is how the Commons store details
+            // vanished with no explanation when $plexContext was left unset and
+            // this read the wrong cluster. Name the cluster we actually checked.
+            $this->newLine();
+            $this->line('  <fg=gray>No Plex Commons found on the cluster this command is pointed at, so there are</>');
+            $this->line('  <fg=gray>no Postgres/S3/Valkey store details to show. Stalwart stays on embedded RocksDB.</>');
+            $this->line('  <fg=gray>  Expected one? Check you targeted the right environment, then</> <fg=blue>larakube plex:show</><fg=gray>.</>');
+            $this->newLine();
 
-        @unlink($tmp);
+            return;
+        }
+
+        $services = $this->enabledCommonsServices($spec);
+
+        $cluster = Kubectl::fromPrefix($kubectl);
+        $pgPassword = $cluster->secretValue($ns, 'plex-admin', 'POSTGRES_PASSWORD') ?? '(unknown)';
+        $s3Access = $cluster->secretValue($ns, 'plex-admin', 'S3_ACCESS_KEY') ?? '(unknown)';
+        $s3Secret = $cluster->secretValue($ns, 'plex-admin', 'S3_SECRET_KEY') ?? '(unknown)';
+
+        $s3Backend = null;
+        foreach (['seaweedfs', 'garage'] as $candidate) {
+            if (in_array($candidate, $services, true)) {
+                $s3Backend = $candidate;
+                break;
+            }
+        }
+
+        $hasRedis = in_array('redis', $services, true);
+        $hasPostgres = in_array('postgres', $services, true);
+
+        if (! $hasPostgres) {
+            // Postgres is the anchor: the main store, and the search store reuses
+            // it. Without it there is no store configuration worth printing —
+            // but say so instead of just showing nothing.
+            $this->newLine();
+            $this->line('  <fg=gray>The Plex Commons has no Postgres service, which Stalwart\'s main store needs,</>');
+            $this->line('  <fg=gray>so store configuration is skipped. Enable it with</> <fg=blue>larakube plex:init</><fg=gray>.</>');
+            $this->newLine();
+
+            return;
+        }
+
+        // Whether configureStalwartStore() already provisioned a dedicated
+        // 'stalwart' role and synced its password as STALWART_STORE_PASSWORD.
+        // This decides WHICH credential step 7 should tell the operator to use —
+        // the two paths are mutually exclusive, and an earlier version printed
+        // both, so mixing the `postgres` username with STALWART_STORE_PASSWORD
+        // (the 'stalwart' role's password) failed authentication.
+        $openBaoNames = ToolInstance::first($kubectl, ClusterTool::OPENBAO);
+        $openBaoBootstrapped = $openBaoNames !== null
+            && trim(Kubectl::fromPrefix($kubectl)->raw(['get', 'secret', $openBaoNames->secret(), '-n', $openBaoNames->namespace(), '--no-headers'])->output) !== '';
+
+        $this->newLine();
+
+        if ($storeAlreadyBootstrapped) {
+            // EXPERIMENTAL local-only wizard-skip: the Data (main) store was
+            // already pre-seeded into config.json before first boot, so there
+            // is no wizard step for it and nothing was ever on an empty/
+            // RocksDB directory to begin with — see
+            // StalwartInitCommand::bootstrapStalwartStoreForLocal().
+            $this->line('  <fg=yellow>7. Configure remaining stores</> — the Data (main) store is');
+            $this->line('     <fg=green>already configured</> (Commons Postgres, set automatically at deploy).');
+            $this->line("     Open <fg=blue>https://{$host}/admin</> → Settings → Storage for the rest:");
+        } else {
+            $this->line('  <fg=yellow>7. Configure stores</> — replace Stalwart\'s embedded RocksDB with');
+            $this->line('     your Plex Commons services. Open the install wizard at');
+            $this->line("     <fg=blue>https://{$host}/</> and configure each section:");
+            $this->newLine();
+            $this->line('     <fg=red>⚠ Switching the Data (main) store starts Stalwart from an EMPTY directory.</>');
+            $this->line('     <fg=gray>  Accounts, domains and DKIM keys live in that store and are NOT migrated —</>');
+            $this->line('     <fg=gray>  you will re-create them after switching. Do this before onboarding people.</>');
+            $this->newLine();
+
+            $this->line('     <fg=gray>Settings → Store → Data (main):</>');
+            $this->line("       Host:     <fg=blue>postgres.{$ns}.svc.cluster.local</>");
+            $this->line('       Port:     <fg=blue>5432</>');
+
+            if ($openBaoBootstrapped) {
+                // The dedicated role path — least privilege, and rotatable via
+                // `larakube plex:rotate`.
+                $this->line('       Database: <fg=blue>stalwart</> <fg=gray>(already created for you)</>');
+                $this->line('       Username: <fg=blue>stalwart</>');
+                $this->line('       Password: choose <fg=green>"Secret read from environment variable"</>');
+                $this->line('                 and enter <fg=green>STALWART_STORE_PASSWORD</>');
+                $this->line('       <fg=gray>Do NOT use the postgres superuser here — it is a different password</>');
+                $this->line('       <fg=gray>and pairing it with STALWART_STORE_PASSWORD will fail to authenticate.</>');
+            } else {
+                // No secrets backend: no dedicated role was provisioned, so the superuser
+                // is the only credential that exists.
+                $this->line('       Database: <fg=blue>stalwart</> <fg=gray>(create it — see the psql command below)</>');
+                $this->line('       Username: <fg=blue>postgres</>');
+                $this->line("       Password: <fg=blue>{$pgPassword}</>");
+                $this->line('       <fg=gray>This is the Commons superuser. Run</> <fg=blue>larakube tool:init --tool=openbao</> <fg=gray>first to get a</>');
+                $this->line('       <fg=gray>dedicated, rotatable "stalwart" role backed by an env var instead.</>');
+            }
+        }
+
+        $this->newLine();
+
+        if ($storeAlreadyBootstrapped && $storeBootstrap['blob'] !== null) {
+            $blobLabel = match ($storeBootstrap['blob']['backend']) {
+                'seaweedfs' => 'SeaweedFS',
+                'garage' => 'Garage',
+                default => ucfirst($storeBootstrap['blob']['backend']),
+            };
+            $this->line("     <fg=gray>Settings → Storage → Blob Store:</> <fg=green>already configured</> ({$blobLabel}).");
+            $this->newLine();
+        } elseif ($s3Backend !== null) {
+            $s3Label = match ($s3Backend) {
+                'seaweedfs' => 'SeaweedFS',
+                'garage' => 'Garage',
+            };
+            $s3Host = $s3Backend === 'seaweedfs' ? 'seaweedfs' : $s3Backend;
+            $this->line("     <fg=gray>Settings → Storage → Blob Store:</> — {$s3Label} is available.");
+            $this->line('       Store Type:  <fg=blue>S3-compatible</>');
+            $this->line('       Region:      <fg=blue>Custom</> <fg=gray>(select "Custom" in the dropdown to reveal the URL box)</>');
+            $this->line("       URL:         <fg=blue>http://{$s3Host}.{$ns}.svc.cluster.local:8333</>");
+            $this->line('       Region name: <fg=blue>us-east-1</>');
+            $this->line('       Bucket:   <fg=blue>stalwart</> <fg=gray>(already created for you)</>');
+            if ($openBaoBootstrapped) {
+                $this->line('       Key ID:   choose <fg=green>"Secret read from environment variable"</>');
+                $this->line('                 and enter <fg=green>STALWART_S3_KEY_ID</> <fg=gray>(or literal: '.$s3Access.')</>');
+                $this->line('       Secret:   choose <fg=green>"Secret read from environment variable"</>');
+                $this->line('                 and enter <fg=green>STALWART_S3_SECRET_KEY</> <fg=gray>(or literal: '.$s3Secret.')</>');
+            } else {
+                $this->line("       Key ID:   <fg=blue>{$s3Access}</>");
+                $this->line("       Secret:   <fg=blue>{$s3Secret}</>");
+            }
+            $this->newLine();
+        } else {
+            $this->line('     <fg=gray>Settings → Store → Blob (S3):</> none — RocksDB works for now.');
+            $this->line('       Enable SeaweedFS in Plex later: <fg=blue>plex:init</>');
+            $this->newLine();
+        }
+
+        if ($storeAlreadyBootstrapped && $storeBootstrap['redis'] !== null) {
+            $this->line('     <fg=gray>Settings → Store → Cache (Valkey):</> <fg=green>already configured</>.');
+            $this->newLine();
+        } elseif ($hasRedis) {
+            $this->line('     <fg=gray>Settings → Store → Cache (Valkey):</>');
+            $this->line("       Redis URL:  <fg=blue>redis://redis.{$ns}.svc.cluster.local:6379/0</>");
+            $this->newLine();
+        } else {
+            $this->line('     <fg=gray>Settings → Store → Cache (Valkey):</> none — RocksDB works for now.');
+            $this->line('       Enable Valkey in Plex later: <fg=blue>plex:init</>');
+            $this->newLine();
+        }
+
+        if ($storeAlreadyBootstrapped) {
+            $searchLabel = $storeBootstrap['search']['type'] === 'meilisearch' ? 'Meilisearch' : 'reusing the Data store';
+            $this->line("     <fg=gray>Settings → Store → Search:</> <fg=green>already configured</> ({$searchLabel}).");
+            $this->newLine();
+        } else {
+            $this->line('     <fg=gray>Settings → Store → Search (PostgreSQL):</>');
+            $this->line('       (Uses the same Postgres as the main store for minimal cost.)');
+            $this->line("       Host:     <fg=blue>postgres.{$ns}.svc.cluster.local</>");
+            $this->line('       Port:     <fg=blue>5432</>');
+            $this->line('       Database: <fg=blue>stalwart</> <fg=gray>(same as main store)</>');
+            if ($openBaoBootstrapped) {
+                $this->line('       Username: <fg=blue>stalwart</>');
+                $this->line('       Password: choose <fg=green>"Secret read from environment variable"</>');
+                $this->line('                 and enter <fg=green>STALWART_STORE_PASSWORD</>');
+            } else {
+                $this->line('       Username: <fg=blue>postgres</>');
+                $this->line("       Password: <fg=blue>{$pgPassword}</>");
+            }
+            $this->newLine();
+        }
+
+        if (! $openBaoBootstrapped && ! $storeAlreadyBootstrapped) {
+            // Only needed on the superuser path — configureStalwartStore()
+            // already ran CREATE DATABASE when the secrets backend was available,
+            // and bootstrapStalwartStoreForLocal() does the same for the
+            // local wizard-skip path.
+            $this->line('     <fg=gray>Create the database before applying the wizard:</>');
+            $this->line("       <fg=blue>psql -h postgres.{$ns}.svc.cluster.local -U postgres -c \"CREATE DATABASE stalwart;\"</>");
+        }
+
+        if ($storeAlreadyBootstrapped) {
+            // Nothing left needs a restart: every store either got configured
+            // live via the management API (confirmed empirically — changes
+            // apply immediately) or genuinely isn't offered by the Commons
+            // yet, which "enable it in plex:init" above already covers.
+        } else {
+            $this->line('     <fg=gray>After configuring stores, apply the wizard and run:</>');
+            $this->line('       <fg=blue>larakube mail:restart</>');
+            $this->newLine();
+        }
+
+        // The env-var tip that used to live here is now part of the Data (main)
+        // credentials block above, so the username and the password advice can
+        // never disagree — printing them separately is what allowed the
+        // `postgres` + STALWART_STORE_PASSWORD mismatch.
+        if ($openBaoBootstrapped) {
+            $this->line('     <fg=gray>Rotate the store password later with</> <fg=blue>larakube plex:rotate {env} --only=db</><fg=gray>.</>');
+            $this->newLine();
+        }
+    }
+
+    /** @param  list<string>  $restarts */
+    private function confirmCommonsRestarts(array $restarts): bool
+    {
+        $this->laraKubeWarn('This change restarts running Commons service(s): '.implode(', ', $restarts).'.');
+        $this->laraKubeLine('  Every tool using them is briefly unavailable while they restart.');
+        if (in_array('redis', $restarts, true)) {
+            $this->laraKubeLine('  Redis keeps its data in memory only: sessions, caches and queued jobs are lost.');
+        }
+
+        // The explicit escape hatch for a caller that already confirmed this
+        // with its own user (e.g. the Desktop app's own "Launch"/"Install"
+        // click) and cannot answer a terminal prompt at all. Still warned
+        // above, just never silently assumed — this only fires when asked for.
+        if ($this->hasOption('confirm-commons-restart') && $this->option('confirm-commons-restart')) {
+            $this->laraKubeLine('  <fg=gray>Confirmed via --confirm-commons-restart.</>');
+
+            return true;
+        }
+
+        $interactive = ! ($this->hasOption('no-interaction') && $this->option('no-interaction'))
+            && ! app()->runningUnitTests() && stream_isatty(STDIN);
+
+        if (! $interactive) {
+            $this->laraKubeError('Not restarting them without confirmation. Re-run interactively to confirm, or pass --confirm-commons-restart.');
+
+            return false;
+        }
+
+        return confirm('Restart them now?', false);
     }
 }

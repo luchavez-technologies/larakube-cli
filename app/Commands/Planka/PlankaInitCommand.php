@@ -1,0 +1,122 @@
+<?php
+
+namespace App\Commands\Planka;
+
+use App\Commands\Tool\AbstractToolInitCommand;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
+use App\Enums\DatabaseDriver;
+use App\Enums\SharedClusterService;
+use App\Services\Kubectl;
+use App\Traits\ConfirmsDestructiveAction;
+use App\Traits\DeploysClusterTool;
+use App\Traits\InteractsWithClusterContext;
+use App\Traits\InteractsWithIngressProxy;
+use App\Traits\InteractsWithPlex;
+use App\Traits\InteractsWithTasks;
+use App\Traits\LaraKubeOutput;
+use App\Traits\RequiresFlagsWhenNonInteractive;
+use App\Traits\ResolvesToolEnvironment;
+use App\Traits\ResolvesToolHost;
+use App\Traits\StreamsProcessOutput;
+use App\Traits\SyncsClusterSecrets;
+use App\Traits\VerifiesKubernetesRollout;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Str;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+
+abstract class PlankaInitCommand extends AbstractToolInitCommand
+{
+    use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithClusterContext, InteractsWithIngressProxy, InteractsWithPlex, InteractsWithTasks, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment, ResolvesToolHost, StreamsProcessOutput, SyncsClusterSecrets, VerifiesKubernetesRollout;
+
+    protected function runInit(): int
+    {
+        return $this->deployTasks();
+    }
+
+    protected function deployTasks(): int
+    {
+        $env = $this->resolveEnvironment();
+        $context = $this->resolveToolContext($env, $this->option('context'));
+        $this->plexContext = $context;
+        $kubectl = Kubectl::forContext($context)->prefix();
+        $host = $this->resolveToolHost(SharedClusterService::TASKS, ClusterTool::PLANKA, $env, $kubectl);
+
+        $ns = $this->tasksNamespace();
+        $vpnOnly = (bool) $this->option('vpn-only');
+
+        if (! $this->ensureCommons(['postgres'])) {
+            return 1;
+        }
+
+        $names = ToolInstance::forHost(ClusterTool::PLANKA, $host, 'planka');
+
+        if ($vpnOnly && ! $this->ensureVpnMiddleware(ClusterTool::PLANKA, $kubectl, $names->instance)) {
+            $this->laraKubeError('Failed to create the VPN-only Middleware — check kubectl access to the cluster above and re-run.');
+
+            return 1;
+        }
+
+        // tool:init --tool=planka doesn't know or care whether OpenBao is installed —
+        // only secrets:wire --tool=planka may register this instance's database
+        // static role. This is a READ-only exception: it defers to OpenBao's
+        // current password when a PAST secrets:wire run already made it the
+        // owner, so a re-run here never clobbers it back to a fresh local one.
+        $dbPassword = $this->readTasksSecret($kubectl, $ns, 'db-password', $names) ?? Str::random(24);
+        $dbName = $names->database();
+        $dbPassword = $this->resolveManagedDbPassword($kubectl, $dbName, $dbPassword);
+        $secretKey = $this->readTasksSecret($kubectl, $ns, 'secret-key', $names) ?? bin2hex(random_bytes(32));
+
+        if (! $this->allocateDatabase(DatabaseDriver::POSTGRESQL, $dbName, $dbPassword)) {
+            return 1;
+        }
+
+        $this->withSpin("Ensuring namespace {$ns}...", fn () => Process::run(
+            "{$kubectl} create namespace {$ns} --dry-run=client -o yaml | {$kubectl} apply -f -",
+        ));
+
+        $this->withSpin('Syncing secrets...', function () use ($kubectl, $ns, $names, $dbPassword, $secretKey): void {
+            Kubectl::fromPrefix($kubectl)->putSecret($ns, $names->secret(), ['db-password' => $dbPassword, 'secret-key' => $secretKey], $names->labels());
+        });
+
+        $manifest = view('k8s.planka.shared', [
+            'engine' => 'planka',
+            'host' => $host,
+            'dbName' => $dbName,
+            'plexNamespace' => $this->plexNamespace(),
+            'vpnOnly' => $vpnOnly,
+            'isLocal' => $env === 'local',
+            'proxied' => $this->resolveProxied($env === 'local'),
+        ])->render();
+
+        $temporaryDirectory = TemporaryDirectory::make();
+        $tmp = $temporaryDirectory->path('larakube-tasks-planka.yaml');
+        file_put_contents($tmp, $manifest);
+
+        $rolledOut = $this->withSpin(
+            'Applying Planka tasks manifests...',
+            fn () => $this->applyAndVerifyRollout($kubectl, $tmp, $ns, $names->deployment(), 180, tool: ClusterTool::PLANKA),
+        );
+        $temporaryDirectory->delete();
+
+        if (! $rolledOut) {
+            return 1;
+        }
+
+        $this->registerDeployedTool(ClusterTool::PLANKA, $kubectl, $host);
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo('✅ Planka tasks stack is live.');
+        $this->newLine();
+        $this->line("  <fg=gray>Access URL:</>              <fg=blue>https://{$host}</>");
+        $this->line("  <fg=gray>Database:</>                <fg=blue>Commons Postgres</> · DB <fg=blue>{$dbName}</>");
+        $this->newLine();
+
+        return 0;
+    }
+
+    protected function resolveEnvironment(): string
+    {
+        return $this->resolveToolEnvironment(ClusterTool::PLANKA);
+    }
+}

@@ -2,13 +2,17 @@
 
 namespace App\Commands\Bundle;
 
+use App\Enums\StorageDriver;
+use App\Services\Kubectl;
 use App\Traits\GeneratesBundleSecrets;
 use App\Traits\GeneratesOfflineCertificates;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithRemoteDeploy;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PromptsForHosts;
+use App\Traits\StreamsProcessOutput;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 use LaravelZero\Framework\Commands\Command;
 
 /**
@@ -19,7 +23,7 @@ use LaravelZero\Framework\Commands\Command;
  */
 class BundleUpdateCommand extends Command
 {
-    use GeneratesBundleSecrets, GeneratesOfflineCertificates, InteractsWithProjectConfig, InteractsWithRemoteDeploy, LaraKubeOutput, PromptsForHosts;
+    use GeneratesBundleSecrets, GeneratesOfflineCertificates, InteractsWithProjectConfig, InteractsWithRemoteDeploy, LaraKubeOutput, PromptsForHosts, StreamsProcessOutput;
 
     protected $signature = 'bundle:update
                             {--env= : Path to a custom .env file to merge with auto-generated secrets}';
@@ -76,7 +80,7 @@ class BundleUpdateCommand extends Command
             if (Process::run('k3s ctr version')->successful()) {
                 break;
             }
-            sleep(1);
+            Sleep::sleep(1);
         }
 
         $this->laraKubeInfo('Importing application and dependency images into containerd...');
@@ -97,11 +101,11 @@ class BundleUpdateCommand extends Command
                     if (Process::run('k3s ctr version')->successful()) {
                         break;
                     }
-                    sleep(1);
+                    Sleep::sleep(1);
                 }
 
                 // Give it an extra 5 seconds of breathing room after the socket responds
-                sleep(5);
+                Sleep::sleep(5);
             }
 
             if (! $success) {
@@ -115,7 +119,7 @@ class BundleUpdateCommand extends Command
         $ns = escapeshellarg($namespace);
 
         // Extract existing secrets from the cluster (for idempotent updates)
-        $existingSecretsJson = Process::run("kubectl get secret laravel-secrets -n {$ns} -o json")->output();
+        $existingSecretsJson = Process::run(Kubectl::current()->prefix()." get secret laravel-secrets -n {$ns} -o json")->output();
         $existingSecrets = [];
         if ($existingSecretsJson !== '') {
             $parsed = json_decode($existingSecretsJson, true);
@@ -192,18 +196,14 @@ class BundleUpdateCommand extends Command
 
         $this->laraKubeInfo('Waiting for Kubernetes API to be ready...');
         for ($wait = 0; $wait < 60; $wait++) {
-            if (Process::run('kubectl get nodes')->successful()) {
+            if (Process::run(Kubectl::current()->prefix().' get nodes')->successful()) {
                 break;
             }
-            sleep(2);
+            Sleep::sleep(2);
         }
 
-        if ($public !== '') {
-            Process::run("kubectl create configmap laravel-config -n {$ns} {$public} --dry-run=client -o yaml | kubectl apply -f -");
-        }
-        if ($secret !== '') {
-            Process::run("kubectl create secret generic laravel-secrets -n {$ns} {$secret} --dry-run=client -o yaml | kubectl apply -f -");
-        }
+        $this->putLaravelEnv(Kubectl::current(), $namespace, $public, $secret);
+        StorageDriver::ensureStandaloneGarageSecret(Kubectl::current(), $config, $namespace, $env);
 
         // 8. Apply manifests
         $this->laraKubeInfo('Applying Kubernetes manifests...');
@@ -227,11 +227,11 @@ class BundleUpdateCommand extends Command
 
         // Force a rollout restart to use the newly imported image
         $this->laraKubeInfo('Triggering zero-downtime rolling update...');
-        $this->runStreaming('kubectl rollout restart deployment -l app=laravel -n '.escapeshellarg($namespace));
+        $this->runStreaming(Kubectl::current()->prefix().' rollout restart deployment -l app=laravel -n '.escapeshellarg($namespace));
 
         // 9. Wait for rollout
         $this->laraKubeInfo('Waiting for rollout...');
-        $this->runStreaming('kubectl rollout status deploy/web -n '.escapeshellarg($namespace).' --timeout=180s', 190);
+        $this->runStreaming(Kubectl::current()->prefix().' rollout status deploy/web -n '.escapeshellarg($namespace).' --timeout=180s', 190);
 
         $this->newLine();
         $this->laraKubeInfo('✅ Bundle successfully updated!');

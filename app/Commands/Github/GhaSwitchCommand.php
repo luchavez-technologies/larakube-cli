@@ -2,13 +2,15 @@
 
 namespace App\Commands\Github;
 
+use App\Enums\CliTool;
 use App\Traits\InteractsWithGlobalConfig;
 use App\Traits\LaraKubeOutput;
+use App\Traits\StreamsProcessOutput;
 use LaravelZero\Framework\Commands\Command;
 
 class GhaSwitchCommand extends Command
 {
-    use InteractsWithGlobalConfig, LaraKubeOutput;
+    use InteractsWithGlobalConfig, LaraKubeOutput, StreamsProcessOutput;
 
     protected $signature = 'gha:switch';
 
@@ -18,10 +20,17 @@ class GhaSwitchCommand extends Command
     {
         $this->renderHeader();
 
+        if (! CliTool::GH->isAvailable()) {
+            $this->laraKubeError('GitHub CLI (gh) is not installed.');
+            $this->line('  Install it by running: <fg=yellow>larakube setup --tools=gh</>');
+
+            return 1;
+        }
+
         $this->laraKubeInfo('Switching GitHub accounts...');
 
         $gh = $this->getGhCommand(interactive: true);
-        passthru("{$gh} auth switch");
+        $this->runInteractive("{$gh} auth switch");
 
         return 0;
     }

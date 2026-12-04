@@ -2,6 +2,24 @@ includes:
     - vendor/larastan/larastan/extension.neon
 
 parameters:
+    # Parallel workers, sized for RAM rather than cores: --memory-limit is PER
+    # WORKER, so N workers ask for N x the limit. `composer analyse` passes 2G,
+    # and this repo's dev box is 8GB with OrbStack already holding ~2.7GB — at 4
+    # workers the run asks for 8GB, swaps, and hits the worker timeout before the
+    # result cache is ever written, which leaves every following run cold too.
+    parallel:
+        maximumNumberOfProcesses: 2
+        # A cold run exceeds the 600s default per worker on this codebase, and
+        # dies before the cache is written. Raised so the cache can warm once.
+        processTimeout: 1800.0
+
+    # Persist the result cache in-project (gitignored) instead of the system temp
+    # dir, which some setups (WSL, CI) wipe between sessions. The cache is what
+    # makes PHPStan fast: a COLD run analyses all ~650 files (minutes), every run
+    # after only re-checks what changed (~3s). Losing the cache = a needless cold
+    # run every time. Never `phpstan clear-result-cache` as part of normal work.
+    tmpDir: .phpstan
+
     # Level 0 = the high-impact, fast, deterministic checks. The bug that crashed
     # init was an undefined CLASS (App\Traits\IngressController); undefined
     # functions (text()) are the same family — both still fail the gate below.

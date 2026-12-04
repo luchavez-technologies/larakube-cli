@@ -4,16 +4,20 @@ namespace App\Commands;
 
 use App\Contracts\HasLifecycleHooks;
 use App\Data\ConfigData;
+use App\Enums\AppFramework;
 use App\Enums\Blueprint;
+use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
+use App\Enums\DeploymentStrategy;
 use App\Enums\FrontendStack;
 use App\Enums\LaravelFeature;
 use App\Enums\OperatingSystem;
 use App\Enums\PackageManager;
 use App\Enums\PhpVersion;
-use App\Enums\ScoutDriver;
+use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
+use App\Services\Scaffolding\BuilderImage;
 use App\Traits\CheckPrerequisites;
 use App\Traits\GathersInfrastructureConfig;
 use App\Traits\GeneratesProjectInfrastructure;
@@ -21,10 +25,11 @@ use App\Traits\HasConsoleInteraction;
 use App\Traits\InteractsWithArchitecturalEngine;
 use App\Traits\InteractsWithDocker;
 use App\Traits\InteractsWithDynamicOptions;
+use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
+use App\Traits\StreamsProcessOutput;
 use Illuminate\Console\Scheduling\Schedule;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 
 use function Laravel\Prompts\confirm;
@@ -37,7 +42,7 @@ use Symfony\Component\Console\Input\InputOption;
 
 class NewCommand extends Command
 {
-    use CheckPrerequisites, GathersInfrastructureConfig, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithDynamicOptions, InteractsWithProjectConfig, LaraKubeOutput;
+    use CheckPrerequisites, GathersInfrastructureConfig, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithDynamicOptions, InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, StreamsProcessOutput;
 
     /**
      * Native `laravel new` options (installer v5.x), declared here so Symfony
@@ -50,7 +55,7 @@ class NewCommand extends Command
      * options are marked so their values are consumed correctly.
      *
      * Deliberately absent: `--database`. That name already belongs to
-     * LaraKube CLI semantics (CacheDriver/ScoutDriver's boolean "use the
+     * LaraKube CLI semantics (CacheDriver/SearchDriver's boolean "use the
      * database as this driver" flag), and database selection for the app
      * itself goes through the per-driver flags (--mysql, --pgsql, …) —
      * runLaravelNew() always scaffolds with --database=sqlite and
@@ -91,7 +96,9 @@ class NewCommand extends Command
      * @var string
      */
     protected $signature = 'new {name? : The name of the app}
-                            {--fast : Skip the LaraKube wizard and use ideal defaults}';
+                            {--fast : Skip the LaraKube wizard and use ideal defaults}
+                            {--email= : Email for Let\'s Encrypt certificates (skips the email prompt)}
+                            {--no-plex : Skip Plex Commons auto-provisioning and use self-hosted databases}';
 
     /**
      * The console command description.
@@ -106,6 +113,7 @@ class NewCommand extends Command
     public function handle(): int
     {
         $this->renderHeader();
+        $this->plexContext = null;
 
         $projectPath = getcwd();
 
@@ -141,6 +149,11 @@ class NewCommand extends Command
 
         $config = $this->buildConfigFromFlags();
         $config->setIsScaffolding(true);
+
+        if (! $this->applyEmailOption($config)) {
+            return 1;
+        }
+
         $config = $this->gatherConfig($config);
 
         // Architectural Guard: FrankenPHP + SQLite
@@ -158,6 +171,7 @@ class NewCommand extends Command
             }
         }
 
+        $config->framework = AppFramework::LARAVEL;
         $config->setName(Str::slug($inputName));
 
         $appName = $config->getName();
@@ -171,7 +185,10 @@ class NewCommand extends Command
 
         $this->laraKubeInfo("Scaffolding architectural masterpiece: $appName...");
 
-        // Run "laravel new" command
+        // Run "laravel new" command. Plex is joined AFTER scaffolding, not
+        // before: provisioning here would run against a project directory that
+        // does not exist yet, so the installer's own fresh .env would overwrite
+        // any Commons wiring anyway (see the plex:join call below).
         $this->runLaravelNew($inputName, $config);
 
         if (! is_dir($projectPath)) {
@@ -180,8 +197,8 @@ class NewCommand extends Command
             return 1;
         }
 
-        $this->withSpin('Orchestrating infrastructure manifests...', function () use ($config) {
-            $this->orchestrateProjectScaffolding($config);
+        $scaffolded = $this->withSpin('Orchestrating infrastructure manifests...', function () use ($config): void {
+            $this->orchestrateProjectScaffolding($config, buildImage: false);
 
             if ($config->id) {
                 $this->logToConsole($config->id, 'new', 'New architectural masterpiece created', [
@@ -191,6 +208,27 @@ class NewCommand extends Command
                 ]);
             }
         });
+
+        if (! $scaffolded) {
+            $this->laraKubeError("Failed to orchestrate infrastructure manifests for {$appName}.");
+
+            return 1;
+        }
+
+        // Join the Commons through plex:join itself rather than reimplementing
+        // it here. plex:join is the one path that writes the tenant .env AND
+        // sets `managed` (which is what the manifest generator honours when it
+        // decides to skip a self-hosted Deployment) and then regenerates the
+        // manifests. Setting only `plex` here — as this command used to — left
+        // a provisioned Commons tenant nobody used while the app kept talking
+        // to its own pods.
+        if (! $this->option('no-plex')) {
+            $this->joinPlexCommons($config, $projectPath);
+
+            // plex:join rewrote the blueprint; what is printed below must be
+            // read from it, not from the config as it was before the join.
+            $config = ConfigData::loadFromFile($projectPath);
+        }
 
         $this->laraKubeInfo("Project $appName created successfully!");
 
@@ -204,6 +242,14 @@ class NewCommand extends Command
         ]);
 
         $this->newLine();
+        // Only offered to a person: a scripted run (the desktop app, CI) must
+        // not have a local cluster started for it by a defaulted answer.
+        if ($this->input->isInteractive() && confirm('Would you like to start your application now with `larakube up`?', true)) {
+            chdir($projectPath);
+
+            return $this->call('up');
+        }
+
         info('First, start your application:');
         $this->line("  cd {$appName} && larakube up");
         $this->newLine();
@@ -213,7 +259,9 @@ class NewCommand extends Command
         // Collect instructions from all components
         $allInstructions = [];
         foreach ($config->getComponents() as $component) {
-            if ($component instanceof HasLifecycleHooks) {
+            // Skip Commons-backed components: plex:join already created their
+            // bucket and database, so the walkthrough would name ones the app never uses.
+            if ($component instanceof HasLifecycleHooks && ! $config->isPlexBacked($component, 'local')) {
                 $allInstructions = array_merge($allInstructions, $component->getPostInstallInstructions($config));
             }
         }
@@ -237,6 +285,17 @@ class NewCommand extends Command
     public function schedule(Schedule $schedule): void
     {
         // $schedule->command(static::class)->everyMinute();
+    }
+
+    /**
+     * Whether `laravel new` gets the terminal (`docker run -it`) to ask its own
+     * questions. `-t` fails outright without a TTY on stdin, so a headless run
+     * (LaraKube Desktop, CI) gets a plain container and a non-interactive
+     * installer instead. Free of globals so it can be tested directly.
+     */
+    public function installerCanPrompt(bool $noInteraction, bool $hasTty): bool
+    {
+        return $hasTty && ! $noInteraction;
     }
 
     /**
@@ -266,13 +325,36 @@ class NewCommand extends Command
         $gid = $this->hostGid();
         $image = $config->getPhpImage(true);
 
-        $this->laraKubeInfo("Pulling builder image: $image...");
-        Process::forever()->run("docker pull $image");
+        // A published builder image already has Node and the installer. Without one (an older PHP, or
+        // the registry not reachable) the plain base image is used and set up on each run, as before.
+        $builder = BuilderImage::php($config->getPhpVersion()->value);
+        $prebuilt = false;
+
+        if ($builder !== null) {
+            $this->laraKubeInfo("Pulling builder image: $builder...");
+            $pull = $this->pullImage($builder);
+            $prebuilt = $pull->successful();
+
+            if (! $prebuilt) {
+                $this->laraKubeWarn('Could not pull the prebuilt builder image ('.BuilderImage::pullFailure($pull->errorOutput()).'); setting one up from the base image instead.');
+            }
+        }
+
+        if ($prebuilt) {
+            $image = $builder;
+        } else {
+            $this->laraKubeInfo("Pulling builder image: $image...");
+            $this->pullImage($image);
+        }
+
+        $runtime = $this->containerRuntime();
 
         // Skip LaraKube-specific flags (Dynamic from Enums)
         $larakubeFlags = array_merge(
-            ['fast', 'force', 'no-interaction'],
+            ['fast', 'force', 'no-interaction', 'no-plex', 'email'],
             Blueprint::getCommandOptions(),
+            array_column(CacheDriver::getCommandOptionArrays(), 'name'),
+            DeploymentStrategy::getCommandOptions(),
             ServerVariation::getCommandOptions(),
             OperatingSystem::getCommandOptions(),
             PackageManager::getCommandOptions(),
@@ -281,7 +363,7 @@ class NewCommand extends Command
             DatabaseDriver::getCommandOptions(),
             LaravelFeature::getCommandOptions(),
             StorageDriver::getCommandOptions(),
-            ScoutDriver::getCommandOptions(),
+            SearchDriver::getCommandOptions(),
         );
 
         // Filter out LaraKube flags AND the project name to forward only native Laravel flags
@@ -292,7 +374,7 @@ class NewCommand extends Command
             }
 
             if (str_starts_with($arg, '--')) {
-                return ! in_array(ltrim($arg, '-'), $larakubeFlags);
+                return ! in_array(strtok(ltrim($arg, '-'), '='), $larakubeFlags);
             }
 
             // Keep any other positional arguments or unknown flags (to be safe)
@@ -312,26 +394,34 @@ class NewCommand extends Command
         // This will be taken care of by the orchestration process
         $extraArgs[] = '--no-boost';
 
-        // Set default database to SQLite temporarily during "laravel new"
-        // The database will be configured later in the orchestration process\
+        // Always scaffold with sqlite first to ensure offline installer migrations succeed;
+        // LaraKube pre-provisions Plex database/redis/S3 and reconfigures .env during orchestration.
         $extraArgs[] = '--database=sqlite';
 
+        $interactive = $this->installerCanPrompt((bool) $this->option('no-interaction'), ! app()->runningUnitTests() && stream_isatty(STDIN));
+
+        if (! $interactive) {
+            $extraArgs[] = '--no-interaction';
+        }
+
         $extraFlags = implode(' ', $extraArgs);
+        $ttyFlag = $interactive ? '-it ' : '';
 
         $pkgCommand = $this->getNodeInstallationCommand($image);
         $baseDir = dirname($projectPath);
+        $script = BuilderImage::laravelNewScript($prebuilt, $pkgCommand, $appName, $extraFlags);
 
-        $cmd = "docker run --rm -it -v $baseDir:/var/www/html -e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false --user root $image ".
-               "sh -c '$pkgCommand && composer config -g bin-dir /usr/local/bin && composer global require laravel/installer && laravel new $appName $extraFlags'";
+        $cmd = "$runtime run --rm {$ttyFlag}-v $baseDir:/var/www/html -e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false --user root $image ".
+               "sh -c '$script'";
 
-        passthru($cmd);
+        $this->runInteractive($cmd);
 
         // Hand ownership of the scaffolded project back to the host user. Done in a SEPARATE,
         // non-interactive container — not chained inside the -it run above, where the chown
         // could silently no-op (notably on WSL) and leave a root-owned project you'd need
         // sudo to manage. Uses the host user's real uid/gid (see InteractsWithDocker::hostUid).
         if (is_dir($projectPath)) {
-            $this->runStreaming("docker run --rm -v $baseDir:/var/www/html --user root -e SHOW_WELCOME_MESSAGE=false $image chown -R $uid:$gid /var/www/html/$appName");
+            $this->runStreaming("$runtime run --rm -v $baseDir:/var/www/html --user root -e SHOW_WELCOME_MESSAGE=false $image chown -R {$this->containerChownSpec($uid, $gid)} /var/www/html/$appName");
         }
     }
 }

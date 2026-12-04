@@ -2,13 +2,15 @@
 
 namespace App\Commands\Github;
 
+use App\Enums\CliTool;
 use App\Traits\InteractsWithGlobalConfig;
 use App\Traits\LaraKubeOutput;
+use App\Traits\StreamsProcessOutput;
 use LaravelZero\Framework\Commands\Command;
 
 class GhaLoginCommand extends Command
 {
-    use InteractsWithGlobalConfig, LaraKubeOutput;
+    use InteractsWithGlobalConfig, LaraKubeOutput, StreamsProcessOutput;
 
     protected $signature = 'gha:login';
 
@@ -18,14 +20,20 @@ class GhaLoginCommand extends Command
     {
         $this->renderHeader();
 
+        if (! CliTool::GH->isAvailable()) {
+            $this->laraKubeError('GitHub CLI (gh) is not installed.');
+            $this->line('  Install it by running: <fg=yellow>larakube setup --tools=gh</>');
+
+            return 1;
+        }
+
         $this->laraKubeInfo('Launching GitHub CLI authentication wizard...');
 
         // Request write:packages up front so the same login can PUSH images to
         // GHCR (cloud:deploy) — not just manage Actions secrets. write:packages
-        // also grants pull, so the GHCR pull secret works too. Zero local deps:
-        // getGhCommand runs the official CLI in Docker when gh isn't installed.
+        // also grants pull, so the GHCR pull secret works too.
         $gh = $this->getGhCommand(interactive: true);
-        passthru("{$gh} auth login --scopes write:packages");
+        $this->runInteractive("{$gh} auth login --scopes write:packages");
 
         return 0;
     }

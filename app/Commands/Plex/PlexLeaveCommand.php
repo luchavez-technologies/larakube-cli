@@ -8,20 +8,25 @@ use App\Enums\StorageDriver;
 use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
+use App\Traits\RemovesPlexTenants;
 use App\Traits\ResolvesEnvironmentContext;
 use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\confirm;
+use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class PlexLeaveCommand extends Command
 {
-    use InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, ResolvesEnvironmentContext;
+    use InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, RemovesPlexTenants, ResolvesEnvironmentContext;
 
     protected $signature = 'plex:leave
-        {environment=local : The environment to remove from the Commons (local, or a cloud environment)}
+        {environment? : Environment to remove from the Commons — "local" (default) or a cloud environment. Omit to be prompted.}
+        {--context= : Target a specific kube-context (defaults to the environment\'s saved target, or the current context for local)}
+        {--service=* : Specific service(s) to disconnect (e.g. postgres, redis, seaweedfs). Omit to disconnect all.}
         {--backup= : Path for the pre-drop pg_dump backup (default: ./<tenant>-commons-<env>.sql)}
         {--no-backup : Skip the safety backup before dropping (dangerous)}
         {--restore : Phase 2 — copy Commons data into the now-live self-hosted pod(s), then finish leaving}
@@ -59,13 +64,13 @@ class PlexLeaveCommand extends Command
             return 1;
         }
 
-        $env = (string) $this->argument('environment');
+        $env = $this->resolvePlexEnvironment($config);
         if ($env === 'local') {
             $this->laraKubeWarn('You are leaving Plex in a local environment.');
-            $this->line('  <fg=gray>Local Plex commons data is ephemeral and lost on <fg=yellow>larakube down</>.</>');
+            $this->line('  <fg=gray>Its Commons data outlives <fg=yellow>larakube down</>; <fg=yellow>larakube down --full</> or <fg=yellow>--vols</> evicts it.</>');
             $this->newLine();
 
-            if (! confirm('Continue anyway?', false)) {
+            if (! $this->option('force') && ! $this->option('no-interaction') && ! confirm('Continue anyway?', false)) {
                 return 0;
             }
         }
@@ -74,8 +79,8 @@ class PlexLeaveCommand extends Command
         $tenant = $this->plexTenantIdentifier($appName, $env);
 
         // Target the env's own Commons context (no switching); fall back to the
-        // current context if no deploy target is recorded.
-        $context = $this->environmentContextOrCurrent($config, $env);
+        // current context if no deploy target is recorded. --context always wins.
+        $context = $this->contextOverrideOr($config, $env);
         $this->plexContext = $context;
 
         if (! $this->plexContextReachable()) {
@@ -103,7 +108,58 @@ class PlexLeaveCommand extends Command
         $namespace = $config->getNamespace($env);
         $storage = $config->getObjectStorage();
 
+        $plexServices = $config->getPlex($env);
+        $serviceOption = array_filter((array) $this->option('service'));
+
+        $targetServices = [];
+        if (! empty($serviceOption)) {
+            foreach ($serviceOption as $svc) {
+                $normalized = strtolower(trim((string) $svc));
+                $normalized = match ($normalized) {
+                    'database', 'db', 'postgresql' => $entry['db_service'] ?? 'postgres',
+                    'cache' => 'redis',
+                    'storage', 's3' => $entry['s3_service'] ?? 'seaweedfs',
+                    'search' => 'meilisearch',
+                    default => $normalized,
+                };
+                $targetServices[] = $normalized;
+            }
+            $targetServices = array_values(array_unique($targetServices));
+        } elseif (count($plexServices) > 1 && ! $this->option('force') && ! $this->option('no-interaction') && ! (bool) $this->option('restore')) {
+            $options = ['all' => 'All services ('.implode(', ', $plexServices).')'];
+            foreach ($plexServices as $svc) {
+                $options[$svc] = ucfirst($svc).' only';
+            }
+            $chosen = select(
+                label: 'Which Commons service(s) would you like to disconnect?',
+                options: $options,
+                default: 'all',
+            );
+            if ($chosen !== 'all') {
+                $targetServices = [$chosen];
+            } else {
+                $targetServices = $plexServices;
+            }
+        } else {
+            $targetServices = $plexServices;
+        }
+
+        $leaveDb = in_array($dbDriver->value, $targetServices, true) || in_array('database', $targetServices, true) || in_array('postgres', $targetServices, true) || in_array('mysql', $targetServices, true) || in_array('mariadb', $targetServices, true)
+            ? $db
+            : null;
+
+        $leaveRedis = in_array('redis', $targetServices, true) || in_array('cache', $targetServices, true)
+            ? $redisIndex
+            : null;
+
+        $leaveS3 = in_array('seaweedfs', $targetServices, true) || in_array('storage', $targetServices, true) || in_array('s3', $targetServices, true)
+            ? $s3Bucket
+            : null;
+
         $this->line("  <fg=gray>Tenant:</> <fg=cyan>{$tenant}</>  <fg=gray>env:</> <fg=cyan>{$env}</>  <fg=gray>context:</> <fg=cyan>".($context ?: 'current').'</>');
+        if (count($targetServices) < count($plexServices)) {
+            $this->line('  <fg=gray>Disconnecting service(s):</> <fg=yellow>'.implode(', ', $targetServices).'</>');
+        }
 
         // Like plex:join's "migrate now?" — if the self-hosted service(s) are
         // ALREADY back and Ready (you already ran step 1 + redeployed, maybe
@@ -113,8 +169,8 @@ class PlexLeaveCommand extends Command
 
         if (! $shouldRestore) {
             $targets = array_values(array_filter([
-                $db ? $dbDriver->value : null,
-                $s3Bucket && $storage !== null ? $storage->value : null,
+                $leaveDb ? $dbDriver->value : null,
+                $leaveS3 && $storage !== null ? $storage->value : null,
             ]));
 
             if (! empty($targets) && $this->allSelfHostedReady($targets, $namespace)) {
@@ -124,14 +180,16 @@ class PlexLeaveCommand extends Command
         }
 
         return $shouldRestore
-            ? $this->finishLeaving($config, $env, $tenant, $appName, $namespace, $registry, $db, $dbDriver, $redisIndex, $s3Bucket, $s3Service)
-            : $this->prepareToLeave($config, $projectPath, $env, $tenant, $appName, $db, $dbDriver, $redisIndex, $s3Bucket);
+            ? $this->finishLeaving($config, $env, $tenant, $appName, $namespace, $registry, $leaveDb, $dbDriver, $leaveRedis, $leaveS3, $s3Service, $targetServices)
+            : $this->prepareToLeave($config, $projectPath, $env, $tenant, $appName, $leaveDb, $dbDriver, $leaveRedis, $leaveS3, $targetServices);
     }
 
     /**
      * Phase 1: warn what leaving will eventually do, then clear the
      * plex/managed markers and regenerate manifests so the self-hosted
      * service(s) come back. The Commons itself is untouched.
+     *
+     * @param  list<string>  $targetServices
      */
     protected function prepareToLeave(
         ConfigData $config,
@@ -143,8 +201,9 @@ class PlexLeaveCommand extends Command
         DatabaseDriver $dbDriver,
         ?int $redisIndex,
         ?string $s3Bucket,
+        array $targetServices = [],
     ): int {
-        $this->laraKubeWarn('Leaving will eventually PERMANENTLY drop this tenant from the Commons:');
+        $this->laraKubeWarn('Leaving will eventually PERMANENTLY drop this tenant\'s service(s) from the Commons:');
         if ($db) {
             $this->laraKubeLine("    • {$dbDriver->getLabel()} database \"{$db}\" and login \"{$tenant}\" (all data)");
         }
@@ -154,7 +213,12 @@ class PlexLeaveCommand extends Command
         if ($s3Bucket) {
             $this->laraKubeLine("    • Object-storage bucket \"{$s3Bucket}\" (all objects)");
         }
-        $this->laraKubeLine('    • the tenant entry in the Commons registry');
+        $remainingServices = array_diff($config->getPlex($env), $targetServices);
+        if (empty($remainingServices)) {
+            $this->laraKubeLine('    • the tenant entry in the Commons registry');
+        } else {
+            $this->laraKubeLine('    • (retaining remaining Commons services: '.implode(', ', $remainingServices).')');
+        }
         $this->laraKubeLine('  ...but NOT yet. This step only brings the self-hosted service(s) back; the');
         $this->laraKubeLine('  Commons is only touched (and only after copying its data back) in step 2.');
         $this->laraKubeNewLine();
@@ -168,7 +232,7 @@ class PlexLeaveCommand extends Command
             }
         }
 
-        $this->clearPlexMarkers($projectPath, $config, $env);
+        $this->clearPlexMarkers($projectPath, $config, $env, $targetServices);
 
         $this->laraKubeNewLine();
         $this->laraKubeInfo('Regenerating manifests so the self-hosted service(s) come back...');
@@ -204,6 +268,7 @@ class PlexLeaveCommand extends Command
         ?int $redisIndex,
         ?string $s3Bucket,
         string $s3Service,
+        array $targetServices = [],
     ): int {
         $ns = $this->plexNamespace();
         $storage = $config->getObjectStorage();
@@ -277,25 +342,44 @@ class PlexLeaveCommand extends Command
 
         // 5. Flush the tenant's Redis logical DB (best-effort — index is freed
         //    by the registry removal regardless).
+        //
+        //    Forced, unlike plex:evict: this tenant belongs to the project
+        //    running the command and its contents were mirrored back in step 4,
+        //    so keys being present is the expected state rather than evidence
+        //    of a squatter. Leaving them would hand the next tenant a dirty
+        //    index.
         if ($redisIndex !== null) {
-            $this->withSpin("Flushing Redis db {$redisIndex}...", fn () => Process::run(
-                $this->plexKubectl().' exec -n '.escapeshellarg($ns)." deploy/redis -- redis-cli -n {$redisIndex} FLUSHDB",
-            ));
+            $this->flushTenantRedis($ns, $redisIndex, force: true);
         }
 
         // 6. Delete the tenant's S3 bucket from the Commons (best-effort) —
         //    now that its contents are safely mirrored back.
-        $s3Driver = StorageDriver::tryFrom($s3Service);
-        if ($s3Bucket && $s3Driver !== null) {
-            $cmd = $s3Driver->commonsBucketDeleteCommand($s3Bucket);
-            $this->withSpin("Deleting object-storage bucket '{$s3Bucket}'...", fn () => Process::run(
-                $this->plexKubectl().' exec -n '.escapeshellarg($ns).' deploy/'.$s3Service.' -- sh -c '.escapeshellarg($cmd),
-            ));
+        if ($s3Bucket) {
+            $this->deleteTenantBucket($ns, $s3Service, $s3Bucket);
         }
 
-        // 7. Remove the tenant from the Commons registry (frees its redis index).
-        $this->saveRegistry($this->registryRemove($registry, $tenant));
-        $this->line("  <fg=gray>Removed</> {$tenant} <fg=gray>from the Commons registry.</>");
+        // 7. Update or remove the tenant from the Commons registry.
+        if ($db) {
+            unset($registry['tenants'][$tenant]['db'], $registry['tenants'][$tenant]['db_service']);
+        }
+        if ($redisIndex !== null) {
+            unset($registry['tenants'][$tenant]['redis_index']);
+        }
+        if ($s3Bucket) {
+            unset($registry['tenants'][$tenant]['s3_bucket'], $registry['tenants'][$tenant]['s3_service']);
+        }
+
+        $hasRemaining = ! empty($registry['tenants'][$tenant]['db'])
+            || isset($registry['tenants'][$tenant]['redis_index'])
+            || ! empty($registry['tenants'][$tenant]['s3_bucket']);
+
+        if (! $hasRemaining) {
+            $this->saveRegistry($this->registryRemove($registry, $tenant));
+            $this->line("  <fg=gray>Removed</> {$tenant} <fg=gray>from the Commons registry.</>");
+        } else {
+            $this->saveRegistry($registry);
+            $this->line("  <fg=gray>Updated</> {$tenant} <fg=gray>in the Commons registry (remaining services preserved).</>");
+        }
 
         $this->printNext($env, $appName);
 
@@ -325,7 +409,7 @@ class PlexLeaveCommand extends Command
     {
         $ready = trim(Process::run(
             $this->plexKubectl().' get deploy '.escapeshellarg($podName).
-            ' -n '.escapeshellarg($namespace)." -o jsonpath='{.status.readyReplicas}'",
+            ' -n '.escapeshellarg($namespace).' -o jsonpath='.escapeshellarg('{.status.readyReplicas}'),
         )->output());
 
         return $ready !== '' && (int) $ready >= 1;
@@ -339,7 +423,8 @@ class PlexLeaveCommand extends Command
      */
     protected function restoreDatabaseToSelfHosted(string $namespace, string $ns, DatabaseDriver $driver, string $db): bool
     {
-        $dumpFile = tempnam(sys_get_temp_dir(), 'larakube_plex_leave_dump');
+        $dumpTemporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $dumpFile = $dumpTemporaryDirectory->path().'/dump.sql';
         $dumpCode = 0;
 
         $this->withSpin("Dumping tenant database '{$db}' from the Commons...", function () use ($ns, $driver, $db, $dumpFile, &$dumpCode) {
@@ -353,7 +438,7 @@ class PlexLeaveCommand extends Command
         });
 
         if ($dumpCode !== 0 || ! file_exists($dumpFile) || filesize($dumpFile) === 0) {
-            @unlink($dumpFile);
+            $dumpTemporaryDirectory->delete();
 
             return false;
         }
@@ -369,7 +454,7 @@ class PlexLeaveCommand extends Command
             return $restoreCode === 0;
         });
 
-        @unlink($dumpFile);
+        $dumpTemporaryDirectory->delete();
 
         return $restoreCode === 0;
     }
@@ -427,90 +512,34 @@ class PlexLeaveCommand extends Command
     }
 
     /**
-     * Dump the tenant database to a local file using the engine's own tool
-     * (pg_dump / mysqldump, from the driver). Returns false (and writes no
-     * destructive change) if the dump fails or is empty.
-     */
-    protected function backupTenantDatabase(string $ns, DatabaseDriver $driver, string $db, string $path): bool
-    {
-        $service = $driver->value;
-        $cmd = $driver->commonsBackupCommand($db);
-        $code = 0;
-        $this->withSpin("Backing up database '{$db}'...", function () use ($ns, $service, $cmd, $path, &$code) {
-            $code = Process::run(
-                $this->plexKubectl().' exec -n '.escapeshellarg($ns).' deploy/'.$service.' -- '.
-                'sh -c '.escapeshellarg($cmd).' > '.escapeshellarg($path),
-            )->exitCode();
-
-            return $code === 0;
-        });
-
-        return $code === 0 && file_exists($path) && filesize($path) > 0;
-    }
-
-    /**
-     * Run the engine's drop SQL (DROP DATABASE + DROP login) in the Commons via
-     * kubectl exec. SQL + admin client come from the DatabaseDriver enum.
-     */
-    protected function dropTenantDatabase(string $ns, DatabaseDriver $driver, string $db, string $tenant): bool
-    {
-        $sql = $driver->commonsDropSql($db, $tenant);
-        if ($sql === null) {
-            return true; // non-relational engine — nothing to drop.
-        }
-
-        $tmp = tempnam(sys_get_temp_dir(), 'larakube_plex_drop');
-        file_put_contents($tmp, $sql);
-
-        $service = $driver->value;
-        $client = $driver->commonsAdminClient();
-        $output = [];
-        $code = 0;
-        $this->withSpin("Dropping database '{$db}' and login '{$tenant}'...", function () use ($ns, $service, $client, $tmp, &$output, &$code) {
-            $result = Process::run(
-                $this->plexKubectl().' exec -i -n '.escapeshellarg($ns).' deploy/'.$service.' -- '.
-                'sh -c '.escapeshellarg($client).' < '.escapeshellarg($tmp),
-            );
-            $code = $result->exitCode();
-            $output = explode("\n", trim($result->output().$result->errorOutput()));
-
-            return $code === 0;
-        });
-
-        @unlink($tmp);
-
-        if ($code !== 0) {
-            $this->laraKubeError('Could not drop the tenant database/login from the Commons.');
-            foreach (array_slice($output, -4) as $line) {
-                $this->laraKubeLine('    '.$line);
-            }
-
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
      * Drop the env's plex marker and remove the Commons services from its managed
      * list, so a later heal/regenerate stops treating them as Commons-backed.
+     *
+     * @param  list<string>  $leavingServices
      */
-    protected function clearPlexMarkers(string $projectPath, ConfigData $config, string $env): void
+    protected function clearPlexMarkers(string $projectPath, ConfigData $config, string $env, array $leavingServices = []): void
     {
         $plexServices = $config->getPlex($env);
         if (empty($plexServices)) {
             return;
         }
 
+        if (empty($leavingServices)) {
+            $leavingServices = $plexServices;
+        }
+
         $data = $config->toArray();
         $data['environments'][$env]['managed'] = array_values(array_diff(
             $data['environments'][$env]['managed'] ?? [],
-            $plexServices,
+            $leavingServices,
         ));
-        $data['environments'][$env]['plex'] = [];
+        $data['environments'][$env]['plex'] = array_values(array_diff(
+            $data['environments'][$env]['plex'] ?? [],
+            $leavingServices,
+        ));
         ConfigData::from($data)->saveToFile($projectPath);
 
-        $this->line('  <fg=gray>Cleared plex/managed markers in .larakube.json for:</> '.implode(', ', $plexServices));
+        $this->line('  <fg=gray>Cleared plex/managed markers in .larakube.json for:</> '.implode(', ', $leavingServices));
     }
 
     protected function printNext(string $env, string $appName): void

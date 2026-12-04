@@ -1,8 +1,9 @@
 <?php
 
 use Illuminate\Support\Facades\Process;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
-test('pipeline:test guides installation when act is missing', function () {
+test('pipeline:test guides installation when act is missing', function (): void {
     Process::fake([
         'which act' => Process::result(output: '', exitCode: 1),
     ]);
@@ -13,21 +14,21 @@ test('pipeline:test guides installation when act is missing', function () {
         ->expectsOutputToContain('Install it via Homebrew: brew install nektos/tap/act');
 });
 
-test('pipeline:test fails when docker is not running', function () {
+test('pipeline:test fails when no container runtime is responding', function (): void {
     Process::fake([
         'which act' => '/usr/local/bin/act',
+        'command -v podman' => Process::result(exitCode: 1),
         'docker info' => Process::result(output: 'error', exitCode: 1),
     ]);
 
     $this->artisan('pipeline:test production')
         ->assertExitCode(1)
-        ->expectsOutputToContain('Docker daemon is not running. Please start Docker and try again.');
+        ->expectsOutputToContain('No container runtime is responding. Start Podman or Docker and try again.');
 });
 
-test('pipeline:test runs act builder locally with mock secrets', function () {
-    $tempDir = sys_get_temp_dir().'/larakube-pipe-test-'.uniqid();
-    mkdir($tempDir, 0755, true);
-    $tempDir = realpath($tempDir) ?: $tempDir;
+test('pipeline:test runs act builder locally with mock secrets', function (): void {
+    $temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $tempDir = realpath($temporaryDirectory->path()) ?: $temporaryDirectory->path();
 
     // Create a .larakube.json
     file_put_contents($tempDir.'/.larakube.json', json_encode(['name' => 'demo']));
@@ -55,6 +56,6 @@ test('pipeline:test runs act builder locally with mock secrets', function () {
         Process::assertRan(fn ($process) => str_contains($process->command, 'act') && str_contains($process->command, '--secret-file'));
     } finally {
         chdir($originalDir);
-        exec('rm -rf '.escapeshellarg($tempDir));
+        $temporaryDirectory->delete();
     }
 });

@@ -4,13 +4,16 @@ namespace App\Traits;
 
 use App\Data\GlobalConfigData;
 use App\Enums\SharedClusterService;
+use App\Services\Kubectl;
 use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\confirm;
 
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+
 trait InteractsWithHosts
 {
-    use DetectsWsl, InteractsWithOs, InteractsWithProjectConfig, InteractsWithTrust, LaraKubeOutput;
+    use DetectsWsl, InteractsWithOs, InteractsWithProjectConfig, InteractsWithTrust, LaraKubeOutput, StreamsProcessOutput;
 
     /**
      * Resolve the externally-reachable IP for cluster ingress.
@@ -24,7 +27,7 @@ trait InteractsWithHosts
     {
         // Prefer the LoadBalancer IP when cloud assigns one.
         $lbIp = trim(Process::run(
-            "kubectl get svc traefik -n traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'",
+            Kubectl::current()->prefix()." get svc traefik -n traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'",
         )->output());
         if ($lbIp !== '') {
             return $lbIp;
@@ -33,7 +36,7 @@ trait InteractsWithHosts
         // Fall back to the node's InternalIP — the canonical routable address
         // for WSL2 / bare-metal k3s where no cloud LoadBalancer IP exists.
         return trim(Process::run(
-            "kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type==\"InternalIP\")].address}'",
+            Kubectl::current()->prefix()." get nodes -o jsonpath='{.items[0].status.addresses[?(@.type==\"InternalIP\")].address}'",
         )->output()) ?: '127.0.0.1';
     }
 
@@ -44,8 +47,12 @@ trait InteractsWithHosts
      *
      * @param  array  $customHosts  Optional specific hosts to map. If empty, uses the current project's hosts.
      * @param  string|null  $customAppName  Optional app name to group the block. Defaults to the current directory name.
+     * @return string|null A one-line summary if the Windows hosts file (WSL2 only) needed syncing but
+     *                     wasn't fully synced — null otherwise. Every other outcome here already prints
+     *                     inline; this return value exists solely so a long-running caller (UpCommand)
+     *                     can re-surface it as an end-of-run reminder instead of it scrolling away.
      */
-    protected function ensureHostsAreSet(array $customHosts = [], ?string $customAppName = null): void
+    protected function ensureHostsAreSet(array $customHosts = [], ?string $customAppName = null): ?string
     {
         $projectPath = getcwd();
         $appName = $customAppName ?? basename($projectPath);
@@ -58,7 +65,7 @@ trait InteractsWithHosts
             // pre-step; skip it rather than crash (getProjectConfig already
             // surfaced the reason if the file exists but is invalid).
             if (! $config) {
-                return;
+                return null;
             }
 
             $requiredHosts = array_keys($config->getAllHosts('local'));
@@ -67,35 +74,40 @@ trait InteractsWithHosts
         }
 
         if (empty($requiredHosts)) {
-            return;
+            return null;
         }
 
         // If dnsmasq is already wildcarding this project's TLD (its own pinned
         // override, or the developer's global default), individual /etc/hosts
-        // entries are redundant — skip the prompt entirely.
-        // On WSL2 dnsmasq runs inside the VM and is invisible to Windows browsers,
-        // so we always fall through to the Windows hosts file sync instead.
+        // entries are redundant — skip the prompt entirely. On WSL2 without
+        // mirrored networking dnsmasq was never installed (setupDnsmasq()
+        // skips it there), so this is naturally false and execution falls
+        // through to the Windows hosts file sync below, same as before. On
+        // WSL2 WITH mirrored networking, dnsmasq alone isn't enough — also
+        // require the Windows NRPT rule to actually be in place, in case a
+        // previous elevation was declined or failed; otherwise this would
+        // skip the fallback sync while NEITHER mechanism is actually working.
         $tld = $config?->getLocalTld() ?? GlobalConfigData::load()->getLocalTld();
 
-        if (! $this->isWsl() && $this->dnsmasqCoversKube($tld)) {
-            return;
+        if ($this->dnsmasqFullyCoversKube($tld)) {
+            return null;
         }
 
-        // dnsmasq is set up but doesn't know about this TLD yet — offer to extend it.
-        // Skip on WSL2: dnsmasq inside the VM doesn't help Windows browsers.
+        // dnsmasq is set up on macOS/Linux but doesn't know about this TLD yet — offer to extend it.
         if (! $this->isWsl()
             && $this->isDnsmasqInstalled()
             && confirm("dnsmasq is set up but doesn't cover .{$tld} yet — extend it to cover this project too? (requires sudo)")
         ) {
             $this->configureDnsmasq($tld);
 
-            return;
+            return null;
         }
 
         // 🪟 WSL: the Windows browser can't see WSL's /etc/hosts, so also sync
         // the Windows hosts file. Done first/independently of the Linux sync.
+        $windowsWarning = null;
         if ($this->isWsl()) {
-            $this->ensureWindowsHostsAreSet($requiredHosts, $appName);
+            $windowsWarning = $this->ensureWindowsHostsAreSet($requiredHosts, $appName);
         }
 
         $externalIp = $this->resolveIngressIp();
@@ -106,24 +118,24 @@ trait InteractsWithHosts
 
         // 1. Check if update is actually needed
         if (! file_exists('/etc/hosts')) {
-            return;
+            return $windowsWarning;
         }
 
         // If running inside a container, we usually can't update the host's /etc/hosts
         // without mapping it, which is risky. We'll skip it and warn the user.
         if (getenv('LARAKUBE_HOST_PROJECT_PATH') && ! is_writable('/etc/hosts')) {
-            $this->warning('Running inside LaraKube daemon: skipping /etc/hosts sync.');
+            $this->warn('Running inside LaraKube daemon: skipping /etc/hosts sync.');
             $this->line('  👉 Please ensure your host machine has these mappings:');
             $this->line("     $newEntry");
             $this->line('');
 
-            return;
+            return $windowsWarning;
         }
 
         $currentHosts = file_get_contents('/etc/hosts');
 
         if (str_contains($currentHosts, $fullBlock)) {
-            return;
+            return $windowsWarning;
         }
 
         $this->laraKubeInfo('Local domain mapping update required.');
@@ -135,7 +147,12 @@ trait InteractsWithHosts
 
         if (confirm('Would you like LaraKube to sync your /etc/hosts?')) {
             $this->line('  <fg=gray>LaraKube requires sudo privileges to update /etc/hosts</>');
-            passthru('sudo -v');
+            if (! $this->sudoReady()) {
+                $this->laraKubeWarn("Skipped /etc/hosts for {$appName}: sudo needs a password and there is no terminal to type it into. Add this line to /etc/hosts yourself, or run `larakube up` in a terminal:");
+                $this->line("     {$newEntry}");
+
+                return $windowsWarning;
+            }
 
             $success = $this->withSpin('Syncing /etc/hosts...', function () use ($currentHosts, $blockIdentifier, $newEntry) {
                 $newHosts = $this->applyHostsBlock($currentHosts, $blockIdentifier, $newEntry);
@@ -149,6 +166,8 @@ trait InteractsWithHosts
                 $this->laraKubeError('Failed to update /etc/hosts. Check your sudo permissions and try again.');
             }
         }
+
+        return $windowsWarning;
     }
 
     /**
@@ -161,7 +180,7 @@ trait InteractsWithHosts
      * RE-POINTED by reconcileSharedCluster() when already present — `up` never
      * auto-installs them — so their host is only synced once the same presence
      * probe confirms they're actually there. Otherwise a project that never ran
-     * `monitor:init` would get a "grafana.<tld>" entry pointing at an Ingress
+     * `tool:init --tool=grafana` would get a "grafana.<tld>" entry pointing at an Ingress
      * that was never created.
      *
      * Unlike ensureHostsAreSet() this is fully automated (no confirm prompt) because
@@ -179,7 +198,7 @@ trait InteractsWithHosts
             }
 
             $probe = $service->presenceProbe();
-            if ($probe !== null && trim(Process::run("kubectl get {$probe} --no-headers")->output()) === '') {
+            if ($probe !== null && trim(Process::run(Kubectl::current()->prefix()." get {$probe} --no-headers")->output()) === '') {
                 continue;
             }
 
@@ -239,7 +258,12 @@ trait InteractsWithHosts
         // hosts — see docblock), but the sudo password prompt that follows
         // needs SOME explanation, or it looks like it's coming from nowhere.
         $this->line("  <fg=gray>Updating /etc/hosts for {$appName} (requires sudo)...</>");
-        passthru('sudo -v');
+        if (! $this->sudoReady()) {
+            $this->laraKubeWarn("Skipped /etc/hosts for {$appName}: sudo needs a password and there is no terminal to type it into. Add this line to /etc/hosts yourself, or run `larakube up` in a terminal:");
+            $this->line("     {$entry}");
+
+            return;
+        }
 
         if (! $this->writeToEtcHosts($updated)) {
             $this->laraKubeWarn("Failed to update /etc/hosts for {$appName}. Check your sudo permissions.");
@@ -272,7 +296,11 @@ trait InteractsWithHosts
         }
 
         $this->line("  <fg=gray>Removing stale /etc/hosts entry for {$appName} (dnsmasq already covers this TLD)...</>");
-        passthru('sudo -v');
+        if (! $this->sudoReady()) {
+            $this->laraKubeWarn("Left the stale \"{$blockId}\" entry in /etc/hosts: sudo needs a password and there is no terminal to type it into. Remove it yourself, or run `larakube up` in a terminal.");
+
+            return;
+        }
 
         if (! $this->writeToEtcHosts($stripped)) {
             $this->laraKubeWarn("Failed to update /etc/hosts for {$appName}. Check your sudo permissions.");
@@ -287,11 +315,12 @@ trait InteractsWithHosts
      */
     protected function writeToEtcHosts(string $content): bool
     {
-        $tmpPath = (string) tempnam(sys_get_temp_dir(), 'larakube_hosts');
+        $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $tmpPath = $temporaryDirectory->path().'/hosts';
         file_put_contents($tmpPath, $content);
 
         $ok = Process::run('sudo cp '.escapeshellarg($tmpPath).' /etc/hosts')->successful();
-        @unlink($tmpPath);
+        $temporaryDirectory->delete();
 
         return $ok;
     }
@@ -304,15 +333,15 @@ trait InteractsWithHosts
      */
     protected function syncWindowsHosts(array $hosts, string $appName): void
     {
-        $winHosts = '/mnt/c/Windows/System32/drivers/etc/hosts';
+        $winHosts = $this->windowsHostsPath();
         if (! file_exists($winHosts)) {
             return;
         }
 
-        $ingressIp = $this->resolveIngressIp();
+        $ingressIp = $this->windowsReachableIngressIp();
         $entry = "{$ingressIp} ".implode(' ', $hosts);
         $blockId = "# LaraKube: {$appName}";
-        $current = (string) file_get_contents($winHosts);
+        $current = $this->readCurrentWindowsHostsContent($winHosts);
         $updated = $this->applyHostsBlock($current, $blockId, $entry);
 
         if (rtrim($updated) === rtrim($current)) {
@@ -350,24 +379,24 @@ trait InteractsWithHosts
      *
      * @param  array<int, string>  $requiredHosts
      */
-    protected function ensureWindowsHostsAreSet(array $requiredHosts, string $appName): void
+    protected function ensureWindowsHostsAreSet(array $requiredHosts, string $appName): ?string
     {
-        $winHosts = '/mnt/c/Windows/System32/drivers/etc/hosts';
+        $winHosts = $this->windowsHostsPath();
 
         if (! file_exists($winHosts)) {
-            return; // Non-standard WSL mount; nothing we can safely do.
+            return null; // Non-standard WSL mount; nothing we can safely do.
         }
 
         $blockIdentifier = "# LaraKube: $appName";
-        $ingressIp = $this->resolveIngressIp();
+        $ingressIp = $this->windowsReachableIngressIp();
         $entry = "{$ingressIp} ".implode(' ', $requiredHosts);
 
-        $current = (string) file_get_contents($winHosts);
+        $current = $this->readCurrentWindowsHostsContent($winHosts);
         $updated = $this->applyHostsBlock($current, $blockIdentifier, $entry);
 
         // Already in sync (ignoring trailing-whitespace differences).
         if (rtrim($updated) === rtrim($current)) {
-            return;
+            return null;
         }
 
         $this->laraKubeInfo('Windows hosts file needs updating (so your Windows browser resolves these).');
@@ -383,24 +412,58 @@ trait InteractsWithHosts
         // while everything else keeps working, which is a confusing bug to
         // diagnose. Defaulting to Yes means the common case (elevation works)
         // just works; declining still falls back to the manual instructions above.
+        //
+        // Every non-success path below ALSO returns a one-line summary, not just
+        // void — a warning printed once here is easy to lose under the 100+ lines
+        // `up` prints afterward (namespace creation, env injection, kustomize
+        // apply, restarts, ...). Callers that care (UpCommand) collect these and
+        // re-print them as a reminder at the very end of the run, where they're
+        // actually still visible.
         if (! confirm('Or have LaraKube try to sync it now via a Windows admin prompt?', true)) {
-            return;
+            return "Windows hosts file for {$appName} wasn't synced — add manually: {$entry}";
         }
 
         if (! $this->hasWslInterop()) {
             $this->warnWslInteropDown();
             $this->printWindowsHostsManualHelp($entry);
 
-            return;
+            return "WSL interop is down, so the Windows hosts file for {$appName} wasn't synced — run 'wsl --shutdown' from PowerShell, reopen your terminal, then re-run.";
         }
 
         if (! $this->syncWindowsHostsFile($updated, $entry)) {
             $this->laraKubeWarn('Could not sync the Windows hosts file automatically.');
 
-            return;
+            return "Windows hosts file sync failed for {$appName} — add manually: {$entry}";
         }
 
         $this->laraKubeInfo('Windows hosts file synchronized!');
+
+        return null;
+    }
+
+    /**
+     * Read the base Windows hosts content to layer a new `# LaraKube: <app>`
+     * block onto. When running under `LARAKUBE_NATIVE_DISPATCH=1`, an earlier
+     * call in the same command (e.g. `ensureWindowsHostsAreSet()` for the
+     * project before `syncWindowsHosts()` for `larakube-shared`) has staged its
+     * update into `~/.larakube/pending-windows-hosts` rather than modifying
+     * `/mnt/c/Windows/System32/drivers/etc/hosts` in place — reading that
+     * staged file first ensures both blocks merge into a single handoff instead
+     * of the second call overwriting the first.
+     */
+    protected function readCurrentWindowsHostsContent(string $winHosts): string
+    {
+        if (getenv('LARAKUBE_NATIVE_DISPATCH') !== false) {
+            $pendingPath = home_path('.larakube/pending-windows-hosts');
+            if (is_file($pendingPath)) {
+                $pending = (string) @file_get_contents($pendingPath);
+                if (trim($pending) !== '') {
+                    return $pending;
+                }
+            }
+        }
+
+        return (string) file_get_contents($winHosts);
     }
 
     /**
@@ -414,14 +477,42 @@ trait InteractsWithHosts
      */
     protected function syncWindowsHostsFile(string $content, string $entry): bool
     {
-        $contentTmp = (string) tempnam(sys_get_temp_dir(), 'larakube_win_hosts');
-        $scriptTmp = (string) tempnam(sys_get_temp_dir(), 'larakube_win_hosts_sync');
+        // Dispatched from native Windows (see WslBridge::dispatchToWsl()): hand
+        // the merged content off to the native process instead of attempting
+        // the two-hop bridge-then-elevate below -- confirmed live to silently
+        // drop the UAC prompt. That native process is already waiting on this
+        // very command, so it's in the right place to finish the job in one
+        // hop once this command exits -- see
+        // WslBridge::applyPendingWindowsHostsSync().
+        if (getenv('LARAKUBE_NATIVE_DISPATCH') !== false) {
+            return $this->queuePendingWindowsHostsSync($content, $entry);
+        }
+
+        // CRITICAL: stage on the WINDOWS filesystem, not WSL's /tmp. The elevated
+        // PowerShell below (`Start-Process -Verb RunAs`) runs in the Administrator
+        // logon session, which does NOT have WSL's per-user 9P share
+        // (\\wsl.localhost\<distro>\...) mapped. `wslpath -w` on a /tmp file yields
+        // exactly such a UNC path, so the admin process cannot read either the .ps1
+        // or its Copy-Item source — the elevation "succeeds" while silently copying
+        // nothing (the window just sits, then the entry is missing). Staging under
+        // the Windows %TEMP% gives a native C:\Users\...\Temp\... path that the
+        // elevated session CAN read. See windowsTempDir().
+        $winTempDir = $this->windowsTempDir();
+        if ($winTempDir === null) {
+            $this->laraKubeWarn('Could not locate a writable Windows temp directory for the elevated hosts sync.');
+            $this->printWindowsHostsManualHelp($entry);
+
+            return false;
+        }
+
+        $temporaryDirectory = (new TemporaryDirectory($winTempDir))->deleteWhenDestroyed()->create();
+        $contentTmp = $temporaryDirectory->path().'/win-hosts';
+        $scriptTmp = $temporaryDirectory->path().'/win-hosts-sync.ps1';
         file_put_contents($contentTmp, $content);
 
         $winContent = trim(Process::run('wslpath -w '.escapeshellarg($contentTmp))->output());
         if ($winContent === '') {
-            @unlink($contentTmp);
-            @unlink($scriptTmp);
+            $temporaryDirectory->delete();
             $this->printWindowsHostsManualHelp($entry);
 
             return false;
@@ -429,13 +520,14 @@ trait InteractsWithHosts
 
         file_put_contents(
             $scriptTmp,
-            "Copy-Item -LiteralPath '{$winContent}' -Destination 'C:\\Windows\\System32\\drivers\\etc\\hosts' -Force\n",
+            "Copy-Item -LiteralPath '{$winContent}' -Destination 'C:\\Windows\\System32\\drivers\\etc\\hosts' -Force\n"
+            ."Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { \$_.NameServers -contains '127.0.0.1' } | Remove-DnsClientNrptRule -Force -ErrorAction SilentlyContinue\n"
+            ."Clear-DnsClientCache -ErrorAction SilentlyContinue\n",
         );
         $winScript = trim(Process::run('wslpath -w '.escapeshellarg($scriptTmp))->output());
 
         if ($winScript === '') {
-            @unlink($contentTmp);
-            @unlink($scriptTmp);
+            $temporaryDirectory->delete();
             $this->printWindowsHostsManualHelp($entry);
 
             return false;
@@ -444,16 +536,70 @@ trait InteractsWithHosts
         $startProcess = 'Start-Process -FilePath powershell -Verb RunAs -Wait '
             ."-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{$winScript}'";
 
-        $ok = Process::run('powershell.exe -NoProfile -Command '.escapeshellarg($startProcess))->successful();
+        // -Wait blocks until the UAC dialog resolves. On multi-monitor setups (or
+        // Windows Terminal in general) that dialog can render off the active
+        // window/monitor — without this line it just looks like `up` hung.
+        $this->line('  <fg=gray>Look for a Windows security prompt (it may be behind this window or on another monitor)...</>');
 
-        @unlink($contentTmp);
-        @unlink($scriptTmp);
+        $powershell = $this->windowsCommand('powershell.exe');
+        $ok = Process::run("{$powershell} -NoProfile -Command ".escapeshellarg($startProcess))->successful();
+
+        $temporaryDirectory->delete();
+
+        // Trust, but verify: Copy-Item reporting success doesn't guarantee the
+        // file actually changed — a declined/dismissed UAC prompt or security
+        // software that reverts unauthorized hosts-file edits both leave this
+        // exit code looking fine while nothing really happened.
+        if ($ok) {
+            $verify = str_replace("\r\n", "\n", (string) @file_get_contents($this->windowsHostsPath()));
+            $ok = str_contains($verify, trim($entry));
+        }
 
         if (! $ok) {
             $this->printWindowsHostsManualHelp($entry);
         }
 
         return $ok;
+    }
+
+    /**
+     * Handoff file for WslBridge::applyPendingWindowsHostsSync(): the native
+     * Windows dispatcher reads this via its \\wsl.localhost UNC path once
+     * dispatchToWsl() returns, so applying it never needs an elevated
+     * process to read back across the WSL boundary — the actual cause of
+     * the two-hop bug this sidesteps.
+     */
+    protected function queuePendingWindowsHostsSync(string $content, string $entry): bool
+    {
+        $dir = home_path('.larakube');
+        @mkdir($dir, 0755, true);
+
+        if (@file_put_contents($dir.'/pending-windows-hosts', $content) === false) {
+            $this->printWindowsHostsManualHelp($entry);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /** Path to the Windows hosts file, as seen from inside WSL2. */
+    protected function windowsHostsPath(): string
+    {
+        return '/mnt/c/Windows/System32/drivers/etc/hosts';
+    }
+
+    /**
+     * The ingress IP to write into the WINDOWS hosts file. Under WSL mirrored
+     * networking Windows shares WSL's localhost, so the ingress is reachable from
+     * the Windows browser at a STABLE 127.0.0.1 — vastly better than the node
+     * InternalIP, which changes on every `wsl --shutdown` and silently staleifies
+     * the hosts entry (forcing another admin-elevated re-sync). Falls back to the
+     * resolved LoadBalancer/node IP under NAT networking.
+     */
+    protected function windowsReachableIngressIp(): string
+    {
+        return $this->mirroredNetworkingActive() ? '127.0.0.1' : $this->resolveIngressIp();
     }
 
     /**
@@ -464,7 +610,16 @@ trait InteractsWithHosts
     protected function applyHostsBlock(string $current, string $blockIdentifier, string $entryLine): string
     {
         // Remove a previous block: the identifier line + its single entry line.
-        $pattern = '/\n?'.preg_quote($blockIdentifier, '/')."\n[^\n]*\n?/";
+        // \r?\n (not bare \n) — the WINDOWS hosts file can get re-saved with
+        // CRLF by a native editor (Notepad, exactly what printWindowsHostsManualHelp()
+        // tells users to use) between syncs. A bare-\n pattern silently fails to
+        // match a CRLF block, so the stale block never gets removed and a second,
+        // LF-only block gets appended instead — both this method's "needs update"
+        // check AND the caller's success message look fine, but Windows resolves
+        // hosts top-down, so the untouched stale (now-duplicate) entry keeps
+        // winning. This was a real, invisible cause of "we synced it but the old
+        // IP/hosts are still what resolves".
+        $pattern = '/\r?\n?'.preg_quote($blockIdentifier, '/')."\r?\n[^\r\n]*\r?\n?/";
         $stripped = preg_replace($pattern, "\n", $current);
         $stripped = $stripped ?? $current;
 
@@ -474,9 +629,14 @@ trait InteractsWithHosts
     /**
      * True when dnsmasq is already wildcarding *.{tld} → 127.0.0.1 locally,
      * meaning individual /etc/hosts entries would be redundant.
+     * Always false on WSL2 where Windows browsers rely on the Windows hosts file.
      */
     protected function dnsmasqCoversKube(?string $tld = null): bool
     {
+        if ($this->isWsl()) {
+            return false;
+        }
+
         $tld = $tld ?? GlobalConfigData::load()->getLocalTld();
 
         if ($this->isDarwin()) {
@@ -494,6 +654,21 @@ trait InteractsWithHosts
         $result = Process::run('getent hosts larakube-probe.'.$tld)->output();
 
         return str_contains($result, '127.0.0.1');
+    }
+
+    /**
+     * Whether dnsmasq is a complete substitute for per-host hosts-file
+     * entries for $tld — on macOS/Linux that's dnsmasqCoversKube(); on WSL2
+     * it is always false because Windows svchost.exe owns UDP 0.0.0.0:53 on
+     * the host and Windows browsers resolve via the Windows hosts file.
+     */
+    protected function dnsmasqFullyCoversKube(?string $tld = null): bool
+    {
+        if ($this->isWsl()) {
+            return false;
+        }
+
+        return $this->dnsmasqCoversKube($tld);
     }
 
     /**

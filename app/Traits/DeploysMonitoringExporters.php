@@ -3,15 +3,16 @@
 namespace App\Traits;
 
 use App\Data\ConfigData;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
 use Illuminate\Support\Facades\Process;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 trait DeploysMonitoringExporters
 {
     protected function isMonitoringActive(string $kubectl = 'kubectl'): bool
     {
-        return trim(Process::run(
-            "{$kubectl} get deployment prometheus -n larakube-shared --no-headers",
-        )->output()) !== '';
+        return ToolInstance::componentDeployed($kubectl, ClusterTool::GRAFANA, 'prometheus');
     }
 
     protected function ensureMonitoringExporters(
@@ -27,7 +28,7 @@ trait DeploysMonitoringExporters
         $db = $config->getDatabase();
         if ($db && $db->exporterImage()) {
             $this->applyExporterManifest(
-                view('k8s.monitoring.exporters.database', [
+                view('k8s.grafana.exporters.database', [
                     'config' => $config,
                     'driver' => $db,
                     'namespace' => $namespace,
@@ -40,7 +41,7 @@ trait DeploysMonitoringExporters
         foreach ($config->getCacheDrivers() as $cache) {
             if ($cache->exporterImage()) {
                 $this->applyExporterManifest(
-                    view('k8s.monitoring.exporters.cache', [
+                    view('k8s.grafana.exporters.cache', [
                         'config' => $config,
                         'driver' => $cache,
                         'namespace' => $namespace,
@@ -53,9 +54,10 @@ trait DeploysMonitoringExporters
 
     private function applyExporterManifest(string $yaml, string $kubectl): void
     {
-        $tmp = tempnam(sys_get_temp_dir(), 'larakube-exporter-');
+        $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $tmp = $temporaryDirectory->path().'/exporter.yaml';
         file_put_contents($tmp, $yaml);
         Process::run("{$kubectl} apply -f {$tmp}");
-        @unlink($tmp);
+        $temporaryDirectory->delete();
     }
 }

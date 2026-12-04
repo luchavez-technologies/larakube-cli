@@ -32,7 +32,9 @@ spec:
       labels:
         app: web
     spec:
-      # The app runs as www-data; mounted PVCs (storage/, bootstrap/cache) come up
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
+      # The app runs as www-data; mounted PVCs (storage/) come up
       # root-owned on real block storage (e.g. DOKS do-block-storage), so without
       # this they'd be read-only to the app. fsGroup makes the kubelet chown the
       # volume to this GID and add it to the container's supplementary groups, so
@@ -64,6 +66,16 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+          # Gate liveness/readiness behind startup so a slow first boot
+          # (composer/artisan migrate before the server binds) can't be
+          # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.
+          startupProbe:
+            httpGet:
+              path: /up
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 30
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /up
@@ -79,12 +91,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 30
           volumeMounts:
+            # bootstrap/cache stays in the image: its package list is built with this release's vendor/.
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -134,7 +144,7 @@ metadata:
     traefik.ingress.kubernetes.io/service.serversscheme: http
 spec:
   rules:
-    - host: kitchen-sink.kube
+    - host: kitchen-sink.test
       http:
         paths:
           - path: /
@@ -146,7 +156,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - kitchen-sink.kube
+        - kitchen-sink.test
 
 
 --- FILE: base/queues-deployment.yaml ---
@@ -164,6 +174,8 @@ spec:
       labels:
         app: queues
     spec:
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
       # fsGroup so www-data can write the mounted PVC on block storage (DOKS etc.);
       # harmless on k3s local-path. See base/deployment.blade.php for the rationale.
       securityContext:
@@ -199,9 +211,6 @@ spec:
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -253,6 +262,8 @@ spec:
       labels:
         app: reverb
     spec:
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
       # fsGroup so www-data can write the mounted PVC on block storage (DOKS etc.);
       # harmless on k3s local-path. See base/deployment.blade.php for the rationale.
       securityContext:
@@ -290,9 +301,6 @@ spec:
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -348,6 +356,8 @@ spec:
     spec:
       template:
         spec:
+          # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+          enableServiceLinks: false
           # fsGroup so www-data can write the mounted PVC on block storage (DOKS
           # etc.); harmless on k3s local-path. See base/deployment.blade.php.
           securityContext:
@@ -383,9 +393,6 @@ spec:
                 - name: storage
                   mountPath: /var/www/html/storage/logs
                   subPath: logs
-                - name: storage
-                  mountPath: /var/www/html/bootstrap/cache
-                  subPath: bootstrap/cache
                 - name: storage
                   mountPath: /var/www/html/storage/framework/sessions
                   subPath: framework/sessions
@@ -445,8 +452,8 @@ kind: Namespace
 metadata:
   name: kitchen-sink-local
   labels:
-    larakube.io/project: kitchen-sink
-    larakube.io/managed-by: larakube
+    luchtech.dev/project: kitchen-sink
+    luchtech.dev/managed-by: larakube
 
 ---
 
@@ -455,7 +462,7 @@ kind: PersistentVolume
 metadata:
   name: kitchen-sink-laravel-storage-pv
   labels:
-    larakube-project: kitchen-sink
+    luchtech.dev/project: kitchen-sink
 spec:
   capacity:
     storage: 1Gi
@@ -472,7 +479,7 @@ kind: PersistentVolume
 metadata:
   name: kitchen-sink-laravel-data-pv
   labels:
-    larakube-project: kitchen-sink
+    luchtech.dev/project: kitchen-sink
 spec:
   capacity:
     storage: 1Gi
@@ -606,6 +613,7 @@ spec:
       containers:
         - name: php
           imagePullPolicy: IfNotPresent
+          args: ["sh","-c","trap 'kill -TERM \"$child\" 2>/dev/null; wait \"$child\"; exit 0' TERM INT; while true; do php artisan queue:work & child=$!; wait \"$child\"; sleep 1; done"]
           # Local dev: service connection vars (DB_*, REDIS_*, etc.) come from
           # ConfigMap/Secret via envFrom; everything else reads from .env
           # mounted on the hostPath. .env edits are live without larakube up.
@@ -693,6 +701,7 @@ spec:
       containers:
         - name: php
           imagePullPolicy: IfNotPresent
+          args: ["sh","-c","trap 'kill -TERM \"$child\" 2>/dev/null; wait \"$child\"; exit 0' TERM INT; while true; do php artisan reverb:start --host=0.0.0.0 --port=8081 & child=$!; wait \"$child\"; sleep 1; done"]
           # Local dev: service connection vars (DB_*, REDIS_*, etc.) come from
           # ConfigMap/Secret via envFrom; everything else reads from .env
           # mounted on the hostPath. .env edits are live without larakube up.
@@ -847,7 +856,7 @@ metadata:
 spec:
   tls:
     - hosts:
-        - kitchen-sink.kube
+        - kitchen-sink.test
 
 
 --- FILE: overlays/local/reverb-ingress.yaml ---
@@ -860,7 +869,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls: "true"
 spec:
   rules:
-    - host: reverb.kitchen-sink.kube
+    - host: reverb.kitchen-sink.test
       http:
         paths:
           - path: /
@@ -872,7 +881,7 @@ spec:
                   number: 8080
   tls:
     - hosts:
-        - reverb.kitchen-sink.kube
+        - reverb.kitchen-sink.test
 
 
 --- FILE: overlays/production/app-volumes.yaml ---
@@ -1024,7 +1033,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
 spec:
   rules:
-    - host: kitchen-sink.kube
+    - host: kitchen-sink.test
       http:
         paths:
           - path: /
@@ -1036,7 +1045,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - kitchen-sink.kube
+        - kitchen-sink.test
       secretName: kitchen-sink-tls
 
 

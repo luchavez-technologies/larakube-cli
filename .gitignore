@@ -4,4 +4,14 @@
 /.vscode
 /.vagrant
 .phpunit.result.cache
+# PHPStan result cache (see phpstan.neon tmpDir) — machine-local, holds absolute
+# paths, fully rebuildable. Keeping it makes analysis ~3s instead of a cold run.
+/.phpstan
 .env*
+# Generated knowledge graph — ~65MB incl. a cache/ dir, fully rebuildable from
+# source. Each contributor generates their own; see .agents/workflows/graphify.md.
+/graphify-out
+# Nested worktree checkouts used for isolated agent work — never commit a
+# full second checkout of this repo into itself.
+/.claude/worktrees
+/storage/framework/testing

@@ -12,7 +12,7 @@ use App\Enums\LaravelFeature;
 use App\Enums\OperatingSystem;
 use App\Enums\PackageManager;
 use App\Enums\PhpVersion;
-use App\Enums\ScoutDriver;
+use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 use Illuminate\Support\Arr;
@@ -71,6 +71,31 @@ trait GathersInfrastructureConfig
         }
 
         return null;
+    }
+
+    /**
+     * Apply an --email option, which answers the wizard's Let's Encrypt email
+     * question headlessly: validated like the prompt, and remembered like a
+     * prompted answer. False when the email is invalid (already reported).
+     */
+    protected function applyEmailOption(ConfigData $config): bool
+    {
+        $email = $this->option('email');
+
+        if (! is_string($email)) {
+            return true;
+        }
+
+        if ($error = $this->acmeEmailError($email)) {
+            $this->laraKubeError("--email: {$error}");
+
+            return false;
+        }
+
+        $config->setEmail($email);
+        $this->setEmail($email);
+
+        return true;
     }
 
     /**
@@ -146,12 +171,14 @@ trait GathersInfrastructureConfig
             } else {
                 $frontend = select(
                     label: 'Which frontend stack are you using?',
-                    options: array_merge([null => 'None (API or Custom)'], FrontendStack::getSelectOptions($config)),
-                    default: $detected?->value,
+                    // "None" needs a non-empty key: select() is always required,
+                    // and an empty answer fails it (headless runs throw).
+                    options: array_merge(['none' => 'None (API or Custom)'], FrontendStack::getSelectOptions($config)),
+                    default: $detected?->value ?? 'none',
                 );
 
-                if ($frontend) {
-                    $config->setFrontend(FrontendStack::from($frontend));
+                if ($stack = FrontendStack::tryFrom($frontend)) {
+                    $config->setFrontend($stack);
                 }
             }
         }
@@ -179,14 +206,14 @@ trait GathersInfrastructureConfig
 
         // 6. Security & Contact
         if (! $config->hasEmail()) {
-            $email = $this->getEmail();
+            $email = $this->validStoredEmail($this->getEmail());
 
             if (! $email) {
                 $email = text(
                     label: 'What is your email address? (used for SSL/Let\'sEncrypt)',
-                    placeholder: 'admin@example.com',
+                    placeholder: 'you@yourdomain.com',
                     required: true,
-                    validate: fn (string $value) => filter_var($value, FILTER_VALIDATE_EMAIL) ? null : 'Please enter a valid email address.',
+                    validate: fn (string $value) => $this->acmeEmailError($value),
                 );
                 $this->setEmail($email);
             }
@@ -205,11 +232,11 @@ trait GathersInfrastructureConfig
         if ($config->hasFeature(LaravelFeature::SCOUT)) {
             $driver = select(
                 label: 'Which primary search driver would you like to use for Scout?',
-                options: ScoutDriver::getSelectOptions($config),
-                default: $config->getScoutDriver()?->value ?? ScoutDriver::MEILISEARCH->value,
+                options: SearchDriver::getSelectOptions($config),
+                default: $config->getScoutDriver()?->value ?? SearchDriver::MEILISEARCH->value,
             );
 
-            $config->setScoutDriver(ScoutDriver::from($driver));
+            $config->setScoutDriver(SearchDriver::from($driver));
         }
 
         // 9. Package Manager
@@ -224,8 +251,8 @@ trait GathersInfrastructureConfig
         // 10. Object Storage
         $storage = select(
             label: 'Which primary object storage would you like to use?',
-            options: array_merge([null => 'None'], StorageDriver::getSelectOptions($config)),
-            default: $config->getObjectStorage()?->value,
+            options: array_merge(['none' => 'None'], StorageDriver::getSelectOptions($config)),
+            default: $config->getObjectStorage()?->value ?? 'none',
         );
 
         if ($driver = StorageDriver::tryFrom($storage)) {
@@ -245,7 +272,7 @@ trait GathersInfrastructureConfig
         $database = select(
             label: 'What primary database engine would you like to use?',
             options: DatabaseDriver::getSelectOptions($config),
-            default: $config->getDatabase()?->value ?? $defaultDb,
+            default: $this->primaryDatabaseDefault($config, $defaultDb),
         );
 
         $config->setDatabase(DatabaseDriver::from($database));
@@ -257,7 +284,7 @@ trait GathersInfrastructureConfig
         } else {
             $cache = select(
                 label: 'Which primary cache driver would you like to use?',
-                options: array_merge([null => 'None'], CacheDriver::getSelectOptions($config)),
+                options: array_merge(['none' => 'None'], CacheDriver::getSelectOptions($config)),
                 default: $config->getCacheDriver()?->value ?? CacheDriver::REDIS->value,
             );
 
@@ -301,5 +328,19 @@ trait GathersInfrastructureConfig
         $config->resolveDependencies();
 
         return $config;
+    }
+
+    /**
+     * What the primary database question starts at. A database named by a flag
+     * (`--postgres`) is the one the person asked for, so it leads; the
+     * engine's own default only fills in when nothing was named. Without
+     * this, a flagged database became an extra one and SQLite stayed primary,
+     * so the app never joined the Commons for the database it asked for.
+     */
+    protected function primaryDatabaseDefault(ConfigData $config, string $fallback): string
+    {
+        $named = $config->getDatabase() ?? (array_values($config->getDatabases())[0] ?? null);
+
+        return $named?->value ?? $fallback;
     }
 }

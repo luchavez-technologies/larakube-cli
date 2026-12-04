@@ -2,6 +2,7 @@
 
 namespace App\Commands\Cluster;
 
+use App\Services\Kubectl;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesEnvironmentContext;
@@ -45,7 +46,7 @@ class ClusterUsersCommand extends Command
 
             $namespace = $config->getNamespace($env);
             $context = $this->environmentContextOrCurrent($config, $env);
-            $kubectl = $this->contextKubectl($context);
+            $kubectl = Kubectl::forContext($context)->prefix();
 
             $this->line('  <fg=gray>Environment:</> <fg=cyan>'.$env.'</>  <fg=gray>·</> <fg=cyan>'.$namespace.'</>  <fg=gray>·</> <fg=cyan>'.($context ?? 'current context').'</>');
             $this->laraKubeNewLine();
@@ -63,7 +64,7 @@ class ClusterUsersCommand extends Command
         }
         $this->line('  <fg=gray>Context:</> <fg=cyan>'.$context.'</>');
         $this->laraKubeNewLine();
-        $kubectl = $this->contextKubectl($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
 
         if ($arg === '') {
             return $this->listUsers($kubectl);
@@ -75,7 +76,7 @@ class ClusterUsersCommand extends Command
     /** List every identity (teammates + deploy SA) bound to one namespace. */
     protected function showAccess(string $kubectl, string $namespace): int
     {
-        $bindings = $this->kubectlItems($kubectl.' get rolebinding -n '.escapeshellarg($namespace).' -l app.kubernetes.io/managed-by=larakube -o json 2>/dev/null');
+        $bindings = $this->kubectlItems($kubectl.' get rolebinding -n '.escapeshellarg($namespace).' -l app.kubernetes.io/managed-by=larakube -o json');
 
         if (empty($bindings)) {
             $this->laraKubeInfo("No LaraKube access grants in '{$namespace}'.");
@@ -87,15 +88,15 @@ class ClusterUsersCommand extends Command
 
         // One lookup of teammate SAs → friendly person names for the rows.
         $people = [];
-        foreach ($this->kubectlItems($kubectl.' get sa -A -l larakube.dev/access-user -o json 2>/dev/null') as $sa) {
+        foreach ($this->kubectlItems($kubectl.' get sa -A -l '.\App\Support\Labels::ACCESS_USER.' -o json') as $sa) {
             $n = $sa['metadata']['name'] ?? '';
-            $people[$n] = $sa['metadata']['annotations']['larakube.dev/person'] ?? $n;
+            $people[$n] = $sa['metadata']['annotations'][\App\Support\Labels::PERSON] ?? $n;
         }
 
         $rows = [];
         foreach ($bindings as $rb) {
             $role = $rb['roleRef']['name'] ?? '?';
-            $teammate = isset($rb['metadata']['labels']['larakube.dev/access-user']);
+            $teammate = isset($rb['metadata']['labels'][\App\Support\Labels::ACCESS_USER]);
             foreach ($rb['subjects'] ?? [] as $s) {
                 if (($s['kind'] ?? '') !== 'ServiceAccount') {
                     continue;
@@ -117,13 +118,13 @@ class ClusterUsersCommand extends Command
     /** List larakube-managed deploy SAs and teammate identities across the cluster. */
     protected function listUsers(string $kubectl): int
     {
-        $items = $this->kubectlItems($kubectl.' get sa -A -l app.kubernetes.io/managed-by=larakube -o json 2>/dev/null');
+        $items = $this->kubectlItems($kubectl.' get sa -A -l app.kubernetes.io/managed-by=larakube -o json');
 
         // Teammates carry an access-user label; everything else is a deploy SA.
         $deployers = [];
         $teammates = [];
         foreach ($items as $sa) {
-            if (isset($sa['metadata']['labels']['larakube.dev/access-user'])) {
+            if (isset($sa['metadata']['labels'][\App\Support\Labels::ACCESS_USER])) {
                 $teammates[] = $sa;
             } else {
                 $deployers[] = $sa;
@@ -143,7 +144,7 @@ class ClusterUsersCommand extends Command
                 $ns = $sa['metadata']['namespace'] ?? '';
                 $name = $sa['metadata']['name'] ?? '';
                 $labels = $sa['metadata']['labels'] ?? [];
-                $rows[] = [$ns, $name, $labels['larakube.dev/app'] ?? '—', $labels['larakube.dev/env'] ?? '—', $this->tokenStatus($kubectl, $ns, $name)];
+                $rows[] = [$ns, $name, $labels[\App\Support\Labels::APP] ?? '—', $labels[\App\Support\Labels::ENV] ?? '—', $this->tokenStatus($kubectl, $ns, $name)];
             }
             $this->line('  <fg=green>Deploy credentials</>');
             table(['Namespace', 'ServiceAccount', 'App', 'Env', 'CI token'], $rows);
@@ -154,7 +155,7 @@ class ClusterUsersCommand extends Command
             $rows = [];
             foreach ($teammates as $sa) {
                 $name = $sa['metadata']['name'] ?? '';
-                $person = $sa['metadata']['annotations']['larakube.dev/person'] ?? $name;
+                $person = $sa['metadata']['annotations'][\App\Support\Labels::PERSON] ?? $name;
                 $rows[] = [$person, $name, $this->teammateAccess($kubectl, $name)];
             }
             $this->laraKubeNewLine();
@@ -165,15 +166,28 @@ class ClusterUsersCommand extends Command
         return 0;
     }
 
-    /** A teammate's bindings as a "namespace:role" summary, read live. */
+    /** A teammate's bindings as a "namespace:role" summary, read live — including any cluster-wide grant. */
     protected function teammateAccess(string $kubectl, string $sa): string
     {
-        $out = trim(Process::run(
-            "{$kubectl} get rolebinding -A -l larakube.dev/access-user=".escapeshellarg($sa)
+        $parts = [];
+
+        $clusterOut = trim(Process::run(
+            "{$kubectl} get clusterrolebinding -l ".\App\Support\Labels::ACCESS_USER.'='.escapeshellarg($sa)
+            .' -o jsonpath='.escapeshellarg('{range .items[*]}{.roleRef.name}{"  "}{end}'),
+        )->output());
+        foreach (array_filter(explode(' ', $clusterOut)) as $role) {
+            $parts[] = "cluster:{$role}";
+        }
+
+        $nsOut = trim(Process::run(
+            "{$kubectl} get rolebinding -A -l ".\App\Support\Labels::ACCESS_USER.'='.escapeshellarg($sa)
             .' -o jsonpath='.escapeshellarg('{range .items[*]}{.metadata.namespace}{":"}{.roleRef.name}{"  "}{end}'),
         )->output());
+        if ($nsOut !== '') {
+            $parts[] = $nsOut;
+        }
 
-        return $out !== '' ? $out : '— (no apps)';
+        return $parts !== [] ? implode('  ', $parts) : '— (no apps)';
     }
 
     /** Show the LIVE Role rules + binding/token state for one namespace's deployer. */

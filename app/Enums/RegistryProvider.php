@@ -10,7 +10,8 @@ enum RegistryProvider: string
             self::GHCR => 'GitHub Container Registry (GHCR)',
             self::DOCKERHUB => 'Docker Hub',
             self::GITLAB => 'GitLab Container Registry',
-            self::GITEA => 'Gitea Container Registry',
+            self::FORGEJO => 'Forgejo Container Registry',
+            self::GAR => 'Google Artifact Registry (GAR)',
         };
     }
 
@@ -20,7 +21,8 @@ enum RegistryProvider: string
             self::GHCR => 'ghcr.io',
             self::DOCKERHUB => 'docker.io',
             self::GITLAB => 'registry.gitlab.com',
-            self::GITEA => 'git.dev.test',
+            self::FORGEJO => 'git.dev.test',
+            self::GAR => 'docker.pkg.dev',
         };
     }
 
@@ -30,7 +32,8 @@ enum RegistryProvider: string
             self::GHCR => $githubRepo,
             self::DOCKERHUB => $githubRepo,
             self::GITLAB => $githubRepo,
-            self::GITEA => $githubRepo,
+            self::FORGEJO => $githubRepo,
+            self::GAR => $githubRepo,
         };
     }
 
@@ -42,5 +45,6 @@ enum RegistryProvider: string
     case GHCR = 'ghcr';
     case DOCKERHUB = 'dockerhub';
     case GITLAB = 'gitlab';
-    case GITEA = 'gitea';
+    case FORGEJO = 'forgejo';
+    case GAR = 'gar';
 }

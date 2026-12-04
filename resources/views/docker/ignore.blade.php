@@ -18,15 +18,42 @@ docker-*.yml
 # Secrets & Environment
 .env*
 
-# Dependencies
-# We allow these to support building assets/dependencies on GitHub Runners
-@if($config->getGithubActions())
-# node_modules
-# vendor
-@else
-node_modules
-vendor
+# Next.js build output — rebuilt inside the image; never ship the host's copy.
+.next
+@if($config->framework === \App\Enums\AppFramework::WORDPRESS)
+
+# WordPress uploads live on a volume, never in the image.
+web/app/uploads/*
 @endif
+
+@if($config->framework === \App\Enums\AppFramework::DOTNET)
+# Build output: the image restores and publishes it itself.
+bin
+obj
+@elseif($config->framework === \App\Enums\AppFramework::AXUM)
+# Build output: the image compiles for its own platform.
+target
+@elseif($config->framework === \App\Enums\AppFramework::SPRINGBOOT)
+# Build output and Gradle's cache: the image builds the jar itself.
+build
+.gradle
+@endif
+@if($config->framework?->usesNpm())
+# Dependencies and build output: the image runs `npm ci` and the build itself.
+# A host node_modules copied over them carries the wrong platform's binaries.
+node_modules
+dist
+build
+.astro
+.docusaurus
+@else
+# vendor/ ships in the image: every build path runs composer install first
+# (CI jobs and cloud:deploy alike), and the deploy stage copies the context.
+@if(! $config->getGithubActions())
+node_modules
+@endif
+@endif
+@unless($config->framework !== null && ! $config->framework->isPhp())
 
 # Laravel Specifics
 # Vite HMR marker. If this ships in an image, Laravel's Vite directive serves
@@ -42,3 +69,4 @@ storage/logs/*
 !storage/framework/sessions/.gitignore
 !storage/framework/views/.gitignore
 !storage/logs/.gitignore
+@endunless

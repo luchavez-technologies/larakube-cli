@@ -4,6 +4,7 @@ namespace App\Commands\Companion;
 
 use App\Data\GlobalConfigData;
 use App\Enums\CompanionDriver;
+use App\Services\Kubectl;
 use App\Traits\InteractsWithHosts;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
@@ -26,7 +27,7 @@ class CompanionAddCommand extends Command
     {
         $this->renderHeader();
 
-        if (! Process::run('kubectl get namespace larakube-system --no-headers')->successful()) {
+        if (! Process::run(Kubectl::current()->prefix().' get namespace larakube-system --no-headers')->successful()) {
             $this->error('  The larakube-system namespace does not exist yet.');
             $this->line('  Run <fg=yellow>larakube cluster:setup</> or <fg=yellow>larakube up</> first.');
 
@@ -50,11 +51,22 @@ class CompanionAddCommand extends Command
         $tld = GlobalConfigData::load()->getLocalTld();
         $host = "{$companion->value}.{$tld}";
 
-        $this->withSpin("Installing {$companion->getLabel()}...", function () use ($companion) {
-            $this->deployCompanion($companion);
+        $deployError = null;
+        $deployed = $this->withSpin("Installing {$companion->getLabel()}...", function () use ($companion, &$deployError) {
+            $result = $this->deployCompanion($companion);
+            $deployError = $result->error;
 
-            return true;
+            return $result->ok;
         });
+
+        if (! $deployed) {
+            $this->laraKubeError("Failed to install {$companion->getLabel()}.");
+            if ($deployError) {
+                $this->line("  <fg=red>{$deployError}</>");
+            }
+
+            return 1;
+        }
 
         $this->ensureHostsAreSet([$host], 'larakube-companions');
 

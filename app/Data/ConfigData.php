@@ -7,6 +7,7 @@ use App\Contracts\HasEnvironmentVariables;
 use App\Contracts\HasHosts;
 use App\Contracts\HasPodName;
 use App\Contracts\RequiresPhpExtensions;
+use App\Enums\AppFramework;
 use App\Enums\Blueprint;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
@@ -17,10 +18,12 @@ use App\Enums\LaravelFeature;
 use App\Enums\OperatingSystem;
 use App\Enums\PackageManager;
 use App\Enums\PhpVersion;
-use App\Enums\ScoutDriver;
+use App\Enums\RegistryProvider;
+use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\SharedClusterService;
 use App\Enums\StorageDriver;
+use App\Services\Kubectl;
 use App\Traits\InteractsWithJsonFile;
 use App\Traits\LaraKubeOutput;
 use BackedEnum;
@@ -28,6 +31,7 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Spatie\LaravelData\Data;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class ConfigData extends Data
 {
@@ -47,6 +51,9 @@ class ConfigData extends Data
     /** Pinned k3s version — installed locally (cluster:setup), remotely (cloud:provision), and bundled. */
     const string DEFAULT_K3S_VERSION = 'v1.36.2+k3s1';
 
+    /** The Traefik image every cluster runs (VPS, managed, local and air-gapped bundles). */
+    const string TRAEFIK_IMAGE = 'traefik:v3.7.19';
+
     /** Conservative default pod resources, applied to every app pod and overridable per env/component. */
     const array DEFAULT_RESOURCES = [
         'requests' => ['cpu' => '50m', 'memory' => '128Mi'],
@@ -57,6 +64,7 @@ class ConfigData extends Data
         public string $id = '',
         public ?string $name = null,
         public ?string $path = null,
+        public ?AppFramework $framework = null,
         /** @var array<Blueprint> */
         public array $blueprints = [],
         public ?ServerVariation $serverVariation = null,
@@ -74,8 +82,8 @@ class ConfigData extends Data
         public array $additionalExtensions = [],
         /** @var array<LaravelFeature> */
         public array $features = [],
-        public ?ScoutDriver $scoutDriver = null,
-        /** @var array<ScoutDriver> */
+        public ?SearchDriver $scoutDriver = null,
+        /** @var array<SearchDriver> */
         public array $scoutDrivers = [],
         public ?PackageManager $packageManager = null,
         public ?StorageDriver $objectStorage = null,
@@ -102,6 +110,18 @@ class ConfigData extends Data
         public bool $isScaffolding = false,
         public bool $withCompanions = true,
         public bool $provisionTestDb = false,
+        /**
+         * Whether the generated static-site Caddyfile sends
+         * Strict-Transport-Security. Default on — every LaraKube deploy sits
+         * behind Traefik + cert-manager, so HTTPS is normally there from the
+         * start. Opt out with `init --no-hsts` (or by hand-editing a locked
+         * Caddyfile) for a project whose apex domain has HTTP-only
+         * subdomains, or whose TLS rollout isn't complete yet: HSTS's
+         * `includeSubDomains` is cached by the browser for up to a year once
+         * sent, so a subdomain that briefly serves plain HTTP during initial
+         * cert issuance gets hard-blocked instead of just cert-warned.
+         */
+        public bool $hsts = true,
         public array $lockedFiles = [],
         /** @var array<int, string> */
         public array $watchPaths = [
@@ -127,6 +147,22 @@ class ConfigData extends Data
          * @var array<string, mixed>
          */
         public array $cloud = [],
+
+        /**
+         * Project-scoped Cloudflare API token, persisted ONLY to the gitignored
+         * .larakube.local.json (never the committed blueprint). Lets two clusters
+         * on different domains each carry a zone-scoped token, so their ExternalDNS
+         * instances can't create/delete each other's records. Null → fall back to
+         * the operator's global token.
+         */
+        public ?string $cloudflareToken = null,
+        /**
+         * Project-wide environment-key classification overrides written by
+         * `larakube env:mark` (ADR 0042). Exceptions only; values live in `.env.<env>`.
+         *
+         * @var array<string, array{secret?: bool, build?: bool}>
+         */
+        public array $envKeys = [],
     ) {
         if (empty($this->id)) {
             $this->id = (string) Str::uuid();
@@ -168,6 +204,27 @@ class ConfigData extends Data
             }
             $this->cloud = [];
         }
+
+        if ($this->envKeys !== []) {
+            $normalized = [];
+            foreach ($this->envKeys as $key => $rule) {
+                if (! is_string($key) || $key === '' || ! is_array($rule)) {
+                    continue;
+                }
+                $entry = [];
+                if (array_key_exists('secret', $rule)) {
+                    $entry['secret'] = (bool) $rule['secret'];
+                }
+                if (array_key_exists('build', $rule)) {
+                    $entry['build'] = (bool) $rule['build'];
+                }
+                if ($entry !== []) {
+                    $normalized[$key] = $entry;
+                }
+            }
+            ksort($normalized);
+            $this->envKeys = $normalized;
+        }
     }
 
     // --- 🧬 DATA HELPERS ---
@@ -204,6 +261,46 @@ class ConfigData extends Data
     {
         $relative = str_replace($this->getPath().'/', '', $path);
         $this->lockedFiles = array_values(array_diff($this->lockedFiles, [$relative]));
+    }
+
+    /**
+     * @return array<string, array{secret?: bool, build?: bool}>
+     */
+    public function getEnvKeys(): array
+    {
+        return $this->envKeys;
+    }
+
+    public function setEnvKeyOverride(string $key, ?bool $secret = null, ?bool $build = null): void
+    {
+        $entry = $this->envKeys[$key] ?? [];
+
+        if ($secret !== null) {
+            $entry['secret'] = $secret;
+            if ($secret === true) {
+                unset($entry['build']);
+            }
+        }
+
+        if ($build !== null) {
+            $entry['build'] = $build;
+        }
+
+        if ($entry !== []) {
+            $this->envKeys[$key] = $entry;
+            ksort($this->envKeys);
+        }
+    }
+
+    public function resetEnvKeyOverride(string $key): bool
+    {
+        if (! array_key_exists($key, $this->envKeys)) {
+            return false;
+        }
+
+        unset($this->envKeys[$key]);
+
+        return true;
     }
 
     public function getPath(): string
@@ -320,6 +417,11 @@ class ConfigData extends Data
         return $this->provisionTestDb;
     }
 
+    public function getHsts(): bool
+    {
+        return $this->hsts;
+    }
+
     public function hasFeatures(): bool
     {
         return ! empty($this->getFeatures());
@@ -348,8 +450,12 @@ class ConfigData extends Data
         ]), SORT_REGULAR);
     }
 
-    public function getCacheDriver(): CacheDriver
+    public function getCacheDriver(): ?CacheDriver
     {
+        if ($this->framework?->isServerApp()) {
+            return $this->cacheDriver;
+        }
+
         return $this->cacheDriver ?? CacheDriver::DATABASE;
     }
 
@@ -440,6 +546,30 @@ class ConfigData extends Data
     public function getPlex(string $environment): array
     {
         return $this->getEnvironment($environment)?->plex ?? [];
+    }
+
+    /**
+     * Services that do NOT run in this project's namespace for this env.
+     *
+     * The invariant `plex ⊆ managed` is not enforced at write time (the two
+     * lists are set by different commands), so every decision about deployment
+     * SHAPE — skip the workload, write a delete-patch, skip the volumes, don't
+     * make an init container wait on a pod that isn't there — must ask this,
+     * never getManaged() alone. Reading `managed` by itself is what let a
+     * Plex-joined project keep deploying its own Postgres/Redis/SeaweedFS.
+     *
+     * Deliberately NOT used by the data-safety guards in plex:join/plex:migrate:
+     * those must distinguish "actually joined" from "claims to be joined", or
+     * they would skip the existing-data check and strand a live volume.
+     *
+     * @return array<int, string>
+     */
+    public function getExternallyHosted(string $environment): array
+    {
+        return array_values(array_unique(array_merge(
+            $this->getManaged($environment),
+            $this->getPlex($environment),
+        )));
     }
 
     /**
@@ -625,7 +755,7 @@ class ConfigData extends Data
             $manageable = match (true) {
                 $component instanceof DatabaseDriver => $component->dbPort() > 0,
                 $component instanceof CacheDriver => $component->dbPort() > 0,
-                $component instanceof ScoutDriver => $component !== ScoutDriver::DATABASE,
+                $component instanceof SearchDriver => $component !== SearchDriver::DATABASE,
                 $component instanceof StorageDriver => true,
                 default => false,
             };
@@ -642,8 +772,7 @@ class ConfigData extends Data
      * Ingress controller for a given env. Each env can pick its own
      * controller — staging on Traefik, QA on Nginx, production on AWS ALB
      * is a legitimate setup when envs live in separate VPCs. Falls back
-     * to Traefik for envs that don't specify one (k3d's default; matches
-     * local reality).
+     * to Traefik for envs that don't specify one (matches local reality).
      */
     public function getIngress(string $environment): IngressController
     {
@@ -702,9 +831,9 @@ class ConfigData extends Data
         $registry = $this->getRegistry($environment);
         if ($registry) {
             return match ($registry->provider) {
-                \App\Enums\RegistryProvider::GITEA => 'gitea-login',
-                \App\Enums\RegistryProvider::DOCKERHUB => 'dockerhub-login',
-                \App\Enums\RegistryProvider::GITLAB => 'gitlab-login',
+                RegistryProvider::FORGEJO => 'forgejo-login',
+                RegistryProvider::DOCKERHUB => 'dockerhub-login',
+                RegistryProvider::GITLAB => 'gitlab-login',
                 default => 'ghcr-login',
             };
         }
@@ -719,7 +848,27 @@ class ConfigData extends Data
      */
     public function getIngressAnnotations(string $environment): array
     {
-        return $this->getEnvironment($environment)?->ingressAnnotations ?? [];
+        $annotations = $this->getEnvironment($environment)?->ingressAnnotations ?? [];
+
+        if ($environment !== 'local' && $this->isProxied($environment)) {
+            $annotations['external-dns.alpha.kubernetes.io/cloudflare-proxied'] = 'true';
+        }
+
+        return $annotations;
+    }
+
+    public function isProxied(string $environment): bool
+    {
+        return $this->getEnvironment($environment)?->proxied ?? false;
+    }
+
+    public function setProxied(string $environment, bool $proxied): self
+    {
+        if ($envData = $this->getEnvironment($environment)) {
+            $envData->proxied = $proxied;
+        }
+
+        return $this;
     }
 
     public function getRegistry(string $environment): ?RegistryData
@@ -727,7 +876,17 @@ class ConfigData extends Data
         return $this->getEnvironment($environment)?->registry;
     }
 
-    public function getScoutDriver(): ?ScoutDriver
+    /**
+     * Resolve the security audit policy for an environment. Returns the
+     * persisted config or sensible defaults (audit ON, strict OFF, tests OFF).
+     */
+    public function getSecurityAudit(string $environment): SecurityAuditData
+    {
+        return $this->getEnvironment($environment)?->securityAudit
+            ?? new SecurityAuditData;
+    }
+
+    public function getScoutDriver(): ?SearchDriver
     {
         return $this->scoutDriver;
     }
@@ -816,7 +975,7 @@ class ConfigData extends Data
      */
     public function getStrategy(?string $environment = null): DeploymentStrategy
     {
-        // Local is always a single node (k3d/k3s on one machine), so its
+        // Local is always a single node (k3s on one machine), so its
         // volumes are ReadWriteOnce regardless of the project/prod strategy.
         if ($environment === 'local') {
             return DeploymentStrategy::SINGLE_NODE;
@@ -960,6 +1119,19 @@ class ConfigData extends Data
         return $this;
     }
 
+    /** Project-scoped Cloudflare token (gitignored local file), or null to use the global one. */
+    public function getCloudflareToken(): ?string
+    {
+        return $this->cloudflareToken !== null && $this->cloudflareToken !== '' ? $this->cloudflareToken : null;
+    }
+
+    public function setCloudflareToken(?string $token): self
+    {
+        $this->cloudflareToken = $token !== null && trim($token) !== '' ? trim($token) : null;
+
+        return $this;
+    }
+
     public function getAdditionalExtensions(): array
     {
         return $this->additionalExtensions;
@@ -1019,7 +1191,7 @@ class ConfigData extends Data
         return $this;
     }
 
-    public function setScoutDriver(?ScoutDriver $driver): self
+    public function setScoutDriver(?SearchDriver $driver): self
     {
         $this->scoutDriver = $driver;
 
@@ -1166,7 +1338,7 @@ class ConfigData extends Data
 
     public function setScoutDrivers(array $ds): self
     {
-        $this->scoutDrivers = array_map(fn ($d) => is_string($d) ? ScoutDriver::from($d) : $d, $ds);
+        $this->scoutDrivers = array_map(fn ($d) => is_string($d) ? SearchDriver::from($d) : $d, $ds);
 
         return $this;
     }
@@ -1214,7 +1386,7 @@ class ConfigData extends Data
         return $this;
     }
 
-    public function addScoutDriver(ScoutDriver ...$ds): self
+    public function addScoutDriver(SearchDriver ...$ds): self
     {
         foreach ($ds as $d) {
             $this->scoutDrivers[] = $d;
@@ -1308,7 +1480,7 @@ class ConfigData extends Data
         // Don't wait on services that are external in this env (managed/Plex) —
         // they're not in the app's namespace, so an in-namespace `nc <pod>` would
         // never resolve (the app connects to them directly on boot).
-        $managed = $this->getManaged($environment);
+        $managed = $this->getExternallyHosted($environment);
 
         return array_values(array_filter(
             [$this->database, $this->cacheDriver],
@@ -1336,7 +1508,7 @@ class ConfigData extends Data
                     $port = match (true) {
                         $dep instanceof DatabaseDriver => $dep->dbPort() ?: null,
                         $dep instanceof CacheDriver => $dep->dbPort() ?: null,
-                        $dep instanceof ScoutDriver => $dep === ScoutDriver::DATABASE ? null : $dep->port(),
+                        $dep instanceof SearchDriver => $dep === SearchDriver::DATABASE ? null : $dep->port(),
                         $dep instanceof StorageDriver => $dep->port(),
                         default => null,
                     };
@@ -1408,6 +1580,11 @@ class ConfigData extends Data
     {
         $webHost = $this->getEnvironment($environment)?->hosts['web'] ?? null;
 
+        // A project made public by `share` uses its public name, local or not.
+        if ($publicWeb = $this->getEnvironment($environment)?->publicHosts['web'] ?? null) {
+            return "https://{$publicWeb}";
+        }
+
         // Any non-local env with a configured web host wins. This is the
         // path that lets users rename "production" to "main" or add a
         // "staging" env without code changes — the env name no longer
@@ -1467,23 +1644,27 @@ class ConfigData extends Data
      *      as getServiceHost; e.g. grafana-app.example.com until overridden).
      *   4. Fallback → {prefix}.{global TLD}.
      */
-    public function getSharedServiceHost(SharedClusterService $service, string $environment = 'local'): string
+    public function getSharedServiceHost(SharedClusterService $service, string $environment = 'local', string $instance = ''): string
     {
+        $isDefault = $instance === '';
+
         $envData = $this->getEnvironment($environment);
 
-        if ($envData && isset($envData->hosts[$service->value])) {
+        if ($isDefault && $envData && isset($envData->hosts[$service->value])) {
             return $envData->hosts[$service->value];
         }
 
         if ($environment === 'local') {
-            return $service->hostFor(GlobalConfigData::load()->getLocalTld());
+            return $service->hostFor(GlobalConfigData::load()->getLocalTld(), $instance);
         }
 
         if ($envData && isset($envData->hosts['web'])) {
-            return "{$service->hostPrefix()}-{$envData->hosts['web']}";
+            $suffix = $isDefault ? '' : "-{$instance}";
+
+            return "{$service->hostPrefix()}{$suffix}-{$envData->hosts['web']}";
         }
 
-        return $service->hostFor(GlobalConfigData::load()->getLocalTld());
+        return $service->hostFor(GlobalConfigData::load()->getLocalTld(), $instance);
     }
 
     public function getPhpImage(bool $isCli = false): string
@@ -1491,21 +1672,96 @@ class ConfigData extends Data
         $osSuffix = $this->getOs()?->getSuffix() ?? '';
         $variation = $isCli ? 'cli' : $this->serverVariation?->value ?? 'fpm-nginx';
 
-        return "serversideup/php:{$this->getPhpVersion()->value}-$variation$osSuffix";
+        return "docker.io/serversideup/php:{$this->getPhpVersion()->value}-$variation$osSuffix";
     }
 
     // --- 🔐 ENVIRONMENT AGGREGATION ---
 
+    public function getSecretName(): string
+    {
+        return $this->framework === null || $this->framework === AppFramework::LARAVEL
+            ? 'laravel-secrets'
+            : 'app-secrets';
+    }
+
+    public function getConfigMapName(): string
+    {
+        return $this->framework === null || $this->framework === AppFramework::LARAVEL
+            ? 'laravel-config'
+            : 'app-config';
+    }
+
+    public function getLegacySecretName(): string
+    {
+        return 'laravel-secrets';
+    }
+
+    public function getLegacyConfigMapName(): string
+    {
+        return 'laravel-config';
+    }
+
+    public function isPhp(): bool
+    {
+        return $this->framework === null || $this->framework->isPhp();
+    }
+
+    public function isLaravel(): bool
+    {
+        return $this->framework === null || $this->framework->isLaravel();
+    }
+
     public function getAllEnvironmentVariables(string $environment = 'local'): array
     {
-        return array_merge(
+        $values = array_merge(
             $this->getAllPublicEnvironmentVariables($environment),
             $this->getAllSecretEnvironmentVariables($environment),
         );
+
+        // Outside local, a service hosted outside the cluster (e.g. AWS RDS) has connection values
+        // only the user knows: never emit in-cluster defaults that would overwrite them.
+        if ($environment !== 'local') {
+            foreach (array_keys($this->externalServiceEnvironmentKeys($environment)) as $key) {
+                unset($values[$key]);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * Connection keys of the services this environment hosts outside the cluster (managed, not Plex).
+     *
+     * @return array<string, true>
+     */
+    public function externalServiceEnvironmentKeys(string $environment): array
+    {
+        $external = array_diff($this->getManaged($environment), $this->getPlex($environment));
+        $keys = [];
+        foreach ($this->getComponents($environment) as $component) {
+            if ($component instanceof BackedEnum && in_array($component->value, $external, true)
+                && method_exists($component, 'getEnvironmentVariables')) {
+                foreach (array_keys($component->getEnvironmentVariables($this)) as $key) {
+                    $keys[$key] = true;
+                }
+            }
+        }
+
+        return $keys;
     }
 
     public function getAllPublicEnvironmentVariables(string $environment = 'local'): array
     {
+        // A static site's environment is ONLY what its bundler compiles in —
+        // VITE_/PUBLIC_/NEXT_PUBLIC_ vars, written by data:wire. Everything
+        // below is Laravel's: APP_URL, ASSET_URL, MAIL_*, and the APP_ENV /
+        // APP_DEBUG safeguards that exist because Laravel keys isProduction()
+        // on them. None of it is read by Vite, by Caddy, or by the bundle, so
+        // emitting it into .env.{env} is noise that looks like configuration.
+        if ($this->framework?->isStaticSpa()) {
+            return [];
+        }
+
         $envs = $this->serverVariation?->getPublicEnvironmentVariables($this, $environment) ?? [];
         $envs = array_merge([
             'APP_URL' => $this->getAppUrl($environment),
@@ -1536,6 +1792,17 @@ class ConfigData extends Data
             }
         }
 
+        // Bedrock refuses to boot without these, and reads none of Laravel's APP_* keys.
+        if ($this->framework === AppFramework::WORDPRESS) {
+            $envs['WP_ENV'] = match ($environment) {
+                'local' => 'development',
+                'staging' => 'staging',
+                default => 'production',
+            };
+            $envs['WP_HOME'] = $this->getAppUrl($environment);
+            $envs['WP_SITEURL'] = $this->getAppUrl($environment).'/wp';
+        }
+
         // Cloud environments deploy production-safe: APP_ENV=production (hardcoded,
         // NOT the env name) + debug OFF, instead of inheriting local/true from the
         // scaffolded .env. Hardcoded because Laravel keys its safeguards on exactly
@@ -1552,6 +1819,14 @@ class ConfigData extends Data
 
     public function getAllSecretEnvironmentVariables(string $environment = 'local'): array
     {
+        // Emphatically nothing for a static site. There is no server to read a
+        // secret, and a bundler that later gained a VITE_-prefixed alias would
+        // compile it straight into a public asset — so the safe number of
+        // secrets in a static project's .env is zero.
+        if ($this->framework?->isStaticSpa()) {
+            return [];
+        }
+
         $envs = $this->serverVariation?->getSecretEnvironmentVariables($this, $environment) ?? [];
 
         if ($environment === 'local') {
@@ -1568,6 +1843,38 @@ class ConfigData extends Data
         }
 
         return $envs;
+    }
+
+    /**
+     * Key names a Plex-backed component would have contributed to
+     * getAllPublicEnvironmentVariables()/getAllSecretEnvironmentVariables()
+     * for this environment, had it not been skipped by the isPlexBacked()
+     * gate in both methods above. Plex/OpenBao owns these values (host,
+     * db/user/password) — the local .env is expected to diverge from
+     * whatever's live once a rotation happens, so callers comparing file vs.
+     * cluster (dotenv --strict) or deciding what's safe to push
+     * (dotenv:push) need to treat these as "not drift", not silently ignore
+     * them from the comparison entirely.
+     *
+     * @return array<int, string>
+     */
+    public function getPlexManagedKeys(string $environment): array
+    {
+        $keys = [];
+
+        foreach ($this->getComponents($environment) as $component) {
+            if ($component instanceof HasEnvironmentVariables
+                && ! ($component instanceof ServerVariation)
+                && $this->isPlexBacked($component, $environment)) {
+                $keys = array_merge(
+                    $keys,
+                    array_keys($component->getPublicEnvironmentVariables($this, $environment)),
+                    array_keys($component->getSecretEnvironmentVariables($this, $environment)),
+                );
+            }
+        }
+
+        return array_values(array_unique($keys));
     }
 
     /**
@@ -1611,6 +1918,13 @@ class ConfigData extends Data
     public function getAllPhpExtensions(): array
     {
         $extensions = $this->additionalExtensions;
+
+        // The framework is NOT in getComponents() (which ~10 other loops read),
+        // so it is folded in here rather than widening that set.
+        if ($this->framework instanceof RequiresPhpExtensions) {
+            $extensions = array_merge($extensions, $this->framework->getPhpExtensions());
+        }
+
         foreach ($this->getComponents() as $component) {
             if ($component instanceof RequiresPhpExtensions) {
                 $extensions = array_merge($extensions, $component->getPhpExtensions());
@@ -1706,6 +2020,25 @@ class ConfigData extends Data
 
     // --- 💾 PERSISTENCE ---
 
+    /**
+     * The blueprint a static site starts from — shared by the `:new`
+     * scaffolders and `init`, so an adopted project matches a scaffolded one.
+     */
+    public static function forStaticSite(AppFramework $framework, string $name, string $path, PackageManager $packageManager): self
+    {
+        $config = new self(id: $name, name: $name, path: $path, framework: $framework);
+        $config->setEnvironments(['local']);
+        $config->setPackageManager($packageManager);
+
+        // Default watchPaths are Laravel's (app/, bootstrap/, routes/, …),
+        // none of which exist in a static site.
+        if ($paths = $framework->staticWatchPaths()) {
+            $config->watchPaths = $paths;
+        }
+
+        return $config;
+    }
+
     public static function loadFromFile(?string $directory = null): self
     {
         $directory = $directory ?: getcwd();
@@ -1725,6 +2058,17 @@ class ConfigData extends Data
             if (isset($envLocal['cloud'])) {
                 $data['environments'][$env]['cloud'] = $envLocal['cloud'];
             }
+
+            // The public names `share` made: they are this machine's hosts for the environment.
+            if (! empty($envLocal['publicHosts']) && is_array($envLocal['publicHosts'])) {
+                $data['environments'][$env]['publicHosts'] = $envLocal['publicHosts'];
+                $data['environments'][$env]['hosts'] = array_merge($data['environments'][$env]['hosts'] ?? [], $envLocal['publicHosts']);
+            }
+        }
+
+        // Project-scoped Cloudflare token lives only in the gitignored local file.
+        if (! empty($local['cloudflareToken'])) {
+            $data['cloudflareToken'] = $local['cloudflareToken'];
         }
 
         return self::from($data);
@@ -1743,8 +2087,15 @@ class ConfigData extends Data
         //    back to cwd), which shouldn't be committed or shared between machines.
         //  - cloud: legacy top-level cloud map; migrated into environments[env].cloud
         //    by the constructor, so it's always empty here and never written back.
+        // cloudflareToken is a secret that only ever lives in the gitignored
+        // local file — strip it from the committed blueprint here and re-add it
+        // to $local below.
         $data = $this->toArray();
-        unset($data['isScaffolding'], $data['path'], $data['cloud']);
+        $cloudflareToken = $data['cloudflareToken'] ?? null;
+        unset($data['isScaffolding'], $data['path'], $data['cloud'], $data['cloudflareToken']);
+        if (($data['envKeys'] ?? []) === []) {
+            unset($data['envKeys']);
+        }
 
         // Split the per-env cloud CONNECTIONS into the gitignored local file —
         // server IP, SSH user/port, key path, managed kube-context are operator/
@@ -1754,6 +2105,15 @@ class ConfigData extends Data
         foreach (($data['environments'] ?? []) as $env => $envData) {
             $cloud = $envData['cloud'] ?? null;
             unset($data['environments'][$env]['cloud']);   // strip from the committed blueprint
+
+            // Public names name the machine: they go to the local file, and leave the committed hosts.
+            $public = is_array($envData['publicHosts'] ?? null) ? $envData['publicHosts'] : [];
+            unset($data['environments'][$env]['publicHosts']);
+
+            if ($public !== []) {
+                $data['environments'][$env]['hosts'] = array_diff_key($data['environments'][$env]['hosts'] ?? [], $public);
+                $local['environments'][$env]['publicHosts'] = $public;
+            }
 
             if (! is_array($cloud) || $cloud === []) {
                 continue;
@@ -1767,14 +2127,19 @@ class ConfigData extends Data
                 unset($cloud['context'], $cloud['provider']);
             }
 
-            $local['environments'][$env] = ['cloud' => $cloud];
+            $local['environments'][$env]['cloud'] = $cloud;
+        }
+
+        if (! empty($cloudflareToken)) {
+            $local['cloudflareToken'] = $cloudflareToken;
         }
 
         self::atomicWriteJson($filePath, $data);
 
-        // Write/refresh the local file only when there's a connection to persist,
-        // and make sure it's gitignored.
-        if ($local['environments'] !== []) {
+        // Write/refresh the local file only when there's something to persist
+        // (a cloud connection or a project-scoped token), and keep it gitignored.
+        // An existing local file is refreshed too, so names that were removed do not linger in it.
+        if ($local['environments'] !== [] || ! empty($local['cloudflareToken']) || file_exists("$directory/".self::LOCAL_CONFIG_FILE)) {
             self::atomicWriteJson("$directory/".self::LOCAL_CONFIG_FILE, $local);
             self::ensureGitignored($directory, self::LOCAL_CONFIG_FILE);
         }
@@ -1783,12 +2148,13 @@ class ConfigData extends Data
     public function backupToCluster(string $namespace): bool
     {
         $json = $this->toJson(JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-        $tmpFile = tempnam(sys_get_temp_dir(), 'larakube-cfg');
+        $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $tmpFile = $temporaryDirectory->path().'/larakube-cfg.json';
         file_put_contents($tmpFile, $json);
         $appName = $this->getName();
-        $command = "kubectl create secret generic larakube-blueprint -n {$namespace} --from-file=.larakube.json={$tmpFile} --dry-run=client -o yaml | kubectl label -f - --local larakube.io/project={$appName} larakube.io/config=blueprint -o yaml | kubectl apply -f -";
+        $command = Kubectl::current()->prefix()." create secret generic larakube-blueprint -n {$namespace} --from-file=.larakube.json={$tmpFile} --dry-run=client -o yaml | kubectl label -f - --local ".\App\Support\Labels::PROJECT."={$appName} ".\App\Support\Labels::CONFIG.'=blueprint -o yaml | kubectl apply -f -';
         $result = Process::run($command)->successful();
-        @unlink($tmpFile);
+        $temporaryDirectory->delete();
 
         return $result;
     }
@@ -1796,8 +2162,8 @@ class ConfigData extends Data
     public static function restoreFromCluster(?string $namespace = null, ?string $appName = null): ?self
     {
         $command = $namespace
-            ? "kubectl get secret larakube-blueprint -n {$namespace} -o jsonpath='{.data.\\.larakube\\.json}'"
-            : "kubectl get secrets -A -l larakube.io/project={$appName},larakube.io/config=blueprint -o jsonpath='{.items[0].data.\\.larakube\\.json}'";
+            ? Kubectl::current()->prefix()." get secret larakube-blueprint -n {$namespace} -o jsonpath=".escapeshellarg('{.data.\\.larakube\\.json}')
+            : Kubectl::current()->prefix().' get secrets -A -l '.\App\Support\Labels::PROJECT."={$appName},".\App\Support\Labels::CONFIG.'=blueprint -o jsonpath='.escapeshellarg('{.items[0].data.\\.larakube\\.json}');
 
         $encoded = Process::run($command)->output();
         if ($encoded === '') {
@@ -1805,6 +2171,18 @@ class ConfigData extends Data
         }
 
         return self::from(json_decode(base64_decode($encoded), true));
+    }
+
+    /**
+     * Is this component backed by the Plex Commons in this env? If so, its
+     * connection env is owned by `plex:join` (in .env) and must NOT be
+     * recomputed by env-sync — otherwise a `heal`/regenerate would overwrite
+     * the Commons host/db/user/password with in-namespace defaults.
+     */
+    public function isPlexBacked(object $component, string $environment): bool
+    {
+        return $component instanceof BackedEnum
+            && in_array($component->value, $this->getPlex($environment), true);
     }
 
     /** Append a pattern to the project's .gitignore if not already present. */
@@ -1819,17 +2197,5 @@ class ConfigData extends Data
 
         $prefix = ($existing !== '' && ! str_ends_with($existing, "\n")) ? "\n" : '';
         file_put_contents($gitignore, $prefix.$pattern."\n", FILE_APPEND);
-    }
-
-    /**
-     * Is this component backed by the Plex Commons in this env? If so, its
-     * connection env is owned by `plex:join` (in .env) and must NOT be
-     * recomputed by env-sync — otherwise a `heal`/regenerate would overwrite
-     * the Commons host/db/user/password with in-namespace defaults.
-     */
-    protected function isPlexBacked(object $component, string $environment): bool
-    {
-        return $component instanceof BackedEnum
-            && in_array($component->value, $this->getPlex($environment), true);
     }
 }

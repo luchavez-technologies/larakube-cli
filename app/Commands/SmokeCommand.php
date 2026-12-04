@@ -2,9 +2,11 @@
 
 namespace App\Commands;
 
+use App\Services\Kubectl;
 use App\Traits\InteractsWithEnvironments;
 use App\Traits\LaraKubeOutput;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 use LaravelZero\Framework\Commands\Command;
 
 class SmokeCommand extends Command
@@ -51,16 +53,16 @@ class SmokeCommand extends Command
                     }
 
                     if ($i < $maxAttempts) {
-                        sleep(1);
+                        Sleep::sleep(1);
                     }
                 }
 
                 // 🛡 PHASE 2: Cluster IP Bypass (Ensures app is healthy even if hosts are out of sync)
                 $this->line('  <fg=gray>[INFO]</> Retrying via internal cluster bridge...');
-                $externalIp = Process::run("kubectl get svc traefik -n traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'")->output();
+                $externalIp = Process::run(Kubectl::current()->prefix()." get svc traefik -n traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'")->output();
                 $externalIp = $externalIp !== '' ? $externalIp : '127.0.0.1';
 
-                // If it's a k3d setup, localhost (127.0.0.1) is usually the correct bridge for the daemon
+                // For a local cluster, localhost (127.0.0.1) is usually the correct bridge for the daemon
                 $bypassUrl = "{$protocol}://127.0.0.1";
                 $httpCode = trim(Process::run("curl -k -s -o /dev/null -w \"%{http_code}\" -H \"Host: {$host}\" {$bypassUrl} --connect-timeout 2")->output());
 

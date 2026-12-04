@@ -4,6 +4,8 @@ namespace App\Commands\Plex;
 
 use App\Contracts\HasPromptableHosts;
 use App\Data\GlobalConfigData;
+use App\Services\Kubectl;
+use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithHosts;
 use App\Traits\InteractsWithPlex;
@@ -13,6 +15,7 @@ use App\Traits\LaraKubeOutput;
 use App\Traits\ManagesLocalCa;
 use App\Traits\PromotesIngressDns;
 use App\Traits\StreamsProcessOutput;
+use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\multiselect;
@@ -22,10 +25,12 @@ use LaravelZero\Framework\Commands\Command;
 
 class PlexInitCommand extends Command
 {
-    use InteractsWithClusterContext, InteractsWithHosts, InteractsWithPlex, InteractsWithProjectConfig, InteractsWithTraefik, LaraKubeOutput, ManagesLocalCa, PromotesIngressDns, StreamsProcessOutput;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithHosts, InteractsWithPlex, InteractsWithProjectConfig, InteractsWithTraefik, LaraKubeOutput, ManagesLocalCa, PromotesIngressDns, StreamsProcessOutput, SyncsClusterSecrets;
 
     protected $signature = 'plex:init
+        {environment? : Environment this Commons install targets — "local" (default) or a cloud env. Omit to be prompted (when run from inside a project) or pick a raw kube-context (when not).}
         {--services= : Comma-separated services to provision non-interactively, e.g. postgres,redis,meilisearch (no prompt; nothing assumed)}
+        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Redis), without an interactive prompt}
         {--context= : Target a specific kube-context non-interactively (else you are prompted)}
         {--s3-host= : Public host for the object-storage S3 (creates an ingress; used for tenant AWS_URL)}
         {--from= : Rebuild the Commons from an exported spec file (see plex:export)}';
@@ -38,21 +43,36 @@ class PlexInitCommand extends Command
         $this->laraKubeInfo('LaraKube Plex — Commons Installer');
 
         // Target the cluster directly (no context switching) — every Commons op
-        // below runs through plexKubectl() against it. An explicit --context wins;
-        // otherwise we pick interactively, unless --services makes this run
-        // non-interactive (then we stay on the current context).
+        // below runs through plexKubectl() against it. An explicit --context
+        // always wins. Otherwise, {environment} resolves to a context the same
+        // way every other {tool}:init does — prompting for local vs. a known
+        // cloud env when a project exists in cwd, so plex:init gives the same
+        // "which environment, not just which raw context" information every
+        // other provisioning command already does. --services signals a
+        // non-interactive run (matches the prior behavior: stay on local/the
+        // current context). With no project to resolve an environment against
+        // (e.g. bootstrapping Commons on a bare cluster before any project
+        // exists), fall back to the original raw kube-context picker.
         if ($this->option('context')) {
             $this->plexContext = (string) $this->option('context');
-        } elseif ($this->option('services') === null) {
-            $target = $this->askForClusterContext();
+        } elseif ($this->option('services') !== null) {
+            $this->plexContext = $this->resolveToolContext($this->argument('environment') ?: 'local');
+        } else {
+            $config = $this->getProjectConfig(getcwd());
 
-            if (! $target) {
-                $this->laraKubeError('No Kubernetes context selected.');
+            if ($config !== null) {
+                $this->plexContext = $this->resolveToolContext($this->resolvePlexEnvironment($config));
+            } else {
+                $target = $this->askForClusterContext();
 
-                return 1;
+                if (! $target) {
+                    $this->laraKubeError('No Kubernetes context selected.');
+
+                    return 1;
+                }
+
+                $this->plexContext = $target;
             }
-
-            $this->plexContext = $target;
         }
 
         if (! $this->plexContextReachable()) {
@@ -61,7 +81,7 @@ class PlexInitCommand extends Command
             return 1;
         }
 
-        $context = $this->plexContext ?: trim(Process::run('kubectl config current-context')->output());
+        $context = $this->plexContext ?: trim(Process::run(Kubectl::forContext(null)->prefix().' config current-context')->output());
         $this->line("  <fg=gray>Target context:</> <fg=cyan>{$context}</>");
         $this->newLine();
 
@@ -86,22 +106,12 @@ class PlexInitCommand extends Command
         ));
 
         // 3. Admin credentials — generated once, reused on re-run (never rotated).
-        $this->ensureCommonsSecret();
+        $this->ensureCommonsSecret($enabled);
 
         // 4. Render + apply the Commons manifest (spec ConfigMap + services).
-        $manifest = view('k8s.plex.commons', [
-            'spec' => $spec,
-            'specJsonIndented' => $this->indentedSpecJson($spec),
-        ])->render();
-
-        $this->withSpin('Applying Commons manifests...', function () use ($manifest, $ns, $kubectl) {
-            $tmp = sys_get_temp_dir().'/larakube-plex-commons.yaml';
-            file_put_contents($tmp, $manifest);
-            $this->runStreaming("{$kubectl} apply -n {$ns} -f {$tmp}");
-            @unlink($tmp);
-
-            return true;
-        });
+        if (! $this->applyCommons($spec, 'Applying Commons manifests...')) {
+            return 1;
+        }
 
         // 5. Tenant registry — create once, declaratively (so later `apply`s don't
         //    warn about a missing last-applied-configuration), never overwrite.
@@ -118,12 +128,17 @@ class PlexInitCommand extends Command
         }
 
         // 6b. Garage needs a one-time layout assignment + shared admin key
-        // creation before it can accept bucket operations — unlike MinIO's
-        // env-injected root creds, Garage generates its key server-side.
+        // creation before it can accept bucket operations —
+        // Garage generates its key server-side.
         // Idempotent: skipped once already done, so re-running plex:init
         // never re-assigns the layout or rotates the key.
         if (in_array('garage', $enabled, true)) {
             $this->ensureGarageBootstrap($ns, $kubectl);
+        }
+
+        // 7. Wire the OpenBao Database Secrets Engine if OpenBao is present.
+        if ($this->secretsBackendAvailable($kubectl)) {
+            $this->wireDatabaseEngineToOpenBao($kubectl, $enabled);
         }
 
         $this->printCommonsReady($spec);
@@ -290,19 +305,20 @@ class PlexInitCommand extends Command
 
                 if (trim($host) !== '') {
                     $spec['services'][$service]['host'] = trim($host);
+                } elseif (! $isLocal) {
+                    // Allowed (apps still store files), but their links won't open in browsers.
+                    $this->laraKubeWarn("The Commons '{$service}' has no public address, so apps' file links will only work inside the cluster. Add one with --s3-host=, or from LaraKube Desktop's Plex Commons page.");
                 }
             }
 
-            // Some backends have a second, local-only management host — MinIO's
-            // web console (port 9001) and SeaweedFS's master admin UI (port
-            // 9333). Both give full cross-tenant visibility (MinIO via its
-            // shared root creds, SeaweedFS with no auth at all — see
-            // commons.blade.php), so — unlike the S3 host above — these are
-            // ONLY ever auto-derived for a local dev cluster, never prompted
-            // for or set on a real cluster. Runs even when 'host' was already
-            // set (reconcile), so an existing Commons picks it up too.
+            // SeaweedFS has a second, local-only management host — its
+            // master admin UI (port 9333). It gives full cross-tenant
+            // visibility (with no auth at all — see commons.blade.php),
+            // so — unlike the S3 host above — this is ONLY ever auto-derived
+            // for a local dev cluster, never prompted for or set on a real
+            // cluster. Runs even when 'host' was already set (reconcile),
+            // so an existing Commons picks it up too.
             $managementHosts = [
-                'minio' => ['field' => 'console_host', 'label' => 'console'],
                 'seaweedfs' => ['field' => 'admin_host', 'label' => 'admin'],
             ];
 
@@ -320,56 +336,30 @@ class PlexInitCommand extends Command
     }
 
     /**
-     * Whether the resolved Plex context is a local dev cluster — k3s, OrbStack,
-     * Docker Desktop, or any of the other local-cluster naming conventions
-     * isLocalContextName() knows, not just one specific hardcoded name.
-     */
-    protected function targetsLocalCluster(): bool
-    {
-        $context = $this->plexContext ?: trim(Process::run('kubectl config current-context')->output());
-
-        if ($this->isLocalContextName($context)) {
-            return true;
-        }
-
-        // Fallback: a local API server (e.g. a raw k3s "default" context)
-        // regardless of what it's named — scoped to the resolved context via
-        // --context so an explicitly-picked context is checked, not just
-        // whatever the ambient kubectl context happens to be.
-        $kubectl = $this->plexContext ? 'kubectl --context '.escapeshellarg($this->plexContext) : 'kubectl';
-        $server = trim(Process::run($kubectl.' config view --minify -o jsonpath='.escapeshellarg('{.clusters[0].cluster.server}'))->output());
-
-        return str_contains($server, '127.0.0.1') || str_contains($server, 'localhost');
-    }
-
-    /**
      * One-time Garage bootstrap: assign + apply a single-node layout (required
-     * before ANY bucket/key operation works), then create the one shared
-     * "commons-admin" key every tenant bucket gets granted to (mirrors MinIO's
-     * shared root-credential model — but Garage generates its key server-side;
-     * there's no way to pre-set it the way MinIO's env-injected root user/pass
-     * can be). Both steps are idempotent: layout readiness is checked via exit
-     * code (a real bucket operation either works or it doesn't — far more
-     * reliable than matching `garage status`'s exact wording, which varies
-     * across versions), and the key is looked up by name before creating one.
+     * before ANY bucket/key operation works), optionally pre-import an existing
+     * `commons-admin` key (for Garage -> Garage restores before checking `key list`),
+     * crash-repair missing `plex-admin` keys from Garage, or create the one shared
+     * "commons-admin" key. Runs direct-argv `/garage` commands (no `sh -c`).
+     *
+     * @param  array{access: string, secret: string}|null  $preImportGarageKey
      */
-    protected function ensureGarageBootstrap(string $ns, string $kubectl): void
+    protected function ensureGarageBootstrap(string $ns, string $kubectl, ?array $preImportGarageKey = null): void
     {
-        $lastExit = 0;
-        $exec = function (string $cmd) use ($kubectl, $ns, &$lastExit): string {
-            $result = Process::run(
-                "{$kubectl} exec -n {$ns} deploy/garage -- sh -c ".escapeshellarg($cmd),
-            );
-            $lastExit = $result->exitCode();
+        $kube = Kubectl::fromPrefix($kubectl);
+        $lastOk = true;
+        $exec = function (array $args) use ($kube, $ns, &$lastOk): string {
+            $result = $kube->exec($ns, 'deploy/garage', $args);
+            $lastOk = $result->ok;
 
-            return trim($result->output().$result->errorOutput());
+            return trim($result->output.$result->error);
         };
 
-        $exec('/garage bucket list');
-        $layoutReady = $lastExit === 0;
+        $exec(['/garage', 'bucket', 'list']);
+        $layoutReady = $lastOk;
 
         if (! $layoutReady) {
-            $status = $exec('/garage status');
+            $status = $exec(['/garage', 'status']);
             // The node ID is the long hex string starting each data row under
             // "==== HEALTHY NODES ====".
             preg_match('/^([0-9a-f]{16,})\s/m', $status, $m);
@@ -382,11 +372,14 @@ class PlexInitCommand extends Command
                 return;
             }
 
-            $applied = $this->withSpin('Assigning Garage single-node layout...', function () use ($exec, $nodeId, &$lastExit) {
-                $exec("/garage layout assign {$nodeId} --capacity 1GB --zone commons --tag commons");
-                $exec('/garage layout apply --version 1');
+            $applied = $this->withSpin('Assigning Garage single-node layout...', function () use ($exec, $nodeId, &$lastOk) {
+                $exec(['/garage', 'layout', 'assign', $nodeId, '--capacity', '1GB', '--zone', 'commons', '--tag', 'commons']);
+                if (! $lastOk) {
+                    return false;
+                }
+                $exec(['/garage', 'layout', 'apply', '--version', '1']);
 
-                return $lastExit === 0;
+                return $lastOk;
             });
 
             if (! $applied) {
@@ -396,16 +389,92 @@ class PlexInitCommand extends Command
             }
         }
 
-        $keyList = $exec('/garage key list');
+        $keyList = $exec(['/garage', 'key', 'list']);
+
+        // T1: Pre-import original commons-admin key BEFORE checking key list so
+        // restored clusters keep a single `commons-admin` key with original credentials.
+        if (
+            $preImportGarageKey !== null
+            && ($preImportGarageKey['access'] ?? '') !== ''
+            && ($preImportGarageKey['secret'] ?? '') !== ''
+            && ! str_contains($keyList, 'commons-admin')
+        ) {
+            $importOutput = $exec([
+                '/garage',
+                'key',
+                'import',
+                '--yes',
+                $preImportGarageKey['access'],
+                $preImportGarageKey['secret'],
+                '-n',
+                'commons-admin',
+            ]);
+
+            if (! $lastOk) {
+                $this->laraKubeWarn('Could not import the Garage admin key — bucket operations will fail until this is resolved.');
+                $this->laraKubeLine('  '.$importOutput);
+
+                return;
+            }
+
+            $existingAccess = trim((string) ($kube->secretValue($ns, 'plex-admin', 'S3_ACCESS_KEY') ?? ''));
+            $existingSecret = trim((string) ($kube->secretValue($ns, 'plex-admin', 'S3_SECRET_KEY') ?? ''));
+            if ($existingAccess === '' || $existingSecret === '') {
+                $kube->patchSecret($ns, 'plex-admin', [
+                    'S3_ACCESS_KEY' => $preImportGarageKey['access'],
+                    'S3_SECRET_KEY' => $preImportGarageKey['secret'],
+                ]);
+            }
+
+            return;
+        }
+
+        // U4: If commons-admin already exists in Garage, verify plex-admin actually
+        // holds valid S3 credentials; if either is missing/empty (crash between key
+        // creation and Secret patch), recover via `key info commons-admin --show-secret`.
         if (str_contains($keyList, 'commons-admin')) {
-            return; // Already created — never rotate.
+            $existingAccess = trim((string) ($kube->secretValue($ns, 'plex-admin', 'S3_ACCESS_KEY') ?? ''));
+            $existingSecret = trim((string) ($kube->secretValue($ns, 'plex-admin', 'S3_SECRET_KEY') ?? ''));
+
+            if ($existingAccess !== '' && $existingSecret !== '') {
+                return;
+            }
+
+            $infoOutput = $exec(['/garage', 'key', 'info', 'commons-admin', '--show-secret']);
+            if (! $lastOk) {
+                $this->laraKubeWarn('Garage `commons-admin` key exists, but `plex-admin` is missing S3 credentials and key recovery failed.');
+                $this->laraKubeLine('  '.$infoOutput);
+
+                return;
+            }
+
+            preg_match('/Key ID:\s*(\S+)/i', $infoOutput, $accessMatch);
+            preg_match('/Secret key:\s*(\S+)/i', $infoOutput, $secretMatch);
+            $access = $accessMatch[1] ?? null;
+            $secret = $secretMatch[1] ?? null;
+
+            if ($access === null || $secret === null) {
+                $this->laraKubeWarn('Garage `commons-admin` key exists, but could not parse credentials from `garage key info --show-secret`.');
+
+                return;
+            }
+
+            if ($existingAccess !== '' && $existingAccess !== $access) {
+                $this->laraKubeWarn('Garage `commons-admin` key exists, but plex-admin already has S3 credentials from another backend.');
+
+                return;
+            }
+
+            $kube->patchSecret($ns, 'plex-admin', ['S3_ACCESS_KEY' => $access, 'S3_SECRET_KEY' => $secret]);
+
+            return;
         }
 
         $keyOutput = '';
-        $created = $this->withSpin('Creating the shared Garage admin key...', function () use ($exec, &$keyOutput, &$lastExit) {
-            $keyOutput = $exec('/garage key create commons-admin');
+        $created = $this->withSpin('Creating the shared Garage admin key...', function () use ($exec, &$keyOutput, &$lastOk) {
+            $keyOutput = $exec(['/garage', 'key', 'create', 'commons-admin']);
 
-            return $lastExit === 0;
+            return $lastOk;
         });
 
         if (! $created) {
@@ -428,62 +497,54 @@ class PlexInitCommand extends Command
         }
 
         // Same "add if missing, never rotate" pattern ensureCommonsSecret() uses.
-        // If MinIO already claimed these fields first, Garage's tenants would
+        // If another backend already claimed these fields first, Garage's tenants would
         // get the wrong credentials — enabling more than one credentialed S3
         // backend in the same Commons at once isn't fully supported yet.
-        $existing = trim(Process::run(
-            "{$kubectl} get secret plex-admin -n {$ns} -o jsonpath=".escapeshellarg('{.data.S3_ACCESS_KEY}'),
-        )->output());
+        $existing = trim((string) ($kube->secretValue($ns, 'plex-admin', 'S3_ACCESS_KEY') ?? ''));
 
         if ($existing !== '') {
             $this->laraKubeWarn('Garage\'s admin key was created, but plex-admin already has S3 credentials from another backend.');
-            $this->laraKubeLine('  Only one shared credential pair is supported today — Garage tenants would get the wrong ones. Enabling more than one credentialed object-storage backend (e.g. MinIO + Garage) in the same Commons at once isn\'t fully supported yet.');
+            $this->laraKubeLine('  Only one shared credential pair is supported today — Garage tenants would get the wrong ones. Enabling more than one credentialed object-storage backend (e.g. SeaweedFS + Garage) in the same Commons at once isn\'t fully supported yet.');
 
             return;
         }
 
-        Process::run(
-            "{$kubectl} patch secret plex-admin -n {$ns} --type merge -p ".
-            escapeshellarg((string) json_encode(['data' => [
-                'S3_ACCESS_KEY' => base64_encode($access),
-                'S3_SECRET_KEY' => base64_encode($secret),
-            ]])),
-        );
+        $kube->patchSecret($ns, 'plex-admin', ['S3_ACCESS_KEY' => $access, 'S3_SECRET_KEY' => $secret]);
     }
 
     /**
-     * Ensure the Commons admin Secret (Postgres password + Meili master key)
-     * exists. Generated once; left untouched on re-run so the password is stable.
+     * Ensure the Commons admin Secret (Postgres password + Meili master key +
+     * Garage RPC secret, plus SeaweedFS placeholder S3 keys only when enabled)
+     * exists. Generated once; left untouched on re-run so secrets stay stable.
+     *
+     * @param  array<int, string>  $enabled
      */
-    protected function ensureCommonsSecret(): void
+    protected function ensureCommonsSecret(array $enabled = []): void
     {
         $ns = $this->plexNamespace();
         $kubectl = $this->plexKubectl();
 
-        // Generators for every admin credential. S3_ACCESS_KEY is a stable id; the
-        // rest are random. (S3 creds were added later, so older Commons secrets
-        // are missing them — see the additive patch below.)
+        // Generators for every admin credential. Garage creates its own S3 keys
+        // server-side in ensureGarageBootstrap(), so S3_ACCESS_KEY='larakube'
+        // must ONLY be generated when SeaweedFS is enabled.
         $generators = [
             'POSTGRES_PASSWORD' => fn () => bin2hex(random_bytes(16)),
             'MYSQL_ROOT_PASSWORD' => fn () => bin2hex(random_bytes(16)),
             'MEILI_MASTER_KEY' => fn () => bin2hex(random_bytes(16)),
-            'S3_ACCESS_KEY' => fn () => 'larakube',
-            'S3_SECRET_KEY' => fn () => bin2hex(random_bytes(16)),
+            'GARAGE_RPC_SECRET' => fn () => bin2hex(random_bytes(32)),
         ];
+
+        if (in_array('seaweedfs', $enabled, true)) {
+            $generators['S3_ACCESS_KEY'] = fn () => 'larakube';
+            $generators['S3_SECRET_KEY'] = fn () => bin2hex(random_bytes(16));
+        }
 
         $exists = trim(Process::run(
             "{$kubectl} get secret plex-admin -n {$ns} -o name",
         )->output()) !== '';
 
         if (! $exists) {
-            $literals = '';
-            foreach ($generators as $key => $generate) {
-                $literals .= '--from-literal='.$key.'='.escapeshellarg($generate()).' ';
-            }
-            Process::run(
-                "{$kubectl} create secret generic plex-admin -n {$ns} {$literals}".
-                "--dry-run=client -o yaml | {$kubectl} apply -f -",
-            );
+            Kubectl::fromPrefix($kubectl)->putSecret($ns, 'plex-admin', array_map(fn (callable $generate) => $generate(), $generators));
 
             return;
         }
@@ -499,26 +560,13 @@ class PlexInitCommand extends Command
             )->output()) !== '';
 
             if (! $present) {
-                $patch[$key] = base64_encode($generate());
+                $patch[$key] = $generate();
             }
         }
 
         if (! empty($patch)) {
-            Process::run(
-                "{$kubectl} patch secret plex-admin -n {$ns} --type merge -p ".
-                escapeshellarg((string) json_encode(['data' => $patch])),
-            );
+            Kubectl::fromPrefix($kubectl)->patchSecret($ns, 'plex-admin', $patch);
         }
-    }
-
-    /**
-     * Pretty-print the spec as JSON, indented for a YAML block scalar.
-     */
-    protected function indentedSpecJson(array $spec): string
-    {
-        $json = (string) json_encode($spec, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-
-        return preg_replace('/^/m', '    ', $json);
     }
 
     /**
@@ -541,10 +589,6 @@ class PlexInitCommand extends Command
             if (! empty($cfg['host'])) {
                 $this->line("      <fg=gray>public:</> <fg=cyan>https://{$cfg['host']}</>");
                 $publicHosts[] = (string) $cfg['host'];
-            }
-            if (! empty($cfg['console_host'])) {
-                $this->line("      <fg=gray>console:</> <fg=cyan>https://{$cfg['console_host']}</>");
-                $publicHosts[] = (string) $cfg['console_host'];
             }
             if (! empty($cfg['admin_host'])) {
                 $this->line("      <fg=gray>admin:</> <fg=cyan>https://{$cfg['admin_host']}</>");
@@ -579,8 +623,12 @@ class PlexInitCommand extends Command
                 // Same guard ensureHostsAreSet() already uses for regular
                 // project hosts; also clean up any stale entry a previous
                 // plex:init run left behind before dnsmasq covered this TLD.
+                // On WSL, "covered" additionally requires the Windows NRPT
+                // rule to actually be in place (mirrored networking) — a
+                // dnsmasq-only win there doesn't help the Windows browser.
                 $tld = GlobalConfigData::load()->getLocalTld();
-                if (! $this->isWsl() && $this->dnsmasqCoversKube($tld)) {
+
+                if ($this->dnsmasqFullyCoversKube($tld)) {
                     $this->removeHostsBlock('larakube-plex');
                 } else {
                     if ($this->isWsl()) {

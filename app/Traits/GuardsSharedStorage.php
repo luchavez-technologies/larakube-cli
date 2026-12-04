@@ -5,6 +5,7 @@ namespace App\Traits;
 use App\Data\ConfigData;
 use App\Enums\DatabaseDriver;
 use App\Enums\DeploymentStrategy;
+use App\Services\Kubectl;
 use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\confirm;
@@ -138,7 +139,7 @@ trait GuardsSharedStorage
 
         $risky = [];
         $disk = $vars['FILESYSTEM_DISK'] ?? 'local';
-        if (! in_array(strtolower($disk), ['s3', 'minio', 'spaces'], true)) {
+        if (! in_array(strtolower($disk), ['s3', 'spaces'], true)) {
             $risky[] = "FILESYSTEM_DISK={$disk} (uploads not on object storage)";
         }
         if (($vars['SESSION_DRIVER'] ?? 'database') === 'file') {
@@ -155,7 +156,7 @@ trait GuardsSharedStorage
     protected function nfsStorageClassPresent(string $context): bool
     {
         return Process::run(
-            'kubectl --context '.escapeshellarg($context).' get storageclass '.escapeshellarg(ConfigData::NFS_STORAGE_CLASS).' -o name',
+            Kubectl::forContext($context)->prefix().' get storageclass '.escapeshellarg(ConfigData::NFS_STORAGE_CLASS).' -o name',
         )->successful();
     }
 

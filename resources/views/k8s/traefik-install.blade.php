@@ -22,6 +22,7 @@ rules:
       - secrets
       - nodes
       - namespaces
+      - configmaps
     verbs:
       - get
       - list
@@ -90,6 +91,10 @@ metadata:
     app: traefik
 spec:
   replicas: 1
+@if($hostNetwork ?? false)
+  strategy:
+    type: Recreate
+@endif
   selector:
     matchLabels:
       app: traefik
@@ -99,9 +104,23 @@ spec:
         app: traefik
     spec:
       serviceAccountName: traefik-ingress-controller
+@if($hostNetwork ?? false)
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+@endif
       containers:
         - name: traefik
-          image: traefik:v3.1
+          image: {{ \App\Data\ConfigData::TRAEFIK_IMAGE }}
+          # Requests make Traefik visible to the capacity guard (it used to
+          # declare none, so its memory counted as free). Sized from a live
+          # reading of ~50Mi at idle; no CPU limit, so ingress is never
+          # throttled under a traffic spike.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
           args:
             - --api.insecure
             - --accesslog
@@ -144,7 +163,7 @@ metadata:
     app.kubernetes.io/component: ingress-controller
     app.kubernetes.io/managed-by: larakube
 spec:
-  type: LoadBalancer
+  type: {{ ($hostNetwork ?? false) ? 'ClusterIP' : 'LoadBalancer' }}
   selector:
     app: traefik
   ports:

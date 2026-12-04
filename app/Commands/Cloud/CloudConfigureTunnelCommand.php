@@ -4,6 +4,7 @@ namespace App\Commands\Cloud;
 
 use App\Data\TunnelData;
 use App\Enums\TunnelProvider;
+use App\Services\Kubectl;
 use App\Traits\ConfiguresCloudEnvironment;
 use App\Traits\InteractsWithEnvironments;
 use App\Traits\InteractsWithProjectConfig;
@@ -15,6 +16,7 @@ use function Laravel\Prompts\password;
 use function Laravel\Prompts\select;
 
 use LaravelZero\Framework\Commands\Command;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class CloudConfigureTunnelCommand extends Command
 {
@@ -56,7 +58,7 @@ class CloudConfigureTunnelCommand extends Command
         }
 
         [$config, $context] = $this->resolveEnvironmentContext($config, $environment, $projectPath);
-        $kubectl = $this->contextKubectl($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $namespace = $this->getNamespace($environment, $config->getName());
 
         if ($this->option('remove')) {
@@ -84,13 +86,7 @@ class CloudConfigureTunnelCommand extends Command
 
         // 1. Idempotent K8s Secret
         $this->withSpin('Storing tunnel token as K8s Secret...', function () use ($kubectl, $namespace, $token) {
-            Process::run(
-                $kubectl.' create secret generic larakube-tunnel-secret'
-                .' -n '.escapeshellarg($namespace)
-                .' --from-literal=TOKEN='.escapeshellarg($token)
-                .' --dry-run=client -o yaml'
-                .' | '.$kubectl.' apply -f -',
-            );
+            Kubectl::fromPrefix($kubectl)->putSecret($namespace, 'larakube-tunnel-secret', ['TOKEN' => $token]);
 
             return true;
         });
@@ -102,10 +98,11 @@ class CloudConfigureTunnelCommand extends Command
                 'namespace' => $namespace,
             ])->render();
 
-            $tmp = sys_get_temp_dir().'/larakube-tunnel.yaml';
+            $temporaryDirectory = TemporaryDirectory::make();
+            $tmp = $temporaryDirectory->path('larakube-tunnel.yaml');
             file_put_contents($tmp, $manifest);
             Process::run($kubectl.' apply -f '.escapeshellarg($tmp));
-            @unlink($tmp);
+            $temporaryDirectory->delete();
 
             return true;
         });

@@ -18,9 +18,11 @@ class PlexRemoveCommand extends Command
     use InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, ResolvesEnvironmentContext, StreamsProcessOutput;
 
     protected $signature = 'plex:remove
-        {service? : The Commons service to remove (postgres, redis, meilisearch, seaweedfs)}
-        {environment=local : The environment whose Commons to edit (local, or a cloud environment)}
+        {environment? : Environment whose Commons to edit — "local" (default) or a cloud environment. Omit to be prompted.}
+        {--service= : The Commons service to remove (postgres, redis, meilisearch, seaweedfs). Omit to be prompted.}
+        {--context= : Target a specific kube-context (defaults to the environment\'s saved target, or the current context for local)}
         {--keep-data : Delete the workload but KEEP its PersistentVolumeClaim (data)}
+        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Redis), without an interactive prompt}
         {--force : Skip the confirmation (and the tenant-in-use guard)}';
 
     protected $description = 'Remove an unused service from the shared Commons';
@@ -39,8 +41,8 @@ class PlexRemoveCommand extends Command
             return 1;
         }
 
-        $env = (string) $this->argument('environment');
-        $context = $this->environmentContextOrCurrent($config, $env);
+        $env = $this->resolvePlexEnvironment($config);
+        $context = $this->contextOverrideOr($config, $env);
         $this->plexContext = $context;
 
         if (! $this->plexContextReachable()) {
@@ -63,7 +65,7 @@ class PlexRemoveCommand extends Command
             return 0;
         }
 
-        $service = (string) ($this->argument('service') ?: select(
+        $service = (string) ($this->option('service') ?: select(
             label: 'Which Commons service do you want to remove?',
             options: array_combine($enabled, $enabled),
         ));
@@ -115,11 +117,9 @@ class PlexRemoveCommand extends Command
         // 2. Disable it in the spec and re-apply the Commons manifest (updates the
         //    plex-commons ConfigMap; the remaining services are re-applied as-is).
         $spec['services'][$service]['enabled'] = false;
-        $this->withSpin('Updating the Commons spec...', function () use ($spec) {
-            $this->applyCommonsManifest($spec);
-
-            return true;
-        });
+        if (! $this->applyCommons($spec, 'Updating the Commons spec...')) {
+            return 1;
+        }
 
         $this->laraKubeNewLine();
         $this->laraKubeInfo("✅ Removed '{$service}' from the Commons.");

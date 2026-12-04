@@ -30,7 +30,9 @@ spec:
       labels:
         app: web
     spec:
-      # The app runs as www-data; mounted PVCs (storage/, bootstrap/cache) come up
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
+      # The app runs as www-data; mounted PVCs (storage/) come up
       # root-owned on real block storage (e.g. DOKS do-block-storage), so without
       # this they'd be read-only to the app. fsGroup makes the kubelet chown the
       # volume to this GID and add it to the container's supplementary groups, so
@@ -62,6 +64,16 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+          # Gate liveness/readiness behind startup so a slow first boot
+          # (composer/artisan migrate before the server binds) can't be
+          # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.
+          startupProbe:
+            httpGet:
+              path: /up
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 30
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /up
@@ -77,12 +89,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 30
           volumeMounts:
+            # bootstrap/cache stays in the image: its package list is built with this release's vendor/.
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -132,7 +142,7 @@ metadata:
     traefik.ingress.kubernetes.io/service.serversscheme: http
 spec:
   rules:
-    - host: seaweed-test.kube
+    - host: seaweed-test.test
       http:
         paths:
           - path: /
@@ -144,7 +154,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - seaweed-test.kube
+        - seaweed-test.test
 
 
 --- FILE: base/seaweedfs-deployment.yaml ---
@@ -169,7 +179,7 @@ spec:
         # (8888) and the S3 gateway (8333) in ONE process. Do NOT add standalone
         # volume/filer containers — they collide with the built-ins on those ports.
         - name: seaweedfs
-          image: chrislusf/seaweedfs:4.20
+          image: chrislusf/seaweedfs:4.56
           args: ["server", "-dir=/data", "-s3"]
           ports:
             - containerPort: 9333   # master
@@ -252,8 +262,8 @@ kind: Namespace
 metadata:
   name: seaweed-test-local
   labels:
-    larakube.io/project: seaweed-test
-    larakube.io/managed-by: larakube
+    luchtech.dev/project: seaweed-test
+    luchtech.dev/managed-by: larakube
 
 ---
 
@@ -262,7 +272,7 @@ kind: PersistentVolume
 metadata:
   name: seaweed-test-laravel-storage-pv
   labels:
-    larakube-project: seaweed-test
+    luchtech.dev/project: seaweed-test
 spec:
   capacity:
     storage: 1Gi
@@ -279,7 +289,7 @@ kind: PersistentVolume
 metadata:
   name: seaweed-test-laravel-data-pv
   labels:
-    larakube-project: seaweed-test
+    luchtech.dev/project: seaweed-test
 spec:
   capacity:
     storage: 1Gi
@@ -415,7 +425,7 @@ metadata:
 spec:
   tls:
     - hosts:
-        - seaweed-test.kube
+        - seaweed-test.test
 
 
 --- FILE: overlays/local/seaweedfs-ingress.yaml ---
@@ -428,7 +438,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls: "true"
 spec:
   rules:
-    - host: s3.seaweed-test.kube
+    - host: s3.seaweed-test.test
       http:
         paths:
           - path: /
@@ -438,7 +448,7 @@ spec:
                 name: seaweedfs
                 port:
                   number: 8333
-    - host: s3-admin.seaweed-test.kube
+    - host: s3-admin.seaweed-test.test
       http:
         paths:
           - path: /
@@ -450,8 +460,8 @@ spec:
                   number: 8888
   tls:
     - hosts:
-        - s3.seaweed-test.kube
-        - s3-admin.seaweed-test.kube
+        - s3.seaweed-test.test
+        - s3-admin.seaweed-test.test
 
 
 --- FILE: overlays/local/seaweedfs-volumes.yaml ---
@@ -460,7 +470,7 @@ kind: PersistentVolume
 metadata:
   name: seaweed-test-seaweedfs-pv
   labels:
-    larakube-project: seaweed-test
+    luchtech.dev/project: seaweed-test
 spec:
   capacity:
     storage: 5Gi
@@ -555,7 +565,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
 spec:
   rules:
-    - host: seaweed-test.kube
+    - host: seaweed-test.test
       http:
         paths:
           - path: /
@@ -567,7 +577,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - seaweed-test.kube
+        - seaweed-test.test
       secretName: seaweed-test-tls
 
 

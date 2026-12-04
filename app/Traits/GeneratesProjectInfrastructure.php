@@ -6,16 +6,170 @@ use App\Contracts\HasKubernetesFiles;
 use App\Contracts\RemovableWhenManaged;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
+use App\Enums\AppFramework;
 use App\Enums\Blueprint;
+use App\Enums\CacheDriver;
+use App\Enums\DatabaseDriver;
 use App\Enums\DeploymentStrategy;
 use App\Enums\LaravelFeature;
+use App\Support\EnvKeyClassifier;
+use Illuminate\Support\Facades\View;
 use Random\RandomException;
 use Symfony\Component\Yaml\Yaml;
 
 trait GeneratesProjectInfrastructure
 {
+    // installComponents() is called from this trait (feature install), but was
+    // only reachable when the composing command happened to pull the defining
+    // trait in as well — 22 of them did not, so the call was a latent
+    // "method does not exist" fatal (hit first by nextjs:new).
+    use InteractsWithArchitecturalEngine;
+    use InteractsWithDocker;
     use InteractsWithHosts, InteractsWithProjectConfig, LaraKubeOutput;
     use ManagesLocalCa;
+    use ResolvesStaticScripts;
+
+    /** Marks a `server` block this CLI owns, so re-runs realign instead of advising. */
+    public const VITE_MANAGED_SENTINEL = 'larakube:managed';
+
+    /**
+     * Caddy is the origin behind Traefik; pinned like every other vendored
+     * image. Checked against Docker Hub (2026-11-02): 2.11.7 is current —
+     * bumped from the stale 2.11.4 pin that shipped a CRITICAL Alpine CVE,
+     * confirmed live. Dockerfile.static also runs `apk upgrade` on top of
+     * whatever this pin resolves to, so re-check this periodically rather
+     * than relying on that alone to cover drift between tag rebuilds.
+     */
+    protected const CADDY_VERSION = '2.11.7';
+
+    /**
+     * Dev-server config for a STANDALONE Vite/Astro SPA, where the framework's
+     * own dev server is the app rather than an asset pipeline beside Laravel.
+     * Deliberately separate from hardenViteConfig(): that one rewrites
+     * `inertia()` and targets the `vite.{app}` host, neither of which applies.
+     */
+    /**
+     * Point a static framework's dev server at the host Traefik will proxy.
+     *
+     * Vite and Astro need it for different files: hardenStaticViteConfig() only
+     * ever looked for vite.config.*, so an Astro project — whose config is
+     * astro.config.mjs — was skipped silently and its dev server rejected every
+     * proxied request. Docusaurus is webpack, not Vite, and takes its host and
+     * polling from command flags instead (see devServerFlags()).
+     */
+    public function hardenStaticDevConfig(ConfigData $config): void
+    {
+        match ($config->framework) {
+            AppFramework::ASTRO => $this->hardenAstroConfig($config),
+            default => $this->hardenStaticViteConfig($config),
+        };
+    }
+
+    /**
+     * Inject the same server block into astro.config.mjs, nested under `vite`,
+     * which is where Astro forwards Vite options.
+     */
+    public function hardenAstroConfig(ConfigData $config): void
+    {
+        $projectPath = $config->getPath();
+
+        $configFile = collect(['astro.config.mjs', 'astro.config.ts', 'astro.config.js'])
+            ->map(fn (string $name) => "{$projectPath}/{$name}")
+            ->first(fn (string $path) => file_exists($path));
+
+        if ($configFile === null) {
+            return;
+        }
+
+        $content = (string) file_get_contents($configFile);
+        $appHost = $config->getWebHost('local');
+        $harden = view('k8s.static.astro-server', ['appHost' => $appHost])->render();
+
+        // Recognise our own block structurally, so a re-run after `config:tld`
+        // re-aligns the host instead of leaving HMR pointed at a dead name.
+        if (str_contains($content, 'allowedHosts: [') && str_contains($content, 'usePolling: true')) {
+            $content = preg_replace("/allowedHosts:\s*\['[^']*'\]/", "allowedHosts: ['{$appHost}']", $content, 1);
+            $content = preg_replace("/(hmr:\s*\{(?:[^}]*?)host:\s*)'[^']*'/", "$1'{$appHost}'", $content, 1);
+            file_put_contents($configFile, (string) $content);
+
+            return;
+        }
+
+        // create-astro emits `defineConfig({});` — an empty object, so there is
+        // no key to append after and a naive comma insert produces invalid JS.
+        if (preg_match('/defineConfig\s*\(\s*\{\s*\}\s*\)/', $content)) {
+            $content = preg_replace('/defineConfig\s*\(\s*\{\s*\}\s*\)/', "defineConfig({\n{$harden}})", $content, 1);
+            file_put_contents($configFile, (string) $content);
+
+            return;
+        }
+
+        if (preg_match('/(defineConfig\s*\(\s*\{)/', $content)) {
+            $content = preg_replace('/(defineConfig\s*\(\s*\{)/', "$1\n{$harden}", $content, 1);
+            file_put_contents($configFile, (string) $content);
+
+            return;
+        }
+
+        // Hand-written config — advise, never rewrite.
+        $this->laraKubeNewLine();
+        $this->laraKubeWarn(" ⚠ ASTRO ADVISORY: Your {$configFile} looks custom.");
+        $this->laraKubeLine('   For HMR through Traefik, your config needs:');
+        $this->laraKubeNewLine();
+        $this->laraKubeLine($harden);
+        $this->laraKubeNewLine();
+    }
+
+    public function hardenStaticViteConfig(ConfigData $config): void
+    {
+        $projectPath = $config->getPath();
+        $viteFile = file_exists("$projectPath/vite.config.ts")
+            ? "$projectPath/vite.config.ts"
+            : "$projectPath/vite.config.js";
+
+        if (! file_exists($viteFile)) {
+            return;
+        }
+
+        $content = (string) file_get_contents($viteFile);
+        $appHost = $config->getWebHost('local');
+        $harden = view('k8s.static.vite-server', [
+            'appHost' => $appHost,
+            'devPort' => $config->framework?->devServerPort() ?? 5173,
+        ])->render();
+
+        // Recognise our own managed block structurally rather than by hostname,
+        // so a re-run after `config:tld` or a rename re-aligns the host instead
+        // of leaving HMR pointed at a name that no longer resolves.
+        $isManagedTemplate = str_contains($content, 'allowedHosts: [')
+            && str_contains($content, 'strictPort: true')
+            && str_contains($content, 'usePolling: true');
+
+        if (! str_contains($content, 'server: {')) {
+            // Blade strips the leading whitespace of a template's first line,
+            // so re-indent it — this lands in a file the user reads and edits.
+            $content = preg_replace('/(defineConfig\s*\(\s*\{)/', "$1\n    {$harden}", $content, 1);
+            file_put_contents($viteFile, (string) $content);
+
+            return;
+        }
+
+        if ($isManagedTemplate) {
+            $content = preg_replace("/allowedHosts:\s*\['[^']*'\]/", "allowedHosts: ['{$appHost}']", $content, 1);
+            $content = preg_replace("/(hmr:\s*\{\s*(?:\/\/[^\n]*\n\s*)*host:\s*)'[^']*'/", "$1'{$appHost}'", $content, 1);
+            file_put_contents($viteFile, (string) $content);
+
+            return;
+        }
+
+        // Custom config — advise, never rewrite.
+        $this->laraKubeNewLine();
+        $this->laraKubeWarn(" ⚠ VITE ADVISORY: Your {$viteFile} looks custom.");
+        $this->laraKubeLine('   For HMR through Traefik, your `server` block needs:');
+        $this->laraKubeNewLine();
+        $this->laraKubeLine($harden);
+        $this->laraKubeNewLine();
+    }
 
     public function hardenViteConfig(ConfigData $config): void
     {
@@ -46,9 +200,14 @@ trait GeneratesProjectInfrastructure
         // structural markers (not by hostname, which changes with the TLD/app name)
         // so re-running heal after `config:tld` or a rename re-aligns the host
         // instead of leaving it stale and merely advising.
-        $isManagedTemplate = str_contains($content, 'cors: true')
-            && str_contains($content, 'strictPort: true')
-            && str_contains($content, "ignored: ['**/.infrastructure/volume_data/**']");
+        // The sentinel is authoritative; the three structural markers stay as the
+        // legacy signal for configs written before it existed (every project
+        // scaffolded up to now), so a re-run still realigns them instead of
+        // demoting them to "custom" and merely advising.
+        $isManagedTemplate = str_contains($content, self::VITE_MANAGED_SENTINEL)
+            || (str_contains($content, 'cors: true')
+                && str_contains($content, 'strictPort: true')
+                && str_contains($content, "ignored: ['**/.infrastructure/volume_data/**']"));
 
         if (! str_contains($content, 'server: {')) {
             $harden = view('k8s.viteserver', ['viteHost' => $viteHost])->render();
@@ -57,7 +216,36 @@ trait GeneratesProjectInfrastructure
         } elseif ($isManagedTemplate) {
             $content = preg_replace("/origin:\s*['\"][^'\"]+['\"]/", "origin: 'https://{$viteHost}'", $content, 1);
             $content = preg_replace("/(hmr:\s*\{\s*host:\s*)['\"][^'\"]+['\"]/", "$1'{$viteHost}'", $content, 1);
+
+            // Realign allowedHosts on a rename/config:tld change; retrofit it
+            // onto a managed config written before this key existed (every
+            // project scaffolded before this fix) by inserting it right after
+            // `strictPort: true,` — a key every managed block has, old or new.
+            // Without this, Vite 6+ rejects every request through Traefik with
+            // "Blocked request. This host is not allowed." even though
+            // origin/hmr.host both look correctly aligned.
+            $content = $this->ensureVitePolling($content);
+
+            if (str_contains($content, 'allowedHosts:')) {
+                $content = preg_replace("/allowedHosts:\s*\[[^\]]*\]/", "allowedHosts: ['{$viteHost}']", $content, 1);
+            } else {
+                $content = preg_replace(
+                    "/^([ \t]*)strictPort:\s*true,[ \t]*$/m",
+                    "$1strictPort: true,\n$1allowedHosts: ['{$viteHost}'],",
+                    $content,
+                    1,
+                );
+            }
+
             file_put_contents($viteFile, $content);
+        } elseif (($merged = $this->mergeIntoViteServerBlock($content, $viteHost)) !== null) {
+            // Laravel's Vite+ starter kits ship their OWN `server` block (a
+            // watch.ignored list for .agents/.claude/.cursor/.junie/vendor), so
+            // the "no server key" insert never fires and the config is not ours
+            // either. Merge our keys in beside theirs rather than advising —
+            // otherwise every new Laravel app silently loses HMR alignment.
+            file_put_contents($viteFile, $this->ensureVitePolling($merged));
+            $this->laraKubeInfo('Merged LaraKube HMR settings into the existing Vite server block.');
         } else {
             $harden = view('k8s.viteserver', ['viteHost' => $viteHost])->render();
             $this->laraKubeNewLine();
@@ -130,6 +318,212 @@ trait GeneratesProjectInfrastructure
     }
 
     /**
+     * Merge our HMR keys into a `server` block somebody else wrote.
+     *
+     * Only keys the config does not already define are added, so a deliberate
+     * user value always wins, and their watch.ignored entries are preserved —
+     * ours is appended to the list rather than replacing it. Returns null when
+     * the block cannot be parsed with confidence, which sends the caller back
+     * to the hands-off advisory rather than risking a mangled config.
+     */
+    protected function mergeIntoViteServerBlock(string $content, string $viteHost): ?string
+    {
+        $start = strpos($content, 'server: {');
+        if ($start === false) {
+            return null;
+        }
+
+        $open = strpos($content, '{', $start);
+        $close = $this->matchingBracePosition($content, $open);
+        if ($close === null) {
+            return null;
+        }
+
+        $body = substr($content, $open + 1, $close - $open - 1);
+        $existing = $this->topLevelObjectKeys($body);
+
+        // Indent from the `server:` line so the result matches the file's style.
+        $lineStart = (int) strrpos(substr($content, 0, $start), "\n");
+        $indent = str_repeat(' ', $start - $lineStart - 1);
+        $inner = $indent.'    ';
+
+        $additions = [];
+        $managed = [
+            'cors' => 'true',
+            'origin' => "'https://{$viteHost}'",
+            'host' => "'0.0.0.0'",
+            'port' => '5173',
+            'strictPort' => 'true',
+            // Vite 6+ refuses any Host header that isn't localhost, so the
+            // Traefik-proxied hostname must be declared here or every request
+            // is rejected with "Blocked request. This host is not allowed."
+            'allowedHosts' => "['{$viteHost}']",
+        ];
+
+        foreach ($managed as $key => $value) {
+            if (! in_array($key, $existing, true)) {
+                $additions[] = "{$inner}{$key}: {$value},";
+            }
+        }
+
+        if (! in_array('hmr', $existing, true)) {
+            $additions[] = "{$inner}hmr: {";
+            $additions[] = "{$inner}    host: '{$viteHost}',";
+            $additions[] = "{$inner}},";
+        }
+
+        $ignore = "'**/.infrastructure/volume_data/**'";
+
+        if (! in_array('watch', $existing, true)) {
+            $additions[] = "{$inner}watch: {";
+            $additions[] = "{$inner}    ignored: [{$ignore}],";
+            $additions[] = "{$inner}},";
+        } elseif (! str_contains($body, $ignore)) {
+            // Their watch block stays; our path joins their ignore list.
+            $patched = preg_replace('/ignored:\s*\[/', "ignored: [\n{$inner}        {$ignore},", $body, 1);
+            if ($patched === null || $patched === $body) {
+                return null;
+            }
+            $body = $patched;
+        }
+
+        if ($additions === []) {
+            return null;
+        }
+
+        array_unshift($additions, "{$inner}// ".self::VITE_MANAGED_SENTINEL);
+        $newBody = "\n".implode("\n", $additions).$body;
+
+        return substr($content, 0, $open + 1).$newBody.substr($content, $close);
+    }
+
+    /**
+     * Make Vite poll for file changes inside LaraKube's `server.watch` block. File-change events
+     * from the Mac don't reliably cross the VirtioFS mount into the cluster, so without polling Vite
+     * keeps serving a stale module until something else nudges it. A block that already says
+     * usePolling is left as it is.
+     */
+    protected function ensureVitePolling(string $content): string
+    {
+        $server = strpos($content, 'server: {');
+        if ($server === false || str_contains(substr($content, $server), 'usePolling')) {
+            return $content;
+        }
+
+        if (preg_match('/^([ \t]*)watch:\s*\{[ \t]*$/m', $content, $match, PREG_OFFSET_CAPTURE, $server) !== 1) {
+            return $content;
+        }
+
+        $inner = $match[1][0].'    ';
+        $at = $match[0][1] + strlen($match[0][0]);
+
+        return substr($content, 0, $at)."\n{$inner}usePolling: true,\n{$inner}interval: 300,".substr($content, $at);
+    }
+
+    /** Index of the brace closing the one at $open, or null if unbalanced. */
+    protected function matchingBracePosition(string $content, int $open): ?int
+    {
+        $depth = 0;
+        $quote = null;
+        $length = strlen($content);
+
+        for ($i = $open; $i < $length; $i++) {
+            $char = $content[$i];
+
+            if ($quote !== null) {
+                if ($char === '\\') {
+                    $i++;
+                } elseif ($char === $quote) {
+                    $quote = null;
+                }
+
+                continue;
+            }
+
+            if ($char === "'" || $char === '"' || $char === '`') {
+                $quote = $char;
+            } elseif ($char === '{') {
+                $depth++;
+            } elseif ($char === '}') {
+                $depth--;
+                if ($depth === 0) {
+                    return $i;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Keys declared at the top level of an object body — depth- and
+     * string-aware, so `host:` nested inside `hmr: {}` or a colon inside
+     * 'https://…' is not mistaken for one.
+     *
+     * @return list<string>
+     */
+    protected function topLevelObjectKeys(string $body): array
+    {
+        $keys = [];
+        $depth = 0;
+        $quote = null;
+        $token = '';
+        $length = strlen($body);
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $body[$i];
+
+            if ($quote !== null) {
+                if ($char === '\\') {
+                    $i++;
+                } elseif ($char === $quote) {
+                    $quote = null;
+                }
+
+                continue;
+            }
+
+            if ($char === "'" || $char === '"' || $char === '`') {
+                $quote = $char;
+                $token = '';
+
+                continue;
+            }
+
+            if ($char === '{' || $char === '[' || $char === '(') {
+                $depth++;
+                $token = '';
+
+                continue;
+            }
+
+            if ($char === '}' || $char === ']' || $char === ')') {
+                $depth--;
+                $token = '';
+
+                continue;
+            }
+
+            if ($depth !== 0) {
+                continue;
+            }
+
+            if ($char === ':') {
+                if (preg_match('/([A-Za-z_$][\w$]*)\s*$/', $token, $matches) === 1) {
+                    $keys[] = $matches[1];
+                }
+                $token = '';
+
+                continue;
+            }
+
+            $token = $char === ',' ? '' : $token.$char;
+        }
+
+        return $keys;
+    }
+
+    /**
      * Align ASSET_URL in a cloud environment's env file (.env.<environment> —
      * production, staging, …) with that environment's web domain. Laravel's
      *
@@ -156,6 +550,53 @@ trait GeneratesProjectInfrastructure
         if ($aligned !== $content) {
             file_put_contents($envPath, $aligned);
         }
+    }
+
+    /**
+     * Create `.env.<environment>` when it is missing: every key from `.env` and `.env.example`, valued
+     * from `.env.example` (the app's committed defaults) and otherwise BLANK, never from `.env`, so no
+     * local or test value reaches another environment; APP_NAME carries over. Then this environment's
+     * computed values and a fresh APP_KEY of its own. Keys of services it takes from Plex Commons are
+     * left out: `plex:join` writes them when it joins. Never touches an existing file.
+     *
+     * @return bool whether the file was created
+     */
+    protected function seedEnvironmentEnvFile(ConfigData $config, string $environment): bool
+    {
+        $projectPath = (string) $config->getPath();
+        $envPath = $projectPath.'/.env.'.$environment;
+        if ($environment === 'local' || file_exists($envPath)) {
+            return false;
+        }
+
+        $plexKeys = array_flip((new EnvKeyClassifier($config, $environment))->plexManagedKeys());
+        $local = $this->envFileLines($projectPath.'/.env');
+        $defaults = $this->envFileLines($projectPath.'/.env.example');
+        $lines = [];
+        foreach (array_keys($local + $defaults) as $key) {
+            if (isset($plexKeys[$key])) {
+                continue;
+            }
+            // The app's name is the same everywhere and never secret, so it carries over.
+            $lines[$key] = match (true) {
+                $key === 'APP_NAME' => $local[$key] ?? $defaults[$key],
+                isset($defaults[$key]) => $defaults[$key],
+                default => $key.'=',
+            };
+        }
+        file_put_contents($envPath, implode("\n", $lines)."\n");
+
+        $values = array_diff_key($config->getAllEnvironmentVariables($environment), $plexKeys);
+        foreach (array_keys($config->externalServiceEnvironmentKeys($environment)) as $key) {
+            $values[$key] = '';
+        }
+
+        $this->syncEnvFile($projectPath, [
+            ...$values,
+            'APP_KEY' => 'base64:'.base64_encode(random_bytes(32)),
+        ], false, $environment);
+
+        return true;
     }
 
     /**
@@ -230,16 +671,159 @@ trait GeneratesProjectInfrastructure
         }
     }
 
+    /**
+     * Dockerfile.static + its Caddyfile.
+     *
+     * The build lives in the image rather than on the host for the same reason
+     * Laravel's does (docker/php.blade.php's `assets` stage): the host has no
+     * node_modules and is not meant to — local dev installs into a PVC mounted
+     * over /app/node_modules, because Vite ships Rolldown, a native binary that
+     * must match the container's platform. Building on the host failed with
+     * `sh: vite: command not found` even with npm installed.
+     */
+    protected function generateStaticDockerfiles(ConfigData $config): void
+    {
+        $projectPath = $config->getPath();
+        $framework = $config->framework;
+
+        if (! $config->isLocked('Dockerfile.static')) {
+            file_put_contents("{$projectPath}/Dockerfile.static", view('docker.static', [
+                'buildCommand' => $this->resolveBuildCommand($config),
+                'outputDir' => $framework?->staticOutputDir() ?? 'dist',
+                'bakesEnv' => $framework?->bakesEnvIntoBuild() ?? true,
+                'caddyVersion' => self::CADDY_VERSION,
+                'environment' => 'production',
+            ])->render());
+        }
+
+        if (! $config->isLocked('Caddyfile')) {
+            file_put_contents("{$projectPath}/Caddyfile", view('docker.caddyfile', [
+                'multiPage' => $framework?->isMultiPageSite() ?? false,
+                'redirects' => $this->staticSiteRedirects($config),
+                'hsts' => $config->getHsts(),
+            ])->render());
+        }
+    }
+
+    /**
+     * The project's `_redirects` rules (the Netlify / Cloudflare Pages format)
+     * that Caddy can serve as plain redirects. Caddy ignores the file itself,
+     * so without this every rule silently stops working after a move off Pages.
+     *
+     * @return list<array{from: string, to: string, status: int}>
+     */
+    protected function staticSiteRedirects(ConfigData $config): array
+    {
+        $publicDir = $config->framework?->staticPublicDir();
+        $file = $config->getPath()."/{$publicDir}/_redirects";
+
+        if ($publicDir === null || ! is_file($file)) {
+            return [];
+        }
+
+        $redirects = [];
+        $skipped = [];
+
+        foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+
+            $parts = preg_split('/\s+/', $line) ?: [];
+            $status = (int) ($parts[2] ?? 301);
+
+            // Splats, placeholders, rewrites (200) and proxying have no plain
+            // redirect equivalent.
+            $supported = count($parts) >= 2 && count($parts) <= 3
+                && in_array($status, [301, 302, 303, 307, 308], true)
+                && ! preg_match('/[*:!{}]/', $parts[0].$parts[1].($parts[2] ?? ''))
+                && str_starts_with($parts[0], '/');
+
+            if (! $supported) {
+                $skipped[] = $line;
+
+                continue;
+            }
+
+            $redirects[] = ['from' => $parts[0], 'to' => $parts[1], 'status' => $status];
+        }
+
+        if ($skipped !== []) {
+            $this->laraKubeWarn("{$publicDir}/_redirects has rules the Caddyfile can't serve as plain redirects, so they were left out:");
+            foreach ($skipped as $rule) {
+                $this->line("  <fg=gray>{$rule}</>");
+            }
+        }
+
+        return $redirects;
+    }
+
+    /**
+     * The files generateDockerfiles() writes for this framework, for dry-run previews.
+     *
+     * @return list<string>
+     */
+    protected function plannedImageFiles(ConfigData $config): array
+    {
+        $framework = $config->framework;
+
+        return match (true) {
+            $framework?->isStaticSpa() => ['Dockerfile.static', 'Caddyfile', '.dockerignore'],
+            $framework?->isServerApp() && ! View::exists('docker.'.$framework->value) => ['.dockerignore'],
+            $framework === AppFramework::NEXTJS, $framework?->isServerApp() => [$framework->dockerfile(), '.dockerignore'],
+            default => ["Dockerfile.php ({$config->getServerVariation()?->value})"],
+        };
+    }
+
     protected function generateDockerfiles(ConfigData $config): void
     {
         $projectPath = $config->getPath();
 
-        if (! $config->isLocked('Dockerfile.php')) {
-            $phpDockerfile = view('docker.php', ['config' => $config])->render();
-            file_put_contents("$projectPath/Dockerfile.php", $phpDockerfile);
+        // A static site gets its own image: the bundle is built in Node and
+        // served by Caddy. docker.php would fatal here anyway — it dereferences
+        // getServerVariation()->value and getPhpVersion()->value, both null.
+        if ($config->framework?->isStaticSpa()) {
+            $this->generateStaticDockerfiles($config);
+            $this->generateDockerIgnore($config);
+        } elseif ($config->framework === AppFramework::NEXTJS) {
+            // Next.js is a Node SERVER, not PHP and not static: it builds the
+            // standalone output and runs `node server.js`. docker.php would hit
+            // the same null getPhpVersion()/getServerVariation() as static does.
+            if (! $config->isLocked('Dockerfile.nextjs')) {
+                $nextjsDockerfile = view('docker.nextjs', ['config' => $config])->render();
+                file_put_contents("$projectPath/Dockerfile.nextjs", $nextjsDockerfile);
+            }
+
+            $this->generateDockerIgnore($config);
+        } elseif ($config->framework?->isServerApp()) {
+            // docker/php.blade.php would fatal here: these frameworks have no
+            // server variation or PHP version. Each gets its own image template
+            // as it joins the server-app engine.
+            $dockerfile = $config->framework->dockerfile();
+            $view = 'docker.'.$config->framework->value;
+
+            if (! View::exists($view)) {
+                $this->laraKubeWarn("No production image template for {$config->framework->getLabel()} yet — {$dockerfile} was not generated.");
+            } elseif (! $config->isLocked($dockerfile)) {
+                file_put_contents("$projectPath/$dockerfile", view($view, [
+                    'config' => $config,
+                    'hasPrisma' => file_exists("$projectPath/prisma/schema.prisma"),
+                ])->render());
+            }
+
+            $this->generateDockerIgnore($config);
+        } else {
+            if (! $config->isLocked('Dockerfile.php')) {
+                $phpDockerfile = view('docker.php', ['config' => $config])->render();
+                file_put_contents("$projectPath/Dockerfile.php", $phpDockerfile);
+            }
+
+            $this->generateDockerIgnore($config);
         }
 
-        $this->generateDockerIgnore($config);
+        // Always, framework or not: .infrastructure/ holds the local TLS
+        // PRIVATE KEY, so skipping this would let it be committed.
         $this->hardenGitIgnore($config);
     }
 
@@ -261,11 +845,26 @@ trait GeneratesProjectInfrastructure
             '.larakube.local.json',
             '# LaraKube manifest fingerprints (reproducible — detects hand-edits, not for sharing)',
             '.infrastructure/k8s/.larakube-sigs.json',
+            '# Local TLS leaf cert + PRIVATE KEY, reissued per machine — never commit',
+            '.infrastructure/traefik/certificates',
+            // `larakube env` adds `.env.*`, which ignores .env.production but
+            // NOT the base .env — so a file this CLI creates (data:wire) was
+            // committable while its per-env siblings were not. Vite's own
+            // convention is to commit .env because VITE_ vars are public, but
+            // data:wire also writes an UNPREFIXED var that never reaches the
+            // bundle, and every other LaraKube project ignores .env. One rule.
+            '# Environment files — data:wire writes here; keep them local',
+            '.env',
         ];
+
+        // Line-exact, not str_contains(): a substring test sees an existing
+        // `.env.*` and concludes `.env` is already covered, silently skipping
+        // the narrower rule. Same trap for any rule that prefixes another.
+        $existing = array_map('trim', explode("\n", $content));
 
         $toAdd = [];
         foreach ($rules as $rule) {
-            if (! str_contains($content, $rule)) {
+            if (! in_array(trim($rule), $existing, true)) {
                 $toAdd[] = $rule;
             }
         }
@@ -282,6 +881,334 @@ trait GeneratesProjectInfrastructure
         $projectPath = $config->getPath();
         $ignoreFile = view('docker.ignore', ['config' => $config])->render();
         file_put_contents("$projectPath/.dockerignore", $ignoreFile);
+    }
+
+    /**
+     * Self-contained overlays for a static site. Deliberately no shared `base/`:
+     * local runs the framework's own dev server for HMR while cloud runs Caddy
+     * over an S3-published bundle, so the two environments have no workload in
+     * common and a shared base would only exist to be patched away.
+     */
+    protected function generateStaticSiteManifests(ConfigData $config): void
+    {
+        $k8sPath = $config->getK8sPath();
+
+        $render = function (string $stub, string $view, array $data) use ($config, $k8sPath): void {
+            @mkdir(dirname("$k8sPath/$stub"), 0755, true);
+            $this->writeManagedManifest(
+                $config,
+                "$k8sPath/$stub",
+                ".infrastructure/k8s/{$stub}",
+                view($view, $data)->render(),
+            );
+        };
+
+        // --- local: the dev server itself. No S3, no Caddy, no build step. ---
+        $localData = [
+            'config' => $config,
+            'namespace' => $config->getNamespace('local'),
+            'host' => $config->getWebHost('local'),
+            'devPort' => $config->framework->devServerPort() ?? 5173,
+            // Resolved against the project's package.json here, not in the
+            // blade: a template must not do filesystem I/O, and a missing
+            // script has to fail generation loudly, not render a crashlooping
+            // command.
+            'devCommand' => $this->resolveDevServerCommand($config),
+        ];
+        $render('overlays/local/kustomization.yaml', 'k8s.static.local-kustomization', $localData);
+        $render('overlays/local/dev-server.yaml', 'k8s.static.dev-server', $localData);
+
+        // --- local/preview: the CLOUD workload, on the local cluster. ---
+        // Same image, same Caddy, same Caddyfile as production; only the TLS
+        // issuer and the hostname differ. `up --preview` applies this overlay
+        // ALONGSIDE its parent, so the serving layer — SPA fallback, cache
+        // headers, compression, security headers — can be exercised before it
+        // ships, instead of only ever running in production.
+        //
+        // Its own host and its own resource names, deliberately: sharing them
+        // with the dev server made `--preview` evict the thing you want to
+        // compare against, and cost you the warm node_modules PVC on the way
+        // back. Both run at once now.
+        $render('overlays/local/preview/kustomization.yaml', 'k8s.static.preview-kustomization', $localData);
+        $render('overlays/local/preview/caddy.yaml', 'k8s.static.caddy', [
+            'config' => $config,
+            'namespace' => $config->getNamespace('local'),
+            'environment' => 'local',
+            'hosts' => [$config->getServiceHost('preview', 'local')],
+            'image' => $config->getName().':preview',
+            'resourceName' => 'web-preview',
+            'isPreview' => true,
+            // A .test host can never pass an ACME challenge; Traefik serves the
+            // LaraKube Local CA leaf here.
+            'letsencrypt' => false,
+        ]);
+
+        // --- cloud: Caddy fronting the published bundle. ---
+        foreach ($config->getCloudEnvironments() as $env) {
+            $cloudData = [
+                'config' => $config,
+                'namespace' => $config->getNamespace($env),
+                'environment' => $env,
+                'hosts' => $config->getWebHosts($env),
+                // Off unless the env opts in via ingressAnnotations. On breaks
+                // ACME HTTP-01, leaving the host on Traefik's dev cert and
+                // every request a Cloudflare 526.
+            ];
+            $render("overlays/$env/kustomization.yaml", 'k8s.static.cloud-kustomization', $cloudData);
+            $render("overlays/$env/namespace.yaml", 'k8s.overlays.production.namespace', $cloudData);
+            $render("overlays/$env/caddy.yaml", 'k8s.static.caddy', $cloudData);
+        }
+    }
+
+    /**
+     * Self-contained manifests for a Next.js Node server. Like the static path,
+     * it shares no base with the PHP stack: local runs the framework's own dev
+     * server (HMR, the same generic node pod the static frameworks use), while
+     * `preview` and cloud run the standalone image behind a Service + Ingress.
+     * $resourceName distinguishes the workloads (web-preview vs {name}-nextjs)
+     * and each overlay's kustomize rewrites {name}:latest to its own tag.
+     */
+    protected function generateNextjsManifests(ConfigData $config): void
+    {
+        $k8sPath = $config->getK8sPath();
+
+        $render = function (string $stub, string $view, array $data) use ($config, $k8sPath): void {
+            @mkdir(dirname("$k8sPath/$stub"), 0755, true);
+            $this->writeManagedManifest(
+                $config,
+                "$k8sPath/$stub",
+                ".infrastructure/k8s/{$stub}",
+                view($view, $data)->render(),
+            );
+        };
+
+        // --- local: the framework's own dev server (HMR). The generic node pod
+        // the static frameworks share — source bind-mounted, node_modules on a
+        // PVC so a linux install survives a darwin-arm64 host. ---
+        $localData = [
+            'config' => $config,
+            'namespace' => $config->getNamespace('local'),
+            'host' => $config->getWebHost('local'),
+            'devPort' => $config->framework->devServerPort() ?? 3000,
+            'devCommand' => $this->resolveDevServerCommand($config),
+        ];
+        $render('overlays/local/kustomization.yaml', 'k8s.static.local-kustomization', $localData);
+        $render('overlays/local/dev-server.yaml', 'k8s.static.dev-server', $localData);
+
+        // The production workload (preview + cloud) reads DATABASE_URL/REDIS_URL
+        // from a Secret built from the .env written at scaffold time. When the
+        // project joined Plex Commons its DB + Redis live there, so we render
+        // neither pod; --no-plex projects get a self-hosted DB + Redis pod.
+        $env = $this->readDotEnv($config->getPath().'/.env');
+        $selfHosted = $config->getPlex('local') === [];
+        $database = $config->getDatabase() ?? DatabaseDriver::POSTGRESQL;
+        $secrets = array_filter([
+            'DATABASE_URL' => $env['DATABASE_URL'] ?? null,
+            'REDIS_URL' => $env['REDIS_URL'] ?? null,
+            'DB_DATABASE' => $selfHosted ? ($env['DB_DATABASE'] ?? null) : null,
+            'DB_USERNAME' => $selfHosted ? ($env['DB_USERNAME'] ?? null) : null,
+            'DB_PASSWORD' => $selfHosted ? ($env['DB_PASSWORD'] ?? null) : null,
+        ], fn ($v): bool => $v !== null && $v !== '');
+
+        $renderProd = function (string $dir, array $data) use ($render, $config, $secrets, $selfHosted, $database): void {
+            $render("$dir/deployment.yaml", 'k8s.nextjs.deployment', $data);
+            $render("$dir/service.yaml", 'k8s.nextjs.service', $data);
+            $render("$dir/ingress.yaml", 'k8s.nextjs.ingress', $data);
+            $render("$dir/secret.yaml", 'k8s.nextjs.secret', ['config' => $config, 'secrets' => $secrets]);
+            if ($selfHosted) {
+                $render("$dir/redis.yaml", 'k8s.redis.deployment', ['config' => $config, 'driver' => CacheDriver::REDIS]);
+                $render("$dir/database.yaml", 'k8s.nextjs.database', ['config' => $config, 'driver' => $database]);
+            }
+        };
+
+        // --- local/preview: the CLOUD workload (standalone image) on the local
+        // cluster, so `preview:up` can rehearse production serving. web-preview
+        // resource names, {name}:preview image. ---
+        $previewData = [
+            'config' => $config,
+            'namespace' => $config->getNamespace('local'),
+            'environment' => 'local',
+            'resourceName' => 'web-preview',
+            'hosts' => [$config->getServiceHost('preview', 'local')],
+            'selfHosted' => $selfHosted,
+        ];
+        $render('overlays/local/preview/kustomization.yaml', 'k8s.nextjs.preview-kustomization', $previewData);
+        $renderProd('overlays/local/preview', $previewData);
+
+        // --- cloud: the standalone image behind a Service + Ingress, one
+        // overlay per non-local environment. ---
+        foreach ($config->getCloudEnvironments() as $cloudEnv) {
+            $cloudData = [
+                'config' => $config,
+                'namespace' => $config->getNamespace($cloudEnv),
+                'environment' => $cloudEnv,
+                'resourceName' => $config->getName().'-nextjs',
+                'hosts' => $config->getWebHosts($cloudEnv),
+                'selfHosted' => $selfHosted,
+            ];
+            $render("overlays/$cloudEnv/kustomization.yaml", 'k8s.nextjs.cloud-kustomization', $cloudData);
+            $render("overlays/$cloudEnv/namespace.yaml", 'k8s.overlays.production.namespace', $cloudData);
+            $renderProd("overlays/$cloudEnv", $cloudData);
+        }
+    }
+
+    /**
+     * Manifests for a server-app framework (see AppFramework::isServerApp()).
+     *
+     * - local: the framework's own dev server with the source bind-mounted
+     *   (npm frameworks with a dev script share the static sites' Node dev pod).
+     * - local/preview: the production image on the local cluster, with a
+     *   Secret built from the local .env (the local overlay is gitignored).
+     * - cloud: Deployment + Service + Ingress per environment. No Secret is
+     *   rendered, because these files are committed; runtime env comes from
+     *   `larakube dotenv:push`. Databases and caches are expected to come from
+     *   Plex Commons or a managed service.
+     */
+    protected function generateServerAppManifests(ConfigData $config): void
+    {
+        $k8sPath = $config->getK8sPath();
+        $framework = $config->framework;
+
+        $render = function (string $stub, string $view, array $data) use ($config, $k8sPath): void {
+            @mkdir(dirname("$k8sPath/$stub"), 0755, true);
+            $this->writeManagedManifest(
+                $config,
+                "$k8sPath/$stub",
+                ".infrastructure/k8s/{$stub}",
+                view($view, $data)->render(),
+            );
+        };
+
+        // Only frameworks that name their dev script get the Node dev pod; the
+        // rest have no local dev workload until their slice adds one.
+        if ($framework->usesNpm() && $framework->devServerScriptCandidates() !== []) {
+            $localData = [
+                'config' => $config,
+                'namespace' => $config->getNamespace('local'),
+                'host' => $config->getWebHost('local'),
+                'devPort' => $framework->devServerPort() ?? $framework->containerPort(),
+                'devCommand' => $this->resolveDevServerCommand($config),
+            ];
+            $render('overlays/local/kustomization.yaml', 'k8s.static.local-kustomization', $localData);
+            $render('overlays/local/dev-server.yaml', 'k8s.static.dev-server', $localData);
+        }
+
+        $env = $this->readDotEnv($config->getPath().'/.env');
+        $envSecret = $config->getName().'-'.$framework->value.'-secrets';
+        $migrate = $framework->migrateCommand(file_exists($config->getPath().'/prisma/schema.prisma'));
+
+        $previewData = [
+            'config' => $config,
+            'namespace' => $config->getNamespace('local'),
+            'environment' => 'local',
+            'resourceName' => 'web-preview',
+            'hosts' => [$config->getServiceHost('preview', 'local')],
+            'envSecret' => $envSecret,
+            'migrate' => $migrate,
+        ];
+        $render('overlays/local/preview/kustomization.yaml', 'k8s.server.preview-kustomization', $previewData);
+        $render('overlays/local/preview/deployment.yaml', 'k8s.server.deployment', $previewData);
+        $render('overlays/local/preview/service.yaml', 'k8s.server.service', $previewData);
+        $render('overlays/local/preview/ingress.yaml', 'k8s.server.ingress', $previewData);
+        if ($config->getDatabase() === DatabaseDriver::SQLITE) {
+            $render('overlays/local/preview/sqlite-pvc.yaml', 'k8s.server.sqlite-pvc', $previewData);
+        }
+        $render('overlays/local/preview/secret.yaml', 'k8s.server.secret', [
+            'envSecret' => $envSecret,
+            'secrets' => array_filter($env, fn ($value): bool => $value !== ''),
+        ]);
+
+        foreach ($config->getCloudEnvironments() as $cloudEnv) {
+            $cloudData = [
+                'config' => $config,
+                'namespace' => $config->getNamespace($cloudEnv),
+                'environment' => $cloudEnv,
+                'resourceName' => $framework->workloadName((string) $config->getName()),
+                'hosts' => $config->getWebHosts($cloudEnv),
+                'envSecret' => null,
+                'migrate' => $migrate,
+            ];
+            $render("overlays/$cloudEnv/kustomization.yaml", 'k8s.server.cloud-kustomization', $cloudData);
+            $render("overlays/$cloudEnv/namespace.yaml", 'k8s.overlays.production.namespace', $cloudData);
+            $render("overlays/$cloudEnv/deployment.yaml", 'k8s.server.deployment', $cloudData);
+            $render("overlays/$cloudEnv/service.yaml", 'k8s.server.service', $cloudData);
+            $render("overlays/$cloudEnv/ingress.yaml", 'k8s.server.ingress', $cloudData);
+            if ($config->getDatabase() === DatabaseDriver::SQLITE) {
+                $render("overlays/$cloudEnv/sqlite-pvc.yaml", 'k8s.server.sqlite-pvc', $cloudData);
+            }
+        }
+    }
+
+    /**
+     * Minimal KEY=VALUE reader for pulling scaffold-time connection strings out
+     * of a project's .env. Returns [] when the file is absent.
+     *
+     * @return array<string, string>
+     */
+    protected function readDotEnv(string $file): array
+    {
+        if (! is_file($file)) {
+            return [];
+        }
+
+        $vars = [];
+        foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($file)) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#') || ! str_contains($line, '=')) {
+                continue;
+            }
+            [$key, $value] = explode('=', $line, 2);
+            $key = trim($key);
+            $value = trim($value);
+            if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && $value[-1] === $value[0]) {
+                $value = substr($value, 1, -1);
+            }
+            if ($key !== '') {
+                $vars[$key] = $value;
+            }
+        }
+
+        return $vars;
+    }
+
+    /**
+     * Generate Bedrock's salts once per env file. Only a salt that is absent, empty or
+     * still Bedrock's placeholder is written, so a re-run never logs anyone out; a cloud
+     * env file's salt copied from .env is replaced, so environments never share cookies.
+     */
+    protected function seedBedrockSalts(ConfigData $config): void
+    {
+        $keys = ['AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT', 'LOGGED_IN_SALT', 'NONCE_SALT'];
+        $path = $config->getPath();
+        $local = [];
+
+        foreach (['local', ...$config->getCloudEnvironments()] as $environment) {
+            $file = $path.'/'.($environment === 'local' ? '.env' : '.env.'.$environment);
+
+            if (! is_file($file)) {
+                continue;
+            }
+
+            $current = $this->readDotEnv($file);
+            $generated = [];
+
+            foreach ($keys as $key) {
+                $value = $current[$key] ?? '';
+                $inherited = $environment !== 'local' && $value === ($local[$key] ?? null);
+
+                if ($value === '' || $value === 'generateme' || $inherited) {
+                    $generated[$key] = bin2hex(random_bytes(32));
+                }
+            }
+
+            if ($generated !== []) {
+                $this->syncEnvFile($path, $generated, false, $environment);
+            }
+
+            if ($environment === 'local') {
+                $local = $this->readDotEnv($file);
+            }
+        }
     }
 
     protected function generateK8sManifests(ConfigData $config): void
@@ -304,6 +1231,32 @@ trait GeneratesProjectInfrastructure
         @copy($this->getLocalCaCertPath(), "$projectCertsPath/local-ca.pem");
 
         $this->laraKubeInfo('Generating Kubernetes manifests...');
+
+        // Static sites share none of the Laravel stack's stubs — no PHP
+        // Deployment, no config/secret split, no image to roll. They get their
+        // own self-contained overlays instead (no shared base), so `larakube up`
+        // and applyScopedDeploy() can `kustomize build overlays/{env}` directly.
+        if ($config->framework?->isStaticSpa()) {
+            $this->generateStaticSiteManifests($config);
+
+            return;
+        }
+
+        // Next.js is a Node SERVER: local runs its own dev server (HMR), cloud
+        // runs the standalone image. Like static, it shares nothing with the PHP
+        // base stack — and it must be routed out of it, since k8s.base.deployment
+        // dereferences the null getServerVariation() Next.js has no value for.
+        if ($config->framework === AppFramework::NEXTJS) {
+            $this->generateNextjsManifests($config);
+
+            return;
+        }
+
+        if ($config->framework?->isServerApp()) {
+            $this->generateServerAppManifests($config);
+
+            return;
+        }
 
         // 1. Generate consolidated core stubs (Stacked Architecture).
         // Cloud overlays (production, staging, qa, …) all share the same
@@ -339,7 +1292,7 @@ trait GeneratesProjectInfrastructure
         $binaryPath = realpath($_SERVER['argv'][0]) ?: '/usr/local/bin/larakube';
         $workspacePath = dirname($config->getPath());
 
-        $renderStub = function (string $stub, string $environment, string $namespace, string $viewName) use ($config, $k8sPath, $binaryPath, $workspacePath) {
+        $renderStub = function (string $stub, string $environment, string $namespace, string $viewName) use ($config, $k8sPath, $binaryPath, $workspacePath): void {
             $command = $config->getServerVariation()?->getStartCommand($environment === 'local') ?? '[]';
             $content = view($viewName, [
                 'config' => $config,
@@ -385,6 +1338,25 @@ trait GeneratesProjectInfrastructure
             }
         }
 
+        // Public websocket route. Echo connects the BROWSER straight to Reverb
+        // (VITE_REVERB_HOST), so the ClusterIP alone leaves the configured
+        // reverb host resolving to nothing. Local gets its ingress from
+        // LaravelFeature's `local` bucket; cloud is per-env because the host is
+        // per-env — and is skipped when the env has no reverb host configured,
+        // since an Ingress with an empty host would swallow all traffic.
+        foreach ($cloudEnvs as $env) {
+            if (! $config->hasFeature(LaravelFeature::REVERB, $env)) {
+                continue;
+            }
+
+            if (! $config->getHost($env, 'reverb')) {
+                continue;
+            }
+
+            $renderStub("overlays/$env/reverb-ingress.yaml", $env, $config->getNamespace($env), 'k8s.overlays.production.reverb-ingress');
+            $this->appendToKustomization($k8sPath, "overlays/$env", 'reverb-ingress.yaml');
+        }
+
         // App storage PVCs live in each environment's overlay (not base), so
         // their accessMode can follow that env's deployment strategy
         // (ReadWriteOnce for single-node, ReadWriteMany for multi-node-HA).
@@ -412,7 +1384,7 @@ trait GeneratesProjectInfrastructure
         // emit a delete-patch) — a Plex-joined service must actually stop
         // deploying locally on `up`, not just skip volumes while the base
         // Deployment keeps coming back regardless of managed status.
-        $managedLocal = $config->getManaged('local');
+        $managedLocal = $config->getExternallyHosted('local');
         $base = $local = $localPatches = [];
         foreach ($config->getComponents() as $pod) {
             if (! $pod instanceof HasKubernetesFiles) {
@@ -448,7 +1420,7 @@ trait GeneratesProjectInfrastructure
         // feature filtering (getComponents($env)) and skipping services that
         // are externally managed in that env.
         foreach ($cloudEnvs as $env) {
-            $managed = $config->getManaged($env);
+            $managed = $config->getExternallyHosted($env);
             $cloudFiles = [];
 
             foreach ($config->getComponents($env) as $pod) {
@@ -490,7 +1462,7 @@ trait GeneratesProjectInfrastructure
         // Multi-node: app pods can't share a ReadWriteOnce volume across nodes, so
         // swap the shared storage PVC for a per-pod emptyDir (state externalizes —
         // see GuardsSharedStorage). Targeted by pod NAME so service pods
-        // (postgres/redis/minio) keep their own data PVCs untouched.
+        // (postgres/redis/seaweedfs) keep their own data PVCs untouched.
         foreach ($cloudEnvs as $env) {
             // Only the default multi-node path (no sharedStorage) swaps to emptyDir;
             // sharedStorage envs keep the shared RWX PVC instead.
@@ -786,7 +1758,60 @@ trait GeneratesProjectInfrastructure
     protected function setLaravelStoragePermissions(string $projectPath): void
     {
         $this->laraKubeInfo('Fixing storage permissions...');
-        $this->runInContainer('chown -R www-data:www-data storage bootstrap/cache && chmod -R 775 storage bootstrap/cache', $projectPath);
+
+        // Docker: hand storage to www-data (the serversideup/php web user), the
+        // classic Laravel setup. Rootless Podman can't chown a bind mount to an
+        // arbitrary host uid like www-data's 33 — from inside a rootless
+        // container only the host user (container 0) and its subuid range are
+        // reachable, so a `www-data` chown lands on an unwritable host subuid.
+        // The local dev pod runs with host-UID/GID parity anyway, so `0:0`
+        // (host user) plus the 775 group bit is what lets BOTH the host and the
+        // pod write storage/ under Podman.
+        $owner = $this->runtimeIsPodman() ? '0:0' : 'www-data:www-data';
+        $this->runInContainer("chown -R {$owner} storage bootstrap/cache && chmod -R 775 storage bootstrap/cache", $projectPath);
+    }
+
+    /**
+     * Trust the ingress proxy, so the app sees the scheme the BROWSER used.
+     *
+     * ensureHttpsCompatibility() only fixes URL generation (forceScheme). The
+     * incoming request stays http:// because Traefik terminates TLS and
+     * forwards plain HTTP, and Laravel ignores X-Forwarded-Proto until the
+     * proxy is trusted. Plain Laravel apps never notice — they route on path —
+     * but Statamic resolves the SITE by absolute URL, so every front-end page
+     * 404'd while /cp worked (confirmed live 2026-09-09: same pod, in-process
+     * https:// returned 200 and http:// returned 404). `at: '*'` is correct
+     * here: the pod is only reachable through the ingress.
+     */
+    protected function ensureTrustedProxies(ConfigData $config): void
+    {
+        $bootstrapPath = $config->getPath().'/bootstrap/app.php';
+
+        // Non-Laravel skeletons (Bedrock, the polyglot scaffolders) have none.
+        if (! file_exists($bootstrapPath)) {
+            return;
+        }
+
+        $content = (string) file_get_contents($bootstrapPath);
+
+        if (str_contains($content, 'trustProxies')) {
+            return;
+        }
+
+        $pattern = '/(->withMiddleware\(function \(Middleware \$middleware\)(?:\s*:\s*void)?\s*\{)/';
+
+        if (preg_match($pattern, $content) !== 1) {
+            $this->laraKubeWarn('Could not trust the ingress proxy automatically — bootstrap/app.php has no recognisable withMiddleware() block.');
+            $this->laraKubeLine("  <fg=gray>Add</> <fg=cyan>\$middleware->trustProxies(at: '*');</> <fg=gray>or HTTPS-dependent routing will see http://.</>");
+
+            return;
+        }
+
+        $this->laraKubeInfo('Trusting the ingress proxy in bootstrap/app.php...');
+
+        $injection = "$1\n        // Traefik terminates TLS; the pod itself receives plain HTTP.\n        \$middleware->trustProxies(at: '*');\n";
+
+        file_put_contents($bootstrapPath, preg_replace($pattern, $injection, $content, 1));
     }
 
     protected function ensureHttpsCompatibility(ConfigData $config): void
@@ -824,7 +1849,7 @@ trait GeneratesProjectInfrastructure
      *
      * @throws RandomException
      */
-    protected function orchestrateProjectScaffolding(ConfigData $config, bool $installFeatures = true, bool $buildImage = true, bool $dryRun = false, bool $syncK8s = true, bool $syncEnv = true): void
+    protected function orchestrateProjectScaffolding(ConfigData $config, bool $installFeatures = true, bool $buildImage = false, bool $dryRun = false, bool $syncK8s = true, bool $syncEnv = true): void
     {
         if ($dryRun) {
             $this->laraKubeInfo("Architectural Preview for '{$config->getName()}':");
@@ -886,7 +1911,7 @@ trait GeneratesProjectInfrastructure
         if ($syncEnv) {
             $envChanges = $config->getAllEnvironmentVariables();
 
-            if ($dryRun) {
+            if ($dryRun && $envChanges !== []) {
                 $this->line('  <fg=gray>[.ENV]</> Would sync the following variables to local .env:');
                 foreach ($envChanges as $k => $v) {
                     $this->line("         $k=$v");
@@ -901,7 +1926,16 @@ trait GeneratesProjectInfrastructure
                         }
                     }
                 }
-            } else {
+
+                if ($config->framework === AppFramework::WORDPRESS) {
+                    $this->line('  <fg=gray>[.ENV]</> Would generate any missing WordPress salts.');
+                }
+            } elseif (! $dryRun) {
+                // Bedrock ships no .env, and syncEnvFile only updates one that exists.
+                if ($config->framework === AppFramework::WORDPRESS && ! file_exists($config->getPath().'/.env')) {
+                    touch($config->getPath().'/.env');
+                }
+
                 $this->syncEnvFile($config->getPath(), $envChanges);
 
                 // Sync every configured cloud environment's own .env.<environment>
@@ -915,18 +1949,30 @@ trait GeneratesProjectInfrastructure
                         environment: $cloudEnv,
                     );
                 }
+
+                if ($config->framework === AppFramework::WORDPRESS) {
+                    $this->seedBedrockSalts($config);
+                }
             }
         }
 
         if (! $dryRun) {
-            $this->ensureHttpsCompatibility($config);
-            $this->hardenViteConfig($config);
+            // ensureHttpsCompatibility patches app/Providers/AppServiceProvider.php
+            // and hardenViteConfig rewrites `inertia()` — both Laravel-only. A
+            // standalone SPA gets its own dev-server config instead.
+            if ($config->framework?->isStaticSpa()) {
+                $this->hardenStaticDevConfig($config);
+            } else {
+                $this->ensureHttpsCompatibility($config);
+                $this->ensureTrustedProxies($config);
+                $this->hardenViteConfig($config);
+            }
         }
 
         // 4. Generate Dockerfiles
         if ($syncK8s) {
             if ($dryRun) {
-                $this->line("  <fg=gray>[FILE]</> Would generate Dockerfile.php ({$config->getServerVariation()?->value}).");
+                $this->line('  <fg=gray>[FILE]</> Would generate '.implode(', ', $this->plannedImageFiles($config)).'.');
             } else {
                 $this->generateDockerfiles($config);
             }
@@ -964,5 +2010,22 @@ trait GeneratesProjectInfrastructure
             $this->line('');
             $this->line('  <fg=yellow;options=bold>⚠ No changes have been applied yet.</>');
         }
+    }
+
+    /**
+     * The `KEY=value` lines of an env file, by key; comments and blank lines are skipped.
+     *
+     * @return array<string, string>
+     */
+    private function envFileLines(string $path): array
+    {
+        $lines = [];
+        foreach (is_file($path) ? (file($path, FILE_IGNORE_NEW_LINES) ?: []) : [] as $line) {
+            if (preg_match('/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/', $line, $m) === 1 && ! isset($lines[$m[1]])) {
+                $lines[$m[1]] = trim($line);
+            }
+        }
+
+        return $lines;
     }
 }

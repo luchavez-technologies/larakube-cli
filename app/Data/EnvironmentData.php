@@ -66,6 +66,14 @@ class EnvironmentData extends Data
          */
         public array $hosts = [],
         /**
+         * The part of `hosts` that `share` made: the public names of this machine's copy of the project.
+         * They are merged into `hosts` when the config is loaded, so everything built from hosts follows
+         * them, and kept only in the gitignored .larakube.local.json (they name the machine).
+         *
+         * @var array<string, string>
+         */
+        public array $publicHosts = [],
+        /**
          * Extra hostnames that route to the SAME web pod as `hosts['web']` —
          * for a Laravel app using subdomain route groups
          * (https://laravel.com/docs/routing#route-group-subdomain-routing),
@@ -220,5 +228,40 @@ class EnvironmentData extends Data
          * Configure with `larakube cloud:configure:tunnel <env>`.
          */
         public ?TunnelData $tunnel = null,
+        /**
+         * Security audit configuration for CI/CD pipelines. Null = defaults
+         * (audit ON, strict OFF, tests OFF). Persisted by `cloud:configure`
+         * so `heal` / re-runs stay consistent.
+         */
+        public ?SecurityAuditData $securityAudit = null,
+        /**
+         * This env's k3s API is VPN-only (cloud:harden restricted 6443 to the
+         * NetBird overlay) — `cloud:configure --only=ci` wires a "join the VPN"
+         * step into the generated GitHub Actions workflow instead of dialing
+         * the public IP directly. Set once the CI setup key is minted +
+         * uploaded, so re-generating the workflow later doesn't re-prompt.
+         */
+        public bool $ciVpn = false,
+        /**
+         * Route this env's app hosts through the Cloudflare proxy (orange
+         * cloud). Set by `larakube cloud:proxy` / `cloud:unproxy`, rendered
+         * as ExternalDNS's cloudflare-proxied annotation on every app Ingress.
+         */
+        public bool $proxied = false,
+        /**
+         * Git remote name (e.g. 'origin', 'forgejo') targeted for this env's CI/CD
+         * pipeline when a repo has multiple remotes. Null falls back to 'origin'.
+         */
+        public ?string $gitRemote = null,
+        /**
+         * Explicit CI forge platform for this env ('github', 'forgejo', 'gitlab').
+         * Null falls back to host/registry auto-detection.
+         */
+        public ?string $ciPlatform = null,
+        /**
+         * Explicit `tea` CLI login name (from `tea logins list`) when multiple
+         * accounts exist for the same Forgejo host or a custom login alias is used.
+         */
+        public ?string $teaLogin = null,
     ) {}
 }

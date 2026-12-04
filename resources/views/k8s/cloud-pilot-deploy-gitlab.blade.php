@@ -4,10 +4,14 @@
 # Required CI/CD variables (set in GitLab → Settings → CI/CD → Variables):
 @foreach($cloudEnvs as $envName => $envMeta)
 #   {{ $envMeta['upperName'] }}_KUBECONFIG        (masked, base64-encoded kubeconfig)
-#   {{ $envMeta['upperName'] }}_ENV_FILE_BASE64   (masked, base64-encoded .env.{{ $envName }})
 @endforeach
+# No .env content of any kind is a CI/CD variable — public/build values are
+# baked as literal `echo` lines below (computed from your blueprint), and
+# runtime secrets only ever reach the cluster via `larakube dotenv:push`,
+# run from your own machine.
 
 stages:
+  - dependencies
   - build
   - deploy
 
@@ -21,6 +25,24 @@ variables:
 # {{ strtoupper($envName) }}
 # ═══════════════════════════════════════════════════════════════════
 
+@php($isPhp = $envMeta['php'] ?? ! ($envMeta['static'] ?? false))
+@if($isPhp)
+{{-- The image copies the build context, vendor/ included. The dind daemon
+     cannot see this job's checkout, so Composer runs as its own job and hands
+     vendor/ to the build as an artifact. --}}
+composer:{{ $envName }}:
+  stage: dependencies
+  image: docker.io/library/composer:2.10.3
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "{{ $envMeta['branch'] }}"'
+  script:
+    - composer install --no-dev --optimize-autoloader --no-interaction --no-progress --ignore-platform-reqs
+  artifacts:
+    paths:
+      - vendor/
+    expire_in: 1 hour
+
+@endif
 build:{{ $envName }}:
   stage: build
   image: docker:27
@@ -28,6 +50,9 @@ build:{{ $envName }}:
     - docker:27-dind
   rules:
     - if: '$CI_COMMIT_BRANCH == "{{ $envMeta['branch'] }}"'
+@if($isPhp)
+  needs: ["composer:{{ $envName }}"]
+@endif
   before_script:
 @if($envMeta['registry'] === 'gitlab')
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" "$CI_REGISTRY" --password-stdin
@@ -36,16 +61,27 @@ build:{{ $envName }}:
 @endif
   script:
     - |
-      # Decode env file and inject Vite build vars
-      echo "${{ '{' }}{{ $envMeta['upperName'] }}_ENV_FILE_BASE64}" | base64 -d > .env
-      echo "VITE_APP_URL=https://{{ $envMeta['webHost'] }}" >> .env
-      echo "VITE_ASSET_URL=https://{{ $envMeta['webHost'] }}" >> .env
+      # Public/build vars only — computed from your blueprint or {ENV}_BUILD_ENV CI variable.
+      touch .env
+      {!! $envMeta['publicEnvScript'] !!}
+      if [ -n "${{ '{' }}{{ $envMeta['upperName'] }}_BUILD_ENV:-}" ]; then
+        printf '%s\n' "${{ '{' }}{{ $envMeta['upperName'] }}_BUILD_ENV}" >> .env
+      fi
+      KEYS=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env | cut -d= -f1 || true)
+      if [ -n "$KEYS" ]; then
+        echo "Injected build-time env keys:"
+        printf '  - %s\n' $KEYS
+      else
+        echo "No build-time env variables configured."
+      fi
     - |
       # Build and push image (BuildKit --secret keeps .env out of layers)
       docker build \
         --secret id=dotenv,src=.env \
-        --file Dockerfile.php \
-        --target deploy \
+        --file {{ $envMeta['dockerfile'] ?? (($envMeta['static'] ?? false) ? 'Dockerfile.static' : 'Dockerfile.php') }} \
+@if(array_key_exists('target', $envMeta) ? $envMeta['target'] !== null : ! ($envMeta['static'] ?? false))
+        --target {{ $envMeta['target'] ?? 'deploy' }} \
+@endif
         --tag {{ $envMeta['imageLatest'] }} \
         --tag {{ $envMeta['imageSha'] }} \
         .
@@ -54,7 +90,7 @@ build:{{ $envName }}:
 
 deploy:{{ $envName }}:
   stage: deploy
-  image: bitnami/kubectl:latest
+  image: registry.k8s.io/kubectl:v1.37.0
   needs: ["build:{{ $envName }}"]
   rules:
     - if: '$CI_COMMIT_BRANCH == "{{ $envMeta['branch'] }}"'
@@ -73,15 +109,20 @@ deploy:{{ $envName }}:
         exit 1
       fi
 
-      # Write env file
-      echo "${{ '{' }}{{ $envMeta['upperName'] }}_ENV_FILE_BASE64}" | base64 -d > .env
+@if($isPhp)
+      # The app's runtime settings come only from `larakube dotenv:push`, run from a developer's own
+      # machine (ADR 0041): secrets to the app Secret, everything else to its ConfigMap. This pipeline
+      # only builds and rolls out. Fail fast with the fix instead of letting every pod CrashLoop.
+      if ! kubectl get secret {{ $config->getSecretName() }} -n {{ $envMeta['namespace'] }} >/dev/null 2>&1 && ! kubectl get secret {{ $config->getLegacySecretName() }} -n {{ $envMeta['namespace'] }} >/dev/null 2>&1; then
+        echo "Runtime secrets missing in '{{ $envMeta['namespace'] }}'. Run 'larakube dotenv:push {{ $envName }}' from your machine before deploying."
+        exit 1
+      fi
+      if ! kubectl get configmap {{ $config->getConfigMapName() }} -n {{ $envMeta['namespace'] }} >/dev/null 2>&1 && ! kubectl get configmap {{ $config->getLegacyConfigMapName() }} -n {{ $envMeta['namespace'] }} >/dev/null 2>&1; then
+        echo "Runtime settings missing in '{{ $envMeta['namespace'] }}'. Run 'larakube dotenv:push {{ $envName }}' from your machine before deploying."
+        exit 1
+      fi
 
-      # Sync env into ConfigMap / Secret
-      kubectl create configmap laravel-config \
-        -n {{ $envMeta['namespace'] }} --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
-      kubectl create secret generic laravel-secrets \
-        -n {{ $envMeta['namespace'] }} --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
-
+@endif
       # Deploy via Kustomize (strip Namespace doc — scoped credentials can't apply it)
       cd .infrastructure/k8s/overlays/{{ $envName }}
       kubectl kustomize . \

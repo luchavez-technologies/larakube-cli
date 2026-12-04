@@ -43,12 +43,19 @@ locals {
 }
 
 resource "digitalocean_droplet" "larakube" {
-  name     = "{{ $dropletName }}"
-  region   = "{{ $region }}"
-  size     = "{{ $size }}"
-  image    = "{{ $image ?? 'ubuntu-24-04-x64' }}"
-  ssh_keys = [local.ssh_fingerprint]
-  tags     = ["larakube"]
+  name        = "{{ $dropletName }}"
+  region      = "{{ $region }}"
+  size        = "{{ $size }}"
+  resize_disk = {{ ($resizeDisk ?? false) ? 'true' : 'false' }}
+  image       = "{{ $image ?? 'ubuntu-24-04-x64' }}"
+  ssh_keys    = [local.ssh_fingerprint]
+  tags        = ["larakube"]
+@if(isset($sshPort) && (int) $sshPort !== 22)
+  user_data   = <<-EOF
+#!/bin/bash
+@include('tofu.partials.ssh-port-script')
+                EOF
+@endif
 }
 
 resource "digitalocean_firewall" "larakube" {
@@ -58,7 +65,7 @@ resource "digitalocean_firewall" "larakube" {
   # SSH — restricted to the admin CIDR when provided, else open.
   inbound_rule {
     protocol         = "tcp"
-    port_range       = "22"
+    port_range       = "{{ $sshPort ?? 22 }}"
     source_addresses = [{!! $sshSources !!}]
   }
 

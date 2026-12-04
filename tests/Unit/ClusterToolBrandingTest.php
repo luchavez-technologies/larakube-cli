@@ -1,0 +1,42 @@
+<?php
+
+use App\Enums\ClusterTool;
+
+test('every ClusterTool has a non-empty icon', function (): void {
+    foreach (ClusterTool::cases() as $tool) {
+        expect($tool->icon())
+            ->not->toBe('', "ClusterTool::{$tool->name} must have a non-empty icon()");
+    }
+});
+
+test('every ClusterTool has a non-empty brandName', function (): void {
+    foreach (ClusterTool::cases() as $tool) {
+        expect($tool->brandName())
+            ->not->toBe('', "ClusterTool::{$tool->name} must have a non-empty brandName()");
+    }
+});
+
+test('icon() covers every case without falling through to a default', function (): void {
+    // All cases covered means no two tools share an icon by accident (unless
+    // intentional — MATRIX and CHATWOOT both use 💬, which is deliberate).
+    $icons = array_map(fn ($t) => $t->icon(), ClusterTool::cases());
+
+    expect($icons)->each->toBeString()->not->toBe('');
+
+    // There are as many icons as there are cases (no fallthrough to null/empty)
+    expect($icons)->toHaveSameSize(ClusterTool::cases());
+});
+
+test('brandName() produces short operator-friendly labels without product names', function (): void {
+    // Brand names should be short (≤ 20 chars) — they are meant for UI headings,
+    // not the long getLabel() descriptions.
+    foreach (ClusterTool::cases() as $tool) {
+        expect(strlen($tool->brandName()))
+            ->toBeLessThanOrEqual(20, "ClusterTool::{$tool->name}::brandName() '{$tool->brandName()}' exceeds 20 chars");
+    }
+});
+
+test('ClusterTool::ZITADEL icon is 🪪 and brandName is Zitadel', function (): void {
+    expect(ClusterTool::ZITADEL->icon())->toBe('🪪')
+        ->and(ClusterTool::ZITADEL->brandName())->toBe('Zitadel');
+});

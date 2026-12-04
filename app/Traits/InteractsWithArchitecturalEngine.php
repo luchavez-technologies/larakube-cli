@@ -7,6 +7,8 @@ use App\Contracts\HasComposerDependencies;
 use App\Contracts\HasJsDependencies;
 use App\Contracts\HasLifecycleHooks;
 use App\Data\ConfigData;
+use App\Enums\AppFramework;
+use App\Services\Scaffolding\BuilderImage;
 
 /**
  * Trait InteractsWithArchitecturalEngine
@@ -16,6 +18,8 @@ use App\Data\ConfigData;
  */
 trait InteractsWithArchitecturalEngine
 {
+    use InteractsWithDocker;
+
     /**
      * Surgically install a single component and its dependencies.
      */
@@ -44,19 +48,23 @@ trait InteractsWithArchitecturalEngine
             $component->onPostInstall($projectPath, $config);
         }
 
+        // Env values apply to every framework; the rest is PHP-only.
+        if (! ($config->framework ?? AppFramework::LARAVEL)->isPhp()) {
+            return;
+        }
+
         // Execute PHP installation if needed
-        if (! empty($composerPackages) || (! empty($artisanCommands) && $config->isScaffolding)) {
+        if (! empty($composerPackages) || ! empty($artisanCommands)) {
             $phpCommands = [];
             $noScripts = $config->isScaffolding ? '' : ' --no-scripts';
 
             if (! empty($composerPackages)) {
                 $phpCommands[] = 'composer require '.implode(' ', array_unique($composerPackages)).' --with-all-dependencies --ignore-platform-reqs'.$noScripts;
+                $phpCommands[] = 'php artisan package:discover --ansi';
             }
 
-            if ($config->isScaffolding) {
-                foreach ($artisanCommands as $cmd) {
-                    $phpCommands[] = $cmd;
-                }
+            foreach ($artisanCommands as $cmd) {
+                $phpCommands[] = $cmd;
             }
 
             // Inject a safe environment for Artisan commands to prevent connection errors on boot
@@ -66,8 +74,12 @@ trait InteractsWithArchitecturalEngine
 
         // Execute JS installation if needed
         if (! empty($jsCommands)) {
-            $js = array_merge($jsCommands, [$config->packageManager->buildCommand()]);
-            $this->runInContainer(implode(' && ', $js), $projectPath, 'php');
+            // getPackageManager(), not the raw nullable property: a command that
+            // never prompted for one (statamic:new, wordpress:new — only
+            // gatherConfig() asks) leaves it null, and this fataled the moment a
+            // component contributed any JS. The accessor defaults to npm.
+            $js = array_merge($jsCommands, [$config->getPackageManager()->buildCommand()]);
+            $this->runJsInContainer($config, $projectPath, implode(' && ', $js));
         }
     }
 
@@ -100,8 +112,13 @@ trait InteractsWithArchitecturalEngine
             }
         }
 
+        // Env values apply to every framework; the rest is PHP-only.
+        if (! ($config->framework ?? AppFramework::LARAVEL)->isPhp()) {
+            return;
+        }
+
         // PHP
-        if (! empty($composerPackages) || (! empty($artisanCommands) && $config->isScaffolding)) {
+        if (! empty($composerPackages) || ! empty($artisanCommands)) {
             $this->laraKubeInfo('Installing PHP requirements...');
 
             $phpCommands = [];
@@ -110,12 +127,11 @@ trait InteractsWithArchitecturalEngine
             if (! empty($composerPackages)) {
                 $uniquePackages = array_unique($composerPackages);
                 $phpCommands[] = 'composer require '.implode(' ', $uniquePackages).' --with-all-dependencies --ignore-platform-reqs'.$noScripts;
+                $phpCommands[] = 'php artisan package:discover --ansi';
             }
 
-            if ($config->isScaffolding) {
-                foreach ($artisanCommands as $cmd) {
-                    $phpCommands[] = $cmd;
-                }
+            foreach ($artisanCommands as $cmd) {
+                $phpCommands[] = $cmd;
             }
 
             // Inject a safe environment for Artisan commands to prevent connection errors on boot
@@ -126,9 +142,38 @@ trait InteractsWithArchitecturalEngine
         // JS
         if (! empty($jsCommands)) {
             $this->laraKubeInfo('Installing JS packages and building assets...');
-            $js = array_merge($jsCommands, [$config->packageManager->buildCommand()]);
+            // getPackageManager(), not the raw nullable property: a command that
+            // never prompted for one (statamic:new, wordpress:new — only
+            // gatherConfig() asks) leaves it null, and this fataled the moment a
+            // component contributed any JS. The accessor defaults to npm.
+            $js = array_merge($jsCommands, [$config->getPackageManager()->buildCommand()]);
 
-            $this->runInContainer(implode(' && ', $js), $projectPath, 'php');
+            $this->runJsInContainer($config, $projectPath, implode(' && ', $js));
         }
+    }
+
+    /**
+     * Runs JS tooling for a project. Once the project image is built it has Node; before the first build
+     * (a new app being scaffolded) there is none, so the builder image `new` already pulled is used, or
+     * the plain base image with Node added first.
+     */
+    protected function runJsInContainer(ConfigData $config, string $projectPath, string $command): void
+    {
+        if ($this->imageExists(basename($projectPath).':local')) {
+            $this->runInContainer($command, $projectPath, 'php');
+
+            return;
+        }
+
+        $builder = BuilderImage::php($config->getPhpVersion()->value);
+
+        if ($builder !== null && $this->imageExists($builder)) {
+            $this->runInContainer($command, $projectPath, 'php', image: $builder);
+
+            return;
+        }
+
+        $base = $config->getPhpImage(true);
+        $this->runInContainer($this->getNodeInstallationCommand($base).' && '.$command, $projectPath, 'php', image: $base);
     }
 }

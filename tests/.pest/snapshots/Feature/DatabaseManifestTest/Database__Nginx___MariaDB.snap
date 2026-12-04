@@ -30,7 +30,9 @@ spec:
       labels:
         app: web
     spec:
-      # The app runs as www-data; mounted PVCs (storage/, bootstrap/cache) come up
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
+      # The app runs as www-data; mounted PVCs (storage/) come up
       # root-owned on real block storage (e.g. DOKS do-block-storage), so without
       # this they'd be read-only to the app. fsGroup makes the kubelet chown the
       # volume to this GID and add it to the container's supplementary groups, so
@@ -67,6 +69,16 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+          # Gate liveness/readiness behind startup so a slow first boot
+          # (composer/artisan migrate before the server binds) can't be
+          # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.
+          startupProbe:
+            httpGet:
+              path: /up
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 30
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /up
@@ -82,12 +94,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 30
           volumeMounts:
+            # bootstrap/cache stays in the image: its package list is built with this release's vendor/.
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -132,7 +142,7 @@ metadata:
     traefik.ingress.kubernetes.io/service.serversscheme: http
 spec:
   rules:
-    - host: mariadb-test.kube
+    - host: mariadb-test.test
       http:
         paths:
           - path: /
@@ -144,7 +154,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - mariadb-test.kube
+        - mariadb-test.test
 
 
 --- FILE: base/mariadb-deployment.yaml ---
@@ -257,8 +267,8 @@ kind: Namespace
 metadata:
   name: mariadb-test-local
   labels:
-    larakube.io/project: mariadb-test
-    larakube.io/managed-by: larakube
+    luchtech.dev/project: mariadb-test
+    luchtech.dev/managed-by: larakube
 
 ---
 
@@ -267,7 +277,7 @@ kind: PersistentVolume
 metadata:
   name: mariadb-test-laravel-storage-pv
   labels:
-    larakube-project: mariadb-test
+    luchtech.dev/project: mariadb-test
 spec:
   capacity:
     storage: 1Gi
@@ -323,7 +333,7 @@ kind: PersistentVolume
 metadata:
   name: mariadb-test-mariadb-pv
   labels:
-    larakube-project: mariadb-test
+    luchtech.dev/project: mariadb-test
 spec:
   capacity:
     storage: 1Gi
@@ -444,7 +454,7 @@ metadata:
 spec:
   tls:
     - hosts:
-        - mariadb-test.kube
+        - mariadb-test.test
 
 
 --- FILE: overlays/production/app-volumes.yaml ---
@@ -516,7 +526,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
 spec:
   rules:
-    - host: mariadb-test.kube
+    - host: mariadb-test.test
       http:
         paths:
           - path: /
@@ -528,7 +538,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - mariadb-test.kube
+        - mariadb-test.test
       secretName: mariadb-test-tls
 
 

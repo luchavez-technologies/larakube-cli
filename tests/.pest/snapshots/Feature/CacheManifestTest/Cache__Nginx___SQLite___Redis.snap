@@ -30,7 +30,9 @@ spec:
       labels:
         app: web
     spec:
-      # The app runs as www-data; mounted PVCs (storage/, bootstrap/cache) come up
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
+      # The app runs as www-data; mounted PVCs (storage/) come up
       # root-owned on real block storage (e.g. DOKS do-block-storage), so without
       # this they'd be read-only to the app. fsGroup makes the kubelet chown the
       # volume to this GID and add it to the container's supplementary groups, so
@@ -67,6 +69,16 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+          # Gate liveness/readiness behind startup so a slow first boot
+          # (composer/artisan migrate before the server binds) can't be
+          # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.
+          startupProbe:
+            httpGet:
+              path: /up
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 30
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /up
@@ -82,12 +94,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 30
           volumeMounts:
+            # bootstrap/cache stays in the image: its package list is built with this release's vendor/.
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions
@@ -137,7 +147,7 @@ metadata:
     traefik.ingress.kubernetes.io/service.serversscheme: http
 spec:
   rules:
-    - host: redis-test.kube
+    - host: redis-test.test
       http:
         paths:
           - path: /
@@ -149,7 +159,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - redis-test.kube
+        - redis-test.test
 
 
 --- FILE: base/redis-deployment.yaml ---
@@ -172,16 +182,23 @@ spec:
           image: valkey/valkey:8.0-alpine
           ports:
             - containerPort: 6379
+          # A TCP check, not `redis-cli ping`: an exec probe starts a process on
+          # every check, and on a busy node it can miss the timeout and get a
+          # healthy Redis restarted. Nothing is persisted, so there is no
+          # loading phase for a TCP check to miss.
           readinessProbe:
-            exec:
-              command: ["redis-cli", "ping"]
+            tcpSocket:
+              port: 6379
             initialDelaySeconds: 2
             periodSeconds: 5
+            timeoutSeconds: 3
           livenessProbe:
-            exec:
-              command: ["redis-cli", "ping"]
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            tcpSocket:
+              port: 6379
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
 ---
 apiVersion: v1
 kind: Service
@@ -232,8 +249,8 @@ kind: Namespace
 metadata:
   name: redis-test-local
   labels:
-    larakube.io/project: redis-test
-    larakube.io/managed-by: larakube
+    luchtech.dev/project: redis-test
+    luchtech.dev/managed-by: larakube
 
 ---
 
@@ -242,7 +259,7 @@ kind: PersistentVolume
 metadata:
   name: redis-test-laravel-storage-pv
   labels:
-    larakube-project: redis-test
+    luchtech.dev/project: redis-test
 spec:
   capacity:
     storage: 1Gi
@@ -259,7 +276,7 @@ kind: PersistentVolume
 metadata:
   name: redis-test-laravel-data-pv
   labels:
-    larakube-project: redis-test
+    luchtech.dev/project: redis-test
 spec:
   capacity:
     storage: 1Gi
@@ -393,7 +410,7 @@ metadata:
 spec:
   tls:
     - hosts:
-        - redis-test.kube
+        - redis-test.test
 
 
 --- FILE: overlays/production/app-volumes.yaml ---
@@ -465,7 +482,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
 spec:
   rules:
-    - host: redis-test.kube
+    - host: redis-test.test
       http:
         paths:
           - path: /
@@ -477,7 +494,7 @@ spec:
                   number: 80
   tls:
     - hosts:
-        - redis-test.kube
+        - redis-test.test
       secretName: redis-test-tls
 
 

@@ -2,20 +2,29 @@
 
 namespace App\Commands\Github;
 
+use App\Enums\CliTool;
 use App\Traits\InteractsWithGlobalConfig;
 use App\Traits\LaraKubeOutput;
+use App\Traits\StreamsProcessOutput;
 use LaravelZero\Framework\Commands\Command;
 
 class GhCommand extends Command
 {
-    use InteractsWithGlobalConfig, LaraKubeOutput;
+    use InteractsWithGlobalConfig, LaraKubeOutput, StreamsProcessOutput;
 
     protected $signature = 'gh {args?*}';
 
-    protected $description = 'Run any gh CLI command (uses your local gh if installed, Docker otherwise)';
+    protected $description = 'Run any gh CLI command';
 
     public function handle(): int
     {
+        if (! CliTool::GH->isAvailable()) {
+            $this->laraKubeError('GitHub CLI (gh) is not installed.');
+            $this->line('  Install it by running: <fg=yellow>larakube setup --tools=gh</>');
+
+            return 1;
+        }
+
         // {args?*} doesn't capture flags, so pull directly from argv.
         $argv = $_SERVER['argv'] ?? [];
         $ghIdx = array_search('gh', $argv);
@@ -29,7 +38,7 @@ class GhCommand extends Command
         }
 
         $gh = $this->getGhCommand(interactive: true);
-        passthru("{$gh} {$passthrough}", $code);
+        $code = $this->runInteractive("{$gh} {$passthrough}");
 
         return $code;
     }

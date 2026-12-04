@@ -1,0 +1,215 @@
+<?php
+
+namespace App\Commands\Penpot;
+
+use App\Commands\Tool\AbstractToolInitCommand;
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
+use App\Enums\DatabaseDriver;
+use App\Enums\SecretKind;
+use App\Enums\SharedClusterService;
+use App\Enums\StorageDriver;
+use App\Services\Kubectl;
+use App\Traits\ConfirmsDestructiveAction;
+use App\Traits\DeploysClusterTool;
+use App\Traits\InteractsWithClusterContext;
+use App\Traits\InteractsWithDesign;
+use App\Traits\InteractsWithIngressProxy;
+use App\Traits\InteractsWithPlex;
+use App\Traits\LaraKubeOutput;
+use App\Traits\ReconcilesPenpotFlags;
+use App\Traits\RequiresFlagsWhenNonInteractive;
+use App\Traits\ResolvesToolEnvironment;
+use App\Traits\ResolvesToolHost;
+use App\Traits\StreamsProcessOutput;
+use App\Traits\SyncsClusterSecrets;
+use App\Traits\VerifiesKubernetesRollout;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Str;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+
+abstract class PenpotInitCommand extends AbstractToolInitCommand
+{
+    use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithClusterContext, InteractsWithDesign, InteractsWithIngressProxy, InteractsWithPlex, LaraKubeOutput, ReconcilesPenpotFlags, RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment, ResolvesToolHost, StreamsProcessOutput, SyncsClusterSecrets, VerifiesKubernetesRollout;
+
+    protected function runInit(): int
+    {
+        return $this->deployDesign();
+    }
+
+    protected function deployDesign(): int
+    {
+        $env = $this->resolveEnvironment();
+        $context = $this->resolveToolContext($env, $this->option('context'));
+        $this->plexContext = $context;
+        $kubectl = Kubectl::forContext($context)->prefix();
+
+        [$host, $instance] = $this->resolveInstanceAwareHost(SharedClusterService::DESIGN, ClusterTool::PENPOT, $env, $kubectl);
+
+        $ns = $this->designNamespace();
+        $vpnOnly = (bool) $this->option('vpn-only');
+        $withExporter = (bool) $this->option('with-exporter');
+
+        if ($vpnOnly && ! $this->ensureVpnMiddleware(ClusterTool::PENPOT, $kubectl, $instance)) {
+            $this->laraKubeError('Failed to create the VPN-only Middleware — check kubectl access to the cluster above and re-run.');
+
+            return 1;
+        }
+
+        if (! $this->ensureCommons(['postgres', 'redis'])) {
+            return 1;
+        }
+
+        $s3Driver = StorageDriver::SEAWEEDFS;
+        if (! $this->ensureCommons([$s3Driver->value])) {
+            return 1;
+        }
+
+        $s3Creds = $this->readCommonsS3Credentials();
+        if ($s3Creds === null) {
+            $this->laraKubeError('Commons S3 credentials not found. Re-run `larakube plex:init`.');
+
+            return 1;
+        }
+
+        $s3Bucket = ClusterTool::PENPOT->commonsBuckets($instance)[0];
+        if (! $this->allocateStorageBucket($s3Driver, $s3Bucket)) {
+            return 1;
+        }
+
+        $s3Endpoint = $this->resolveCommonsS3Endpoints($s3Driver, 'Penpot')['public'];
+
+        $names = ToolInstance::forInstance(ClusterTool::PENPOT, $instance);
+        $backendName = $names->deployment('backend');
+        $frontendName = $names->deployment('frontend');
+        $dbSecretName = $names->secret();
+        $smtpSecretName = $names->secret(SecretKind::SMTP);
+        $oidcSecretName = $names->secret(SecretKind::OIDC);
+        $dbName = ClusterTool::PENPOT->commonsDatabases($instance)[0];
+        $dbUser = $dbName;
+
+        $adminEmail = $this->readDesignSecret($kubectl, $ns, 'admin-email', $dbSecretName) ?? $this->resolveAdminEmail($host);
+        $dbPassword = $this->readDesignSecret($kubectl, $ns, 'password', $dbSecretName) ?? Str::random(24);
+        // Once OpenBao's database secrets engine already owns this static
+        // role, defer to ITS current password instead of re-affirming a
+        // locally-cached one that may predate OpenBao's own rotation — see
+        // resolveManagedDbPassword()'s docblock.
+        $dbPassword = $this->resolveManagedDbPassword($kubectl, $dbName, $dbPassword);
+        $secretKey = $this->readDesignSecret($kubectl, $ns, 'secret-key', $dbSecretName) ?? bin2hex(random_bytes(32));
+
+        if (! $this->allocateDatabase(DatabaseDriver::POSTGRESQL, $dbName, $dbPassword)) {
+            return 1;
+        }
+
+        $redisIndex = $this->allocateCommonsRedisIndex($dbName);
+        if ($redisIndex === null) {
+            $this->laraKubeError('The Commons Valkey has no free logical DB index (all 16 in use).');
+
+            return 1;
+        }
+
+        $this->withSpin("Ensuring namespace {$ns}...", fn () => Process::run(
+            "{$kubectl} create namespace {$ns} --dry-run=client -o yaml | {$kubectl} apply -f -",
+        ));
+
+        $clusterEnv = $env === 'local' ? 'dev' : $env;
+        $this->withSpin('Syncing secrets...', function () use ($kubectl, $ns, $dbSecretName, $dbName, $dbPassword, $secretKey, $clusterEnv): void {
+            Kubectl::fromPrefix($kubectl)->putSecret($ns, $dbSecretName, ['password' => $dbPassword, 'secret-key' => $secretKey]);
+
+            if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
+                // Rotation is wired by `secrets:wire`, which also creates the ExternalSecret
+                // that carries each rotated password back into this Secret. Registering the
+                // role here would rotate it with nothing to sync the new password.
+                if (! $this->databaseEngineMounted($kubectl)) {
+                    $this->pushClusterSecret($kubectl, "DESIGN_DB_PASSWORD_{$dbName}", $dbPassword, $clusterEnv);
+                }
+            }
+        });
+
+        $this->withSpin(
+            'Ensuring baseline Penpot feature flags...',
+            fn () => $this->ensureDesignBaselineFlags($kubectl, $ns, $oidcSecretName, $smtpSecretName, $backendName, $frontendName),
+        );
+
+        $manifest = view('k8s.penpot.shared', [
+            'host' => $host,
+            'instance' => $instance,
+            'dbUser' => $dbUser,
+            'dbName' => $dbName,
+            'redisIndex' => $redisIndex,
+            'plexNamespace' => $this->plexNamespace(),
+            'vpnOnly' => $vpnOnly,
+            'withExporter' => $withExporter,
+            'isLocal' => $env === 'local',
+            'proxied' => $this->resolveProxied($env === 'local'),
+            's3Endpoint' => $s3Endpoint,
+            's3Bucket' => $s3Bucket,
+            's3AccessKey' => $s3Creds['access'],
+            's3SecretKey' => $s3Creds['secret'],
+        ])->render();
+
+        $temporaryDirectory = TemporaryDirectory::make();
+        $tmp = $temporaryDirectory->path('larakube-penpot-'.$instance.'.yaml');
+        file_put_contents($tmp, $manifest);
+
+        $rolledOut = $this->withSpin(
+            'Applying Penpot manifests...',
+            fn () => $this->applyAndVerifyRollout($kubectl, $tmp, $ns, $backendName, 180, tool: ClusterTool::PENPOT),
+        );
+        $temporaryDirectory->delete();
+
+        if (! $rolledOut) {
+            return 1;
+        }
+
+        $this->registerDeployedTool(ClusterTool::PENPOT, $kubectl, $host, instance: $instance, extra: ['adminEmail' => $adminEmail]);
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo('✅ Penpot design & prototyping suite is live.');
+        $this->newLine();
+        $this->line("  <fg=gray>Access URL:</>              <fg=blue>https://{$host}</>");
+        $this->line("  <fg=gray>Admin Email:</>             {$adminEmail}");
+        $this->line("  <fg=gray>Database:</>                <fg=blue>Commons Postgres</> · DB <fg=blue>{$dbName}</>");
+        $this->line('  <fg=gray>Storage:</>                 <fg=blue>Commons S3</> · Bucket <fg=blue>'.$s3Bucket.'</>');
+        $this->newLine();
+
+        return 0;
+    }
+
+    /**
+     * Reconcile design-oidc's PENPOT_FLAGS to ClusterTool::PENPOT's
+     * current baselineFlags() plus whatever integrations are verifiably
+     * still wired — recomputed from scratch every run via
+     * ReconcilesPenpotFlags, not unioned with whatever string happened to
+     * be there before. See docs/decisions/0013-design-init-idempotent-flags.md.
+     */
+    protected function ensureDesignBaselineFlags(string $kubectl, string $ns, string $oidcSecretName, string $smtpSecretName, string $backendName, string $frontendName): void
+    {
+        $value = $this->resolveDesignPenpotFlags($kubectl, $ns, $oidcSecretName, $smtpSecretName, null, $backendName);
+
+        $this->applyDesignPenpotFlags($kubectl, $ns, $oidcSecretName, $value, $backendName, $frontendName);
+    }
+
+    protected function resolveEnvironment(): string
+    {
+        return $this->resolveToolEnvironment(ClusterTool::PENPOT);
+    }
+
+    /** Resolve the admin email for Penpot */
+    protected function resolveAdminEmail(string $host): string
+    {
+        $parts = explode('.', $host);
+        $default = 'admin@'.(count($parts) >= 2 ? implode('.', array_slice($parts, 1)) : $host);
+
+        return $this->flagOrPrompt(
+            flag: 'admin-email',
+            prompt: fn () => \Laravel\Prompts\text(
+                label: 'Primary administrator email for Penpot',
+                default: $default,
+                required: true,
+            ),
+            purpose: 'Primary administrator email for Penpot',
+            example: "--admin-email={$default}",
+        );
+    }
+}

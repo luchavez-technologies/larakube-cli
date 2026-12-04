@@ -67,6 +67,60 @@ $autoloader = require file_exists(__DIR__.'/vendor/autoload.php') ?  __DIR__.'/v
 
 $app = require_once __DIR__.'/bootstrap/app.php';
 
+$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+
+/*
+|--------------------------------------------------------------------------
+| Dispatch into WSL2 on Native Windows
+|--------------------------------------------------------------------------
+|
+| When running natively on Windows outside WSL, operational commands
+| (up, down, art, tool:*, etc.) are dispatched transparently into the
+| LaraKube Linux (the larakube-ubuntu WSL distro). Native lifecycle
+| commands (setup, update, wsl:*) continue to run locally.
+|
+*/
+
+if (\App\Services\WslBridge::isNativeWindows()) {
+    $invokingCwd = getcwd() ?: null;
+    if ($invokingCwd !== null && str_starts_with($invokingCwd, '\\\\')) {
+        // UNC working directories (\\wsl.localhost\...) break cmd.exe (which
+        // Symfony Process wraps every Windows command in) and fail is_dir(cwd)
+        // right after `wsl.exe --shutdown` stops the 9P share. Step onto a
+        // local Windows drive path before running any Process calls; the
+        // original UNC path is still forwarded into WSL via --cd below.
+        @chdir(sys_get_temp_dir());
+    }
+
+    // WslBridge uses the Process facade and GlobalConfigData, which require
+    // RegisterFacades and service providers to have booted first.
+    $kernel->bootstrap();
+
+    /** @var \App\Services\WslBridge $wslBridge */
+    $wslBridge = $app->make(\App\Services\WslBridge::class);
+    if ($wslBridge->shouldDispatchToWsl($_SERVER['argv'] ?? [], $invokingCwd)) {
+        if (! $wslBridge->distroExists()) {
+            // A Windows host without the distro is for servers and Cluster
+            // Tools only; projects (and their commands) live in the distro.
+            fwrite(STDERR, "This command works on a project, and projects live in LaraKube Linux (WSL), which is not installed.\nInstall it from LaraKube Desktop's Setup page, or run: larakube setup\n");
+            exit(1);
+        }
+
+        if ($wslBridge->mirroredRestartPending() && $wslBridge->otherRunningDistros() === []) {
+            $wslBridge->shutdown();
+        }
+
+        $status = $wslBridge->dispatchToWsl($_SERVER['argv'] ?? [], $invokingCwd);
+        exit($status);
+    }
+}
+
+if (! \App\Services\WslBridge::isNativeWindows() && getenv('LARAKUBE_NATIVE_DISPATCH') !== false) {
+    // Dispatched from a native-Windows larakube.exe: share the host's
+    // kubeconfig and global config instead of keeping second copies here.
+    \App\Services\WslBridge::linkSharedHostPaths((string) ($_SERVER['HOME'] ?? getenv('HOME') ?: ''));
+}
+
 /*
 |--------------------------------------------------------------------------
 | Run The Artisan Application
@@ -77,8 +131,6 @@ $app = require_once __DIR__.'/bootstrap/app.php';
 | or another output device for the developers. Here goes nothing!
 |
 */
-
-$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
 
 $status = $kernel->handle(
     $input = new Symfony\Component\Console\Input\ArgvInput,

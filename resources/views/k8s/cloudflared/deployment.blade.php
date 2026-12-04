@@ -1,3 +1,15 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-token
+  namespace: {{ $namespace }}
+  labels:
+    app.kubernetes.io/managed-by: larakube
+    {{ \App\Support\Labels::ROLE }}: share
+type: Opaque
+stringData:
+  TUNNEL_TOKEN: {!! json_encode($token) !!}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -5,7 +17,7 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     app.kubernetes.io/managed-by: larakube
-    larakube.dev/role: share
+    {{ \App\Support\Labels::ROLE }}: share
 spec:
   replicas: 1
   selector:
@@ -15,25 +27,21 @@ spec:
     metadata:
       labels:
         app: {{ $name }}
-        larakube.dev/role: share
+        {{ \App\Support\Labels::ROLE }}: share
     spec:
       containers:
         - name: cloudflared
-          image: cloudflare/cloudflared:latest
-@if(!empty($token))
+          image: cloudflare/cloudflared:2026.7.3
           args:
             - tunnel
             - --no-autoupdate
             - run
-            - --token
-            - {{ $token }}
-@else
-          args:
-            - tunnel
-            - --url
-            - {{ $targetUrl }}
-            - --no-autoupdate
-@endif
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $name }}-token
+                  key: TUNNEL_TOKEN
           resources:
             requests:
               cpu: 10m

@@ -14,7 +14,7 @@ Covers everything shipped in commits `c531e3d`..`80a5024` (tags `v0.22.0`,
 `v0.23.0`): opt-in environments, the `cloud:configure` consolidation, the
 Grafana `/etc/hosts` fix, multi-host web hosts (`additionalWebHosts`),
 `larakube env {name} --edit`, and the `cloud:create` stack-naming fix. The
-automated suite (`./php vendor/bin/pest`, 547 passing) already covers unit/
+automated suite (`composer test`, 547 passing) already covers unit/
 feature-level correctness — this is the manual, real-project walkthrough to
 build confidence before wider use. Ordered by blast radius: free/local steps
 first, real-cloud-cost steps (💰) last.
@@ -139,10 +139,16 @@ Free, local — no cloud cost unless noted.
 - [ ] Open a `Storage::url('public/somefile.jpg')` link in a browser — loads correctly without manually appending the bucket.
 - [ ] `larakube exec --service=minio "<a command that fails inside the container>"` — confirm the REAL error from the command prints, not a generic "OCI runtime exec failed ... no such file or directory".
 
+## 🆕 Secrets Out of CI — see standalone test plan
+
+Moved to its own file: `plans/active/secrets-out-of-ci-testing.md` — this
+tracker was already too large/multi-era to be a good home for a single
+feature's test plan. Tracker items #29–#30 below just point at it.
+
 ## ✅ Persisted task tracker
 
 ### Manual test phases (validate the v0.21.x batch before wider rollout)
-- [ ] **#5 — Phase 0: Smoke** (do first; if `larakube up` fails, stop). `larakube about` boots; `larakube up` → pods Running + URLs render; `./php vendor/bin/pest` all green.
+- [ ] **#5 — Phase 0: Smoke** (do first; if `larakube up` fails, stop). `larakube about` boots; `larakube up` → pods Running + URLs render; `composer test` all green.
 - [ ] **#6 — Phase 1: `config:tld` TLD propagation** (HIGHEST RISK). `View::share` removal + fresh-TLD companion fix. Set `.kube` → `companion:add` → `up` → switch to `.test`; ALL hosts move, ZERO stranded on `.kube`.
 - [ ] **#7 — Phase 2a: `ext:add`** (imagick → no crash, idempotent, Dockerfile updated).
 - [ ] **#8 — Phase 2b: `ext:remove`** (clean removal, not-installed is a no-op).
@@ -156,6 +162,12 @@ Free, local — no cloud cost unless noted.
 - [ ] **#16 — Reverb realtime** (now fixed; re-verify browser WSS on a second project, e.g. `kube-examples/qr-link-tracker`).
 - [x] **#17 — Pre-commit gate: naming hard-rule scan** (DONE this session; re-run on the full staged diff before any tag).
 
+### Secrets Out of CI (validate before v1.2.0 tags)
+- [ ] **#29 — Secrets Out of CI manual test plan** — full walkthrough (Phases A–G: `dotenv:push`/`pull` with and without OpenBao, `dotenv --strict`'s Plex-rotation exclusion, zero-blob CI generation, `secrets:grant`/`revoke` access boundaries, `sso:revoke`'s incident sweep, a real GitHub Actions run) lives in its own file: `plans/active/secrets-out-of-ci-testing.md`. Don't duplicate it here — check it off there.
+
+### Volume sizing (ADR 0023)
+- [ ] **#31 — Volume sizing manual test plan** — `storage:resize` refusal and grow-in-place paths on an OrbStack fixture, and a grown volume surviving `data:init` re-apply (with a server-side dry-run negative control). Lives in its own file: `plans/active/volume-sizing-testing.md`. Don't duplicate it here — check it off there.
+
 ### Docs backlog (do after testing; `larakube-docs` repo unless noted)
 - [ ] **#18 — Monitoring stack** — expand `development/monitoring.md` (`monitor:init`, exporters, `cloud:configure:monitoring`). Note: a draft `docs/development/monitoring.md` + `sidebars.ts` entry are already uncommitted in the docs repo.
 - [ ] **#19 — GitLab CI deploy** — new page for `cloud:configure --only=ci` on a GitLab remote (mirror `github-actions.md`); register in `sidebars.ts`. Note: the §7.2 consolidation (`plans/active/paas-core-expansion.md`) already **shipped** — `cloud:configure:gitlab` is gone, GitLab is now auto-detected by `--only=ci` from the git remote (no `--platform=gitlab` flag exists — that's deferred to unbuilt Phase 1). Document the current auto-detect surface.
@@ -168,6 +180,7 @@ Free, local — no cloud cost unless noted.
 - [ ] **#26 — bundle custom CA** — `bundle:build --ca-cert/--ca-key` (deployment/airgapped-bundles.md).
 - [ ] **#27 — command-reference sweep + changelog + sidebars** — add every new command to `commands/*.md`, write the release changelog entry, register new pages. ⚠️ **Partial defer:** hold the `cloud:configure:*` entries (base/gha/gitlab/registry) until after v1.0.0 §7.2 consolidates them into one `cloud:configure --platform/--registry/--only` surface; the rest of the sweep is safe now.
 - [ ] **#28 — verify existing pages now accurate** — reverb.md (local ingress now true), `about` env table, mariadb 11+, doks-quickstart.
+- [ ] **#30 — Secrets Out of CI docs** — own plan, `plans/active/secrets-out-of-ci-docs.md`. `github-actions.md` still actively describes the old (wrong) `{ENV}_ENV_FILE_BASE64` design; `dotenv:push`/`dotenv:pull`/`dotenv --strict`/`secrets:grant`/`secrets:revoke` have no docs page at all.
 
 ### Done this session (context, not tasks)
 - Reverb local ingress + `VITE_REVERB_*`; Boost pint command fix (`larakube php vendor/bin/pint`).
@@ -188,7 +201,7 @@ before tagging/committing. Detailed step-by-step lives in the **Manual Test Guid
 section further down in this file; this part is the tickable tracker. Test by
 **blast radius** — shared infrastructure first, then per-feature.
 
-> Build step before testing: `./php vendor/bin/pint && ./build`
+> Build step before testing: `composer format && ./build`
 
 ---
 
@@ -196,7 +209,7 @@ section further down in this file; this part is the tickable tracker. Test by
 
 - [ ] `larakube about` boots, no stack trace
 - [ ] `larakube up` in a test project → pods Running, summary URLs render
-- [ ] `./php vendor/bin/pest` → all green, no output leaks
+- [ ] `composer test` → all green, no output leaks
 
 ---
 
@@ -1599,3 +1612,159 @@ ls /usr/local/bin/cloudflared
 > **Reminder — Homebrew (Section 13):** Test this ONLY after you push a new version tag (`git tag v0.x.x && git push --tags`). Wait for the CI `tap` job to finish, then run `brew tap luchavez-technologies/larakube && brew install larakube` on a fresh terminal to confirm the formula is live.
 
 *Add new sections below as features are completed.*
+
+---
+
+# LaraKube Testing Suite
+
+This document outlines the standard "Lifecycle Battle Test" required for major changes to LaraKube. These tests verify the entire project journey: from scaffolding to deployment, data persistence, and clean teardown.
+
+## 🧪 Lifecycle Test Scenarios
+
+Run these tests individually to verify each frontend stack.
+
+### 1. React Stack
+```bash
+./laravel-k8s-cli/larakube new react-test --fast --react --no-boost --phpunit
+cd react-test
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube down --force
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube reset --force
+cd .. && rm -rf react-test
+```
+
+### 2. Vue Stack
+```bash
+./laravel-k8s-cli/larakube new vue-test --fast --vue --no-boost --phpunit
+cd vue-test
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube down --force
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube reset --force
+cd .. && rm -rf vue-test
+```
+
+### 3. Svelte Stack
+```bash
+./laravel-k8s-cli/larakube new svelte-test --fast --svelte --no-boost --phpunit
+cd svelte-test
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube down --force
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube reset --force
+cd .. && rm -rf svelte-test
+```
+
+### 4. Livewire Stack
+```bash
+./laravel-k8s-cli/larakube new livewire-test --fast --livewire --no-boost --phpunit
+cd livewire-test
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube down --force
+../laravel-k8s-cli/larakube up --migrate --no-test --no-dashboard
+../laravel-k8s-cli/larakube reset --force
+cd .. && rm -rf livewire-test
+```
+
+---
+
+## 🚦 What these tests verify:
+1.  **Installer Passthrough**: Ensures flags like `--react` reach the official Laravel installer.
+2.  **Manifest Integrity**: Verifies Kustomize registration without "Already Registered ID" errors.
+3.  **Logical Wait Order**: Confirms the CLI waits for databases before application pods.
+4.  **Data Persistence**: The `down` -> `up` sequence verifies that local volume data survives a simple teardown.
+5.  **Nuclear Reset**: Confirms `larakube reset` successfully wipes all state for the next developer.
+
+---
+
+# End-to-End Test Pass — Full Flow Verification
+
+A full manual pass across every major deploy path and scaffolding command to confirm the BuildKit secret approach, Plex integration, and hostname pre-configuration all behave correctly end-to-end.
+
+---
+
+## 1. `larakube new` and `larakube init`
+
+- [ ] `larakube new` — full wizard: app name, services, environment, scaffold output
+- [ ] `larakube init` on an existing Laravel project — Dockerfile.php, manifests, `.larakube.json` written correctly
+- [ ] Confirm `assets` stage present in generated `Dockerfile.php` (FROM base + Node install)
+- [ ] Confirm no `--build-arg VITE_*` references in generated Dockerfiles
+
+---
+
+## 2. VPS Deploy (single-node, no Plex)
+
+### Manual (`cloud:deploy`)
+- [ ] `larakube env production` — hostname prompts, config written
+- [ ] `cloud:deploy` — SSH side-load path: BuildKit secret mounted, image built, deployed
+- [ ] Verify VITE_* vars baked correctly (open app in browser, check asset URLs)
+- [ ] Verify no secrets in image layers (`docker history`)
+
+### GitHub Actions
+- [ ] GHA workflow generated correctly (`cloud:deploy` or `cloud-pilot-deploy.blade.php`)
+- [ ] `secret-files: dotenv=.env` present in build-push-action step
+- [ ] Deploy succeeds end-to-end from a push to main
+
+---
+
+## 3. VPS Deploy (single-node, with Plex)
+
+### Manual (`cloud:deploy`)
+- [ ] `plex:join` adds project to existing Commons cluster
+- [ ] `cloud:deploy` deploys into Plex namespace correctly
+- [ ] Shared services (DB, Redis, MinIO) resolve from Commons
+- [ ] VITE_* vars still baked correctly via BuildKit secret
+
+### GitHub Actions
+- [ ] GHA workflow accounts for Plex namespace
+- [ ] Deploy succeeds into the Plex cluster
+
+---
+
+## 4. DOKS Deploy (multi-node, no Plex)
+
+### Manual (`cloud:deploy` → registry push)
+- [ ] `cloud:configure registry` — registry credentials saved
+- [ ] `cloud:deploy` — registry push path: `--push`, BuildKit secret mounted
+- [ ] Image pushed to GHCR / Docker Hub, pulled by DOKS nodes
+- [ ] Verify VITE_* vars baked correctly
+
+### GitHub Actions
+- [ ] GHA workflow uses `docker/build-push-action` with `secret-files:`
+- [ ] Push to registry, apply manifests to DOKS cluster
+- [ ] Rolling deploy, zero-downtime verified
+
+---
+
+## 5. DOKS Deploy (multi-node, with Plex)
+
+### Manual
+- [ ] Plex Commons running on DOKS
+- [ ] `plex:join` for project
+- [ ] `cloud:deploy` → registry push into Plex namespace
+- [ ] Shared services resolve correctly across nodes
+
+### GitHub Actions
+- [ ] GHA workflow with Plex namespace targeting
+- [ ] Deploy succeeds
+
+---
+
+## 6. Air-Gapped Bundle Deploy on VPS
+
+- [ ] `larakube env airgap --offline` — hostnames stored in `.larakube.json`, no re-prompt expected
+- [ ] `bundle:build airgap --arch=amd64 --tar` — assets stage builds correctly, VITE_* vars from secret
+- [ ] Bundle extracted on target VPS
+- [ ] `bundle:install` — hostnames NOT re-prompted (reads from `.larakube.json`)
+- [ ] TLS generated, app live over HTTPS
+- [ ] `bundle:install --skip-images` — fast re-run, no hostname re-prompt, certs regenerated
+- [ ] `bundle:update` — lightweight app-only update applied cleanly
+
+---
+
+## Notes
+
+- Test app: see the test-app memory — do NOT reference it by name in any committed output
+- Rebuild CLI before each test pass: `composer format && ./build`
+- Check `docker history <image>` to confirm no secrets in layers after every build

@@ -13,6 +13,8 @@ spec:
       labels:
         app: {{ $feature->getPodName($config) }}
     spec:
+      # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
+      enableServiceLinks: false
       # fsGroup so www-data can write the mounted PVC on block storage (DOKS etc.);
       # harmless on k3s local-path. See base/deployment.blade.php for the rationale.
       securityContext:
@@ -68,9 +70,6 @@ spec:
             - name: storage
               mountPath: /var/www/html/storage/logs
               subPath: logs
-            - name: storage
-              mountPath: /var/www/html/bootstrap/cache
-              subPath: bootstrap/cache
             - name: storage
               mountPath: /var/www/html/storage/framework/sessions
               subPath: framework/sessions

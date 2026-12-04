@@ -8,6 +8,7 @@ use App\Traits\InstallsK3s;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithRemoteDeploy;
 use App\Traits\LaraKubeOutput;
+use App\Traits\StreamsProcessOutput;
 use Illuminate\Support\Str;
 use LaravelZero\Framework\Commands\Command;
 
@@ -20,7 +21,7 @@ use LaravelZero\Framework\Commands\Command;
  */
 class BundleBuildCommand extends Command
 {
-    use AssemblesBundle, InstallsK3s, InteractsWithProjectConfig, InteractsWithRemoteDeploy, LaraKubeOutput;
+    use AssemblesBundle, InstallsK3s, InteractsWithProjectConfig, InteractsWithRemoteDeploy, LaraKubeOutput, StreamsProcessOutput;
 
     protected $signature = 'bundle:build
                             {environment? : The environment to bundle (default: auto-detected offline/cloud env)}
@@ -203,11 +204,12 @@ class BundleBuildCommand extends Command
         //    VITE_* vars are appended to the .env secret so they are baked into the
         //    JS bundle inside the Docker assets stage without touching public/build/.
         $this->laraKubeInfo("Building app image for {$platform}…");
-        $dotenvPath = $this->createDotenvBuildSecret($config, $env, $reverbAppKey);
+        $dotenvTemporaryDirectory = $this->createDotenvBuildSecret($config, $env, $reverbAppKey);
+        $dotenvPath = $dotenvTemporaryDirectory->path().'/dotenv-build-secret';
         try {
             $code = $this->runStreaming($this->buildProductionImageCommand($images['app'], $config->getPath().'/Dockerfile.php', $config->getPath(), $platform, $dotenvPath));
         } finally {
-            @unlink($dotenvPath);
+            $dotenvTemporaryDirectory->delete();
         }
         if ($code !== 0) {
             $this->laraKubeError('App image build failed.');
@@ -220,10 +222,10 @@ class BundleBuildCommand extends Command
             $tar = "$outDir/images/".$this->imageTarName($image);
             if ($index > 0) {
                 $this->line('  <fg=gray>pull</> '.$image.' for '.$platform);
-                $this->runStreaming('docker pull --platform '.escapeshellarg($platform).' '.escapeshellarg($image));
+                $this->runStreaming($this->containerRuntime().' pull --platform '.escapeshellarg($platform).' '.escapeshellarg($image));
             }
             $this->line('  <fg=gray>save</> '.$image);
-            $code = $this->runStreaming('docker save --platform '.escapeshellarg($platform).' '.escapeshellarg($image).' -o '.escapeshellarg($tar));
+            $code = $this->runStreaming($this->containerRuntime().' save --platform '.escapeshellarg($platform).' '.escapeshellarg($image).' -o '.escapeshellarg($tar));
             if ($code !== 0) {
                 $this->laraKubeError("Failed to save {$image} — is it built/pulled and is Docker running?");
 

@@ -16,25 +16,31 @@ function ingressDnsHelper(): object
     };
 }
 
-test('traefikLoadBalancerIp returns a valid IP from the current context', function () {
+test('traefikLoadBalancerIp returns a valid IP from the current context', function (): void {
+    $kubectl = 'KUBECONFIG='.escapeshellarg(home_path('.kube/config')).' kubectl';
+
     Process::fake([
-        "kubectl get svc -n traefik traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'" => '203.0.113.10',
+        "{$kubectl} get svc -n traefik traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'" => '203.0.113.10',
     ]);
 
     expect(ingressDnsHelper()->ip())->toBe('203.0.113.10');
 });
 
-test('traefikLoadBalancerIp scopes to a given context', function () {
+test('traefikLoadBalancerIp scopes to a given context', function (): void {
+    $kubectl = 'KUBECONFIG='.escapeshellarg(home_path('.kube/config')).' kubectl';
+
     Process::fake([
-        "kubectl --context 'larakube-1.2.3.4' get svc -n traefik traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'" => '198.51.100.5',
+        "{$kubectl} --context 'larakube-1.2.3.4' get svc -n traefik traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'" => '198.51.100.5',
     ]);
 
     expect(ingressDnsHelper()->ip('larakube-1.2.3.4'))->toBe('198.51.100.5');
 });
 
-test('traefikLoadBalancerIp is null when there is no LB IP yet or the value is not a valid IP', function () {
+test('traefikLoadBalancerIp is null when there is no LB IP yet or the value is not a valid IP', function (): void {
+    $kubectl = 'KUBECONFIG='.escapeshellarg(home_path('.kube/config')).' kubectl';
+
     Process::fake([
-        "kubectl get svc -n traefik traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'" => Process::result(output: '', exitCode: 1),
+        "{$kubectl} get svc -n traefik traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'" => Process::result(output: '', exitCode: 1),
     ]);
     expect(ingressDnsHelper()->ip())->toBeNull();
 });

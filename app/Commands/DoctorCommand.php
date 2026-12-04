@@ -3,27 +3,32 @@
 namespace App\Commands;
 
 use App\Data\ConfigData;
+use App\Services\Kubectl;
 use App\Traits\CheckPrerequisites;
 use App\Traits\DetectsWsl;
+use App\Traits\EmitsJsonOutput;
 use App\Traits\HasConsoleInteraction;
 use App\Traits\InteractsWithEnvironments;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithTraefik;
 use App\Traits\InteractsWithTrust;
 use App\Traits\LaraKubeOutput;
+use App\Traits\ResolvesContainerRuntime;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
 
 class DoctorCommand extends Command
 {
-    use CheckPrerequisites, DetectsWsl, HasConsoleInteraction, InteractsWithEnvironments, InteractsWithProjectConfig, InteractsWithTraefik, InteractsWithTrust, LaraKubeOutput;
+    use CheckPrerequisites, DetectsWsl, EmitsJsonOutput, HasConsoleInteraction, InteractsWithEnvironments, InteractsWithProjectConfig, InteractsWithTraefik, InteractsWithTrust, LaraKubeOutput, ResolvesContainerRuntime;
 
     /**
      * The name and signature of the console command.
      *
      * @var string
      */
-    protected $signature = 'doctor {--environment=local : The environment to diagnose}';
+    protected $signature = 'doctor
+        {--environment=local : The environment to diagnose}
+        {--json : Emit the issues as one machine-readable JSON result on stdout}';
 
     /**
      * The console command description.
@@ -37,6 +42,10 @@ class DoctorCommand extends Command
      */
     public function handle(): int
     {
+        if ($this->option('json')) {
+            $this->enableJsonMode();
+        }
+
         $this->renderHeader();
 
         $environment = $this->option('environment');
@@ -46,6 +55,20 @@ class DoctorCommand extends Command
         $this->laraKubeInfo("Diagnosing LaraKube environment: {$environment}...");
 
         $issues = $this->runDiagnostics($namespace, $environment, $config);
+
+        if ($this->option('json')) {
+            $this->jsonOutput([
+                'success' => true,
+                'environment' => $environment,
+                'issues' => array_values(array_map(fn (array $issue): array => [
+                    'title' => (string) $issue['title'],
+                    'description' => (string) $issue['description'],
+                    'fix' => isset($issue['fix']) ? (string) $issue['fix'] : null,
+                ], $issues)),
+            ]);
+
+            return 0;
+        }
 
         if (empty($issues)) {
             $this->laraKubeInfo('✅ No critical issues detected! Your cluster health is looking like a masterpiece.');
@@ -78,8 +101,9 @@ class DoctorCommand extends Command
     {
         $issues = [];
 
-        // 1. Check for .larakube.json
-        if (! $config) {
+        // 1. Check for .larakube.json. Not under --json: a caller asking about
+        // the machine (Desktop's Local page) runs outside any project.
+        if (! $config && ! $this->option('json')) {
             $issues[] = [
                 'title' => 'Missing Configuration',
                 'description' => 'No .larakube.json file found in the current directory.',
@@ -87,8 +111,22 @@ class DoctorCommand extends Command
             ];
         }
 
-        // 2. Check Cluster Connectivity
-        $result = Process::run('kubectl cluster-info');
+        // 2. Container runtime health — the build/sideload layer. On macOS this
+        // is Docker via OrbStack/Docker Desktop; on WSL/Linux it's rootless
+        // Podman (or Docker). A missing runtime is why `larakube up --build`
+        // fails, so surface it before the cluster check.
+        if (! $this->podmanIsFunctional() && ! $this->dockerIsFunctional()) {
+            $issues[] = [
+                'title' => 'No Container Runtime',
+                'description' => 'Neither Podman nor Docker responded — image builds and sideloads will fail.',
+                'fix' => PHP_OS_FAMILY === 'Darwin'
+                    ? 'Start OrbStack or Docker Desktop (with Kubernetes enabled).'
+                    : 'Run larakube setup to install rootless Podman, or start Docker.',
+            ];
+        }
+
+        // 3. Check Cluster Connectivity
+        $result = Process::run(Kubectl::current()->prefix().' cluster-info');
         $check = $result->output().$result->errorOutput();
         if (str_contains($check, 'refused') || str_contains($check, 'error')) {
             $issues[] = [
@@ -101,7 +139,7 @@ class DoctorCommand extends Command
         }
 
         // 3. Check for failed pods
-        $pods = Process::run("kubectl get pods -n {$namespace} -o json")->output();
+        $pods = Process::run(Kubectl::current()->prefix()." get pods -n {$namespace} -o json")->output();
         if ($pods !== '') {
             $data = json_decode($pods, true);
             foreach ($data['items'] ?? [] as $pod) {
@@ -182,7 +220,7 @@ class DoctorCommand extends Command
             return $issues;
         }
 
-        $pods = Process::run('kubectl get pods -n traefik -o json')->output();
+        $pods = Process::run(Kubectl::current()->prefix().' get pods -n traefik -o json')->output();
         if ($pods !== '') {
             $data = json_decode($pods, true);
             foreach ($data['items'] ?? [] as $pod) {
@@ -198,7 +236,7 @@ class DoctorCommand extends Command
         }
 
         $errorCount = (int) trim(Process::run(
-            'kubectl logs -n traefik -l app=traefik --tail=200 --since=10m 2>/dev/null | grep -ci level=error',
+            Kubectl::current()->prefix().' logs -n traefik -l app=traefik --tail=200 --since=10m 2>/dev/null | grep -ci level=error',
         )->output());
 
         if ($errorCount > 0) {
@@ -322,7 +360,7 @@ class DoctorCommand extends Command
     protected function currentIngressIp(): string
     {
         $lbIp = trim(Process::run(
-            "kubectl get svc traefik -n traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'",
+            Kubectl::current()->prefix()." get svc traefik -n traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}'",
         )->output());
 
         if ($lbIp !== '') {
@@ -330,7 +368,7 @@ class DoctorCommand extends Command
         }
 
         return trim(Process::run(
-            "kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type==\"InternalIP\")].address}'",
+            Kubectl::current()->prefix()." get nodes -o jsonpath='{.items[0].status.addresses[?(@.type==\"InternalIP\")].address}'",
         )->output()) ?: '127.0.0.1';
     }
 }

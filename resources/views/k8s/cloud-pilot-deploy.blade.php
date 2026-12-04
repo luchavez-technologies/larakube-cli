@@ -12,15 +12,29 @@ env:
 
 jobs:
   build:
+@if(! $audit['skip'])
+    name: 🔨 Audit, Build & Push
+@else
     name: 🔨 Build & Push
+@endif
     runs-on: ubuntu-latest
+@if(($gha['forge'] ?? 'github') === 'github')
     permissions:
       contents: read
       packages: write
+@endif
+    outputs:
+      image_ref: {!! $gha['push_ref_output'] !!}
 
     steps:
       - name: 🛰 Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
+@if($audit['gitleaks'])
+        with:
+          # Full history: the secret scan reads commits, not just the working
+          # tree, so a shallow clone would quietly narrow it to one commit.
+          fetch-depth: 0
+@endif
 
       - name: 🔍 Resolve & Verify Secrets
         id: secrets
@@ -28,39 +42,25 @@ jobs:
           # Robust resolution for KUBECONFIG
           FINAL_KUBE="{!! $secrets['k_env'] !!}"
 
-          # Robust resolution for ENV_FILE
-          FINAL_ENV="{!! $secrets['e_env'] !!}"
-
           if [ -z "$FINAL_KUBE" ]; then
-            echo "::error::{{ $upperEnv }}_KUBECONFIG is missing! Run 'larakube cloud:configure:gha' locally."
+            echo "::error::{{ $upperEnv }}_KUBECONFIG is missing! Run 'larakube cloud:configure {{ $environment }} --only=ci' locally."
             exit 1
           fi
-
-          if [ -z "$FINAL_ENV" ]; then
-            echo "::error::{{ $upperEnv }}_ENV_FILE_BASE64 is missing! Run 'larakube cloud:configure:gha' locally."
-            exit 1
-          fi
-
-          # Securely export using Heredoc to prevent truncation/mangling
-          echo "E_DATA<<EOF" >> $GITHUB_ENV
-          echo "$FINAL_ENV" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
 
           echo "✅ All secrets resolved successfully."
+@if(! $audit['skip'])
 
-      - name: 🔐 Log in to Container Registry
-@if($gha['registry_provider'] === 'ghcr')
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: {!! $gha['actor'] !!}
-          password: {!! $gha['token'] !!}
-@else
-        uses: docker/login-action@v4
-        with:
-          registry: {{ $gha['registry_host'] }}
-          username: {!! $gha['registry_user'] !!}
-          password: {!! $gha['registry_password'] !!}
+      # ── Phase 1: Security Audit (gates the build) ──────────────────────
+@endif
+@if($audit['gitleaks'])
+      {{-- The MIT-licensed Gitleaks binary rather than its Action wrapper,
+           which demands a paid licence on organisation-owned repos. --}}
+      - name: 🔑 Gitleaks (secret gate)
+        shell: bash
+        run: |
+          case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_${ARCH}.tar.gz" | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --no-banner --exit-code=1 .
 @endif
 
       - name: 🐘 Setup PHP
@@ -79,125 +79,121 @@ jobs:
 
       - name: 📦 Install Composer dependencies
         run: composer install --optimize-autoloader --no-interaction --no-progress --ignore-platform-reqs
+@if($config->framework !== \App\Enums\AppFramework::WORDPRESS)
 
       - name: 🟢 Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: '{{ $config->getPackageManager()->value }}'
 
       - name: 🛠 Install Node dependencies
         run: {!! $config->getPackageManager()->installCommand() !!}
+@endif
+@if($audit['dependencyAudit'])
+
+      - name: 🧪 Dependency audit (Composer & NPM)
+        run: |
+          composer audit
+@if($config->framework !== \App\Enums\AppFramework::WORDPRESS)
+          npm audit --audit-level={{ $audit['auditLevel'] }}
+@endif
+@endif
+@if($audit['semgrep'])
+
+      - name: 🛡 Semgrep (SAST, ERROR-only gate)
+        run: |
+          # GitHub-hosted runners ship pip; the Forgejo job image (Debian) does not.
+          python3 -m pip --version >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-pip; }
+          python3 -m pip install --quiet --break-system-packages semgrep
+          semgrep scan --config=auto --severity=ERROR --error
+@endif
+@if($audit['trivy'])
+
+      {{-- The Trivy binary rather than trivy-action, which fetches Trivy by
+           checking out its GitHub repo with the job token — a Forgejo token
+           GitHub rejects. --}}
+      - name: 📁 Trivy filesystem scan (non-blocking)
+        shell: bash
+        run: |
+          case "$(uname -m)" in aarch64|arm64) ARCH=ARM64 ;; *) ARCH=64bit ;; esac
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v0.74.0/trivy_0.74.0_Linux-${ARCH}.tar.gz" | tar -xz -C /tmp trivy
+          /tmp/trivy fs --quiet --ignore-unfixed --exit-code 0 .
+@endif
+
+      - name: 🛡 Create .env file (public/build vars only)
+        env:
+          BUILD_ENV: {!! $secrets['build_env'] ?? ('${'.'{ secrets.'.$upperEnv.'_BUILD_ENV }'.'}') !!}
+        run: |
+          touch .env
+          {!! $publicEnvScript !!}
+          if [ -n "$BUILD_ENV" ]; then
+            printf '%s\n' "$BUILD_ENV" >> .env
+          fi
+          KEYS=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env | cut -d= -f1 || true)
+          if [ -n "$KEYS" ]; then
+            echo "Injected build-time env keys:"
+            printf '  - %s\n' $KEYS
+          else
+            echo "No build-time env variables configured."
+          fi
+@if($audit['withTests'])
+
+      - name: 🧪 Application tests
+        # The .env above holds public values only, and a stock phpunit.xml sets no APP_KEY. A throwaway
+        # key made for this run lets the suite encrypt, with nothing committed for a secret scanner to flag.
+        run: APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')" php artisan test
+@endif
 @if($config->usesWayfinder())
 
       - name: 🏎 Generate Wayfinder files
         run: php artisan wayfinder:generate --with-form
 @endif
 
-      - name: 🛡 Create .env file
-        run: |
-          echo "$E_DATA" | base64 -d > .env
-
-      - name: 💎 Inject VITE vars for asset baking
-        run: |
-          echo "VITE_APP_URL=https://{{ $config->getWebHost($environment) }}" >> .env
-          echo "VITE_ASSET_URL=https://{{ $config->getWebHost($environment) }}" >> .env
-@if($reverbHost = $config->getHost($environment, 'reverb'))
-@if($config->hasFeature(\App\Enums\LaravelFeature::REVERB))
-          echo "VITE_REVERB_HOST={{ $reverbHost }}" >> .env
-          echo "VITE_REVERB_PORT=443" >> .env
-          echo "VITE_REVERB_SCHEME=https" >> .env
-          REVERB_APP_KEY=$(grep -E '^REVERB_APP_KEY=' .env | head -1 | cut -d= -f2-)
-          echo "VITE_REVERB_APP_KEY=$REVERB_APP_KEY" >> .env
-@endif
-@endif
-
-      - name: 🔧 Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: 🐳 Build & Push Application Image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.php
-          push: true
-          tags: {!! $gha['image_latest'] !!},{!! $gha['image_sha'] !!}
-          target: deploy
-          secret-files: |
-            dotenv=.env
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+@include('k8s.ci.podman-build', [
+    'dockerfile' => 'Dockerfile.php',
+    'target' => 'deploy',
+    'trivy' => $audit['trivy'],
+    'failOn' => $audit['failOn'],
+    'registryUser' => $gha['registry_provider'] === 'ghcr' ? $gha['actor'] : $gha['registry_user'],
+    'registryPassword' => $gha['registry_provider'] === 'ghcr' ? $gha['token'] : $gha['registry_password'],
+])
 
   deploy:
     name: 🚀 Deploy
     runs-on: ubuntu-latest
     needs: build
+@if(($gha['forge'] ?? 'github') === 'github')
     permissions:
       contents: read
+@endif
 
     steps:
-      - name: 🛰 Checkout repository
-        uses: actions/checkout@v6
-        with:
-          sparse-checkout: .infrastructure
+@include('k8s.ci.deploy-connect')
 
-      - name: 🔍 Resolve & Verify Secrets
+      - name: 🔒 Verify runtime settings were pushed
         run: |
-          FINAL_KUBE="{!! $secrets['k_env'] !!}"
-          FINAL_ENV="{!! $secrets['e_env'] !!}"
-
-          if [ -z "$FINAL_KUBE" ]; then
-            echo "::error::{{ $upperEnv }}_KUBECONFIG is missing! Run 'larakube cloud:configure:gha' locally."
+          # The app's runtime settings come only from `larakube dotenv:push`, run from a developer's own
+          # machine (ADR 0041): secrets to the app Secret, everything else to its ConfigMap. This
+          # workflow only builds and rolls out. Fail fast with the fix instead of letting every pod
+          # CrashLoop on a missing envFrom source a few minutes from now.
+          if ! kubectl get secret {{ $config->getSecretName() }} -n {{ $namespace }} >/dev/null 2>&1 && ! kubectl get secret {{ $config->getLegacySecretName() }} -n {{ $namespace }} >/dev/null 2>&1; then
+            echo "::error::Runtime secrets missing in '{{ $namespace }}'. Run 'larakube dotenv:push {{ $environment }}' from your machine before deploying."
             exit 1
           fi
-
-          if [ -z "$FINAL_ENV" ]; then
-            echo "::error::{{ $upperEnv }}_ENV_FILE_BASE64 is missing! Run 'larakube cloud:configure:gha' locally."
+          if ! kubectl get configmap {{ $config->getConfigMapName() }} -n {{ $namespace }} >/dev/null 2>&1 && ! kubectl get configmap {{ $config->getLegacyConfigMapName() }} -n {{ $namespace }} >/dev/null 2>&1; then
+            echo "::error::Runtime settings missing in '{{ $namespace }}'. Run 'larakube dotenv:push {{ $environment }}' from your machine before deploying."
             exit 1
           fi
-
-          echo "K_DATA<<EOF" >> $GITHUB_ENV
-          echo "$FINAL_KUBE" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
-
-          echo "E_DATA<<EOF" >> $GITHUB_ENV
-          echo "$FINAL_ENV" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
-
-      - name: 🕵️ Inspect Cluster Target
-        run: |
-          TARGET_URL=$(echo "$K_DATA" | grep "server:" | awk '{print $2}')
-          echo "🚀 Deployment Target Cluster: $TARGET_URL"
-
-          if [[ "$TARGET_URL" == *"127.0.0.1"* ]] || [[ "$TARGET_URL" == *"localhost"* ]]; then
-            echo "::error::🚨 FATAL: Kubeconfig is targeting LOCALHOST ($TARGET_URL)!"
-            echo "::error::This usually happens if your local context was active during secret upload."
-            echo "::error::FIX: Run 'larakube cloud:configure:gha' again and ensure the CLI extracts your remote context."
-            exit 1
-          fi
-
-      - name: 🔑 Set Kubernetes context
-        uses: azure/k8s-set-context@v4
-        with:
-          method: kubeconfig
-          kubeconfig: {!! $gha['k_data'] !!}
-
-      - name: 🛡 Create .env file
-        run: |
-          echo "$E_DATA" | base64 -d > .env
 
       - name: 🏗 Prepare Manifests & Deploy
         run: |
-          # 1. Update ConfigMap/Secret
-          kubectl create configmap laravel-config -n {{ $namespace }} --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
-          kubectl create secret generic laravel-secrets -n {{ $namespace }} --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
-
-          # 2. Deploy via Kustomize. The namespace already exists (created at
-          #    `cloud:configure:gha` time), and this runner uses a NAMESPACE-SCOPED
-          #    credential — so strip the cluster-scoped Namespace doc, which the
-          #    scoped ServiceAccount can't apply.
+          # Deploy via Kustomize at the pushed digest. The namespace already
+          #    exists (created at `cloud:configure` time), and this runner uses a
+          #    NAMESPACE-SCOPED credential — so strip the cluster-scoped
+          #    Namespace doc, which the scoped ServiceAccount can't apply.
           cd .infrastructure/k8s/overlays/{{ $environment }}
-          kubectl kustomize . | sed "s|image: {{ $appName }}:{{ $environment }}-latest|image: {!! $gha['image_sha'] !!}|g" | awk 'function flush(){if(!drop&&doc!=""){printf "%s",doc} doc="";drop=0} /^---[ \t\r]*$/{flush();print;next} {doc=doc $0 "\n"; if($0 ~ /^kind:[ \t]+Namespace[ \t\r]*$/)drop=1} END{flush()}' | kubectl apply -f -
+          kubectl kustomize . | sed "s|image: {{ $appName }}:{{ $environment }}-latest|image: {!! $gha['image_ref'] !!}|g" | awk 'function flush(){if(!drop&&doc!=""){printf "%s",doc} doc="";drop=0} /^---[ \t\r]*$/{flush();print;next} {doc=doc $0 "\n"; if($0 ~ /^kind:[ \t]+Namespace[ \t\r]*$/)drop=1} END{flush()}' | kubectl apply -f -
 
           # 3. Wait for rollouts
 @foreach(['web', 'horizon', 'queues', 'reverb'] as $name)

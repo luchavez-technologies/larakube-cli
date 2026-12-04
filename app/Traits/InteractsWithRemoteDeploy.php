@@ -4,8 +4,17 @@ namespace App\Traits;
 
 use App\Data\CloudData;
 use App\Data\ConfigData;
+use App\Enums\AppFramework;
+use App\Enums\LaravelFeature;
 use App\Enums\RegistryProvider;
+use App\Enums\StorageDriver;
+use App\Services\Kubectl;
+use App\Support\EnvKeyClassifier;
+use App\Support\SshKeyPath;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Throwable;
 
 /**
  * Deploy a project to a remote VPS WITHOUT a container registry: build the image
@@ -19,7 +28,9 @@ use Illuminate\Support\Facades\Process;
  */
 trait InteractsWithRemoteDeploy
 {
-    use DeploysMonitoringExporters, InteractsWithGitForge, InteractsWithKustomize, StreamsProcessOutput;
+    use DeploysMonitoringExporters, InteractsWithGitForge, InteractsWithKustomize, ReadsEnvSources, ResolvesContainerRuntime, StreamsProcessOutput;
+    use EnsuresNamespace;
+    use InteractsWithScopedRbac, ResolvesEnvironmentContext;
 
     /** The kube-context cloud:init creates for a host. Pure. */
     public function remoteContextName(string $ip): string
@@ -27,10 +38,14 @@ trait InteractsWithRemoteDeploy
         return 'larakube-'.$ip;
     }
 
-    /** SSH base command for a host (no remote command appended yet). Pure. */
+    /**
+     * SSH base command for a host (no remote command appended yet). Pure,
+     * except that a Windows key path seen from inside the larakube-ubuntu
+     * distro is made usable there (SshKeyPath::forThisSide()).
+     */
     public function sshBaseCommand(string $user, string $ip, int $port, string $key): string
     {
-        return 'ssh -o StrictHostKeyChecking=no -i '.escapeshellarg($key).' -p '.$port.' '.escapeshellarg($user.'@'.$ip);
+        return 'ssh -o StrictHostKeyChecking=no -i '.escapeshellarg(SshKeyPath::forThisSide($key)).' -p '.$port.' '.escapeshellarg($user.'@'.$ip);
     }
 
     /**
@@ -42,55 +57,77 @@ trait InteractsWithRemoteDeploy
      * When $dotenvPath is provided it is mounted as a BuildKit secret (id=dotenv)
      * so VITE_* vars reach Vite without being baked into any image layer. Pure.
      */
-    public function buildProductionImageCommand(string $image, string $dockerfile, string $path, string $platform = 'linux/amd64', string $dotenvPath = ''): string
+    public function buildProductionImageCommand(string $image, string $dockerfile, string $path, string $platform = 'linux/amd64', string $dotenvPath = '', string $target = '--target deploy '): string
     {
-        $secret = $dotenvPath !== '' ? '--secret id=dotenv,src='.escapeshellarg($dotenvPath).' ' : '';
-
-        return 'docker buildx build --platform '.$platform.' --target deploy '
-            .'-t '.escapeshellarg($image).' -f '.escapeshellarg($dockerfile).' '
-            .$secret
-            .escapeshellarg($path).' --load';
+        return $this->buildImageCommand($image, $dockerfile, $path, $platform, $dotenvPath, $target);
     }
 
-    /**
-     * Executes necessary local commands (composer install, wayfinder) before
-     * building the docker image. `npm run build` is intentionally NOT run here —
-     * the `assets` Docker stage handles it with the correct VITE_* values sourced
-     * from the mounted .env secret, keeping the host's public/build/ untouched.
-     */
     public function runPreDeploymentSteps(ConfigData $config): bool
     {
+        // Nothing to prepare: a static site has no composer, no artisan, and its
+        // npm install happens inside the image build (see Dockerfile.static).
+        if ($config->framework?->isStaticSpa()) {
+            return true;
+        }
+
         $this->laraKubeInfo('Running Pre-Deployment Build Steps...');
 
+        $hasLocalPod = $this->hasRunningLocalWebPod($config);
         $bin = escapeshellarg($_SERVER['argv'][0] ?? 'larakube');
-        $pm = escapeshellarg($config->getPackageManager()->value);
+        $pm = $config->getPackageManager()->value;
 
         // 1. Composer install
         $this->line('  <fg=gray>📦 composer install</>');
-        $composerCmd = "$bin composer install --optimize-autoloader --no-interaction --no-progress";
-        $code = $this->runStreaming($composerCmd);
+        if ($hasLocalPod) {
+            $composerCmd = "$bin composer install --optimize-autoloader --no-interaction --no-progress";
+            $code = $this->runStreaming($composerCmd);
+        } else {
+            $code = $this->runComposerWithoutPod($config);
+        }
+
         if ($code !== 0) {
-            $this->laraKubeError('Composer install failed. Is your local dev cluster running (`larakube up`)?');
+            $this->laraKubeError('Composer install failed. Please verify dependencies or start your local container runtime.');
 
             return false;
+        }
+
+        // Bedrock has no package.json and no artisan: composer install is its whole build.
+        if ($config->framework === AppFramework::WORDPRESS) {
+            $this->newLine();
+
+            return true;
         }
 
         // 2. Node install (needed so node_modules exist for the Docker COPY context)
         $this->line("  <fg=gray>🛠  {$pm} install</>");
-        $installCmd = $config->getPackageManager()->installCommand();
-        $installCmdStr = preg_replace('/^([a-z]+)\b/', "$bin $1", $installCmd);
-        $code = $this->runStreaming($installCmdStr);
-        if ($code !== 0) {
-            $this->laraKubeError('Node dependencies install failed.');
+        if ($hasLocalPod) {
+            $installCmd = $config->getPackageManager()->installCommand();
+            $installCmdStr = preg_replace('/^([a-z]+)\b/', "$bin $1", $installCmd);
+            $code = $this->runStreaming($installCmdStr);
+            if ($code !== 0) {
+                $this->laraKubeError('Node dependencies install failed.');
 
-            return false;
+                return false;
+            }
+        } else {
+            $code = $this->runNodeWithoutPod($config);
+            if ($code !== 0) {
+                $this->laraKubeError('Node dependencies install failed.');
+
+                return false;
+            }
         }
 
         // 3. Wayfinder — generates TypeScript route types that Vite needs before
-        //    npm run build. Must run on the host (requires PHP + artisan).
+        //    npm run build.
         if ($config->usesWayfinder()) {
             $this->line('  <fg=gray>🏎  wayfinder:generate</>');
-            $code = $this->runStreaming("$bin php artisan wayfinder:generate --with-form");
+            if ($hasLocalPod) {
+                $code = $this->runStreaming("$bin php artisan wayfinder:generate --with-form");
+            } else {
+                $code = $this->runArtisanWithoutPod($config, 'wayfinder:generate --with-form');
+            }
+
             if ($code !== 0) {
                 $this->laraKubeError('Wayfinder generation failed.');
 
@@ -107,6 +144,20 @@ trait InteractsWithRemoteDeploy
         $this->newLine();
 
         return true;
+    }
+
+    public function hasRunningLocalWebPod(ConfigData $config): bool
+    {
+        try {
+            $namespace = $config->getName().'-local';
+            $kubectl = $this->environmentKubectl($config, 'local');
+
+            $result = Process::run("{$kubectl} get pods -n {$namespace} -l app=web --field-selector=status.phase=Running --request-timeout=2s -o jsonpath='{.items[0].metadata.name}'");
+
+            return $result->successful() && trim($result->output()) !== '';
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -131,7 +182,7 @@ trait InteractsWithRemoteDeploy
         ];
 
         $reverbHost = $config->getHost($environment, 'reverb');
-        if ($reverbHost && $config->hasFeature(\App\Enums\LaravelFeature::REVERB, $environment)) {
+        if ($reverbHost && $config->hasFeature(LaravelFeature::REVERB, $environment)) {
             $args['VITE_REVERB_HOST'] = $reverbHost;
             $args['VITE_REVERB_PORT'] = '443';
             $args['VITE_REVERB_SCHEME'] = 'https';
@@ -150,7 +201,7 @@ trait InteractsWithRemoteDeploy
      */
     public function sideloadOverSshCommand(string $image, string $sshBase): string
     {
-        return 'docker save '.escapeshellarg($image).' | '.$sshBase.' '.escapeshellarg('sudo k3s ctr images import -');
+        return $this->saveImageCommand($image).' | '.$sshBase.' '.escapeshellarg('sudo k3s ctr images import -');
     }
 
     /**
@@ -162,11 +213,9 @@ trait InteractsWithRemoteDeploy
      */
     public function applyWithImageRewriteCommand(string $context, string $overlayPath, string $fromImage, string $toImage): string
     {
-        $ctx = escapeshellarg($context);
-
         return $this->kustomizeBuildCommand($overlayPath)
             .' | sed '.escapeshellarg('s|image: '.$fromImage.'|image: '.$toImage.'|g')
-            .' | kubectl --context '.$ctx.' apply -f -';
+            .' | '.Kubectl::forContext($context)->prefix().' apply -f -';
     }
 
     /**
@@ -177,7 +226,7 @@ trait InteractsWithRemoteDeploy
      */
     public function applyWithImageRewriteUsingKubeconfig(string $kubeconfigPath, string $overlayPath, string $fromImage, string $toImage): string
     {
-        $kc = 'KUBECONFIG='.escapeshellarg($kubeconfigPath).' kubectl';
+        $kc = Kubectl::forKubeconfig($kubeconfigPath)->prefix();
 
         return $this->kustomizeBuildCommand($overlayPath)
             .' | sed '.escapeshellarg('s|image: '.$fromImage.'|image: '.$toImage.'|g')
@@ -217,18 +266,18 @@ trait InteractsWithRemoteDeploy
     }
 
     /**
-     * Split .env lines into ConfigMap (public) and Secret literals for
-     * `kubectl create`. A key is a secret if it's a known blueprint secret or
-     * looks like one (PASSWORD/SECRET/KEY/TOKEN). Pure.
+     * Split .env lines into ConfigMap (public) and Secret values. A key is a
+     * secret if it's a known blueprint secret or looks like one
+     * (PASSWORD/SECRET/KEY/TOKEN). Pure.
      *
      * @param  array<int, string>  $lines
      * @param  array<int, string>  $knownSecrets
-     * @return array{public: string, secret: string}
+     * @return array{public: array<string, string>, secret: array<string, string>}
      */
     public function splitEnvForK8s(array $lines, array $knownSecrets): array
     {
-        $public = '';
-        $secret = '';
+        $public = [];
+        $secret = [];
 
         foreach ($lines as $line) {
             $line = trim($line);
@@ -243,17 +292,13 @@ trait InteractsWithRemoteDeploy
                 continue;
             }
 
-            $isSecret = in_array($key, $knownSecrets, true)
-                || str_contains($key, 'PASSWORD')
-                || str_contains($key, 'SECRET')
-                || str_contains($key, 'KEY')
-                || str_contains($key, 'TOKEN');
+            $isSecret = EnvKeyClassifier::isSecretByName($key, $knownSecrets)
+                || EnvKeyClassifier::hasEmbeddedCredentials($value);
 
-            $literal = ' --from-literal='.escapeshellarg("{$key}={$value}");
             if ($isSecret) {
-                $secret .= $literal;
+                $secret[$key] = $value;
             } else {
-                $public .= $literal;
+                $public[$key] = $value;
             }
         }
 
@@ -266,11 +311,24 @@ trait InteractsWithRemoteDeploy
      * for a managed context; defaults to linux/amd64), then pushes to registry.
      * When $dotenvPath is provided it is mounted as a BuildKit secret (id=dotenv).
      */
-    public function buildAndPushImageCommand(string $registryImage, string $dockerfile, string $path, string $platform = 'linux/amd64', string $dotenvPath = ''): string
+    public function buildAndPushImageCommand(string $registryImage, string $dockerfile, string $path, string $platform = 'linux/amd64', string $dotenvPath = '', string $target = '--target deploy ', string $digestFile = ''): string
     {
+        // Podman has no `buildx`/`--push`: build to local storage (via the shared
+        // builder), then a separate `podman push`. `--digestfile` writes the
+        // registry-assigned manifest digest so the deploy can pin repo@sha256
+        // (parity with Docker's `buildx imagetools`) — see resolvePushedDigest().
+        if ($this->runtimeIsPodman()) {
+            $push = 'podman push'
+                .($digestFile !== '' ? ' --digestfile '.escapeshellarg($digestFile) : '')
+                .' '.escapeshellarg($registryImage);
+
+            return $this->buildImageCommand($registryImage, $dockerfile, $path, $platform, $dotenvPath, $target)
+                .' && '.$push;
+        }
+
         $secret = $dotenvPath !== '' ? '--secret id=dotenv,src='.escapeshellarg($dotenvPath).' ' : '';
 
-        return 'docker buildx build --platform '.$platform.' --target deploy '
+        return 'docker buildx build --platform '.$platform.' '.$target
             .'-t '.escapeshellarg($registryImage).' -f '.escapeshellarg($dockerfile).' '
             .$secret
             .escapeshellarg($path).' --push';
@@ -280,10 +338,11 @@ trait InteractsWithRemoteDeploy
      * Create a temporary .env file for the Docker assets stage BuildKit secret.
      * Reads the project's .env.{environment} (APP_KEY and all runtime vars), then
      * appends the VITE_* values derived from the project config so they are baked
-     * into the JS bundle. The caller is responsible for deleting the temp file
-     * (use a try/finally block). Returns the absolute path to the temp file.
+     * into the JS bundle. Holds real secrets, so the containing directory is
+     * 0700 (owner-only). The caller is responsible for deleting it (use a
+     * try/finally block calling ->delete()).
      */
-    public function createDotenvBuildSecret(ConfigData $config, string $environment, ?string $reverbAppKey = null): string
+    public function createDotenvBuildSecret(ConfigData $config, string $environment, ?string $reverbAppKey = null): TemporaryDirectory
     {
         $envPath = $config->getPath().'/.env.'.$environment;
         $content = file_exists($envPath) ? (string) file_get_contents($envPath) : '';
@@ -293,10 +352,10 @@ trait InteractsWithRemoteDeploy
             $content .= "\n{$key}={$value}";
         }
 
-        $tmpPath = (string) tempnam(sys_get_temp_dir(), 'lk_dotenv_build_');
-        file_put_contents($tmpPath, $content);
+        $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        file_put_contents($temporaryDirectory->path().'/dotenv-build-secret', $content);
 
-        return $tmpPath;
+        return $temporaryDirectory;
     }
 
     /**
@@ -316,10 +375,161 @@ trait InteractsWithRemoteDeploy
         };
     }
 
-    /** Test docker login to a registry. Pure. */
+    /** Log in to a registry with the active runtime (`podman`/`docker login`). Pure. */
     public function dockerLoginCommand(string $registryHost, string $username, string $password): string
     {
-        return 'echo '.escapeshellarg($password).' | docker login -u '.escapeshellarg($username).' --password-stdin '.escapeshellarg($registryHost);
+        return $this->loginCommand($registryHost, $username, $password);
+    }
+
+    protected function hasHostCommand(string $command): bool
+    {
+        return Process::run('which '.escapeshellarg($command))->successful();
+    }
+
+    protected function runComposerWithoutPod(ConfigData $config): int
+    {
+        $path = getcwd();
+        $runtime = $this->containerRuntime();
+
+        // 1. Try container runtime (Docker / Podman) with the project's base PHP image
+        if ($runtime && Process::run("{$runtime} info")->successful()) {
+            $image = $config->getPhpImage(true);
+            $cmd = "{$runtime} run --rm -v "
+                .escapeshellarg("{$path}:/var/www/html")
+                .' -w /var/www/html'
+                .' -e COMPOSER_ALLOW_SUPERUSER=1'
+                .' -e COMPOSER_CACHE_DIR=/dev/null'
+                .' -e COMPOSER_IGNORE_PLATFORM_REQS=1'
+                .' -e SHOW_WELCOME_MESSAGE=false '
+                .escapeshellarg($image)
+                .' composer install --optimize-autoloader --no-interaction --no-progress';
+
+            $code = $this->runStreaming($cmd);
+            if ($code === 0) {
+                return 0;
+            }
+        }
+
+        // 2. Try host composer if available
+        if ($this->hasHostCommand('composer')) {
+            $code = $this->runStreaming('composer install --optimize-autoloader --no-interaction --no-progress');
+            if ($code === 0) {
+                return 0;
+            }
+        }
+
+        // 3. Fallback: if vendor/autoload.php already exists on disk, we can proceed
+        if (file_exists("{$path}/vendor/autoload.php")) {
+            $this->laraKubeWarn('Could not run composer install in container or host, but vendor/autoload.php exists. Proceeding with existing dependencies.');
+
+            return 0;
+        }
+
+        return 1;
+    }
+
+    protected function runNodeWithoutPod(ConfigData $config): int
+    {
+        $path = getcwd();
+        $pm = $config->getPackageManager()->value;
+
+        // 1. If host package manager (npm/yarn/pnpm/bun) is available, use it
+        if ($this->hasHostCommand($pm)) {
+            return $this->runStreaming($config->getPackageManager()->installCommand());
+        }
+
+        // 2. If node_modules already exists on the host, we can safely proceed
+        // (the Dockerfile assets stage runs its own clean `npm ci && npm run build` inside Docker)
+        if (file_exists("{$path}/node_modules")) {
+            $this->line('  <fg=gray>   ↳ Using existing node_modules (Docker assets stage builds clean)</>');
+
+            return 0;
+        }
+
+        // 3. Try container runtime (Docker / Podman) with node image
+        $runtime = $this->containerRuntime();
+        if ($runtime && Process::run("{$runtime} info")->successful()) {
+            $installCmd = $config->getPackageManager()->installCommand();
+            $cmd = "{$runtime} run --rm -v "
+                .escapeshellarg("{$path}:/app")
+                .' -w /app node:22-alpine '
+                .'sh -c '.escapeshellarg($installCmd);
+
+            $code = $this->runStreaming($cmd);
+            if ($code === 0) {
+                return 0;
+            }
+        }
+
+        // 4. If nothing else, defer to Docker assets stage
+        $this->line('  <fg=gray>   ↳ Deferred to Docker assets stage</>');
+
+        return 0;
+    }
+
+    protected function runArtisanWithoutPod(ConfigData $config, string $artisanCommand): int
+    {
+        $path = getcwd();
+        $runtime = $this->containerRuntime();
+
+        // 1. Try container runtime (Docker / Podman) with project's base PHP image
+        if ($runtime && Process::run("{$runtime} info")->successful()) {
+            $image = $config->getPhpImage(true);
+            $cmd = "{$runtime} run --rm -v "
+                .escapeshellarg("{$path}:/var/www/html")
+                .' -w /var/www/html'
+                .' -e COMPOSER_ALLOW_SUPERUSER=1'
+                .' -e COMPOSER_CACHE_DIR=/dev/null'
+                .' -e SHOW_WELCOME_MESSAGE=false '
+                .escapeshellarg($image)
+                ." php artisan {$artisanCommand}";
+
+            $code = $this->runStreaming($cmd);
+            if ($code === 0) {
+                return 0;
+            }
+        }
+
+        // 2. Try host php if available
+        if ($this->hasHostCommand('php')) {
+            $code = $this->runStreaming("php artisan {$artisanCommand}");
+            if ($code === 0) {
+                return 0;
+            }
+        }
+
+        // 3. If Wayfinder generated files already exist in resources/js/
+        if (file_exists("{$path}/resources/js/routes") || file_exists("{$path}/resources/js/actions")) {
+            $this->laraKubeWarn('Could not run artisan in container or host, but generated Wayfinder routes exist. Proceeding.');
+
+            return 0;
+        }
+
+        return 1;
+    }
+
+    /**
+     * Executes necessary local commands (composer install, wayfinder) before
+     * building the docker image. `npm run build` is intentionally NOT run here —
+     * the `assets` Docker stage handles it with the correct VITE_* values sourced
+     * from the mounted .env secret, keeping the host's public/build/ untouched.
+     */
+    /**
+     * Which Dockerfile builds this project's image.
+     *
+     * A static site builds its bundle in Node and serves it from Caddy, so it
+     * has no PHP image and no `deploy` stage to target.
+     */
+    protected function dockerfileFor(ConfigData $config, string $path): string
+    {
+        return "{$path}/".($config->framework ?? AppFramework::LARAVEL)->dockerfile();
+    }
+
+    protected function buildTargetFor(ConfigData $config): string
+    {
+        $target = ($config->framework ?? AppFramework::LARAVEL)->buildTarget();
+
+        return $target === null ? '' : "--target {$target} ";
     }
 
     /** Resolve the rollout-triggering image tag for a project. */
@@ -333,7 +543,7 @@ trait InteractsWithRemoteDeploy
     /** Is the env's context present and reachable (without touching the global one)? */
     protected function remoteContextReachable(string $context): bool
     {
-        return Process::run('kubectl --context '.escapeshellarg($context).' cluster-info --request-timeout=5s')->successful();
+        return Process::run(Kubectl::forContext($context)->prefix().' cluster-info --request-timeout=5s')->successful();
     }
 
     /**
@@ -358,7 +568,7 @@ trait InteractsWithRemoteDeploy
     protected function detectNodePlatformViaKubectl(string $context): ?string
     {
         $raw = trim(Process::run(
-            'kubectl --context '.escapeshellarg($context)
+            Kubectl::forContext($context)->prefix()
             .' get nodes -o '.escapeshellarg('jsonpath={.items[*].status.nodeInfo.architecture}'),
         )->output());
         if ($raw === '') {
@@ -438,8 +648,31 @@ trait InteractsWithRemoteDeploy
 
         $tag = $this->resolveImageTag($path);
         $image = "{$name}:{$tag}";
-        $dockerfile = "{$path}/Dockerfile.php";
+        $dockerfile = $this->dockerfileFor($config, $path);
         $ssh = $this->sshBaseCommand($cloud->user, $cloud->ip, $cloud->port, $cloud->key);
+
+        // Pre-flight check: verify SSH access early (before spending minutes building the image).
+        if (! $this->testSshConnection($cloud->user, $cloud->ip, $cloud->port, $cloud->key)) {
+            $resolved = $this->resolveSshDetails($cloud->ip, $context);
+            if ($resolved && $resolved['key'] !== $cloud->key && $this->testSshConnection($cloud->user, $cloud->ip, $cloud->port, $resolved['key'])) {
+                $this->laraKubeInfo("Self-healing SSH key: updated .larakube.local.json to use {$resolved['key']} (resolved from ~/.ssh/config).");
+                $data = $config->toArray();
+                $data['environments'][$environment]['cloud']['key'] = $resolved['key'];
+                ConfigData::from($data)->saveToFile($path);
+                $config = $this->getProjectConfigObject($path);
+                $cloud = $config->getCloud($environment);
+                if (! $cloud) {
+                    $this->laraKubeError("Failed to reload cloud config for '{$environment}'.");
+
+                    return 1;
+                }
+                $ssh = $this->sshBaseCommand($cloud->user, $cloud->ip, $cloud->port, $cloud->key);
+            } else {
+                $this->laraKubeError("SSH connection to {$cloud->user}@{$cloud->ip} failed with key {$cloud->key}. Check SSH access and public keys before deploying.");
+
+                return 1;
+            }
+        }
 
         if (! $this->runPreDeploymentSteps($config)) {
             return 1;
@@ -448,12 +681,13 @@ trait InteractsWithRemoteDeploy
         // 1. Build the production image for the node's architecture (resolved
         //    over SSH, so an arm64 node gets a native arm64 build).
         $platform = $this->resolveDeployPlatform($cloud, $context, $ssh);
-        $dotenvPath = $this->createDotenvBuildSecret($config, $environment);
+        $dotenvTemporaryDirectory = $this->createDotenvBuildSecret($config, $environment);
+        $dotenvPath = $dotenvTemporaryDirectory->path().'/dotenv-build-secret';
         $this->laraKubeInfo("Building production image '{$image}' ({$platform})...");
         try {
-            $code = $this->runStreaming($this->buildProductionImageCommand($image, $dockerfile, $path, $platform, $dotenvPath));
+            $code = $this->runStreaming($this->buildProductionImageCommand($image, $dockerfile, $path, $platform, $dotenvPath, $this->buildTargetFor($config)));
         } finally {
-            @unlink($dotenvPath);
+            $dotenvTemporaryDirectory->delete();
         }
         if ($code !== 0) {
             $this->laraKubeError('Image build failed.');
@@ -471,15 +705,15 @@ trait InteractsWithRemoteDeploy
         }
 
         // 3. Namespace — ADMIN only (cluster-scoped; the scoped SA can't create it).
-        $ctx = escapeshellarg($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = escapeshellarg($namespace);
-        Process::run("kubectl --context {$ctx} create namespace {$ns} --dry-run=client -o yaml | kubectl --context {$ctx} apply -f -");
+        $this->ensureNamespace($kubectl, $namespace);
 
         // 4-5. env-sync + apply + rollout THROUGH a namespace-scoped credential.
         $result = $this->applyScopedDeploy($config, $environment, $context, $namespace, "{$name}:{$environment}-latest", $image);
 
         if ($result === 0) {
-            $this->ensureMonitoringExporters($config, $namespace, 'kubectl --context '.escapeshellarg($context));
+            $this->ensureMonitoringExporters($config, $namespace, $kubectl);
         }
 
         return $result;
@@ -521,7 +755,7 @@ trait InteractsWithRemoteDeploy
             return 1;
         }
 
-        $dockerfile = "{$path}/Dockerfile.php";
+        $dockerfile = $this->dockerfileFor($config, $path);
 
         // 1. Verify Docker login to registry.
         // For now, assume credentials are in environment or docker config.
@@ -536,14 +770,20 @@ trait InteractsWithRemoteDeploy
         // 2. Build and push the production image to registry, for the cluster's
         //    node architecture (no SSH here — read it from the nodes via kubectl).
         $platform = $this->resolveDeployPlatform($config->getCloud($environment), $context, null);
-        $dotenvPath = $this->createDotenvBuildSecret($config, $environment);
+        $dotenvTemporaryDirectory = $this->createDotenvBuildSecret($config, $environment);
+        $dotenvPath = $dotenvTemporaryDirectory->path().'/dotenv-build-secret';
+        // Podman writes the pushed manifest digest here (Docker resolves it via
+        // buildx imagetools instead); read back below to pin repo@sha256.
+        $digestTemporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $digestFile = $digestTemporaryDirectory->path().'/digest';
         $this->laraKubeInfo("Building and pushing image to {$registry->getRegistryHost()} ({$platform})...");
         try {
-            $code = $this->runStreaming($this->buildAndPushImageCommand($registryImage, $dockerfile, $path, $platform, $dotenvPath));
+            $code = $this->runStreaming($this->buildAndPushImageCommand($registryImage, $dockerfile, $path, $platform, $dotenvPath, $this->buildTargetFor($config), $digestFile));
         } finally {
-            @unlink($dotenvPath);
+            $dotenvTemporaryDirectory->delete();
         }
         if ($code !== 0) {
+            $digestTemporaryDirectory->delete();
             $this->laraKubeError('Image build/push failed. Ensure Docker credentials are configured and you have push access.');
 
             return 1;
@@ -551,27 +791,28 @@ trait InteractsWithRemoteDeploy
 
         // Pin the deploy to the immutable digest the registry just assigned, not the
         // mutable tag — an attacker with push access can repoint a tag, never a digest.
-        // Fall back to the tag (with a warning) if buildx can't resolve it.
+        // Fall back to the tag (with a warning) if the digest can't be resolved.
         $deployImage = $registryImage;
-        if (($digest = $this->resolvePushedDigest($registryImage)) !== null) {
+        if (($digest = $this->resolvePushedDigest($registryImage, $digestFile)) !== null) {
             $deployImage = $registry->getDigestReference($digest);
             $this->line('  <fg=gray>Pinned digest:</> <fg=cyan>'.$digest.'</>');
         } else {
-            $this->laraKubeWarn('Could not resolve the pushed image digest — deploying by tag (mutable). Is `docker buildx` available?');
+            $this->laraKubeWarn('Could not resolve the pushed image digest — deploying by tag (mutable).');
         }
+        $digestTemporaryDirectory->delete();
 
         // 3. Namespace — ADMIN only (cluster-scoped; the scoped SA can't create it).
-        $ctx = escapeshellarg($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = escapeshellarg($namespace);
-        Process::run("kubectl --context {$ctx} create namespace {$ns} --dry-run=client -o yaml | kubectl --context {$ctx} apply -f -");
+        $this->ensureNamespace($kubectl, $namespace);
 
         // GHCR packages are private in LaraKube, so the cluster always needs a pull
         // secret — create it here (admin context) so manual deploys work without a
         // separate `cloud:configure --only=ci` run or a public package.
         if ($registry->provider === RegistryProvider::GHCR) {
             $this->ensureGhcrPullSecret($context, $namespace);
-        } elseif ($registry->provider === RegistryProvider::GITEA) {
-            $this->ensureGiteaPullSecret($context, $namespace);
+        } elseif ($registry->provider === RegistryProvider::FORGEJO) {
+            $this->ensureForgejoPullSecret($context, $namespace, $environment);
         }
 
         // 4-5. env-sync + apply + rollout THROUGH a namespace-scoped credential.
@@ -580,11 +821,25 @@ trait InteractsWithRemoteDeploy
 
     /**
      * The immutable digest the registry assigned to the just-pushed image, so the
-     * deploy can pin `repo@sha256:…` instead of a mutable `:tag`. Null when buildx
-     * imagetools can't resolve it (caller falls back to the tag with a warning).
+     * deploy can pin `repo@sha256:…` instead of a mutable `:tag`. Null when the
+     * digest can't be resolved (caller falls back to the tag with a warning).
+     *
+     * Docker reads it back via `buildx imagetools`; Podman reads the `--digestfile`
+     * that buildAndPushImageCommand() had `podman push` write (no skopeo dependency).
      */
-    protected function resolvePushedDigest(string $registryImage): ?string
+    protected function resolvePushedDigest(string $registryImage, string $digestFile = ''): ?string
     {
+        // Podman: the digest was captured at push time into $digestFile.
+        if ($this->runtimeIsPodman()) {
+            if ($digestFile === '' || ! is_file($digestFile)) {
+                return null;
+            }
+
+            $digest = trim((string) file_get_contents($digestFile));
+
+            return preg_match('/^sha256:[0-9a-f]{64}$/', $digest) === 1 ? $digest : null;
+        }
+
         $digest = trim(Process::run(
             'docker buildx imagetools inspect '.escapeshellarg($registryImage)
             .' --format '.escapeshellarg('{{.Manifest.Digest}}'),
@@ -611,14 +866,14 @@ trait InteractsWithRemoteDeploy
             return;
         }
 
-        $ctx = escapeshellarg($context);
+        $kubectl = Kubectl::forContext($context)->prefix();
         $ns = escapeshellarg($namespace);
         Process::run(
-            "kubectl --context {$ctx} create secret docker-registry ghcr-login -n {$ns}"
+            "{$kubectl} create secret docker-registry ghcr-login -n {$ns}"
             .' --docker-server=https://ghcr.io'
             .' --docker-username='.escapeshellarg($user)
             .' --docker-password='.escapeshellarg($token)
-            ." --dry-run=client -o yaml | kubectl --context {$ctx} apply -f -",
+            ." --dry-run=client -o yaml | {$kubectl} apply -f -",
         );
         $this->laraKubeInfo("Ensured GHCR pull secret (ghcr-login) in '{$namespace}'.");
     }
@@ -644,15 +899,29 @@ trait InteractsWithRemoteDeploy
         // Drive kubectl either via the scoped kubeconfig (dogfood) or, as a
         // fallback, a named admin context.
         $kube = $kubeconfigPath !== null
-            ? 'KUBECONFIG='.escapeshellarg($kubeconfigPath).' kubectl'
-            : 'kubectl --context '.escapeshellarg((string) $context);
-        $ns = escapeshellarg($namespace);
+            ? Kubectl::forKubeconfig($kubeconfigPath)
+            : Kubectl::forContext((string) $context);
 
-        if ($public !== '') {
-            Process::run("{$kube} create configmap laravel-config -n {$ns} {$public} --dry-run=client -o yaml | {$kube} apply -f -");
+        $this->putLaravelEnv($kube, $namespace, $public, $secret, $config);
+    }
+
+    /**
+     * Write the app's ConfigMap and Secret (canonical app-config/app-secrets or legacy laravel-config/laravel-secrets).
+     * The values travel on stdin, never in argv.
+     *
+     * @param  array<string, string>  $public
+     * @param  array<string, string>  $secret
+     */
+    protected function putLaravelEnv(Kubectl $kubectl, string $namespace, array $public, array $secret, ?ConfigData $config = null): void
+    {
+        $kPrefix = $kubectl->prefix();
+        if ($public !== []) {
+            $configName = $this->resolveConfigMapName($namespace, $kPrefix, $config);
+            $kubectl->putConfigMap($namespace, $configName, $public);
         }
-        if ($secret !== '') {
-            Process::run("{$kube} create secret generic laravel-secrets -n {$ns} {$secret} --dry-run=client -o yaml | {$kube} apply -f -");
+        if ($secret !== []) {
+            $secretName = $this->resolveSecretName($namespace, $kPrefix, $config);
+            $kubectl->putSecret($namespace, $secretName, $secret);
         }
     }
 
@@ -694,17 +963,19 @@ trait InteractsWithRemoteDeploy
         }
 
         // 3. Read server + CA from the admin context to assemble a standalone kubeconfig.
-        $server = trim(Process::run($this->clusterServerCommand($adminContext))->output());
-        $caData = trim(Process::run($this->clusterCaDataCommand($adminContext))->output());
+        $server = $this->clusterServer($adminContext);
+        $caData = $this->clusterCaData($adminContext);
         if ($server === '' || $caData === '') {
             $this->laraKubeError('Could not read cluster server/CA from the admin context.');
 
             return 1;
         }
 
-        // 4. Write the namespace-locked kubeconfig to a 0600 temp file.
+        // 4. Write the namespace-locked kubeconfig to a 0700-directory-protected
+        //    0600 temp file.
         $kubeconfig = $this->assembleScopedKubeconfig($adminContext, $server, $caData, $namespace, $token);
-        $kubeconfigPath = tempnam(sys_get_temp_dir(), 'lk_kubeconfig_');
+        $kubeconfigTemporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
+        $kubeconfigPath = $kubeconfigTemporaryDirectory->path().'/kubeconfig';
         file_put_contents($kubeconfigPath, $kubeconfig);
         @chmod($kubeconfigPath, 0600);
 
@@ -713,6 +984,7 @@ trait InteractsWithRemoteDeploy
 
             // 5. env ConfigMap/Secret — THROUGH the scoped credential.
             $this->syncRemoteEnv($config, $environment, null, $namespace, $kubeconfigPath);
+            StorageDriver::ensureStandaloneGarageSecret(Kubectl::forKubeconfig($kubeconfigPath), $config, $namespace, $environment);
 
             // 6. Apply the overlay via the scoped credential, retrying briefly for
             //    RBAC propagation lag right after the RoleBinding was created.
@@ -731,7 +1003,7 @@ trait InteractsWithRemoteDeploy
                 }
                 if ($attempt < 3) {
                     $this->line('  <fg=gray>RBAC not effective yet — retrying ('.$attempt.'/2)...</>');
-                    sleep(2);
+                    Sleep::sleep(2);
                 }
             }
             if (! $result->successful()) {
@@ -742,13 +1014,14 @@ trait InteractsWithRemoteDeploy
 
             // 7. Wait for the web rollout (scoped). Bounded a bit past the command's
             // own --timeout=180s so kubectl's own timeout fires first.
-            $this->runStreaming('KUBECONFIG='.escapeshellarg($kubeconfigPath).' kubectl rollout status deploy/web -n '.escapeshellarg($namespace).' --timeout=180s', 190);
+            $workload = ($config->framework ?? AppFramework::LARAVEL)->workloadName($config->getName());
+            $this->runStreaming(Kubectl::forKubeconfig($kubeconfigPath)->prefix().' rollout status deploy/'.escapeshellarg($workload).' -n '.escapeshellarg($namespace).' --timeout=180s', 190);
         } finally {
-            @unlink($kubeconfigPath);
+            $kubeconfigTemporaryDirectory->delete();
         }
 
         // Deploy monitoring exporters if monitoring is active on this cluster.
-        $this->ensureMonitoringExporters($config, $namespace, 'kubectl --context '.escapeshellarg($adminContext));
+        $this->ensureMonitoringExporters($config, $namespace, Kubectl::forContext($adminContext)->prefix());
 
         $this->laraKubeInfo("✅ Deployed '{$name}' to '{$environment}' (namespace-scoped, ns: {$namespace}).");
 
