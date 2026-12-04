@@ -20,12 +20,13 @@ use App\Traits\ResolvesToolEnvironment;
 use App\Traits\ResolvesToolHost;
 use App\Traits\RunsKubectlSteps;
 use App\Traits\StreamsProcessOutput;
+use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 abstract class OpenBaoInitCommand extends AbstractToolInitCommand
 {
-    use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithClusterContext, InteractsWithPlex, InteractsWithSecrets, InteractsWithVolumeSizing, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment, ResolvesToolHost, RunsKubectlSteps, StreamsProcessOutput;
+    use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithClusterContext, InteractsWithPlex, InteractsWithSecrets, InteractsWithVolumeSizing, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment, ResolvesToolHost, RunsKubectlSteps, StreamsProcessOutput, SyncsClusterSecrets;
 
     protected function runInit(): int
     {
@@ -140,6 +141,12 @@ abstract class OpenBaoInitCommand extends AbstractToolInitCommand
 
         if (! $this->wireEsoToOpenBao($kubectl, $ns)) {
             return 1;
+        }
+
+        // Pods sign in to OpenBao with their own Kubernetes identity (LaraKube Cloud, secrets:wire),
+        // so turn that on here rather than only when Plex Commons is set up afterwards.
+        if (! $this->withSpin('Turning on Kubernetes sign-in...', fn (): bool => $this->ensureKubernetesAuthEnabled($kubectl))) {
+            $this->laraKubeWarn('Could not turn on Kubernetes sign-in. Re-run this command to retry.');
         }
 
         $this->registerDeployedTool(ClusterTool::OPENBAO, $kubectl, $host);
