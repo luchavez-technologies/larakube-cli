@@ -48,6 +48,7 @@ class CloudAttachCommand extends Command
         {--ssh-user= : SSH user for k3s OIDC setup (auto-detected if omitted)}
         {--ssh-port= : SSH port (auto-detected or 22)}
         {--ssh-key= : SSH private key path (auto-detected if omitted)}
+        {--on-this-machine : Run on the server itself (as root): set up install access directly instead of over SSH}
         {--read-only : Connect read-only observability only (skip k3s OIDC installer trust)}
         {--insecure : Skip TLS certificate verification (local *.test Cloud URLs only)}
         {--json : Emit one machine-readable JSON result on stdout}';
@@ -323,13 +324,14 @@ class CloudAttachCommand extends Command
      */
     private function configureOidcTrust(Kubectl $kubectl, string $context, string $clusterHost, CloudInstallerTrust $trust): string
     {
-        $detected = $this->resolveSshDetails($clusterHost, $context);
+        $local = (bool) $this->flag('on-this-machine');
+        $detected = $local ? [] : $this->resolveSshDetails($clusterHost, $context);
         $sshHost = trim((string) ($this->option('ssh-host') ?: ($detected['host'] ?? $clusterHost)));
         $sshUser = trim((string) ($this->option('ssh-user') ?: ($detected['user'] ?? 'larakube')));
         $sshPort = (int) ($this->option('ssh-port') ?: ($detected['port'] ?? 22));
         $sshKey = trim((string) ($this->option('ssh-key') ?: ($detected['key'] ?? '')));
 
-        if ($sshHost === '') {
+        if ($sshHost === '' && ! $local) {
             throw new RuntimeException('Could not determine SSH host for k3s OIDC trust; pass --ssh-host or --read-only.');
         }
 
@@ -339,6 +341,7 @@ class CloudAttachCommand extends Command
             $sshParts[] = str_replace('~', home_path(), $sshKey);
         }
         $sshParts[] = "{$sshUser}@{$sshHost}";
+        $shell = $local ? ['sh', '-s'] : [...$sshParts, 'sh -s'];
 
         $dropInPath = CloudInstallerTrust::DROP_IN;
         $authFilePath = CloudInstallerTrust::AUTH_FILE;
@@ -369,7 +372,7 @@ fi
 BASH;
         $wrappedRemote = "if [ \"\$(id -u)\" -eq 0 ]; then sh -s; else sudo sh -s; fi <<'LARAKUBE_EOF'\n{$remoteScript}\nLARAKUBE_EOF";
 
-        $sshResult = Process::timeout(90)->input($wrappedRemote)->run([...$sshParts, 'sh -s']);
+        $sshResult = Process::timeout(90)->input($wrappedRemote)->run($shell);
         if (! $sshResult->successful()) {
             throw new RuntimeException('Could not install k3s OIDC trust over SSH: '.trim($sshResult->errorOutput() ?: $sshResult->output()));
         }
@@ -395,7 +398,7 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 BASH;
             $wrappedRollback = "if [ \"\$(id -u)\" -eq 0 ]; then sh -s; else sudo sh -s; fi <<'LARAKUBE_EOF'\n{$rollbackScript}\nLARAKUBE_EOF";
-            Process::timeout(90)->input($wrappedRollback)->run([...$sshParts, 'sh -s']);
+            Process::timeout(90)->input($wrappedRollback)->run($shell);
 
             throw new RuntimeException('k3s did not become ready after reloading OIDC authentication config (rolled back OIDC files automatically).');
         }

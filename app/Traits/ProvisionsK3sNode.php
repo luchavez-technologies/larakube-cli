@@ -138,7 +138,9 @@ trait ProvisionsK3sNode
 
         $sudo = $user !== 'root' ? 'sudo ' : '';
         $check = "{$sudo}test -s /etc/rancher/k3s/k3s.yaml && {$sudo}k3s kubectl get nodes 2>/dev/null | grep -q ' Ready'";
-        $command = "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -i {$keyPath} -p {$port} {$user}@{$ip} ".escapeshellarg($check);
+        $command = $this->onThisMachine
+            ? 'sh -c '.escapeshellarg($check)
+            : "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -i {$keyPath} -p {$port} {$user}@{$ip} ".escapeshellarg($check);
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             if (Process::run($command)->successful()) {
@@ -214,7 +216,10 @@ BASH;
         $this->laraKubeInfo('Updating packages and hardening server (firewall, fail2ban, SSH)...');
         $this->line('  <fg=gray>This includes a full system upgrade before k3s is installed — can take a few minutes on a fresh droplet.</>');
 
-        if (! $this->runRemoteCommand($user, $ip, $port, $keyPath, $this->hardenServerScript($port, ...($allowPorts !== null ? ['allowPorts' => $allowPorts] : []), adminCidr: $adminCidr))) {
+        // On this machine there's no key LaraKube knows works: whoever is signed in may be using a
+        // password, so turning password sign-in off could lock them out.
+        $script = $this->hardenServerScript($port, ...($allowPorts !== null ? ['allowPorts' => $allowPorts] : []), disablePasswordAuth: ! $this->onThisMachine, adminCidr: $adminCidr);
+        if (! $this->runRemoteCommand($user, $ip, $port, $keyPath, $script)) {
             $this->laraKubeError('Hardening failed partway through — see the remote output above. The firewall may NOT be enabled.');
             $this->line('  👉 Re-run once the box is stable: larakube cloud:harden'.($adminCidr ? " --admin-cidr={$adminCidr}" : ''));
 
@@ -293,7 +298,11 @@ BASH;
         // Fetch remote config
         $remoteConfigTemporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
         $tmpRemoteConfig = $remoteConfigTemporaryDirectory->path().'/k3s-remote-config';
-        Process::run("scp -i {$keyPath} -P {$port} {$user}@{$ip}:/etc/rancher/k3s/k3s.yaml {$tmpRemoteConfig}");
+        if ($this->onThisMachine) {
+            @copy('/etc/rancher/k3s/k3s.yaml', $tmpRemoteConfig);
+        } else {
+            Process::run("scp -i {$keyPath} -P {$port} {$user}@{$ip}:/etc/rancher/k3s/k3s.yaml {$tmpRemoteConfig}");
+        }
 
         if (! file_exists($tmpRemoteConfig) || filesize($tmpRemoteConfig) === 0) {
             $this->laraKubeError('Failed to fetch remote kubeconfig — k3s may not be fully ready yet. Re-run once it is.');
@@ -549,7 +558,7 @@ BASH;
         }
 
         // 2. Create larakube user if it's root
-        if ($user === 'root' && (! $interactive || confirm('Create a dedicated "larakube" user with sudo access?', true))) {
+        if ($user === 'root' && ! $this->onThisMachine && (! $interactive || confirm('Create a dedicated "larakube" user with sudo access?', true))) {
             $this->createLaraKubeUser($user, $ip, $port, $keyPath);
         }
 
@@ -564,7 +573,7 @@ BASH;
 
         // 4. Optionally close remote root login (only once "larakube" is a working
         // sudo login, so we never strand the box).
-        if ($user === 'root' && (! $interactive || confirm('Disable remote root SSH login? ("larakube" becomes your login — recommended)', true))) {
+        if ($user === 'root' && ! $this->onThisMachine && (! $interactive || confirm('Disable remote root SSH login? ("larakube" becomes your login — recommended)', true))) {
             if ($this->lockDownRootLogin($user, $ip, (int) $port, $keyPath)) {
                 $user = 'larakube';
             }

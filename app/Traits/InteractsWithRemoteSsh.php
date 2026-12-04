@@ -14,6 +14,13 @@ use Illuminate\Support\Sleep;
 trait InteractsWithRemoteSsh
 {
     /**
+     * Set up the machine this runs on instead of one reached over SSH (`cloud:init --on-this-machine`,
+     * run as root on the server). Every "remote" command then runs locally; nothing reboots the
+     * machine or closes root sign-in, since that would cut off the session running the setup.
+     */
+    protected bool $onThisMachine = false;
+
+    /**
      * Drop any remembered host key for an address. Clouds hand a freed public
      * IP to the next VM, which has a new host key; ssh then refuses it as a
      * possible man-in-the-middle and every later step fails. Only called for an
@@ -21,7 +28,7 @@ trait InteractsWithRemoteSsh
      */
     protected function forgetHostKey(?string $ip): void
     {
-        if ($ip === null || $ip === '') {
+        if ($ip === null || $ip === '' || $this->onThisMachine) {
             return;
         }
 
@@ -31,6 +38,10 @@ trait InteractsWithRemoteSsh
     /** Probe the SSH connection with a key, non-interactively. */
     protected function testSsh($user, $ip, $port, $keyPath): bool
     {
+        if ($this->onThisMachine) {
+            return true;
+        }
+
         $command = "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -i {$keyPath} -p {$port} {$user}@{$ip} 'echo success'";
 
         return trim(Process::run($command)->output()) === 'success';
@@ -101,6 +112,14 @@ trait InteractsWithRemoteSsh
      */
     protected function rebootIfRequired($user, $ip, $port, $keyPath): void
     {
+        if ($this->onThisMachine) {
+            if (file_exists('/var/run/reboot-required')) {
+                $this->laraKubeWarn('System updates need a reboot to finish. Reboot this server when the setup is done.');
+            }
+
+            return;
+        }
+
         $check = "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -i {$keyPath} -p {$port} {$user}@{$ip} 'test -f /var/run/reboot-required'";
         if (! Process::run($check)->successful()) {
             return; // no reboot needed
@@ -132,6 +151,10 @@ trait InteractsWithRemoteSsh
      */
     protected function canSudo($user, $ip, $port, $keyPath): bool
     {
+        if ($this->onThisMachine) {
+            return true;
+        }
+
         $command = "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -i {$keyPath} -p {$port} {$user}@{$ip} 'sudo -n true'";
         $result = Process::run($command);
 
@@ -155,7 +178,9 @@ trait InteractsWithRemoteSsh
     {
         $sudo = $user !== 'root' ? 'sudo ' : '';
         $fullCommand = $sudo.'bash -c '.escapeshellarg($remoteCommand);
-        $sshCommand = "ssh -i {$keyPath} -p {$port} {$user}@{$ip} ".escapeshellarg($fullCommand);
+        $sshCommand = $this->onThisMachine
+            ? 'bash -c '.escapeshellarg($remoteCommand)
+            : "ssh -i {$keyPath} -p {$port} {$user}@{$ip} ".escapeshellarg($fullCommand);
 
         // Under --json, stdout carries only the one result line, so the
         // remote script's live output goes to stderr with the rest of the log.
@@ -172,7 +197,9 @@ trait InteractsWithRemoteSsh
      */
     protected function runRemoteUserCommand(string $user, string $ip, string|int $port, string $keyPath, string $script): bool
     {
-        $sshCommand = "ssh -i {$keyPath} -p {$port} {$user}@{$ip} ".escapeshellarg('bash -lc '.escapeshellarg($script));
+        $sshCommand = $this->onThisMachine
+            ? 'runuser -l '.escapeshellarg($user).' -c '.escapeshellarg($script)
+            : "ssh -i {$keyPath} -p {$port} {$user}@{$ip} ".escapeshellarg('bash -lc '.escapeshellarg($script));
 
         $result = Process::forever()->run($sshCommand, function (string $type, string $output): void {
             State::isJsonMode() ? State::writeStderr($output) : State::writeStdout($output);

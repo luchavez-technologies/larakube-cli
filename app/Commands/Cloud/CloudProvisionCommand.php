@@ -48,6 +48,7 @@ class CloudProvisionCommand extends Command
         {--dns-provider= : Automatically configure DNS & TLS using this provider (cloudflare, route53, or google)}
         {--dns-tls-group= : With LARAKUBE_DNS_GROUPS, the group whose token also issues SSL certificates through the DNS challenge}
         {--context= : Custom kube-context name}
+        {--on-this-machine : Set up the server this runs on, without SSH (run as root on the server itself)}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     /**
@@ -100,18 +101,28 @@ class CloudProvisionCommand extends Command
             '--ip=123.45.67.89',
         );
 
-        $user = (string) ($this->option('ssh-user') ?: ($this->cannotPrompt() ? 'root' : text(
+        if ($this->flag('on-this-machine')) {
+            if (! function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+                $this->laraKubeError('Run this as root on the server, e.g. with sudo.');
+
+                return 1;
+            }
+
+            $this->onThisMachine = true;
+        }
+
+        $user = $this->onThisMachine ? 'root' : (string) ($this->option('ssh-user') ?: ($this->cannotPrompt() ? 'root' : text(
             label: 'SSH User (must have sudo access)',
             default: 'root',
         )));
 
-        $port = (string) ($this->option('ssh-port') ?: ($this->cannotPrompt() ? '22' : text(
+        $port = $this->onThisMachine ? $this->localSshPort() : (string) ($this->option('ssh-port') ?: ($this->cannotPrompt() ? '22' : text(
             label: 'SSH Port',
             default: '22',
         )));
 
         $defaultKey = file_exists(home_path('.ssh/id_ed25519')) ? home_path('.ssh/id_ed25519') : home_path('.ssh/id_rsa');
-        $keyPath = (string) ($this->option('ssh-key') ?: ($this->cannotPrompt() ? $defaultKey : text(
+        $keyPath = $this->onThisMachine ? '' : (string) ($this->option('ssh-key') ?: ($this->cannotPrompt() ? $defaultKey : text(
             label: 'Path to your SSH Private Key',
             default: $defaultKey,
         )));
@@ -119,7 +130,7 @@ class CloudProvisionCommand extends Command
         // Resolve ~ in keyPath
         $keyPath = str_replace('~', home_path(), $keyPath);
 
-        if (! file_exists($keyPath)) {
+        if (! $this->onThisMachine && ! file_exists($keyPath)) {
             if ($this->cannotPrompt()) {
                 throw new MissingFlagException('ssh-key', "SSH private key not found at {$keyPath}", "--ssh-key={$defaultKey}");
             }
@@ -152,7 +163,7 @@ class CloudProvisionCommand extends Command
         $effectiveKeyPath = $keyPath;
         $tempDir = null;
 
-        if ($inspector->isEncrypted($keyPath) && ! $inspector->isInAgent($keyPath)) {
+        if (! $this->onThisMachine && $inspector->isEncrypted($keyPath) && ! $inspector->isInAgent($keyPath)) {
             $passphrase = (string) ($this->option('ssh-passphrase') ?: getenv('LARAKUBE_SSH_PASSPHRASE'));
             if ($passphrase === '' && ! $this->cannotPrompt()) {
                 $passphrase = (string) password(
@@ -238,7 +249,7 @@ class CloudProvisionCommand extends Command
                 account: null,
                 projectId: null,
                 createdAt: gmdate('c'),
-                sshKey: $authorizedKeys === [] ? $keyPath : null,
+                sshKey: $authorizedKeys === [] && $keyPath !== '' ? $keyPath : null,
                 role: 'deploy',
                 tunnelPort: null,
                 port: (int) $port,
@@ -280,5 +291,13 @@ class CloudProvisionCommand extends Command
         } finally {
             $tempDir?->delete();
         }
+    }
+
+    /** The port sshd listens on here, so the firewall keeps it open. */
+    private function localSshPort(): string
+    {
+        $port = trim(Process::run(['sh', '-c', "sshd -T 2>/dev/null | awk '/^port /{print \$2; exit}'"])->output());
+
+        return ctype_digit($port) ? $port : '22';
     }
 }
