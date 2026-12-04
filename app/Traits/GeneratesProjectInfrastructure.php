@@ -1268,7 +1268,6 @@ trait GeneratesProjectInfrastructure
         $baseStubs = [
             'base/kustomization.yaml',
             'base/laravel.yaml',
-            'base/config.yaml',
         ];
 
         $localStubs = [

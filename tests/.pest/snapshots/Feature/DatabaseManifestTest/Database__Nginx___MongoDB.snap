@@ -1,7 +1,3 @@
---- FILE: base/config.yaml ---
-# Redundant - Assets moved to volumes.yaml and Runtime Config
-
-
 --- FILE: base/kustomization.yaml ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

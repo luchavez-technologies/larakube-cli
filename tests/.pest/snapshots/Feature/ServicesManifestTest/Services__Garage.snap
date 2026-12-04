@@ -1,7 +1,3 @@
---- FILE: base/config.yaml ---
-# Redundant - Assets moved to volumes.yaml and Runtime Config
-
-
 --- FILE: base/garage-deployment.yaml ---
 apiVersion: apps/v1
 kind: Deployment
