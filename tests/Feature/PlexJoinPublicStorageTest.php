@@ -2,6 +2,7 @@
 
 use App\Commands\Plex\PlexJoinCommand;
 use App\Data\ConfigData;
+use App\Facades\State;
 use App\Services\PlexService;
 use Illuminate\Console\OutputStyle;
 use Illuminate\Support\Facades\Process;
@@ -52,9 +53,10 @@ function plexJoinPublicStorageRun(array $arguments, array $fakes): int
 }
 
 /** @return array<string, mixed> */
-function plexJoinPublicStorageFakes(string $publicBuckets = ''): array
+function plexJoinPublicStorageFakes(string $publicBuckets = '', bool $commonsServesPublicBuckets = true): array
 {
     return [
+        '*get deploy seaweedfs*' => Process::result(output: $commonsServesPublicBuckets ? 'plex-public-buckets' : ''),
         '*cluster-info*' => Process::result(output: 'Kubernetes control plane is running'),
         '*get configmap plex-commons*' => Process::result(output: (string) json_encode(['version' => 1, 'services' => [
             'postgres' => ['enabled' => true],
@@ -88,5 +90,11 @@ test('plex:join --private-storage keeps the app bucket private', function (): vo
     expect(plexJoinPublicStorageRun(['--private-storage' => true], plexJoinPublicStorageFakes()))->toBe(0);
 
     Process::assertDidntRun(fn ($process): bool => str_contains((string) $process->input, PlexService::PUBLIC_BUCKETS_CONFIGMAP));
+    Process::assertDidntRun(fn ($process): bool => str_contains((string) $process->command, 'rollout restart deploy/seaweedfs'));
+});
+
+test('plex:join says to run plex:init when the Commons is too old to serve public buckets, instead of claiming success', function (): void {
+    expect(plexJoinPublicStorageRun([], plexJoinPublicStorageFakes("shop-local\n", commonsServesPublicBuckets: false)))->toBe(1)
+        ->and(State::lastError())->toContain('predates public file links');
     Process::assertDidntRun(fn ($process): bool => str_contains((string) $process->command, 'rollout restart deploy/seaweedfs'));
 });
