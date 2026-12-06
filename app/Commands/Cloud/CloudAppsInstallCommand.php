@@ -3,6 +3,7 @@
 namespace App\Commands\Cloud;
 
 use App\Enums\ClusterTool;
+use App\Services\GuestSpace;
 use App\Services\PlexService;
 use App\Services\Tools\InitOption;
 use App\Services\Tools\ToolInitSpec;
@@ -86,6 +87,11 @@ class CloudAppsInstallCommand extends Command
         {--logo-url= : Custom logo URL}
         {--allow-registration : Allow public sign-up (Sendrec)}
         {--ignore-capacity : Bypass the cluster capacity check when explicitly confirmed by the user}
+        {--guest= : Guest team token for isolated shared-server deployment}
+        {--guest-memory= : Guest namespace memory request limit (e.g. 1Gi)}
+        {--guest-cpu= : Guest namespace CPU request limit (e.g. 1)}
+        {--guest-storage= : Guest namespace storage request limit (e.g. 5Gi)}
+        {--guest-pods= : Guest namespace pod limit (e.g. 20)}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'Install an app for LaraKube Cloud with a short-lived kubeconfig';
@@ -102,9 +108,18 @@ class CloudAppsInstallCommand extends Command
 
         try {
             in_array($app, self::APPS, true) || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
+            $guestRaw = trim((string) ($this->option('guest') ?: ''));
+            $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
+            if ($guestToken !== null) {
+                if ($app === 'plex' || in_array($app, ['openbao', 'zitadel', 'netbird'], true)) {
+                    throw new InvalidArgumentException("{$app} cannot be installed in a guest namespace.");
+                }
+                $result['namespace'] = GuestSpace::namespace($guestToken);
+            }
+
             $command = $app === 'plex' ? 'plex:init' : 'tool:init';
             $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
-            $arguments = $this->initArguments($app, $context);
+            $arguments = $this->initArguments($app, $context, $guestToken);
             $result['host'] = $arguments['--domain'] ?? null;
 
             // Streams to the Job log (stderr) as it runs, credentials masked.
@@ -114,11 +129,11 @@ class CloudAppsInstallCommand extends Command
             $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch());
 
             if ($result['success'] && $app !== 'plex') {
-                $credentials = $this->captureCredentials(
+                $credentials = GuestSpace::runAs($guestToken, fn (): ?array => $this->captureCredentials(
                     ClusterTool::from($app),
                     $context,
                     is_string($result['host']) ? $result['host'] : null,
-                );
+                ));
 
                 if ($credentials !== null) {
                     $result['credentials'] = $credentials;
@@ -140,7 +155,7 @@ class CloudAppsInstallCommand extends Command
     }
 
     /** @return array<string, mixed> */
-    private function initArguments(string $app, string $context): array
+    private function initArguments(string $app, string $context, ?string $guestToken = null): array
     {
         $arguments = ['environment' => 'production', '--context' => $context, '--no-interaction' => true];
 
@@ -167,6 +182,15 @@ class CloudAppsInstallCommand extends Command
         }
         if ($this->option('ignore-capacity')) {
             $arguments['--ignore-capacity'] = true;
+        }
+        if ($guestToken !== null) {
+            $arguments['--guest'] = $guestToken;
+            foreach (['guest-memory', 'guest-cpu', 'guest-storage', 'guest-pods'] as $quotaOption) {
+                $val = trim((string) ($this->option($quotaOption) ?: ''));
+                if ($val !== '') {
+                    $arguments["--{$quotaOption}"] = $val;
+                }
+            }
         }
 
         $domain = strtolower(trim((string) $this->option('domain')));

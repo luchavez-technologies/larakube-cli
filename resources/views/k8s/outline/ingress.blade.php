@@ -14,7 +14,7 @@ metadata:
 @foreach($labels ?? [] as $key => $value)
     {{ $key }}: {{ $value }}
 @endforeach
-  namespace: larakube-shared
+  namespace: {{ $namespace ?? ($names?->namespace() ?? \App\Enums\ClusterTool::OUTLINE->namespace()) }}
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"

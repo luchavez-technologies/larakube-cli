@@ -2,7 +2,9 @@
 
 namespace App\Commands\Tool;
 
+use App\Data\GuestQuota;
 use App\Enums\ClusterTool;
+use App\Services\GuestSpace;
 use App\Services\K8s\ClusterCapacityAssessor;
 use App\Services\K8s\ManifestResourceParser;
 use App\Services\Kubectl;
@@ -47,13 +49,43 @@ abstract class AbstractToolInitCommand extends Command
                 'Proceed even when cluster capacity is insufficient',
             ));
         }
+
+        foreach ([
+            ['guest', 'Guest team token for isolated shared-server deployment (larakube-guest-<token>)'],
+            ['guest-memory', 'Guest namespace memory request limit (e.g. 1Gi)'],
+            ['guest-cpu', 'Guest namespace CPU request limit (e.g. 1)'],
+            ['guest-storage', 'Guest namespace storage request limit (e.g. 5Gi)'],
+            ['guest-pods', 'Guest namespace pod limit (e.g. 20)'],
+        ] as [$optionName, $optionDescription]) {
+            if (! $this->getDefinition()->hasOption($optionName)) {
+                $this->getDefinition()->addOption(new InputOption(
+                    $optionName,
+                    null,
+                    InputOption::VALUE_REQUIRED,
+                    $optionDescription,
+                ));
+            }
+        }
     }
 
     public function handle(): int
     {
         $this->renderHeader();
 
-        return $this->runInit();
+        $guest = $this->hasOption('guest') ? trim((string) ($this->option('guest') ?: '')) : '';
+        if ($guest === '') {
+            return $this->runInit();
+        }
+
+        $token = GuestSpace::validateToken($guest);
+
+        return GuestSpace::runAs($token, function () use ($token): int {
+            if (! $this->ensureGuestSpaceBeforeInit($token)) {
+                return 1;
+            }
+
+            return $this->runInit();
+        });
     }
 
     /** Deploys the tool: the family's one deploy method. */
@@ -130,6 +162,32 @@ abstract class AbstractToolInitCommand extends Command
         }
 
         return confirm('Not enough free capacity by this estimate — continue anyway?', default: false);
+    }
+
+    private function ensureGuestSpaceBeforeInit(string $token): bool
+    {
+        if (! method_exists($this, 'resolveEnvironment') || ! method_exists($this, 'resolveToolContext')) {
+            return true;
+        }
+
+        $env = (string) $this->resolveEnvironment();
+        $explicitContext = $this->hasOption('context') ? ((string) ($this->option('context') ?: '') ?: null) : null;
+        $cluster = Kubectl::forContext($this->resolveToolContext($env, $explicitContext));
+
+        $quota = GuestQuota::fromOptions(
+            memory: $this->hasOption('guest-memory') ? ($this->option('guest-memory') ?: null) : null,
+            cpu: $this->hasOption('guest-cpu') ? ($this->option('guest-cpu') ?: null) : null,
+            storage: $this->hasOption('guest-storage') ? ($this->option('guest-storage') ?: null) : null,
+            pods: $this->hasOption('guest-pods') ? ($this->option('guest-pods') ?: null) : null,
+        );
+
+        if (! app(GuestSpace::class)->ensure($cluster, $token, $quota)) {
+            $this->laraKubeError('Failed to create or update the isolated guest namespace.');
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

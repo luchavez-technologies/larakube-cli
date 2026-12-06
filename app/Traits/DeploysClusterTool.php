@@ -4,6 +4,7 @@ namespace App\Traits;
 
 use App\Data\ConfigData;
 use App\Enums\ClusterTool;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\Tools\ToolInitSpec;
 use App\Support\Labels;
@@ -299,6 +300,11 @@ trait DeploysClusterTool
         if (method_exists($this, 'hasOption') && ($this->hasOption('no-plex') || $this->hasOption('db'))) {
             $dbChoice = $this->hasOption('db') ? strtolower(trim((string) $this->option('db'))) : '';
             $metadata['noPlex'] = ($this->hasOption('no-plex') && (bool) $this->option('no-plex')) || $dbChoice === 'sqlite';
+        }
+
+        if (($guest = GuestSpace::activeToken()) !== null) {
+            $metadata['guest'] = $guest;
+            $metadata['namespace'] = GuestSpace::namespace($guest);
         }
 
         $registered = $this->registerTool($kubectl, $tool, array_merge($metadata, $extra), $instance);

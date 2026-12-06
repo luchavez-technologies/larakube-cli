@@ -25,7 +25,12 @@ class ToolInitCommand extends Command
         {environment? : Environment this install targets — "local" (default) or cloud.}
         {--tool= : The tool to deploy (e.g. outline, vaultwarden, zitadel)}
         {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Redis), without an interactive prompt}
-        {--ignore-capacity : Proceed even when cluster capacity is insufficient}';
+        {--ignore-capacity : Proceed even when cluster capacity is insufficient}
+        {--guest= : Guest team token for isolated shared-server deployment}
+        {--guest-memory= : Guest namespace memory request limit (e.g. 1Gi)}
+        {--guest-cpu= : Guest namespace CPU request limit (e.g. 1)}
+        {--guest-storage= : Guest namespace storage request limit (e.g. 5Gi)}
+        {--guest-pods= : Guest namespace pod limit (e.g. 20)}';
 
     protected $description = 'Deploy a LaraKube cluster tool into the shared cluster';
 
@@ -79,6 +84,11 @@ class ToolInitCommand extends Command
         }
         if ($this->option('ignore-capacity')) {
             $params['--ignore-capacity'] = true;
+        }
+        foreach (['guest', 'guest-memory', 'guest-cpu', 'guest-storage', 'guest-pods'] as $guestOption) {
+            if ($this->input->hasParameterOption('--'.$guestOption)) {
+                $params['--'.$guestOption] = $this->option($guestOption);
+            }
         }
 
         $input = new ArrayInput($params);

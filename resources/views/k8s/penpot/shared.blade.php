@@ -28,7 +28,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $backendName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $backendName }}{!! $labelsFor('backend') !!}
 spec:
@@ -198,7 +198,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $backendServiceName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $backendName }}{!! $labelsFor('backend') !!}
 spec:
@@ -213,7 +213,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $frontendName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $frontendName }}{!! $labelsFor('frontend') !!}
 spec:
@@ -265,7 +265,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $serviceName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $frontendName }}{!! $labelsFor('frontend') !!}
 spec:
@@ -281,7 +281,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $exporterName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $exporterName }}{!! $labelsFor('exporter') !!}
 spec:
@@ -317,7 +317,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $exporterServiceName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $exporterName }}{!! $labelsFor('exporter') !!}
 spec:
@@ -333,7 +333,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ $ingressName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor('frontend') !!}
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure

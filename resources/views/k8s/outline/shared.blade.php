@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $deploymentName ?? 'notes-outline' }}
-  namespace: larakube-shared
+  namespace: {{ $namespace ?? ($names?->namespace() ?? \App\Enums\ClusterTool::OUTLINE->namespace()) }}
   labels:
     app: {{ $deploymentName ?? 'notes-outline' }}
 @foreach($labels ?? [] as $key => $value)
@@ -168,7 +168,7 @@ metadata:
 @foreach($labels ?? [] as $key => $value)
     {{ $key }}: {{ $value }}
 @endforeach
-  namespace: larakube-shared
+  namespace: {{ $namespace ?? ($names?->namespace() ?? \App\Enums\ClusterTool::OUTLINE->namespace()) }}
 spec:
   selector:
     app: {{ $deploymentName ?? 'notes-outline' }}

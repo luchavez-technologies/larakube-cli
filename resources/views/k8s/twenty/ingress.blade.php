@@ -15,7 +15,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ $ingressName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $ingressLabels !!}
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure

@@ -18,6 +18,7 @@ class CloudAppsPauseCommand extends Command
     protected $signature = 'cloud:apps:pause
         {--kubeconfig= : Kubeconfig with a short-lived token for this cluster}
         {--domain= : The app\'s host}
+        {--guest= : Guest team token when pausing an app in an isolated guest namespace}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'Pause an app for LaraKube Cloud with a short-lived kubeconfig';

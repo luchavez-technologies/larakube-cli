@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $deployName }}
-  namespace: larakube-shared
+  namespace: {{ $namespace ?? \App\Enums\ClusterTool::DIRECTUS->namespace() }}
   labels:
     app: {{ $deployName }}
 @foreach($labels ?? [] as $key => $value)
@@ -216,7 +216,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $deployName }}
-  namespace: larakube-shared
+  namespace: {{ $namespace ?? \App\Enums\ClusterTool::DIRECTUS->namespace() }}
   labels:
     app: {{ $deployName }}
 @foreach($labels ?? [] as $key => $value)

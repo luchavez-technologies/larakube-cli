@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Services\GuestSpace;
 use App\Support\Console\MaskedLogOutput;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
@@ -70,14 +71,24 @@ trait InstallsForLaraKubeCloud
             $domain = $this->validatedCloudDomain((string) $this->option('domain'));
             $result['host'] = $domain;
 
+            $guestRaw = $this->hasOption('guest') ? trim((string) ($this->option('guest') ?: '')) : '';
+            $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
+            if ($guestToken !== null) {
+                $result['namespace'] = GuestSpace::namespace($guestToken);
+            }
+
             $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
             $output = new MaskedLogOutput($this->output);
-            $exit = Artisan::call($pausing ? 'tool:pause' : 'tool:resume', [
+            $arguments = [
                 'environment' => 'production',
                 '--context' => $context,
                 '--domain' => $domain,
                 '--no-interaction' => true,
-            ], $output);
+            ];
+            if ($guestToken !== null) {
+                $arguments['--guest'] = $guestToken;
+            }
+            $exit = Artisan::call($pausing ? 'tool:pause' : 'tool:resume', $arguments, $output);
 
             $result['success'] = $exit === 0;
             $result['error'] = $exit === 0

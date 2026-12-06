@@ -6,6 +6,7 @@ use App\Data\ClusterToolComponentData;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\ClusterToolComponentRole;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\K8sAnnotations;
@@ -54,12 +55,19 @@ trait TogglesToolPause
         $instance = (string) ($row['instance'] ?? ToolInstance::forHost($tool, $host)->instance);
         $names = ToolInstance::forInstance($tool, $instance);
 
+        $explicitGuest = $this->hasOption('guest') ? trim((string) ($this->option('guest') ?: '')) : '';
+        $rowGuest = is_string($row['guest'] ?? null) ? trim((string) $row['guest']) : '';
+        $guestToken = $explicitGuest !== '' ? $explicitGuest : ($rowGuest !== '' ? $rowGuest : null);
+        $namespace = is_string($row['namespace'] ?? null) && $row['namespace'] !== ''
+            ? (string) $row['namespace']
+            : ($guestToken !== null ? GuestSpace::namespace($guestToken) : $names->namespace());
+
         $anyChanged = false;
         foreach ($this->orderedComponents($names->components(), $pausing) as $component) {
             $deployment = $component->deployment;
             $changed = $pausing
-                ? $this->pauseDeployment($cluster, $names->namespace(), $deployment)
-                : $this->resumeDeployment($cluster, $names->namespace(), $deployment);
+                ? $this->pauseDeployment($cluster, $namespace, $deployment)
+                : $this->resumeDeployment($cluster, $namespace, $deployment);
 
             if ($changed === null) {
                 return 1;

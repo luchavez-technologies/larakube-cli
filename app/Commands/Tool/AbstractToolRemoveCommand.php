@@ -6,6 +6,7 @@ use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
 use App\Enums\StorageDriver;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\DeploysClusterTool;
@@ -74,12 +75,22 @@ abstract class AbstractToolRemoveCommand extends Command
                 '{--domain= : The instance\'s host, to target a specific one (e.g. --domain=blog.example.com). Omit for the default instance} '.
                 '{--all : Remove all registered instances of this tool} '.
                 '{--purge : Also destroy persistent data — drop the Plex Commons database and release the Redis index. Irreversible.} '.
+                '{--guest= : Guest team token when removing an app from a guest namespace} '.
                 '{--force : Skip the confirmation prompt (required for non-interactive runs)}';
         }
 
         $this->description ??= "Remove {$tool->getLabel()} from a cluster";
 
         parent::__construct();
+
+        if (! $this->getDefinition()->hasOption('guest')) {
+            $this->getDefinition()->addOption(new \Symfony\Component\Console\Input\InputOption(
+                'guest',
+                null,
+                \Symfony\Component\Console\Input\InputOption::VALUE_REQUIRED,
+                'Guest team token when removing an app from a guest namespace',
+            ));
+        }
     }
 
     public function handle(): int
@@ -100,7 +111,8 @@ abstract class AbstractToolRemoveCommand extends Command
         // an ambient $KUBECONFIG to a different cluster than the one we resolved.
         $kubectl = Kubectl::forContext($context)->prefix();
         $this->cluster = Kubectl::forContext(($context ?? '') !== '' ? $context : null);
-        $namespace = $tool->namespace();
+        $explicitGuest = $this->hasOption('guest') ? trim((string) ($this->option('guest') ?: '')) : '';
+        $explicitGuestToken = $explicitGuest !== '' ? GuestSpace::validateToken($explicitGuest) : null;
         $isPurging = (bool) $this->option('purge');
 
         if ((string) $this->option('domain') !== '' && ! $tool->hasInstanceAwareRemoval()) {
@@ -128,7 +140,7 @@ abstract class AbstractToolRemoveCommand extends Command
         }
 
         $hosts = $this->targetHosts($kubectl, $targets);
-        $warning = $this->teardownWarning($env);
+        $warning = GuestSpace::runAs($explicitGuestToken, fn (): array => $this->teardownWarning($env));
         if ($hosts !== []) {
             array_splice($warning, 1, 0, ['Instance(s): '.implode(', ', $hosts)]);
         }
@@ -141,22 +153,29 @@ abstract class AbstractToolRemoveCommand extends Command
 
         foreach ($targets as $targetInstance) {
             $this->currentInstance = $targetInstance;
+            $targetGuestToken = $explicitGuestToken ?? $this->guestTokenForTarget($kubectl, $targetInstance);
 
-            if ($isPurging) {
-                $ok = $this->dropCommonsTenants($kubectl, $targetInstance) && $ok;
-            }
+            $ok = GuestSpace::runAs($targetGuestToken, function () use ($env, $kubectl, $tool, $targetInstance, $isPurging, $ok): bool {
+                $namespace = $tool->namespace();
 
-            // A row with no instance predates hosts being identity, so there is
-            // no Secret named for it holding the Zitadel ids — nothing to
-            // deregister.
-            if (($targetInstance ?? '') !== '' && $tool->hasSsoWire() && ! $tool->usesForwardAuth()) {
-                $this->deregisterSsoApp($tool, $targetInstance, $kubectl, $env);
-            }
+                if ($isPurging) {
+                    $ok = $this->dropCommonsTenants($kubectl, $targetInstance) && $ok;
+                }
 
-            $ok = $this->teardown($kubectl, $namespace) && $ok;
-            $this->removeDatabaseSecretSync($kubectl, $targetInstance);
+                // A row with no instance predates hosts being identity, so there is
+                // no Secret named for it holding the Zitadel ids — nothing to
+                // deregister.
+                if (($targetInstance ?? '') !== '' && $tool->hasSsoWire() && ! $tool->usesForwardAuth()) {
+                    $this->deregisterSsoApp($tool, $targetInstance, $kubectl, $env);
+                }
 
-            $this->unregisterTool($kubectl, $tool, $targetInstance);
+                $ok = $this->teardown($kubectl, $namespace) && $ok;
+                $this->removeDatabaseSecretSync($kubectl, $targetInstance);
+
+                $this->unregisterTool($kubectl, $tool, $targetInstance);
+
+                return $ok;
+            });
         }
         $this->currentInstance = null;
 
@@ -169,10 +188,12 @@ abstract class AbstractToolRemoveCommand extends Command
             return 1;
         }
 
+        $displayNamespace = GuestSpace::runAs($explicitGuestToken, fn (): string => $tool->namespace());
+
         if ($isPurging) {
-            $this->laraKubeInfo("{$tool->getLabel()} removed from {$namespace} in '{$env}', and its data was deleted.");
+            $this->laraKubeInfo("{$tool->getLabel()} removed from {$displayNamespace} in '{$env}', and its data was deleted.");
         } else {
-            $this->laraKubeInfo("{$tool->getLabel()} removed from {$namespace} in '{$env}'.");
+            $this->laraKubeInfo("{$tool->getLabel()} removed from {$displayNamespace} in '{$env}'.");
             $this->line('  <fg=gray>Note:</> Its data (database, files and volumes) was kept.');
             $this->line("  To restore, re-run <fg=blue>larakube {$tool->initInvocation()}</>. To destroy data, re-run with <fg=yellow>--purge</>.");
         }
@@ -624,6 +645,14 @@ abstract class AbstractToolRemoveCommand extends Command
         }
 
         return [$asTarget($instances[0])];
+    }
+
+    private function guestTokenForTarget(string $kubectl, ?string $instance): ?string
+    {
+        $entry = $this->findToolInstanceEntry($kubectl, $this->tool(), $instance);
+        $guest = $entry['guest'] ?? null;
+
+        return is_string($guest) && trim($guest) !== '' ? GuestSpace::validateToken($guest) : null;
     }
 
     /**

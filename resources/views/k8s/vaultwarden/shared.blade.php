@@ -18,7 +18,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: {{ $secretName }}
-  namespace: larakube-vault
+  namespace: {{ $names->namespace() }}
   labels:{!! $labels !!}
 type: Opaque
 data:
@@ -32,7 +32,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ $volume }}
-  namespace: larakube-vault
+  namespace: {{ $names->namespace() }}
   labels:{!! $labels !!}
 spec:
   accessModes: [ReadWriteOnce]
@@ -44,7 +44,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $deploymentName }}
-  namespace: larakube-vault
+  namespace: {{ $names->namespace() }}
   labels:{!! $labels !!}
 spec:
   replicas: 1
@@ -122,7 +122,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $serviceName }}
-  namespace: larakube-vault
+  namespace: {{ $names->namespace() }}
   labels:{!! $labels !!}
 spec:
   selector:

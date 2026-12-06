@@ -25,6 +25,7 @@ use App\Contracts\UsesForwardAuth;
 use App\Data\ClusterToolComponentData;
 use App\Data\ToolInstance;
 use App\Data\ToolSetting;
+use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
 use App\Tools\N8n;
@@ -336,6 +337,10 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function namespace(): string
     {
+        if (($guest = GuestSpace::activeToken()) !== null) {
+            return GuestSpace::namespace($guest);
+        }
+
         return match ($this) {
             self::VAULTWARDEN => 'larakube-vault',
             self::OPENBAO => 'larakube-secrets',
@@ -353,6 +358,10 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function removesNamespace(): bool
     {
+        if (GuestSpace::activeToken() !== null) {
+            return false;
+        }
+
         return $this->namespace() !== 'larakube-shared';
     }
 

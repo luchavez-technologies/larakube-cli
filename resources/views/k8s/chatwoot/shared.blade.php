@@ -24,7 +24,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $webName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $webName }}{!! $labelsFor() !!}
 spec:
@@ -185,7 +185,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $workerName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $workerName }}{!! $labelsFor('worker') !!}
 spec:
@@ -311,7 +311,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $webName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor() !!}
 spec:
   selector:

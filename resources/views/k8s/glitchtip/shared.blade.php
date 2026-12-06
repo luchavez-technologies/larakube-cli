@@ -28,7 +28,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: {{ $secretName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor() !!}
 type: Opaque
 data:
@@ -51,7 +51,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ $migrationsName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor() !!}
 spec:
   template:
@@ -84,7 +84,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $webName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor() !!}
 spec:
   replicas: 1
@@ -167,7 +167,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $webName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor() !!}
 spec:
   selector:
@@ -182,7 +182,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $workerName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor('worker') !!}
 spec:
   replicas: 1
@@ -244,7 +244,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ $dbVolume }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor('db') !!}
 spec:
   accessModes: [ReadWriteOnce]
@@ -256,7 +256,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $dbDeployment }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor('db') !!}
 spec:
   replicas: 1
@@ -301,7 +301,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $dbDeployment }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor('db') !!}
 spec:
   selector:
@@ -316,7 +316,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $cacheName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor('cache') !!}
 spec:
   replicas: 1
@@ -345,7 +345,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $cacheName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labelsFor('cache') !!}
 spec:
   selector:

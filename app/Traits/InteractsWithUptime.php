@@ -69,7 +69,7 @@ trait InteractsWithUptime
     /** The shared namespace the uptime stack lives in. */
     protected function uptimeNamespace(): string
     {
-        return 'larakube-shared';
+        return \App\Enums\ClusterTool::KUMA->namespace();
     }
 
     /** Uptime Kuma Deployment present? A cheap "is uptime installed" probe, by identity label. */
