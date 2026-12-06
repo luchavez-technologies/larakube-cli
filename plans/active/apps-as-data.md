@@ -59,9 +59,10 @@ This is why the earlier plans stalled. Moving only the templates can never make 
      - enum case;
      - vendor class or case;
      - `ToolInitSpec` entry;
-     - init and wire commands;
+     - **every command of its own:** `<app>:init`, `:show`, `:logs` and `:remove`, plus any extras such as `pocketbase:backup`, `:restore` and `:shell`, or `headlamp:trust` (see "Commands that go away");
      - Blade folder;
      - tests that only covered that code.
+   - The capability commands (`mail:wire`, `sso:wire`, `vpn:wire`, `meet:wire`, `data:wire`, `secrets:wire`) stay. They take the app as an argument, and must accept data apps through `InstalledApp`.
    - No build-time stripping and no bundled fallback: each app has one source.
 6. **Cloud's catalog decides what's installable.**
    - `CloudAppsInstallCommand::APPS` is retired.
@@ -169,6 +170,38 @@ All are idempotent and safe to re-run, per `AGENTS.md`. Non-interactive runs wit
 - `tool:init <slug>` forwards to `app:install` when the slug is a data app, so Desktop's existing calls keep working.
 - Never add a second registry.
 
+## Commands that go away
+
+Today each app has its own set of commands, for example `n8n:init`, `n8n:show`, `n8n:logs` and `n8n:remove` in `app/Commands/N8n/`. Some apps have extras: `pocketbase:backup`, `pocketbase:restore`, `pocketbase:shell` and `headlamp:trust`. When an app moves, all of its own commands are deleted, with its folder in `app/Commands/<App>/`. The general commands replace them:
+
+| Per-app command | Replaced by |
+|:--|:--|
+| `<app>:init` | `app:install <slug>`, also reachable as `tool:init <slug>` |
+| `<app>:show` | `tool:show <slug>` |
+| `<app>:logs` | **a new `tool:logs <slug> [component]`**, built in Phase 1 from `AbstractToolLogsCommand`. There's no general logs command today. |
+| `<app>:remove` | `app:remove <slug>`, also reachable as `tool:remove <slug>` |
+| `<app>:backup` / `:restore` | `backup:run` / `backup:restore`, through the app's `backup` section |
+| `<app>:shell` | `tool:shell <slug> [component]`, a new general command, if an app needs a shell. Otherwise drop it. |
+| anything else (`headlamp:trust`, …) | A Phase 0 verdict for each: it becomes an engine capability used by more than one app, or the app stays built-in. Never keep a stray per-app command for a data app. |
+
+The capability commands, `*:wire`, stay as they are (decision 5).
+
+**For each app that moves:**
+- **Find every reference to its commands and update it:**
+  - `grep -rn "<app>:" cli desktop cloud docs runner`;
+  - Desktop actions;
+  - Cloud's `OperationLauncher`;
+  - the runner allow-list;
+  - `ClusterTool::initCommand()` and similar maps;
+  - shell completion;
+  - tests.
+- **The docs at docs.larakube.app:** each app's page shows the general commands instead, with one line saying "`n8n:show` was replaced by `tool:show n8n`".
+- **It's a breaking change under ADR 0025,** because it deletes commands.
+  - Commit it as `feat(apps)!: move n8n to a data release`, with a `BREAKING CHANGE:` footer naming the removed commands and their replacements.
+  - Before v1 this bumps the minor version, never to v1.0.0.
+  - Group a batch's apps into one breaking release, not one per app.
+- **The general commands must already cover everything the deleted ones did,** with tests, before the deletion lands.
+
 **Cloud's runner verb stays `cloud:apps:install`.**
 - It looks the slug up:
   - a platform component or built-in app runs today's path;
@@ -254,12 +287,13 @@ At the points marked **STOP**, wait for the owner before going on.
    - `App\Apps\AppSchema`, `ManifestRenderer` and `InstalledApp`;
    - the `app:*` commands;
    - the `ToolRegistry` change to keys by slug;
+   - the new general `tool:logs` (and `tool:shell` if Phase 0 finds an app that needs it);
    - the `tool:*` changes.
 2. **Add `app:export`.** For each pilot, run it, finish the output by hand, and put the result in `larakube-apps/apps/<slug>/`.
 3. **Prove the export matches the Blade output.** For each pilot, a Pest test renders the Blade output and the data release for the same fixed inputs, and compares the parsed YAML documents (order-insensitive). Name differences fail the test. Label and annotation additions are allowed, and must be listed in the test.
 4. **Move the pilots:**
    - publish each pilot from `larakube-apps` to **staging Cloud only**;
-   - then, in one CLI change per pilot, delete its enum case, vendor code, `ToolInitSpec` entry, commands, Blade folder and `downloadable` entry;
+   - then, in one CLI change per pilot, delete its enum case, vendor code, `ToolInitSpec` entry, Blade folder and `downloadable` entry, and **all of its own commands** (see "Commands that go away"), after updating every reference to them;
    - remove it from `CloudAppsInstallCommand::APPS`.
 5. **STOP:** the owner runs `./build`, then the live checks under "Verification", on their test cluster.
 
@@ -287,7 +321,7 @@ At the points marked **STOP**, wait for the owner before going on.
    - exports;
    - proves the export matches the Blade output;
    - publishes;
-   - deletes the apps from the CLI;
+   - deletes the apps from the CLI, including all of their own commands, in one breaking release;
    - gets an owner live check before the next batch.
 3. **Add engine capabilities** as batches need them, each with its own tests.
 4. **When the last movable app has moved:**
@@ -350,7 +384,7 @@ Until step 4, the old built-in path keeps working, so a half-finished rollout ne
   - don't push Cloud.
 - **CLI and runner:** follow their own branch and release rules. Conventional Commits:
   - `feat(apps): …` for the engine;
-  - `refactor(apps): …` for moving an app, because it isn't a behaviour change for users.
+  - `feat(apps)!: …` with a `BREAKING CHANGE:` footer for moving an app, because it deletes that app's commands.
 - **Writing:**
   - no real customer or partner names in code, docs or commits;
   - Cloud's user-facing text uses plain words;
@@ -366,6 +400,7 @@ Until step 4, the old built-in path keeps working, so a half-finished rollout ne
   - `app:install` run twice changes nothing;
   - `app:validate` refuses each forbidden kind;
   - every `tool:*` command handles a data app and still handles a built-in app (regression tests);
+  - for each moved app, `php larakube list` shows none of its own commands, and nothing in `cli/`, `desktop/`, `cloud/` or `runner/` still calls them;
   - non-interactive runs without a required input fail with `MissingFlagException`.
 - **Phase 1, live, run by the owner on their test cluster through official commands only.** For each pilot:
   - fresh install from a runner image built without its Blade folder;
