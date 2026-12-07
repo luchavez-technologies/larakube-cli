@@ -2,9 +2,13 @@
 
 namespace App\Commands\Tool;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\AppSpecStore;
+use App\Apps\RenderContext;
 use App\Enums\ClusterTool;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
+use App\Services\ToolRegistry;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithToolRegistry;
@@ -63,9 +67,7 @@ class ToolRebindCommand extends Command
         );
         $tool = ClusterTool::tryFrom($toolSlug);
         if ($tool === null) {
-            $this->laraKubeError("Unknown tool '{$toolSlug}'.");
-
-            return 1;
+            return $this->rebindDataApp($env, $kubectl, $toolSlug);
         }
 
         $domainOption = (string) ($this->option('domain') ?: '');
@@ -216,22 +218,128 @@ class ToolRebindCommand extends Command
      */
     protected function findHostCollision(string $kubectl, ClusterTool $tool, string $instance, string $newHost): ?string
     {
+        return $this->findHostCollisionForSlug($kubectl, $tool->value, $instance, $newHost);
+    }
+
+    protected function findHostCollisionForSlug(string $kubectl, string $slug, string $instance, string $newHost): ?string
+    {
+        $targetTool = ClusterTool::tryFrom($slug);
         foreach ($this->toolRegistry($kubectl)->rows() as $row) {
             if (($row['host'] ?? null) !== $newHost) {
                 continue;
             }
 
-            $rowTool = ClusterTool::tryFrom((string) ($row['tool'] ?? ''));
+            $rowSlug = (string) ($row['tool'] ?? '');
+            $rowTool = ClusterTool::tryFrom($rowSlug);
             $rowInstance = (string) ($row['instance'] ?? '');
-            $isSameEntry = $rowTool === $tool && $rowInstance === $instance;
+            $sameTool = $targetTool !== null ? $rowTool === $targetTool : $rowSlug === $slug;
+            $isSameEntry = $sameTool && $rowInstance === $instance;
 
             if (! $isSameEntry) {
-                $label = $rowTool?->getLabel() ?? (string) ($row['tool'] ?? 'an unknown tool');
+                $label = $rowTool?->getLabel() ?? ($rowSlug !== '' ? $rowSlug : 'an unknown tool');
 
                 return $rowInstance !== '' ? "{$label} ({$rowInstance})" : $label;
             }
         }
 
         return null;
+    }
+
+    private function rebindDataApp(string $env, string $kubectl, string $slug): int
+    {
+        $cluster = Kubectl::fromPrefix($kubectl);
+        $entries = ToolRegistry::on($kubectl)->entriesBySlug($slug);
+        if ($entries === []) {
+            $this->laraKubeError("Tool '{$slug}' is not registered on this cluster — nothing to rebind.");
+
+            return 1;
+        }
+
+        $domainOption = trim((string) ($this->option('domain') ?: ''));
+        $row = null;
+        if ($domainOption !== '') {
+            foreach ($entries as $candidate) {
+                if (($candidate['host'] ?? null) === $domainOption || ($candidate['instance'] ?? null) === $domainOption) {
+                    $row = $candidate;
+                    break;
+                }
+            }
+        } elseif (count($entries) === 1) {
+            $row = $entries[0];
+        } else {
+            $this->laraKubeError("Multiple instances of '{$slug}' exist; pass --domain=<host>.");
+
+            return 1;
+        }
+
+        if ($row === null) {
+            $this->laraKubeError("Tool '{$slug}' does not match domain '{$domainOption}'.");
+
+            return 1;
+        }
+
+        $instance = (string) ($row['instance'] ?? '');
+        $currentHost = (string) ($row['host'] ?? '');
+        $namespace = (string) ($row['namespace'] ?? "larakube-{$slug}");
+        $specCm = (string) ($row['spec_configmap'] ?? '');
+        $loaded = $specCm !== '' ? app(AppSpecStore::class)->load($cluster, $namespace, $specCm) : null;
+
+        $newHost = $this->sanitizeDomainInput($this->flagOrPrompt(
+            'to',
+            fn () => text(label: "What host should {$slug} ({$instance}) move to?", required: true),
+            'the new host this instance should be served under',
+            '--to=new.example.com',
+        ));
+
+        if ($newHost === $currentHost) {
+            $this->laraKubeInfo("{$slug} ({$instance}) already serves {$newHost} — nothing to rebind.");
+
+            return 0;
+        }
+
+        $collision = $this->findHostCollisionForSlug($kubectl, $slug, $instance, $newHost);
+        if ($collision !== null) {
+            $this->laraKubeError("'{$newHost}' is already registered to {$collision}.");
+
+            return 1;
+        }
+
+        if (! $this->option('force')) {
+            if ($this->cannotPrompt()) {
+                throw new MissingFlagException('force', 'confirm a rebind when running non-interactively', '--force');
+            }
+            if (! confirm("Rebind {$slug} ({$instance}) from {$currentHost} to {$newHost}?", default: false)) {
+                $this->laraKubeInfo('Aborted — nothing changed.');
+
+                return 0;
+            }
+        }
+
+        if ($loaded !== null) {
+            $spec = $loaded['spec'];
+            $meta = $loaded['meta'];
+            app(AppLifecycleManager::class)->install(
+                kubectl: $cluster,
+                spec: $spec,
+                context: new RenderContext(
+                    host: $newHost,
+                    instance: $instance,
+                    environment: $env,
+                    inputs: is_array($meta['inputs'] ?? null) ? $meta['inputs'] : [],
+                    bindings: is_array($meta['bindings'] ?? null) ? $meta['bindings'] : [],
+                    aliasHosts: (array) ($row['aliases'] ?? []),
+                    guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
+                    includeDigests: false,
+                ),
+                requireDigests: false,
+            );
+        } else {
+            ToolRegistry::on($kubectl)->registerSlug($slug, ['host' => $newHost], $instance);
+        }
+
+        $this->issueLocalCertForHost($newHost, $kubectl);
+        $this->laraKubeInfo("✅ {$slug} ({$instance}) now serves https://{$newHost}.");
+
+        return 0;
     }
 }

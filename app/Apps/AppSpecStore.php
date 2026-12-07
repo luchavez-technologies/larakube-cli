@@ -54,13 +54,23 @@ final class AppSpecStore
             throw new RuntimeException("Failed to encode app-spec metadata for '{$spec->slug}'.");
         }
 
+        $data = [
+            'spec.yaml' => $spec->rawYaml,
+            'meta.json' => $encodedMeta,
+        ];
+
+        $manifests = $this->collectManifestContents($spec);
+        if ($manifests !== []) {
+            $encodedManifests = json_encode($manifests, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if ($encodedManifests !== false) {
+                $data['manifests.json'] = $encodedManifests;
+            }
+        }
+
         return $kubectl->putConfigMap(
             namespace: $namespace,
             name: $this->configMapName($spec, $instance),
-            data: [
-                'spec.yaml' => $spec->rawYaml,
-                'meta.json' => $encodedMeta,
-            ],
+            data: $data,
             labels: $labels,
         )->ok;
     }
@@ -89,8 +99,20 @@ final class AppSpecStore
             }
         }
 
+        $manifests = [];
+        if (isset($data['manifests.json']) && is_string($data['manifests.json'])) {
+            $decodedManifests = json_decode($data['manifests.json'], true);
+            if (is_array($decodedManifests)) {
+                $manifests = $decodedManifests;
+            }
+        }
+
+        $spec = $manifests !== []
+            ? $this->materializeDirectory($yaml, $manifests)
+            : AppSpec::fromYaml($yaml);
+
         return [
-            'spec' => AppSpec::fromYaml($yaml),
+            'spec' => $spec,
             'meta' => $meta,
         ];
     }
@@ -140,5 +162,59 @@ final class AppSpecStore
         }
 
         return $meta;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function collectManifestContents(AppSpec $spec): array
+    {
+        if ($spec->directory === null || ! is_dir($spec->directory)) {
+            return [];
+        }
+
+        $base = rtrim($spec->directory, '/');
+        $collected = [];
+
+        foreach ($spec->manifestFiles() as $entry) {
+            $rel = ltrim($entry['file'], '/');
+            if ($rel === '' || str_contains($rel, '..')) {
+                continue;
+            }
+            $fullPath = "{$base}/{$rel}";
+            if (is_file($fullPath)) {
+                $contents = file_get_contents($fullPath);
+                if ($contents !== false) {
+                    $collected[$rel] = $contents;
+                }
+            }
+        }
+
+        return $collected;
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $manifests
+     */
+    private function materializeDirectory(string $specYaml, array $manifests): AppSpec
+    {
+        $hash = sha1($specYaml.(json_encode($manifests) ?: ''));
+        $dir = rtrim(sys_get_temp_dir(), '/')."/larakube-app-spec-{$hash}";
+
+        if (! is_file("{$dir}/app.yaml")) {
+            @mkdir($dir, 0755, true);
+            file_put_contents("{$dir}/app.yaml", $specYaml);
+
+            foreach ($manifests as $rel => $content) {
+                if (! is_string($rel) || ! is_string($content) || $rel === '' || str_contains($rel, '..') || str_starts_with($rel, '/')) {
+                    continue;
+                }
+                $target = "{$dir}/{$rel}";
+                @mkdir(dirname($target), 0755, true);
+                file_put_contents($target, $content);
+            }
+        }
+
+        return AppSpec::fromDirectory($dir);
     }
 }

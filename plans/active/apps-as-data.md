@@ -445,9 +445,9 @@ These are kept as background:
 - [x] Phase 0: inventory, ADR 0048, and `app.yaml` schema (`2026-12-07` — audited all 35 `ClusterTool` cases + `plex` + `office`, wrote `cli/docs/decisions/0048-apps-are-data.md` and `cli/docs/apps/app-yaml.md`, including external OIDC, 3-layer env contract, 7 pre-Phase-1 guardrails, and simplified pilot order `kuma`/`umami`/`kutt`/`yopass`/`n8n`, awaiting owner review before Phase 1).
 - [ ] Phase 1: the engine and the pilots (`kuma`, `umami`, `kutt`, `yopass`, `n8n`) (CLI, plus `larakube-apps`)
   - [x] Phase 1A (`2026-12-08`): `AppSpec`, `AppSchema`, `ExpressionEvaluator`, `ManifestRenderer`, `AppSpecStore`, `InstalledApp`, slug-aware `ToolRegistry`, `app:validate`, `app:render`, `tool:logs`, and `kuma` Golden Adoption Diff tests (`08821fc3`).
-  - [x] Phase 1B (`2026-12-08`): `AppLifecycleManager`, `AppSecretGenerator`, `OidcDiscovery`, `InputsParser`, `app:install`/`update`/`remove`/`wire`/`export`, `InstalledApp` support in `tool:*` commands, frozen JSON contracts, and 5-pilot Golden Adoption Diff tests (`kuma`, `umami`, `kutt`, `yopass`, `n8n`).
-  - [ ] Phase 1C: publish the 5 pilots in `larakube-apps` to staging Cloud, live-verify on test cluster, and retire their legacy PHP/Blade code.
-- [ ] Phase 2: Cloud installs from the catalog
+  - [x] Phase 1B (`2026-12-08`): `AppLifecycleManager`, `AppSecretGenerator`, `OidcDiscovery`, `InputsParser`, `app:install`/`update`/`remove`/`wire`/`export`, `InstalledApp` support in `tool:*` commands, frozen JSON contracts, and 5-pilot Golden Adoption Diff tests (`4cae1a0d`).
+  - [x] Phase 1C (`2026-12-08`): `tool:show`/`tool:rebind`/`tool:catalog` data-app support, self-contained `AppSpecStore` manifest storage, `cloud:apps:install` data-release delegation, real `larakube-apps` repository (`kuma`, `umami`, `kutt`, `yopass`, `n8n` + `validate.yml`), and real-package Golden Adoption Diff tests; legacy pilot PHP/Blade classes stay intact until Phase 2 lands Cloud's `app.yaml` `ReleaseImporter` and staging publish.
+- [ ] Phase 2: Cloud installs from the catalog (update `cloud` `ReleaseImporter`/release uploader/runner allow-list + live-verify 5 pilots on staging before retiring legacy PHP/Blade pilot code)
 - [ ] Phase 3: Zero-CLI-commit release proof & next simple wave (`planka`, `pocketbase`)
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions

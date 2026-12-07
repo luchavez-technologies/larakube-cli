@@ -92,6 +92,9 @@ class CloudAppsInstallCommand extends Command
         {--guest-cpu= : Guest namespace CPU request limit (e.g. 1)}
         {--guest-storage= : Guest namespace storage request limit (e.g. 5Gi)}
         {--guest-pods= : Guest namespace pod limit (e.g. 20)}
+        {--release= : Data-app release version when installing a declarative release}
+        {--path= : Local app.yaml directory when installing a declarative release}
+        {--inputs-file= : Path to JSON or YAML inputs/bindings/oidc file for data-app releases}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'Install an app for LaraKube Cloud with a short-lived kubeconfig';
@@ -107,7 +110,8 @@ class CloudAppsInstallCommand extends Command
         $result = ['success' => false, 'app' => $app, 'host' => null, 'error' => null];
 
         try {
-            in_array($app, self::APPS, true) || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
+            $isDataApp = $this->isDataAppRequest($app);
+            in_array($app, self::APPS, true) || $isDataApp || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
             $guestRaw = trim((string) ($this->option('guest') ?: ''));
             $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
             if ($guestToken !== null) {
@@ -117,26 +121,37 @@ class CloudAppsInstallCommand extends Command
                 $result['namespace'] = GuestSpace::namespace($guestToken);
             }
 
-            $command = $app === 'plex' ? 'plex:init' : 'tool:init';
-            $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
-            $arguments = $this->initArguments($app, $context, $guestToken);
-            $result['host'] = $arguments['--domain'] ?? null;
+            if ($isDataApp) {
+                $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
+                $arguments = $this->dataInstallArguments($app, $context, $guestToken);
+                $result['host'] = $arguments['--domain'] ?? null;
 
-            // Streams to the Job log (stderr) as it runs, credentials masked.
-            $output = new MaskedLogOutput($this->output);
-            $exit = Artisan::call($command, $arguments, $output);
-            $result['success'] = $exit === 0;
-            $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch());
+                $output = new MaskedLogOutput($this->output);
+                $exit = Artisan::call('app:install', $arguments, $output);
+                $result['success'] = $exit === 0;
+                $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch());
+            } else {
+                $command = $app === 'plex' ? 'plex:init' : 'tool:init';
+                $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
+                $arguments = $this->initArguments($app, $context, $guestToken);
+                $result['host'] = $arguments['--domain'] ?? null;
 
-            if ($result['success'] && $app !== 'plex') {
-                $credentials = GuestSpace::runAs($guestToken, fn (): ?array => $this->captureCredentials(
-                    ClusterTool::from($app),
-                    $context,
-                    is_string($result['host']) ? $result['host'] : null,
-                ));
+                // Streams to the Job log (stderr) as it runs, credentials masked.
+                $output = new MaskedLogOutput($this->output);
+                $exit = Artisan::call($command, $arguments, $output);
+                $result['success'] = $exit === 0;
+                $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch());
 
-                if ($credentials !== null) {
-                    $result['credentials'] = $credentials;
+                if ($result['success'] && $app !== 'plex') {
+                    $credentials = GuestSpace::runAs($guestToken, fn (): ?array => $this->captureCredentials(
+                        ClusterTool::from($app),
+                        $context,
+                        is_string($result['host']) ? $result['host'] : null,
+                    ));
+
+                    if ($credentials !== null) {
+                        $result['credentials'] = $credentials;
+                    }
                 }
             }
         } catch (Throwable $e) {
@@ -334,5 +349,56 @@ class CloudAppsInstallCommand extends Command
         } catch (Throwable) {
             return null;
         }
+    }
+
+    private function isDataAppRequest(string $app): bool
+    {
+        if (in_array($app, ['plex', 'openbao', 'external-dns'], true) || ClusterTool::tryFrom($app) !== null) {
+            return false;
+        }
+
+        return trim((string) ($this->option('release') ?? '')) !== ''
+            || trim((string) ($this->option('path') ?? '')) !== ''
+            || trim((string) ($this->option('inputs-file') ?? '')) !== ''
+            || is_dir(home_path(".larakube/apps/{$app}"));
+    }
+
+    /** @return array<string, mixed> */
+    private function dataInstallArguments(string $app, string $context, ?string $guestToken): array
+    {
+        $arguments = [
+            'environment' => 'production',
+            '--app' => $app,
+            '--context' => $context,
+            '--no-interaction' => true,
+        ];
+
+        foreach (['release', 'path', 'inputs-file'] as $option) {
+            $value = trim((string) ($this->option($option) ?? ''));
+            if ($value !== '') {
+                $arguments["--{$option}"] = $value;
+            }
+        }
+
+        $domain = strtolower(trim((string) $this->option('domain')));
+        if ($domain !== '') {
+            if (preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain) !== 1) {
+                throw new InvalidArgumentException("{$domain} is not a valid host.");
+            }
+            $arguments['--domain'] = $domain;
+        }
+
+        if ($guestToken !== null) {
+            $arguments['--guest'] = $guestToken;
+        }
+        if ((bool) $this->option('vpn-only')) {
+            $arguments['--vpn-only'] = true;
+        }
+        $proxiedRaw = $this->option('proxied');
+        if ($proxiedRaw !== null && $proxiedRaw !== '' && in_array((string) $proxiedRaw, ['1', 'true'], true)) {
+            $arguments['--proxied'] = true;
+        }
+
+        return $arguments;
     }
 }

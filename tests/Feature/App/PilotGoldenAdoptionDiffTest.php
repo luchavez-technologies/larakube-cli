@@ -665,3 +665,71 @@ YAML]);
         includeDigests: false,
     ));
 });
+
+test('all 5 real larakube-apps pilot packages pass schema validation and match Blade adoption output', function (string $slug): void {
+    $appsRoot = dirname(base_path()).'/larakube-apps/apps';
+    if (! is_dir($appsRoot)) {
+        $this->markTestSkipped('Sibling larakube-apps checkout not present.');
+    }
+
+    $spec = AppSpec::fromDirectory("{$appsRoot}/{$slug}");
+    $tool = ClusterTool::from($slug);
+    $host = match ($slug) {
+        'kuma' => 'status.example.com',
+        'umami' => 'analytics.example.com',
+        'kutt' => 'go.example.com',
+        'yopass' => 'share.example.com',
+        'n8n' => 'flow.example.com',
+    };
+    $names = $slug === 'n8n'
+        ? ToolInstance::forHost($tool, $host, 'n8n')
+        : ToolInstance::forHost($tool, $host);
+
+    $bindings = match ($slug) {
+        'umami', 'n8n' => ['postgres' => ['source' => 'commons', 'database' => $names->database(), 'user' => $names->database()]],
+        'kutt' => [
+            'postgres' => ['source' => 'commons', 'database' => $names->database(), 'user' => $names->database()],
+            'redis' => ['source' => 'commons', 'db_index' => 2],
+        ],
+        'yopass' => ['redis' => ['source' => 'commons', 'db_index' => 4]],
+        default => [],
+    };
+
+    $vpnOnly = $slug !== 'kutt';
+    $viewData = [
+        'volumeSize' => fn (string $vol, string $default): string => $default,
+        'host' => $host,
+        'names' => $names,
+        'instance' => $names->instance,
+        'plexNamespace' => 'larakube-plex',
+        'isLocal' => false,
+        'proxied' => true,
+        'vpnOnly' => $vpnOnly,
+    ];
+
+    if ($slug === 'kutt') {
+        $viewData['redisIndex'] = 2;
+        $viewData['appName'] = 'LaraKube Kutt';
+    }
+    if ($slug === 'yopass') {
+        $viewData['redisIndex'] = 4;
+        $viewData['fileStorage'] = null;
+    }
+    if ($slug === 'n8n') {
+        $viewData['noPlex'] = false;
+        $viewData['customEnvConfigMap'] = $names->configMap('custom');
+        $viewData['customEnvSecret'] = $names->secret(SecretKind::CUSTOM);
+    }
+
+    $bladeYaml = view("k8s.{$slug}.shared", $viewData)->render();
+
+    assertGoldenAdoptionParity($bladeYaml, $spec, new RenderContext(
+        host: $host,
+        instance: $names->instance,
+        environment: 'production',
+        bindings: $bindings,
+        vpnOnly: $vpnOnly,
+        proxied: true,
+        includeDigests: false,
+    ));
+})->with(['kuma', 'umami', 'kutt', 'yopass', 'n8n']);
