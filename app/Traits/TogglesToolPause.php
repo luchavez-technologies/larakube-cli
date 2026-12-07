@@ -2,6 +2,8 @@
 
 namespace App\Traits;
 
+use App\Apps\AppSpecStore;
+use App\Apps\InstalledApp;
 use App\Data\ClusterToolComponentData;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
@@ -50,21 +52,43 @@ trait TogglesToolPause
             return 1;
         }
 
-        $tool = ClusterTool::from($row['tool']);
+        $slug = (string) ($row['tool'] ?? '');
+        $tool = ClusterTool::tryFrom($slug);
         $host = (string) $row['host'];
-        $instance = (string) ($row['instance'] ?? ToolInstance::forHost($tool, $host)->instance);
-        $names = ToolInstance::forInstance($tool, $instance);
-
         $explicitGuest = $this->hasOption('guest') ? trim((string) ($this->option('guest') ?: '')) : '';
         $rowGuest = is_string($row['guest'] ?? null) ? trim((string) $row['guest']) : '';
         $guestToken = $explicitGuest !== '' ? $explicitGuest : ($rowGuest !== '' ? $rowGuest : null);
-        $namespace = is_string($row['namespace'] ?? null) && $row['namespace'] !== ''
-            ? (string) $row['namespace']
-            : ($guestToken !== null ? GuestSpace::namespace($guestToken) : $names->namespace());
+
+        if ($tool === null || (($row['source'] ?? null) === 'data' && is_string($row['spec_configmap'] ?? null) && $row['spec_configmap'] !== '')) {
+            $instance = (string) ($row['instance'] ?? '');
+            $namespace = is_string($row['namespace'] ?? null) && $row['namespace'] !== ''
+                ? (string) $row['namespace']
+                : ($guestToken !== null ? GuestSpace::namespace($guestToken) : "larakube-{$slug}");
+            $specCm = is_string($row['spec_configmap'] ?? null) ? (string) $row['spec_configmap'] : '';
+            $loaded = $specCm !== '' ? app(AppSpecStore::class)->load($cluster, $namespace, $specCm) : null;
+            if ($loaded !== null) {
+                $app = InstalledApp::fromDataApp($loaded['spec'], $row, $loaded['meta']);
+                $deployments = $app->deploymentNames();
+            } else {
+                $deployments = [$instance !== '' ? "{$slug}-{$instance}" : $slug];
+            }
+            if ($pausing) {
+                $deployments = array_reverse($deployments);
+            }
+        } else {
+            $instance = (string) ($row['instance'] ?? ToolInstance::forHost($tool, $host)->instance);
+            $names = ToolInstance::forInstance($tool, $instance);
+            $namespace = is_string($row['namespace'] ?? null) && $row['namespace'] !== ''
+                ? (string) $row['namespace']
+                : ($guestToken !== null ? GuestSpace::namespace($guestToken) : $names->namespace());
+            $deployments = array_map(
+                static fn (ClusterToolComponentData $c): string => $c->deployment,
+                $this->orderedComponents($names->components(), $pausing),
+            );
+        }
 
         $anyChanged = false;
-        foreach ($this->orderedComponents($names->components(), $pausing) as $component) {
-            $deployment = $component->deployment;
+        foreach ($deployments as $deployment) {
             $changed = $pausing
                 ? $this->pauseDeployment($cluster, $namespace, $deployment)
                 : $this->resumeDeployment($cluster, $namespace, $deployment);

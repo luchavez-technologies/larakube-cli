@@ -44,9 +44,13 @@ final class AppSchema
         'custom_env_configmap',
         'custom_env_secret',
         'credentials_secret',
+        'smtp_secret',
+        'oidc_secret',
         'labels_yaml',
         'wiring.vpn.middleware',
         'wiring.forward_auth.middleware',
+        'white_label.app_name',
+        'white_label.logo_url',
         'ingress.annotations_yaml',
     ];
 
@@ -249,7 +253,7 @@ final class AppSchema
             || preg_match('/^input:[A-Za-z0-9_.-]+$/', $token) === 1
             || preg_match('/^secret:[A-Za-z0-9_.-]+\.name$/', $token) === 1
             || preg_match('/^volume:[A-Za-z0-9_.-]+\.(?:name|size)$/', $token) === 1
-            || preg_match('/^requires\.[a-z0-9_]+\.(?:host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket)$/', $token) === 1
+            || preg_match('/^requires\.[a-z0-9_]+\.(?:host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket|db_index|region)$/', $token) === 1
             || preg_match('/^wiring\.(?:vpn|forward_auth)\.middleware$/', $token) === 1
             || preg_match('/^components\.[A-Za-z0-9_.-]+\.(?:memory|cpu)$/', $token) === 1;
     }
@@ -428,7 +432,9 @@ final class AppSchema
             return;
         }
 
-        if (! $isPatch && is_array($containers[0] ?? null)) {
+        $isPrimaryWorkload = ! $isPatch && (string) ($doc['metadata']['name'] ?? '') === '${name}';
+
+        if ($isPrimaryWorkload && is_array($containers[0] ?? null)) {
             $envFrom = (array) ($containers[0]['envFrom'] ?? []);
             $defaultsIdx = null;
             $customCmIdx = null;

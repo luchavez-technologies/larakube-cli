@@ -2,6 +2,8 @@
 
 namespace App\Commands\Tool;
 
+use App\Apps\AppSpecStore;
+use App\Apps\InstalledApp;
 use App\Contracts\ClusterToolVendor;
 use App\Contracts\HasOidcWiring;
 use App\Contracts\HasRotatableDatabasePassword;
@@ -10,6 +12,7 @@ use App\Contracts\UsesForwardAuth;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\ClusterToolComponentRole;
+use App\Services\Kubectl;
 use App\Support\K8sAnnotations;
 use App\Traits\InteractsWithToolRegistry;
 use App\Traits\LaraKubeOutput;
@@ -190,10 +193,81 @@ class ToolListCommand extends Command
             }
         }
 
+        foreach ($registered as $entry) {
+            $slug = (string) ($entry['tool'] ?? '');
+            if ($slug === '' || ClusterTool::tryFrom($slug) !== null) {
+                continue;
+            }
+
+            $instance = (string) ($entry['instance'] ?? '');
+            $host = isset($entry['host']) && $entry['host'] !== '' ? (string) $entry['host'] : null;
+            $namespace = (string) ($entry['namespace'] ?? "larakube-{$slug}");
+            $specCm = is_string($entry['spec_configmap'] ?? null) ? $entry['spec_configmap'] : '';
+            $loaded = ! $registryOnly && $specCm !== ''
+                ? app(AppSpecStore::class)->load(Kubectl::fromPrefix($kubectl), $namespace, $specCm)
+                : null;
+            $app = $loaded !== null ? InstalledApp::fromDataApp($loaded['spec'], $entry, $loaded['meta']) : null;
+            $label = $app?->label() ?? ucfirst($slug);
+            $aliasHosts = $entry['aliases'] ?? [];
+            $aliasSuffix = $aliasHosts !== [] ? ' (+'.count($aliasHosts).' alias)' : '';
+
+            $components = [];
+            if ($app !== null) {
+                foreach ($app->appSpec()?->components ?? [] as $comp) {
+                    $compName = (string) ($comp['name'] ?? $slug);
+                    $dep = $app->appSpec()?->resourceStem($instance, $compName) ?? ($instance !== '' ? "{$compName}-{$instance}" : $compName);
+                    $components[] = [
+                        'key' => $compName,
+                        'label' => ucfirst($compName),
+                        'role' => 'primary',
+                        'deployment' => $dep,
+                        'container' => $compName,
+                        'description' => $label,
+                        'backup' => false,
+                    ];
+                }
+            }
+            if ($components === []) {
+                $dep = $instance !== '' ? "{$slug}-{$instance}" : $slug;
+                $components[] = [
+                    'key' => $slug,
+                    'label' => $label,
+                    'role' => 'primary',
+                    'deployment' => $dep,
+                    'container' => $slug,
+                    'description' => $label,
+                    'backup' => false,
+                ];
+            }
+
+            $rows[] = [
+                'tool' => $slug,
+                'label' => $loaded['spec']->description ?? $label,
+                'category' => $loaded['spec']->category ?? 'app',
+                'local_safe' => true,
+                'instance' => $instance,
+                'brand' => $instance !== '' ? "{$label} [{$instance}]" : $label,
+                'installed' => true,
+                'removeCommand' => "app:remove --app={$slug}",
+                'namespace' => $namespace,
+                'host' => $host,
+                'aliases' => $aliasHosts,
+                'url' => $host !== null ? 'https://'.$host.$aliasSuffix : null,
+                'installedAt' => $entry['installedAt'] ?? null,
+                'verified' => ! $registryOnly,
+                'source' => 'data',
+                'version' => $entry['version'] ?? ($loaded['spec']->version ?? null),
+                'commons' => ['databases' => [], 'redis' => [], 'buckets' => []],
+                'vendor' => null,
+                'spec' => $loaded['spec'] ?? null,
+                'components' => $components,
+            ];
+        }
+
         if ($registryOnly) {
             foreach ($rows as &$row) {
                 $row = array_merge($row, ['mail' => 'unverified', 'sso' => 'unverified', 'rotation' => 'unverified', 'sync' => 'unverified', 'vpn' => 'unverified', 'meet' => 'unverified', 'db_role' => null, 'paused' => false]);
-                unset($row['vendor']);
+                unset($row['vendor'], $row['spec']);
             }
             unset($row);
 
@@ -223,6 +297,32 @@ class ToolListCommand extends Command
 
         foreach ($rows as &$r) {
             $r['paused'] = $r['installed'] && count(array_filter($r['components'], fn ($c) => isset($pausedDeployments[$c['deployment']]))) > 0;
+
+            if ($r['vendor'] === null) {
+                $dataSpec = $r['spec'] ?? null;
+                $ns = (string) $r['namespace'];
+                $inst = (string) $r['instance'];
+                $hasSmtp = $dataSpec !== null && isset($dataSpec->wiring['smtp']);
+                $hasOidc = $dataSpec !== null && $dataSpec->hasOidc();
+                $hasVpn = $dataSpec !== null && isset($dataSpec->wiring['vpn']);
+
+                $r['mail'] = $hasSmtp
+                    ? ($this->resourceExists($kubectl, 'secret', $ns, $dataSpec->tokenName('smtp', $inst)) ? 'wired' : 'unwired')
+                    : 'N/A';
+                $r['sso'] = $hasOidc
+                    ? ($this->resourceExists($kubectl, 'secret', $ns, $dataSpec->tokenName('oidc', $inst)) ? 'wired' : 'unwired')
+                    : 'N/A';
+                $r['rotation'] = 'N/A';
+                $r['sync'] = 'N/A';
+                $r['vpn'] = $hasVpn
+                    ? ($this->resourceExists($kubectl, 'middleware', $ns, $dataSpec->tokenName('vpn-only', $inst)) ? 'mesh' : 'public')
+                    : 'N/A';
+                $r['meet'] = 'N/A';
+                $r['db_role'] = null;
+                unset($r['vendor'], $r['spec']);
+
+                continue;
+            }
 
             /** @var ClusterToolVendor $vendor */
             $vendor = $r['vendor'];
@@ -570,9 +670,13 @@ class ToolListCommand extends Command
             $host = $entry['host'] ?? null;
             $tool = ClusterTool::tryFrom((string) $toolSlug)?->canonicalTool();
 
-            // 1. Tool not recognized (e.g. legacy gitea when forgejo is the canonical tool)
+            // 1. Tool not recognized as built-in: keep valid data-app rows, prune legacy junk.
             if ($tool === null) {
-                $dirty = true;
+                if (($entry['source'] ?? null) === 'data') {
+                    $cleaned[] = $entry;
+                } else {
+                    $dirty = true;
+                }
 
                 continue;
             }

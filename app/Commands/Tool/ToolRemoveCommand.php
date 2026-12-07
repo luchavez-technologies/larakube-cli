@@ -2,6 +2,8 @@
 
 namespace App\Commands\Tool;
 
+use App\Enums\ClusterTool;
+use App\Services\ToolRegistry;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesClusterTool;
@@ -20,13 +22,26 @@ class ToolRemoveCommand extends Command
 
     protected $description = 'Interactively remove LaraKube shared cluster tools';
 
-    protected $aliases = ['app:remove'];
-
     public function handle(): int
     {
         $this->renderHeader();
 
         [$env, $kubectl] = $this->resolveStandaloneEnvironmentAndKubectl();
+
+        $toolFlag = trim((string) ($this->option('tool') ?? ''));
+        if ($toolFlag !== '' && ! str_contains($toolFlag, ',') && ClusterTool::tryFrom($toolFlag) === null) {
+            if (ToolRegistry::on($kubectl)->entriesBySlug($toolFlag) !== []) {
+                $forward = ['environment' => $env ?: 'local', '--app' => $toolFlag];
+                if ($this->option('context')) {
+                    $forward['--context'] = $this->option('context');
+                }
+                if ($this->option('force')) {
+                    $forward['--force'] = true;
+                }
+
+                return $this->call('app:remove', $forward);
+            }
+        }
 
         $tools = $this->resolveTools($kubectl, 'remove');
 

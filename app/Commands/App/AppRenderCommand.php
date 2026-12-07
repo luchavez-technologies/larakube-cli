@@ -4,12 +4,12 @@ namespace App\Commands\App;
 
 use App\Apps\AppSchema;
 use App\Apps\AppSpec;
+use App\Apps\InputsParser;
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;
 use App\Traits\LaraKubeOutput;
 use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
-use Symfony\Component\Yaml\Yaml;
 
 /**
  * Renders an app directory into deterministic Kubernetes YAML without applying
@@ -70,7 +70,9 @@ class AppRenderCommand extends Command
         $instance = $instanceOption !== '' ? $instanceOption : AppSpec::instanceSlugFromHost($host);
 
         try {
-            $inputs = $this->loadInputs();
+            $filePayload = InputsParser::parseFile((string) ($this->option('inputs-file') ?? ''));
+            $cliInputs = InputsParser::parseKeyValuePairs(array_map('strval', (array) $this->option('input')), castScalars: true);
+            $inputs = array_merge($spec->defaultInputs(), $filePayload, $cliInputs);
         } catch (InvalidArgumentException $e) {
             $this->laraKubeError($e->getMessage());
 
@@ -113,49 +115,5 @@ class AppRenderCommand extends Command
         $this->output->write($rendered->yaml);
 
         return 0;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function loadInputs(): array
-    {
-        $inputs = [];
-
-        $file = trim((string) ($this->option('inputs-file') ?? ''));
-        if ($file !== '') {
-            if (! is_file($file)) {
-                throw new InvalidArgumentException("Inputs file '{$file}' does not exist.");
-            }
-            $contents = file_get_contents($file);
-            if ($contents === false) {
-                throw new InvalidArgumentException("Unable to read inputs file '{$file}'.");
-            }
-            $decoded = json_decode($contents, true);
-            if (! is_array($decoded)) {
-                $decoded = Yaml::parse($contents);
-            }
-            if (! is_array($decoded)) {
-                throw new InvalidArgumentException("Inputs file '{$file}' must contain a JSON or YAML map.");
-            }
-            $inputs = $decoded;
-        }
-
-        foreach ((array) $this->option('input') as $pair) {
-            $entry = (string) $pair;
-            $pos = strpos($entry, '=');
-            if ($pos === false || $pos === 0) {
-                throw new InvalidArgumentException("Malformed --input '{$entry}'; expected KEY=VALUE.");
-            }
-            $key = substr($entry, 0, $pos);
-            $rawVal = substr($entry, $pos + 1);
-            $inputs[$key] = match ($rawVal) {
-                'true' => true,
-                'false' => false,
-                default => $rawVal,
-            };
-        }
-
-        return $inputs;
     }
 }

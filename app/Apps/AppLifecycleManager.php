@@ -1,0 +1,446 @@
+<?php
+
+namespace App\Apps;
+
+use App\Data\ResourceRef;
+use App\Services\Kubectl;
+use App\Services\ToolRegistry;
+use App\Support\Labels;
+use InvalidArgumentException;
+use RuntimeException;
+
+/**
+ * Orchestrates declarative data-app installation, zero-drift live updates,
+ * safe resource pruning, capability wiring, and removal.
+ */
+final class AppLifecycleManager
+{
+    public function __construct(
+        private readonly AppSchema $schema = new AppSchema,
+        private readonly ManifestRenderer $renderer = new ManifestRenderer,
+        private readonly AppSpecStore $specStore = new AppSpecStore,
+        private readonly AppSecretGenerator $secretGenerator = new AppSecretGenerator,
+        private readonly OidcDiscovery $oidcDiscovery = new OidcDiscovery,
+    ) {}
+
+    /**
+     * @param  array<string, string>  $customEnv
+     * @param  array<string, string>  $customEnvSecrets
+     * @param  array<string, mixed>  $oidcCredentials
+     * @return array{namespace: string, instance: string, host: string, version: string, specConfigMap: string, appliedResources: list<array{kind: string, name: string, namespace: string}>, prunedResources: list<string>}
+     */
+    public function install(
+        Kubectl $kubectl,
+        AppSpec $spec,
+        RenderContext $context,
+        array $customEnv = [],
+        array $customEnvSecrets = [],
+        array $oidcCredentials = [],
+        bool $requireDigests = true,
+        bool $community = false,
+    ): array {
+        $validation = $this->schema->validate($spec, community: $community, requireDigests: $requireDigests);
+        if (! $validation->isValid()) {
+            throw new InvalidArgumentException("Invalid app '{$spec->slug}': ".implode('; ', $validation->errors));
+        }
+
+        $namespace = $spec->resolveNamespace($context->guestToken);
+        $instance = $context->instance;
+        $labels = $this->labels($spec, $instance);
+
+        $kubectl->apply(json_encode([
+            'apiVersion' => 'v1',
+            'kind' => 'Namespace',
+            'metadata' => ['name' => $namespace],
+        ]) ?: '');
+
+        // Ensure Layer 2 custom env overlay ConfigMap + Secret always exist (empty-safe) without clobbering existing keys.
+        $this->syncCustomEnvOverlay($kubectl, $namespace, $spec, $instance, $customEnv, $customEnvSecrets, $labels);
+
+        // Ensure Layer 3 generated credentials exist idempotently.
+        if ($spec->secrets !== []) {
+            $this->secretGenerator->sync($kubectl, $namespace, $spec, $instance, $labels);
+        }
+
+        // Write external backing service password Secrets without storing plaintext passwords in the ConfigMap.
+        $cleanBindings = $this->syncExternalServiceSecrets($kubectl, $namespace, $spec, $instance, $context->bindings, $labels);
+
+        // Pre-boot OIDC provisioning (e.g. Outline).
+        if ($spec->requiresPreBootOidc()) {
+            $oidcSecretName = $spec->tokenName('oidc', $instance);
+            $existingOidc = $kubectl->get(new ResourceRef('Secret', $oidcSecretName, $namespace));
+            if ($existingOidc === null || empty($existingOidc['data'])) {
+                $provider = (string) ($oidcCredentials['provider'] ?? 'external');
+                if ($oidcCredentials === [] || (($oidcCredentials['client_id'] ?? '') === '' && $provider === 'external')) {
+                    throw new RuntimeException("{$spec->name} requires an OIDC provider before boot. Supply OIDC credentials via --inputs-file or install Zitadel first.");
+                }
+                $this->wireOidc($kubectl, $spec, $instance, $namespace, $context->host, $provider, $oidcCredentials, restart: false);
+            }
+        }
+
+        $specCmName = $this->specStore->configMapName($spec, $instance);
+        $previous = $this->specStore->load($kubectl, $namespace, $specCmName);
+        /** @var list<array{kind: string, name: string, namespace: string}> $previousRefs */
+        $previousRefs = is_array($previous['meta']['appliedResources'] ?? null)
+            ? $previous['meta']['appliedResources']
+            : [];
+
+        $effectiveContext = new RenderContext(
+            host: $context->host,
+            instance: $context->instance,
+            environment: $context->environment,
+            inputs: $context->inputs,
+            cluster: $context->cluster,
+            bindings: $cleanBindings,
+            volumeSizes: $context->volumeSizes,
+            hosts: $context->hosts,
+            aliasHosts: $context->aliasHosts,
+            vpnOnly: $context->vpnOnly,
+            proxied: $context->proxied,
+            guestToken: $context->guestToken,
+            plexNamespace: $context->plexNamespace,
+            vpnMiddleware: $context->vpnMiddleware,
+            forwardAuthMiddleware: $context->forwardAuthMiddleware,
+            includeDigests: $context->includeDigests,
+        );
+
+        $rendered = $this->renderer->render($spec, $effectiveContext);
+        $applyResult = $kubectl->apply($rendered->yaml, $namespace);
+        if (! $applyResult->ok) {
+            throw new RuntimeException("Failed applying manifests for '{$spec->slug}': {$applyResult->error}");
+        }
+
+        $appliedRefs = $rendered->appliedResourceRefs($namespace);
+        $prunedRefs = $previousRefs !== []
+            ? $this->specStore->diffPrunableResources($previousRefs, $appliedRefs)
+            : [];
+
+        if ($prunedRefs !== []) {
+            $kubectl->delete(...$prunedRefs);
+        }
+
+        $this->specStore->save($kubectl, $namespace, $spec, $instance, [
+            'version' => $spec->version,
+            'inputs' => $context->inputs,
+            'bindings' => $cleanBindings,
+            'appliedResources' => $appliedRefs,
+        ], $labels);
+
+        $registryMeta = [
+            'host' => $context->host,
+            'namespace' => $namespace,
+            'source' => 'data',
+            'version' => $spec->version,
+            'spec_configmap' => $specCmName,
+        ];
+        if ($context->guestToken !== null && $context->guestToken !== '') {
+            $registryMeta['guest'] = $context->guestToken;
+        }
+
+        ToolRegistry::on($kubectl)->registerSlug($spec->slug, $registryMeta, $instance);
+
+        return [
+            'namespace' => $namespace,
+            'instance' => $instance,
+            'host' => $context->host,
+            'version' => $spec->version,
+            'specConfigMap' => $specCmName,
+            'appliedResources' => $appliedRefs,
+            'prunedResources' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $prunedRefs),
+        ];
+    }
+
+    /**
+     * Removes a data app safely: drops stateless resources unconditionally, preserves
+     * PVCs and Secrets when $keepData is true, and never drops external DBs/Redis/S3.
+     *
+     * @return array{deleted: list<string>, keptData: bool, commonsTenantsToDrop: list<string>, skippedExternalServices: list<string>}
+     */
+    public function remove(
+        Kubectl $kubectl,
+        string $slug,
+        string $instance,
+        string $namespace,
+        ?string $specConfigMap,
+        bool $keepData = false,
+    ): array {
+        $loaded = $specConfigMap !== null && $specConfigMap !== ''
+            ? $this->specStore->load($kubectl, $namespace, $specConfigMap)
+            : null;
+
+        /** @var list<array{kind: string, name: string, namespace: string}> $appliedRefs */
+        $appliedRefs = is_array($loaded['meta']['appliedResources'] ?? null)
+            ? $loaded['meta']['appliedResources']
+            : [];
+        /** @var array<string, array<string, mixed>> $bindings */
+        $bindings = is_array($loaded['meta']['bindings'] ?? null)
+            ? $loaded['meta']['bindings']
+            : [];
+
+        $toDelete = [];
+        foreach ($appliedRefs as $ref) {
+            $kind = $ref['kind'];
+            $isData = in_array($kind, AppSpecStore::PROTECTED_KINDS, true);
+            if ($keepData && $isData) {
+                continue;
+            }
+            $toDelete[] = new ResourceRef($kind, $ref['name'], $ref['namespace']);
+        }
+
+        if ($specConfigMap !== null && $specConfigMap !== '') {
+            $toDelete[] = new ResourceRef('ConfigMap', $specConfigMap, $namespace);
+        }
+
+        if (! $keepData && $loaded !== null) {
+            $spec = $loaded['spec'];
+            $toDelete[] = new ResourceRef('ConfigMap', $spec->tokenName('custom', $instance), $namespace);
+            $toDelete[] = new ResourceRef('Secret', $spec->tokenName('custom', $instance), $namespace);
+            $toDelete[] = new ResourceRef('Secret', $spec->tokenName('credentials', $instance), $namespace);
+            $toDelete[] = new ResourceRef('Secret', $spec->tokenName('oidc', $instance), $namespace);
+            $toDelete[] = new ResourceRef('Secret', $spec->tokenName('smtp', $instance), $namespace);
+        }
+
+        if ($toDelete !== []) {
+            $kubectl->delete(...$toDelete);
+        }
+
+        $commonsTenantsToDrop = [];
+        $skippedExternalServices = [];
+
+        foreach ($bindings as $service => $binding) {
+            if (($binding['source'] ?? 'commons') === 'external') {
+                $skippedExternalServices[] = $service;
+            } else {
+                $commonsTenantsToDrop[] = $service;
+            }
+        }
+
+        ToolRegistry::on($kubectl)->unregisterSlug($slug, $instance);
+
+        return [
+            'deleted' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $toDelete),
+            'keptData' => $keepData,
+            'commonsTenantsToDrop' => $commonsTenantsToDrop,
+            'skippedExternalServices' => $skippedExternalServices,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $credentials
+     * @return array{secret: string, redirectUri: ?string, data: array<string, string>}
+     */
+    public function wireOidc(
+        Kubectl $kubectl,
+        AppSpec $spec,
+        string $instance,
+        string $namespace,
+        string $host,
+        string $provider,
+        array $credentials,
+        bool $restart = true,
+    ): array {
+        $oidcConfig = (array) ($spec->wiring['oidc'] ?? []);
+        $secretName = $spec->tokenName('oidc', $instance);
+        $vars = (array) ($oidcConfig['vars'] ?? [
+            'client_id' => 'OIDC_CLIENT_ID',
+            'client_secret' => 'OIDC_CLIENT_SECRET',
+            'issuer' => 'OIDC_ISSUER',
+            'auth_url' => 'OIDC_AUTH_URI',
+            'token_url' => 'OIDC_TOKEN_URI',
+            'userinfo_url' => 'OIDC_USERINFO_URI',
+        ]);
+
+        if ($provider === 'zitadel') {
+            $ssoHost = rtrim((string) ($credentials['sso_host'] ?? ''), '/');
+            $endpoints = [
+                'issuer' => "https://{$ssoHost}",
+                'auth_url' => "https://{$ssoHost}/oauth/v2/authorize",
+                'token_url' => "https://{$ssoHost}/oauth/v2/token",
+                'userinfo_url' => "https://{$ssoHost}/oidc/v1/userinfo",
+                'end_session_url' => "https://{$ssoHost}/oidc/v1/end_session",
+            ];
+        } else {
+            $overrides = array_filter([
+                'auth_url' => (string) ($credentials['auth_url'] ?? ''),
+                'token_url' => (string) ($credentials['token_url'] ?? ''),
+                'userinfo_url' => (string) ($credentials['userinfo_url'] ?? ''),
+                'end_session_url' => (string) ($credentials['end_session_url'] ?? ''),
+            ], static fn (string $v): bool => $v !== '');
+
+            $endpoints = $this->oidcDiscovery->discover((string) ($credentials['issuer_url'] ?? ''), $overrides);
+        }
+
+        $values = [
+            'client_id' => (string) ($credentials['client_id'] ?? ''),
+            'client_secret' => (string) ($credentials['client_secret'] ?? ''),
+            ...$endpoints,
+        ];
+
+        $data = [];
+        foreach ((array) ($oidcConfig['static'] ?? []) as $staticKey => $staticVal) {
+            $data[(string) $staticKey] = (string) $staticVal;
+        }
+        foreach ($vars as $logicalKey => $envName) {
+            if (isset($values[$logicalKey]) && $values[$logicalKey] !== '') {
+                $data[(string) $envName] = $values[$logicalKey];
+            }
+        }
+
+        $kubectl->putSecret($namespace, $secretName, $data, $this->labels($spec, $instance));
+
+        if ($restart) {
+            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance));
+        }
+
+        return [
+            'secret' => $secretName,
+            'redirectUri' => $this->oidcDiscovery->redirectUri($host, $spec),
+            'data' => $data,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $smtp
+     * @return array{secret: string, data: array<string, string>}
+     */
+    public function wireSmtp(
+        Kubectl $kubectl,
+        AppSpec $spec,
+        string $instance,
+        string $namespace,
+        array $smtp,
+        bool $restart = true,
+    ): array {
+        $smtpConfig = (array) ($spec->wiring['smtp'] ?? []);
+        $mode = (string) ($smtpConfig['mode'] ?? 'env');
+        $secretName = $spec->tokenName('smtp', $instance);
+        $data = [];
+
+        foreach ((array) ($smtpConfig['static'] ?? []) as $k => $v) {
+            $data[(string) $k] = (string) $v;
+        }
+
+        $host = (string) ($smtp['host'] ?? '');
+        $port = (string) ($smtp['port'] ?? '465');
+        $user = (string) ($smtp['user'] ?? '');
+        $password = (string) ($smtp['password'] ?? '');
+        $from = (string) ($smtp['from'] ?? $user);
+
+        if ($mode === 'email_url') {
+            $key = (string) ($smtpConfig['url_key'] ?? 'EMAIL_URL');
+            $encodedUser = rawurlencode($user);
+            $encodedPass = rawurlencode($password);
+            $data[$key] = "smtp+ssl://{$encodedUser}:{$encodedPass}@{$host}:{$port}";
+        } else {
+            $vars = (array) ($smtpConfig['vars'] ?? [
+                'host' => 'SMTP_HOST',
+                'port' => 'SMTP_PORT',
+                'user' => 'SMTP_USER',
+                'password' => 'SMTP_PASS',
+                'from' => 'SMTP_FROM',
+            ]);
+            $map = compact('host', 'port', 'user', 'password', 'from');
+            foreach ($vars as $logicalKey => $envName) {
+                if (isset($map[$logicalKey]) && $map[$logicalKey] !== '') {
+                    $data[(string) $envName] = $map[$logicalKey];
+                }
+            }
+        }
+
+        $kubectl->putSecret($namespace, $secretName, $data, $this->labels($spec, $instance));
+
+        if ($restart) {
+            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance));
+        }
+
+        return [
+            'secret' => $secretName,
+            'data' => $data,
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function labels(AppSpec $spec, string $instance): array
+    {
+        return array_filter([
+            Labels::MANAGED_BY => 'larakube',
+            Labels::TOOL => $spec->slug,
+            Labels::COMPONENT => $spec->primaryComponentName(),
+            Labels::INSTANCE => $instance,
+        ], static fn (string $v): bool => $v !== '');
+    }
+
+    /**
+     * @param  array<string, string>  $customEnv
+     * @param  array<string, string>  $customEnvSecrets
+     * @param  array<string, string>  $labels
+     */
+    private function syncCustomEnvOverlay(
+        Kubectl $kubectl,
+        string $namespace,
+        AppSpec $spec,
+        string $instance,
+        array $customEnv,
+        array $customEnvSecrets,
+        array $labels,
+    ): void {
+        $cmName = $spec->tokenName('custom', $instance);
+        $secretName = $cmName;
+
+        $existingCm = $kubectl->get(new ResourceRef('ConfigMap', $cmName, $namespace));
+        $existingSecret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
+
+        $mergedCm = (array) ($existingCm['data'] ?? []);
+        $mergedSecret = [];
+        foreach ((array) ($existingSecret['data'] ?? []) as $k => $encoded) {
+            $decoded = base64_decode((string) $encoded, true);
+            if ($decoded !== false) {
+                $mergedSecret[(string) $k] = $decoded;
+            }
+        }
+
+        foreach ($customEnv as $k => $v) {
+            unset($mergedSecret[$k]);
+            $mergedCm[$k] = $v;
+        }
+        foreach ($customEnvSecrets as $k => $v) {
+            unset($mergedCm[$k]);
+            $mergedSecret[$k] = $v;
+        }
+
+        $kubectl->putConfigMap($namespace, $cmName, $mergedCm, $labels);
+        $kubectl->putSecret($namespace, $secretName, $mergedSecret, $labels);
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $bindings
+     * @param  array<string, string>  $labels
+     * @return array<string, array<string, mixed>>
+     */
+    private function syncExternalServiceSecrets(
+        Kubectl $kubectl,
+        string $namespace,
+        AppSpec $spec,
+        string $instance,
+        array $bindings,
+        array $labels,
+    ): array {
+        $clean = [];
+        foreach ($bindings as $service => $binding) {
+            $entry = $binding;
+            if (($entry['source'] ?? 'commons') === 'external' && isset($entry['password']) && is_string($entry['password']) && $entry['password'] !== '') {
+                $secretName = (string) ($entry['password_secret_name'] ?? $spec->tokenName("external-{$service}", $instance));
+                $secretKey = (string) ($entry['password_secret_key'] ?? 'password');
+                $kubectl->putSecret($namespace, $secretName, [$secretKey => $entry['password']], $labels);
+                $entry['password_secret_name'] = $secretName;
+                $entry['password_secret_key'] = $secretKey;
+                unset($entry['password']);
+            }
+            $clean[$service] = $entry;
+        }
+
+        return $clean;
+    }
+}

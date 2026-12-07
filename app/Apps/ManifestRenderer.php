@@ -155,8 +155,12 @@ final class ManifestRenderer
             'custom_env_configmap' => $spec->tokenName('custom', $context->instance),
             'custom_env_secret' => $spec->tokenName('custom', $context->instance),
             'credentials_secret' => $spec->tokenName('credentials', $context->instance),
+            'smtp_secret' => $spec->tokenName('smtp', $context->instance),
+            'oidc_secret' => $spec->tokenName('oidc', $context->instance),
             'wiring.vpn.middleware' => $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, $namespace),
             'wiring.forward_auth.middleware' => $context->forwardAuthMiddleware ?? '',
+            'white_label.app_name' => (string) ($effectiveInputs['app_name'] ?? $spec->whiteLabel['default_app_name'] ?? "LaraKube {$spec->name}"),
+            'white_label.logo_url' => (string) ($effectiveInputs['logo_url'] ?? $spec->whiteLabel['default_logo_url'] ?? ''),
         ];
 
         foreach ($spec->images as $key => $_) {
@@ -196,16 +200,21 @@ final class ManifestRenderer
         }
 
         // Standard volume placeholders (from backup/common names plus any volumeSizes provided).
+        $defaultVolumeSizes = [];
         $knownVolumeKeys = array_keys($context->volumeSizes);
         $knownVolumeKeys[] = 'storage';
         foreach ((array) ($spec->backup['volumes'] ?? []) as $vol) {
             if (is_array($vol) && isset($vol['claim'])) {
-                $knownVolumeKeys[] = (string) $vol['claim'];
+                $claim = (string) $vol['claim'];
+                $knownVolumeKeys[] = $claim;
+                if (isset($vol['size']) && is_string($vol['size'])) {
+                    $defaultVolumeSizes[$claim] = $vol['size'];
+                }
             }
         }
         foreach (array_unique($knownVolumeKeys) as $volKey) {
             $map["volume:{$volKey}.name"] = $spec->tokenName($volKey, $context->instance);
-            $map["volume:{$volKey}.size"] = $context->volumeSizes[$volKey] ?? '2Gi';
+            $map["volume:{$volKey}.size"] = $context->volumeSizes[$volKey] ?? $defaultVolumeSizes[$volKey] ?? '2Gi';
         }
 
         foreach (array_unique([...array_keys($spec->requires), ...array_keys($context->bindings)]) as $service) {
@@ -268,6 +277,8 @@ final class ManifestRenderer
                 'internal_url' => (string) ($binding['internal_url'] ?? ($host !== '' ? "https://{$host}" : '')),
                 'public_url' => (string) ($binding['public_url'] ?? ($host !== '' ? "https://{$host}" : '')),
                 'bucket' => (string) ($binding['bucket'] ?? "{$spec->slug}-storage-{$context->instance}"),
+                'db_index' => (string) ($binding['db_index'] ?? '0'),
+                'region' => (string) ($binding['region'] ?? 'us-east-1'),
             ];
         }
 
@@ -298,10 +309,12 @@ final class ManifestRenderer
         $internalUrl = (string) ($binding['internal_url'] ?? ($service === 's3' ? "http://{$host}:{$port}" : ''));
         $publicUrl = (string) ($binding['public_url'] ?? $internalUrl);
         $bucket = (string) ($binding['bucket'] ?? ($context->instance !== '' ? "{$spec->slug}-storage-{$context->instance}" : "{$spec->slug}-storage"));
+        $dbIndex = (string) ($binding['db_index'] ?? '0');
+        $region = (string) ($binding['region'] ?? 'us-east-1');
         $defaultUrl = match ($service) {
             'postgres' => "postgres://{$user}@{$host}:{$port}/{$database}?sslmode={$sslMode}",
             'mysql' => "mysql://{$user}@{$host}:{$port}/{$database}",
-            'redis' => "redis://{$host}:{$port}/".(string) ($binding['db_index'] ?? '0'),
+            'redis' => "redis://{$host}:{$port}/{$dbIndex}",
             's3' => $internalUrl,
             default => '',
         };
@@ -319,6 +332,8 @@ final class ManifestRenderer
             'internal_url' => $internalUrl,
             'public_url' => $publicUrl,
             'bucket' => $bucket,
+            'db_index' => $dbIndex,
+            'region' => $region,
         ];
     }
 
