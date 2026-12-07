@@ -224,22 +224,22 @@ Audited against the live codebase on 2026-12-07:
 | `plex` | 647 | 1 (`commons`) | 15 `plex:*` cmds | Postgres, Redis, MySQL/MariaDB, SeaweedFS, Garage, Browserless | **Platform (PHP)** |
 | `openbao` | 366 | 10 | `openbao:{seal,unseal}`, `secrets:*` | Auto-init/unseal vault, Raft, ESO CRDs, Reloader, OIDC | **Platform (PHP)** |
 | `external-dns` | 508 | 1 (`zone`) | `external-dns:list` (no `:show`) | Interactive Cloudflare API token/zone verification & owner ID | **Platform (PHP)** |
-| **Pilots (Phase 1):** | | | | | |
-| `kuma` | 104 | 2 (`ingress`, `shared`) | None | SQLite PVC only; VPN wiring; prints Uptime guide | **Pilot** |
-| `planka` | 122 | 3 (`ingress`, `planka`, `shared`) | None | Postgres only (`db-password`, `secret-key`), SMTP, VPN, rotatable DB | **Pilot** (cleanest Postgres pilot) |
-| `umami` | 117 | 2 (`ingress`, `shared`) | None | Postgres only (`db-password`, `app-secret`), VPN | **Pilot** |
-| `n8n` | 149 | 2 (`ingress`, `shared`) | None | `--db=postgres\|sqlite`, `HasToolSettings` defaults ConfigMap, `--custom-env[-secret]`, 2 containers (`n8n`+`runners`), SMTP, VPN | **Pilot** (needs `settings` / `custom_env` + `sqlite_alternative`) |
-| `pocketbase` | 240 | 2 (`ingress`, `pocketbase`) | `pocketbase:{backup,restore,shell}` | Postgres/PVC `/pb_data`, `onBootstrap.pb.js` admin seeding, multi-instance collision check (`DataTool`), `ssoLicenseCaveat`, `data:wire`, 6 OpenBao keys | **Pilot / Early Data** (keep 3 operational cmds in PHP; needs `DataTool` collision + `data:wire` metadata) |
-| **Data candidates:** | | | | | |
+| **Pilots (Phase 1 — simplest existing apps, zero extra PHP commands):** | | | | | |
+| `kuma` | 104 | 2 (`ingress`, `shared`) | None | SQLite PVC only; VPN wiring; prints Uptime guide | **Pilot 1** (simplest standalone SQLite PVC app) |
+| `umami` | 117 | 2 (`ingress`, `shared`) | None | Postgres only (`db-password`, `app-secret`), VPN | **Pilot 2** (simplest Postgres app) |
+| `kutt` | 133 | 2 (`ingress`, `shared`) | None | Postgres, Redis, OIDC, SMTP, white label | **Pilot 3** (full Postgres+Redis+OIDC+SMTP, zero extra cmds) |
+| `yopass` | 173 | 2 (`ingress`, `shared`) | None | Hard requires Redis; **optional S3** (`wireOptionalFileStorage` if Commons has SeaweedFS/Garage) | **Pilot 4** (proves `requires.optional: [s3]`) |
+| `n8n` | 149 | 2 (`ingress`, `shared`) | None | `--db=postgres\|sqlite`, `HasToolSettings` defaults ConfigMap, `--custom-env[-secret]`, 2 containers (`n8n`+`runners`), SMTP, VPN | **Pilot 5** (proves 3-layer `settings`/`custom_env` + `sqlite_alternative` merge fragments) |
+| **Data candidates (Phase 3+):** | | | | | |
+| `planka` | 122 | 3 (`ingress`, `planka`, `shared`) | None | Postgres only (`db-password`, `secret-key`), SMTP, VPN, rotatable DB | **Data — Phase 3 wave** (simple Postgres + SMTP proof with zero CLI build) |
+| `pocketbase` | 240 | 2 (`ingress`, `pocketbase`) | `pocketbase:{backup,restore,shell}` | Postgres/PVC `/pb_data`, `onBootstrap.pb.js` admin seeding, multi-instance collision check (`DataTool`), `ssoLicenseCaveat`, `data:wire`, 6 OpenBao keys | **Data — Phase 3 wave** (keep 3 operational cmds in PHP; needs `DataTool` collision + `data:wire` metadata) |
 | `headlamp` | 102 | 2 (`ingress`, `headlamp`) | `dashboard:trust` | Creates 2 `ClusterRoleBinding`s; conditional OIDC secret from `sso` state; VPN; components | **Data** (with `exceptions: [ClusterRoleBinding]`; keep `dashboard:trust` in PHP) or **Built-in** |
-| `kutt` | 133 | 2 (`ingress`, `shared`) | None | Postgres, Redis, OIDC, SMTP, white label | **Data** |
 | `windmill` | 137 | 2 (`ingress`, `shared`) | None | `--db=postgres\|sqlite`; 3 containers (`server`, `worker`, `lsp`); runs `psql` on Commons Postgres to create shared `windmill_admin`/`windmill_user` roles | **Data** (needs `requires.postgres.roles` post-DB hook) |
 | `erpnext` | 139 | 2 (`ingress`, `erpnext`) | None | MariaDB + Redis + OpenBao; ConfigMap `bootstrap.sh` + `sync-wiring.py`; `bootstrap` initContainer (`bench new-site`); 5 containers (`backend` consumes `LARAKUBE_OIDC_*`/`SMTP_*`) | **Data** (needs `requires.mysql`, multi-container `sync-wiring`, ConfigMap scripts) |
 | `vaultwarden` | 139 | 2 (`ingress`, `shared`) | None | Optional Postgres (`sqlite_alternative`); hashes `plain-token` with `PASSWORD_ARGON2ID` for `admin-token`; OpenBao `postgresql://` template | **Data** (needs `secrets.kind: argon2id`, optional DB, DSN secret template) |
 | `metabase` | 153 | 2 (`ingress`, `shared`) | None | `--no-plex` (SQLite vs Postgres), VPN, white label (`admin-email` currently unused in Blade -> `admin: first_signup`) | **Data** |
 | `resume` | 154 | 2 (`ingress`, `shared`) | None | Postgres, S3 (`STORAGE_BUCKET`), Chrome env, OpenBao (fix unused/hardcoded Redis `/0` on export) | **Data** |
 | `chatwoot` | 155 | 2 (`ingress`, `shared`) | None | Postgres, Redis, S3, SMTP, white label, components (`admin-email` unused in Blade + signup disabled -> confirm `admin` setup before move) | **Data** |
-| `yopass` | 173 | 2 (`ingress`, `shared`) | None | Hard requires Redis; **optional S3** (`wireOptionalFileStorage` if Commons has SeaweedFS/Garage) | **Data** (needs `requires.optional: [s3]`) |
 | `sendrec` | 175 | 2 (`ingress`, `shared`) | None | `--allow-registration` toggle, Postgres + S3 (internal + public URLs), OpenBao, **`UsesForwardAuth`** (`sso-forwardauth` Traefik middleware on Ingress) | **Data** (needs `wiring.oidc.mode: forwardauth`) |
 | `documenso` | 180 | 2 (`ingress`, `shared`) | None | Postgres + S3 + `RenderDriver::HEADLESS_CHROME`; generates 2048-bit RSA + self-signed X.509 cert + PKCS#12 binary `cert.p12` | **Data** (needs `secrets.kind: pkcs12` + `requires.headless_chrome`) |
 | `twenty` | 195 | 2 (`ingress`, `shared`) | None | 2 Deployments (`server` + `worker`, shared secret), sequential rollouts, Postgres + Redis + S3 (internal + public), OpenBao | **Data** (needs ordered multi-deployment wait) |
@@ -249,7 +249,7 @@ Audited against the live codebase on 2026-12-07:
 | `glitchtip` | 241 | 2 (`ingress`, `shared`) | None | `--no-plex` bundles Postgres+Valkey; deletes immutable `job/migrations` before apply; sequential Job->Deployment waits; `smtp+ssl://` DSN in `MailWireCommand`; fix Blade `Str::random(50)` | **Data** (needs pre-apply Job cleanup, Job wait, `smtp` DSN format) |
 | `wordpress` | 286 | 2 (`ingress`, `wordpress`) | `wordpress:new` *(project cmd; no `:logs`)* | `--db=sqlite\|mysql`, multi-instance collision check, 4 `initContainers` (downloads SQLite plugin zip from wordpress.org), `ssoLicenseCaveat`, `data:wire`, `:show` creds | **Data** (with `db_engine: [sqlite, mysql]` + `initContainers`; keep `wordpress:new` in PHP) |
 | `ocis` *(+ `office`)* | 247 | 4 (`ocis`, `csp`, `code`, `ingress`) | `drive:ext:{add,remove,show}`, `drive:office:init` | `--db=postgres\|sqlite`, `CSP_CHECKSUM` ConfigMap, live `code` (Collabora) detection, `public_client` OIDC + post-logout URIs, post-rollout extension `unzip`, custom `OcisRemoveCommand` protects encryption keys | **Built-in** (stay PHP in Phases 1–4 until extension/companion hooks & key-safe remove exist) |
-| `outline` | 401 | 2 (`ingress`, `shared`) | None | Cannot boot without OIDC: inline Zitadel self-wire OR interactive 5-field external OIDC prompts | **Built-in** (until engine supports pre-boot mandatory OIDC) |
+| `outline` | 401 | 2 (`ingress`, `shared`) | None | Cannot boot without OIDC: inline Zitadel self-wire OR interactive 5-field external OIDC prompts | **Data** (needs `wiring.oidc.required: true` + `external` OIDC provider source; moves out of Built-in once engine supports it) |
 | `supabase` | 341 | 6 (`core`, `db`, `gateway`, `ingress`, `optional`, `partials/wait-for-db`) | `supabase:functions:*`, `supabase:mcp` (no `:logs`) | `SupabaseKeys` (HS256 + EC P-256 JWK + ES256 + `sb_*` keys), embedded config stubs, `--no-*` cleanup deletes, `psql` `pgvector` + read-only role | **Built-in** |
 | **Built-in Cluster Services (8):** | | | | | |
 | `zitadel` | 327 | 4 | `sso:*` | Core OIDC broker, `CREATEDB`, `pat-reader` sidecar PAT capture, REST SMTP | **Built-in (PHP)** |
@@ -264,14 +264,24 @@ Audited against the live codebase on 2026-12-07:
 ### Phase 0 findings: engine capabilities and extra command verdicts
 
 - **Extra per-app commands verdict:** Keep operational/project commands that mutate runtime state outside manifests in PHP (`dashboard:trust`, `pocketbase:{backup,restore,shell}`, `wordpress:new`, `drive:ext:*`, `drive:office:init`, `supabase:functions:*`, `supabase:mcp`, and all built-in service commands under `chat:*`, `netbird:*`, `mail:*`, `openbao:*`, `external-dns:list`). All `:init`, `:show`, `:logs`, `:remove` commands on moved apps are deleted in favor of `app:install` / `tool:init`, `tool:show`, `tool:logs`, `app:remove` / `tool:remove`, `tool:shell` (optional generic exec), and `backup:run` / `backup:restore`.
-- **New `app.yaml` capabilities required before migrating specific Data apps (not needed for the simplest Phase 1 pilots `kuma`, `planka`, `umami`):**
-  1. `settings` & `custom_env` support (`ToolSetting` editable ConfigMap + `--custom-env` / `--custom-env-secret`): needed by `n8n` (Pilot).
+- **New `app.yaml` capabilities required before migrating specific Data apps (not needed for the simplest Phase 1 pilots `kuma`, `umami`):**
+  1. `settings` & `custom_env` 3-layer env contract (`${name}-defaults` ConfigMap → `${name}-custom` ConfigMap/Secret → LaraKube-managed inline `env:`, plus `--custom-env` / `--custom-env-secret`): needed by `n8n` (Pilot). Migrating any app requires a mandatory per-app env var audit into Layer 1 (`settings`/`env`) vs Layer 3 (inline `env:`), `AppSchema` validation ensuring `${name}-custom` is mounted in `envFrom` without Layer 1 keys shadowed inline, and exposing `tool:env` / `tool:env:set` in Cloud alongside CLI & Desktop.
   2. `secrets.kind` additions: `argon2id` (`hash_of` key, for `vaultwarden`) and `pkcs12` (2048-bit RSA + self-signed X.509 + P12 passphrase, for `documenso`).
   3. `requires` extensions: `mysql` (`erpnext`, `wordpress`), `headless_chrome` (`documenso`), `optional: [s3]` (`yopass`), multi-bucket named S3 (`teable`), internal + public S3 endpoint placeholders (`twenty`, `teable`, `sendrec`), `sqlite_alternative` (`n8n`, `windmill`, `metabase`, `vaultwarden`, `wordpress`), and PostgreSQL `roles` (`windmill_admin`/`windmill_user` for `windmill`).
-  4. `wiring` extensions: `wiring.oidc.mode: forwardauth` (`sendrec`), `wiring.oidc.string_cast` (`directus`), `wiring.smtp.format: email_url` (`glitchtip`), multi-container targeting (`erpnext` `backend`), and declarative flag composition (`penpot`).
+  4. `wiring` extensions: provider-agnostic OIDC (`zitadel` or `external` via `/.well-known/openid-configuration` discovery + `--inputs-file`) and `wiring.oidc.required: true` (`outline`, plus Okta/Auth0/Keycloak across all OIDC apps), `wiring.oidc.mode: forwardauth` (`sendrec`), `wiring.oidc.string_cast` (`directus`), `wiring.smtp.format: email_url` (`glitchtip`), multi-container targeting (`erpnext` `backend`), and declarative flag composition (`penpot`).
   5. Workload lifecycle extensions: ordered multi-workload rollouts + pre-apply `Job` replacement (`glitchtip`, `twenty`, `erpnext`), plus `exceptions: [ClusterRoleBinding]` if `headlamp` moves.
   6. Shared data-engine metadata: `multi_instance_group: data` (namespace & slug collision check across `pocketbase`/`directus`/`wordpress` + `data:wire` URL template).
 - **Schema details:** See [`cli/docs/apps/app-yaml.md`](../../docs/apps/app-yaml.md) and [ADR 0048](../../docs/decisions/0048-apps-are-data.md).
+
+### Phase 0 guardrails (pre-Phase 1 invariants)
+
+1. **Lean registry + per-instance ConfigMap:** Store only lean index metadata in `larakube-tools-registry`, and store the verified `app.yaml`, signature info, and applied resource ref list in `${name}-app-spec` ConfigMap inside `${namespace}` (avoids Kubernetes' 1 MiB Secret limit).
+2. **Golden Adoption Diff Test:** Require a Pest test comparing old Blade vs `app:render` for both default and `--domain=` instances (matching immutable `selector.matchLabels`, PVCs, Secrets, OpenBao keys, and Commons DB/bucket names) before deleting any app's PHP/Blade code.
+3. **Safe resource pruning:** On `app:update`, prune removed stateless resources (`Deployment`, `StatefulSet`, `Service`, `Ingress`, `ConfigMap`, `Job`) via `${name}-app-spec`; hard-block automatic pruning of `PersistentVolumeClaim` and `Secret`.
+4. **Engine-generated Ingress & strategic-merge fragments:** Generate `Ingress` directly from `hosts:` (`vpn_only`, `proxied`, `aliasHosts`, `forward_auth`) and support `patch: true` strategic-merge fragments so variants never duplicate whole Deployments.
+5. **External OIDC Redirect URI preview:** Require `wiring.oidc.redirect_path` so Cloud, Desktop, and CLI compute and show `https://<host><redirect_path>` with a copy action above `Issuer URL` / `Client ID` / `Client Secret`.
+6. **Frozen JSON contracts:** Add contract tests freezing `tool:list --json`, `tool:show --json`, `tool:env --json`, and `tool:catalog --json` for Desktop (`ToolCatalog`) and Cloud (`InstallableApps`) compatibility.
+7. **Hygiene, safety & local authoring:** Mount runner `--inputs-file` from a short-lived Secret/`tmpfs` (never logged, deleted on completion), add `breaking`/`upgrade_notes` for pre-upgrade backup prompts, support `app:install --path=./apps/<slug>` for local authoring, and classify custom env keys via ADR 0042.
 
 ## Phases, with stopping points
 
@@ -316,11 +326,11 @@ At the points marked **STOP**, wait for the owner before going on.
 5. **Desktop's Apps page lists data apps** from the cached catalog through `tool:catalog --json`. The CLI includes them in that output, so Desktop needs no new mechanism.
 6. **STOP:** the owner tests install, pause, update and remove for one pilot on cloud.test with the dev runner.
 
-### Phase 3: Hermes
+### Phase 3: Zero-CLI-commit release proof & next simple wave (`planka`, `pocketbase`)
 
-1. **Confirm which "Hermes" the owner means, and check it first:** its official image, licence and memory needs, with a web search, per `AGENTS.md`.
-2. **Build it only as a `larakube-apps` release plus a catalog entry.** If it needs something the format can't express, add an engine capability; never a Hermes special case.
-3. **There must be no LaraKube CLI commit** for Hermes itself. That is the acceptance test.
+1. **Prove zero-CLI-commit publishing on a simple known app (`planka` / `kuma` bump):** Publish a minor image/release update (and then the simple `planka` wave) as a `larakube-apps` release + Cloud catalog update with **no LaraKube CLI commit and no runner rebuild**.
+2. **Move `planka` and `pocketbase`:** Export, prove golden YAML parity against Blade + live installs, publish, then remove `planka` and `pocketbase`'s `:init`/`:show`/`:logs`/`:remove` scaffolding (keeping `pocketbase:{backup,restore,shell}` in PHP).
+3. Any net-new catalog app (like Hermes later on) follows this exact verified pipeline once `larakube-apps` and Cloud publishing are battle-tested.
 
 ### Phase 4: move the rest
 
@@ -419,7 +429,7 @@ Until step 4, the old built-in path keeps working, so a half-finished rollout ne
   - remove;
   - adopt an existing install made by the old code.
 - **Phase 2:** install, pause, update and remove for a pilot from cloud.test end to end. The install form is built from the release.
-- **Phase 3:** Hermes installs from Cloud with no LaraKube CLI commit.
+- **Phase 3:** `planka` and a pilot image bump install/update from Cloud with no LaraKube CLI commit or runner rebuild (`pocketbase` moves next in the same wave).
 - **Every phase:** full suites in `cli/` and `cloud/` (and `runner/` smoke) are green.
 
 ## Supersedes
@@ -431,9 +441,9 @@ These are kept as background:
 
 ## Progress
 
-- [x] Phase 0: inventory, ADR 0048, and `app.yaml` schema (`2026-12-07` — audited all 35 `ClusterTool` cases + `plex` + `office`, wrote `cli/docs/decisions/0048-apps-are-data.md` and `cli/docs/apps/app-yaml.md`, awaiting owner review before Phase 1).
-- [ ] Phase 1: the engine and the pilots (CLI, plus `larakube-apps`)
+- [x] Phase 0: inventory, ADR 0048, and `app.yaml` schema (`2026-12-07` — audited all 35 `ClusterTool` cases + `plex` + `office`, wrote `cli/docs/decisions/0048-apps-are-data.md` and `cli/docs/apps/app-yaml.md`, including external OIDC, 3-layer env contract, 7 pre-Phase-1 guardrails, and simplified pilot order `kuma`/`umami`/`kutt`/`yopass`/`n8n`, awaiting owner review before Phase 1).
+- [ ] Phase 1: the engine and the pilots (`kuma`, `umami`, `kutt`, `yopass`, `n8n`) (CLI, plus `larakube-apps`)
 - [ ] Phase 2: Cloud installs from the catalog
-- [ ] Phase 3: Hermes
+- [ ] Phase 3: Zero-CLI-commit release proof & next simple wave (`planka`, `pocketbase`)
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions

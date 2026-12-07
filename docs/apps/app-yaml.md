@@ -29,6 +29,8 @@ apps/<slug>/
 | `icon` | `string` | No | Icon key or emoji matching catalog conventions. |
 | `description` | `string` | Yes | Plain-language summary shown in Cloud and `tool:catalog`. |
 | `multi_instance_group` | `string\|null` | No | Optional collision group (e.g. `data` so `pocketbase`, `directus`, `wordpress` do not collide on host/instance). |
+| `breaking` | `boolean` | No | Marks major/breaking upgrades (default `false`) so Cloud/CLI prompts for or runs a pre-upgrade backup. |
+| `upgrade_notes` | `string\|null` | No | Operator warning shown before applying an upgrade (e.g. n8n 2.x → 3.0 setting changes). |
 
 ---
 
@@ -73,7 +75,15 @@ settings:
     unit: null
 ```
 
-Non-interactive custom env ConfigMap (`${name}-custom-env`) and Secret (`${name}-custom-secret`) are also always created empty-safe when referenced via `envFrom`.
+#### Three-Layer Environment Contract
+
+Every data app enforces strict Kubernetes env precedence across three layers:
+
+1. **Layer 1 (`envFrom` #1 — `${defaults_configmap}`):** Tunable app defaults populated from `settings` and `env`. Overridable by users.
+2. **Layer 2 (`envFrom` #2–3 — `${custom_env_configmap}` & `${custom_env_secret}`):** Arbitrary user-supplied overrides and extra config vars or secrets injected via `tool:env:set`, Cloud/Desktop UI, or `--env`/`--env-secret` at install (Secrets mirrored to OpenBao). Always wins over Layer 1 and is always mounted empty-safe via `envFrom`.
+3. **Layer 3 (inline `containers[].env:`):** Strictly LaraKube-managed invariants (DB/Redis/S3 connections, `URL`/`PORT`, generated app master secrets, and wired `smtp`/`oidc` secret refs). Highest Kubernetes precedence; UI flags these keys as LaraKube-managed.
+
+Migrating any app to data requires auditing all upstream env vars into Layer 1 (`settings` / `env`) vs Layer 3 (inline `env:`), ensuring tunable defaults never sit inline where Kubernetes would silently ignore user overrides in `${name}-custom`.
 
 ### `secrets`
 Secrets automatically generated and stored in `${name}-credentials` (synced to OpenBao when available):
@@ -106,7 +116,7 @@ Workloads owned by the app (used by `tool:pause`, `tool:resume`, `tool:list`, ca
 - `resources`: `{ requests: { cpu, memory }, limits?: { cpu, memory } }`.
 
 ### `hosts`
-Ingress definitions bound automatically (supporting `--vpn-only` and `--proxied`):
+Engine-generated Ingress definitions (supporting `--vpn-only`, `--proxied`, `--alias`, and `forward_auth`):
 
 - `prefix`: default subdomain prefix (e.g. `n8n`).
 - `port`: Service port (e.g. `5678`).
@@ -114,14 +124,21 @@ Ingress definitions bound automatically (supporting `--vpn-only` and `--proxied`
 - `websocket`: boolean (default `false`).
 - `promptable`: boolean (default `true`).
 
+Apps normally omit `manifests/ingress.yaml` because the engine generates the standard Traefik/K8s `Ingress` directly from `hosts:`.
+
 ### `env`
-Static key/value environment entries written into the defaults ConfigMap (`${defaults_configmap}`), supplemented by manifest-level container env entries using `${...}` placeholders.
+Static Layer 1 key/value environment entries written into the defaults ConfigMap (`${defaults_configmap}`), overridable by `${custom_env_configmap}` / `${custom_env_secret}` (Layer 2). Keep LaraKube-managed invariants (`URL`, `PORT`, DB/Redis/S3 connections, generated Secret refs, and wired `smtp`/`oidc` Secret refs) inline in the container's `env:` block (Layer 3), and never duplicate a `settings` or `env` key inline. Custom env key classification in Cloud and CLI follows ADR 0042.
 
 ### `wiring`
 Standardizes `app:wire` / `mail:wire` / `sso:wire` / `vpn:wire`:
 
 - `smtp`: `{ mode: env | email_url, deployment, secret, static, vars }` (written cleanly to `${name}-smtp` Secret + rollout restart).
-- `oidc`: `{ mode: oidc | forwardauth, deployment, secret, public_client, string_cast, post_logout_redirect_uris, vars, rbac_roles }`.
+- `oidc`: `{ required, redirect_path, mode: oidc | forwardauth, deployment, secret, public_client, string_cast, post_logout_redirect_uris, vars, rbac_roles }`:
+  - `required`: boolean (default `false`). When `true` (e.g. `outline`, which cannot boot without an identity provider), `app:install` provisions `${name}-oidc` *before* applying manifests.
+  - `redirect_path`: required for OIDC apps (e.g. `/auth/oidc.callback`). Cloud, Desktop, and CLI compute `https://<host><redirect_path>` and show it with a copy action *before* external OIDC inputs so users can register the callback URL in Okta/Auth0/Keycloak first.
+  - Provider sources supported by `app:install` and `sso:wire`:
+    - `zitadel` (default when Zitadel is installed on the cluster): auto-registers the OIDC app via Zitadel's API.
+    - `external` (Okta, Auth0, Keycloak, Authentik, Google Workspace, etc.): configured via `issuer_url` (auto-discovering `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, and `end_session_endpoint` from `/.well-known/openid-configuration`, with optional explicit endpoint overrides) plus `client_id` and `client_secret`, supplied through `--inputs-file` or Cloud/Desktop forms. Runner Jobs mount `--inputs-file` from a short-lived Secret/`tmpfs`, never echo it in logs, and delete it on Job completion.
 - `vpn`: `{ middleware_name: "${name}-vpn-only" }`.
 - `forward_auth`: boolean / ingress middleware configuration.
 
@@ -145,19 +162,22 @@ Declarative per-app backup declaration (matching `cli/plans/active/backup-per-to
 What `tool:show` and Cloud display after install (`url`, `username`, `password_secret: { name, key }`, `notes`).
 
 ### `manifests`
-Ordered list of YAML template files rendered by `ManifestRenderer`:
+Ordered list of YAML template files or strategic-merge fragments rendered by `ManifestRenderer`:
 
 ```yaml
 manifests:
   - file: manifests/shared.yaml
   - file: manifests/sqlite-env.yaml
+    patch: true
     when: inputs.db == 'sqlite'
   - file: manifests/postgres-env.yaml
+    patch: true
     when: inputs.db != 'sqlite'
-  - file: manifests/ingress.yaml
 ```
 
-`when` expressions support ONLY an `inputs.<key>` or `cluster.<key>` operand, `!`, `==`, `!=`, and `&&` against a literal. No loops, includes, or arbitrary code.
+- `patch: true`: strategic-merge fragment merged onto an earlier resource matching `kind` + `metadata.name` (keyed by container `name` / `env` `name` / `volumeMounts` `mountPath`) so conditional variants never duplicate whole `Deployment` manifests.
+- `manifests/ingress.yaml` is optional and usually omitted (the engine generates `Ingress` directly from `hosts:`).
+- `when` expressions support ONLY an `inputs.<key>` or `cluster.<key>` operand, `!`, `==`, `!=`, and `&&` against a literal. No loops, includes, or arbitrary code.
 
 ### `exceptions` *(Official apps only)*
 Explicit opt-in exemptions for otherwise forbidden manifest constructs (such as `ClusterRoleBinding` on `headlamp`), each with a `kind` and `reason`. **Community releases may never use `exceptions`.**
@@ -193,12 +213,18 @@ All interpolated scalar values are YAML-escaped by `ManifestRenderer`.
 5. `Secret` resources carrying literal `data` / `stringData` values rather than `${secret:...}` / generated references.
 6. Any Kubernetes `kind` outside the allow-list:
    `Deployment`, `StatefulSet`, `Service`, `Ingress`, `ConfigMap`, `Secret`, `PersistentVolumeClaim`, `Job`, `CronJob`, `ServiceAccount`, `Role`, `RoleBinding`, `NetworkPolicy`, `PodDisruptionBudget`, `HorizontalPodAutoscaler`.
+7. Any primary app `Deployment` or `StatefulSet` missing `${custom_env_configmap}` and `${custom_env_secret}` in `envFrom` (ordered after `${defaults_configmap}` when defaults are declared).
+8. Any key declared in `settings` or `env` (Layer 1 tunable defaults) also defined inline in `containers[].env:` (which would silently shadow Layer 2 user overrides in Kubernetes).
 
 ---
 
-## 6. Cluster-Local Registry & Offline Management
+## 6. Cluster-Local Registry, Safe Pruning & Local Authoring
 
-When `app:install` succeeds, it writes the exact verified `app.yaml` (alongside its release version, signature key ID, inputs, and resolved namespace) into `larakube-tools-registry` (`larakube-shared`). `InstalledApp` reads from this stored record so `tool:list`, `tool:show`, `tool:pause`, `tool:resume`, `tool:update`, `app:remove`, `tool:logs`, and `backup:run` continue working when Cloud is unreachable.
+When `app:install` succeeds, it writes a lean row (`slug`, `instance`, `host`, `version`, `namespace`, `source: data`, `spec_configmap: "${name}-app-spec"`) into `larakube-tools-registry` (`larakube-shared`), and stores the exact verified `app.yaml`, release signature metadata, inputs (excluding secret values), and applied resource refs in the per-instance ConfigMap `${name}-app-spec` inside `${namespace}` (keeping `larakube-tools-registry` well under Kubernetes' 1 MiB Secret limit).
+
+`InstalledApp` reads from this cluster record so `tool:list`, `tool:show`, `tool:pause`, `tool:resume`, `tool:update`, `app:remove`, `tool:logs`, and `backup:run` continue working when Cloud is unreachable. On `app:update`, diffing old vs new applied resource refs automatically prunes removed stateless resources (`Deployment`, `StatefulSet`, `Service`, `Ingress`, `ConfigMap`, `Job`) while **hard-blocking** automatic pruning of `PersistentVolumeClaim` and `Secret`.
+
+During local development before publishing or signing to Cloud, test releases directly with `larakube app:validate ./apps/<slug>` and `larakube app:install --path=./apps/<slug>`.
 
 ---
 
