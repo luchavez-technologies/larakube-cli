@@ -375,6 +375,54 @@ jobs:
           GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
         run: gh workflow run release.yml --repo luchavez-technologies/larakube-linux -f channel=canary
 
+  runner-image:
+    name: Rebuild larakube-runner image (Stable)
+    needs: ci
+    if: needs.ci.outputs.is_stable == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check runner rebuild credentials
+        id: runner_token
+        env:
+          RUNNER_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$RUNNER_TOKEN" ]; then
+            echo "ok=true" >> $GITHUB_OUTPUT
+          else
+            echo "ok=false" >> $GITHUB_OUTPUT
+            echo "TAP_GITHUB_TOKEN is not set on this repository — skipping the larakube-runner rebuild trigger."
+          fi
+
+      - name: Trigger larakube-runner stable rebuild
+        if: steps.runner_token.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: gh workflow run release.yml --repo luchavez-technologies/larakube-runner --ref main -f channel=stable
+
+  runner-image-canary:
+    name: Rebuild larakube-runner image (Canary)
+    needs: ci
+    if: github.ref_type == 'branch' && github.ref_name == 'develop'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check runner rebuild credentials
+        id: runner_token
+        env:
+          RUNNER_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$RUNNER_TOKEN" ]; then
+            echo "ok=true" >> $GITHUB_OUTPUT
+          else
+            echo "ok=false" >> $GITHUB_OUTPUT
+            echo "TAP_GITHUB_TOKEN is not set on this repository — skipping the larakube-runner rebuild trigger."
+          fi
+
+      - name: Trigger larakube-runner canary rebuild
+        if: steps.runner_token.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: gh workflow run release.yml --repo luchavez-technologies/larakube-runner --ref develop -f channel=canary
+
   ubuntu-26-compatibility:
     name: Ubuntu 26 Compatibility Verification
     runs-on: ubuntu-26.04
