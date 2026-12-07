@@ -79,7 +79,7 @@ test('GuestSpace validates guest tokens and renders namespace, quota, limitrange
         ->toContain('169.254.0.0/16');
 });
 
-test('GuestSpace::ensure is idempotent via kubectl apply', function (): void {
+test('GuestSpace::ensure is idempotent and applies PSA/guest labels out-of-band so tool init apply never strips them', function (): void {
     Process::preventStrayProcesses();
     Process::fake([
         '*' => Process::result(output: "namespace/larakube-guest-alpha99 configured\n"),
@@ -92,6 +92,15 @@ test('GuestSpace::ensure is idempotent via kubectl apply', function (): void {
         ->and($space->ensure($cluster, 'alpha99', new GuestQuota))->toBeTrue();
 
     Process::assertRanTimes(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, 'apply'), 2);
+    Process::assertRanTimes(function ($process): bool {
+        $command = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
+
+        return str_contains($command, 'label namespace larakube-guest-alpha99 --overwrite')
+            && str_contains($command, 'pod-security.kubernetes.io/enforce=baseline')
+            && str_contains($command, 'pod-security.kubernetes.io/warn=restricted')
+            && str_contains($command, 'larakube.app/guest=alpha99')
+            && str_contains($command, 'app.kubernetes.io/managed-by=larakube');
+    }, 2);
 });
 
 test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shared namespaces without mutating owner scope', function (): void {
@@ -195,7 +204,7 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
 
     expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['pocketbase', 'kuma'])
         ->and($registry->unregisterGuest('guest01'))->toBeTrue()
-        ->and($registry->entriesForGuest('guest01'))->toBe([])
+        ->and($registry->entriesForGuest('guest01'))->toBeEmpty()
         ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'n8n-other.example.com']);
 });
 
@@ -353,7 +362,7 @@ test('guest:remove requires --force when non-interactive and deletes the guest n
     expect($exit)->toBe(0)
         ->and($result['success'])->toBeTrue()
         ->and($result['namespace'])->toBe('larakube-guest-departed1')
-        ->and($registry->entriesForGuest('departed1'))->toBe([])
+        ->and($registry->entriesForGuest('departed1'))->toBeEmpty()
         ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com']);
 
     Process::assertRan(fn ($p): bool => str_contains(is_array($p->command) ? implode(' ', $p->command) : (string) $p->command, 'delete namespace larakube-guest-departed1'));
@@ -382,15 +391,14 @@ test('guest:show and cloud:guest:show report live ResourceQuota usage as JSON', 
         '--environment' => 'production',
         '--context' => 'larakube-cloud-installer',
         '--json' => true,
-    ], $showOut))->toBe(0);
-
-    expect(guestSpaceJsonOutput($showOut))->toMatchArray([
-        'exists' => true,
-        'token' => 'alpha01',
-        'namespace' => 'larakube-guest-alpha01',
-        'used' => ['requests.memory' => '256Mi', 'requests.cpu' => '150m', 'pods' => '2'],
-        'hard' => ['requests.memory' => '1Gi', 'requests.cpu' => '1', 'pods' => '20'],
-    ]);
+    ], $showOut))->toBe(0)
+        ->and(guestSpaceJsonOutput($showOut))->toMatchArray([
+            'exists' => true,
+            'token' => 'alpha01',
+            'namespace' => 'larakube-guest-alpha01',
+            'used' => ['requests.memory' => '256Mi', 'requests.cpu' => '150m', 'pods' => '2'],
+            'hard' => ['requests.memory' => '1Gi', 'requests.cpu' => '1', 'pods' => '20'],
+        ]);
 
     $directory = TemporaryDirectory::make();
     $cloudOut = new BufferedOutput;

@@ -62,32 +62,45 @@ final class GuestSpace
         return self::PREFIX.self::validateToken($token);
     }
 
+    /**
+     * Labels applied out-of-band (`kubectl label --overwrite`) so tool initializers that run
+     * `kubectl create namespace --dry-run=client -o yaml | kubectl apply -f -` never strip PSA
+     * or guest-tracking labels via 3-way last-applied-configuration pruning.
+     *
+     * @return array<string, string>
+     */
+    public static function namespaceLabels(string $token): array
+    {
+        return [
+            'app.kubernetes.io/managed-by' => 'larakube',
+            'larakube.app/guest' => self::validateToken($token),
+            'pod-security.kubernetes.io/enforce' => 'baseline',
+            'pod-security.kubernetes.io/warn' => 'restricted',
+        ];
+    }
+
     /** @param list<int> $plexPorts */
     public static function renderManifests(string $token, GuestQuota $quota, array $plexPorts = self::DEFAULT_PLEX_PORTS): string
     {
-        $token = self::validateToken($token);
-        $namespace = self::namespace($token);
-        $ports = array_values(array_unique(array_map('intval', array_filter($plexPorts, fn (mixed $port): bool => is_numeric($port) && (int) $port > 0))));
-        sort($ports);
-
-        $data = [
-            'token' => $token,
-            'namespace' => $namespace,
-            'quota' => $quota,
-            'plexPorts' => $ports,
-        ];
-
-        return implode("\n---\n", [
-            trim(view('k8s.guest.namespace', $data)->render()),
-            trim(view('k8s.guest.quota', $data)->render()),
-            trim(view('k8s.guest.network-policy', $data)->render()),
-        ])."\n";
+        return self::renderDocuments($token, $quota, $plexPorts, labeledNamespace: true);
     }
 
     /** @param list<int> $plexPorts */
     public function ensure(Kubectl $cluster, string $token, GuestQuota $quota, array $plexPorts = self::DEFAULT_PLEX_PORTS): bool
     {
-        return $cluster->apply(self::renderManifests($token, $quota, $plexPorts))->ok;
+        $token = self::validateToken($token);
+        $namespace = self::namespace($token);
+
+        if (! $cluster->apply(self::renderDocuments($token, $quota, $plexPorts, labeledNamespace: false))->ok) {
+            return false;
+        }
+
+        $labelArgs = ['label', 'namespace', $namespace, '--overwrite'];
+        foreach (self::namespaceLabels($token) as $key => $value) {
+            $labelArgs[] = "{$key}={$value}";
+        }
+
+        return $cluster->raw($labelArgs)->ok;
     }
 
     public function remove(Kubectl $cluster, string $token, ?Closure $dropTenants = null): bool
@@ -146,5 +159,31 @@ final class GuestSpace
             'used' => $used,
             'hard' => $hard,
         ];
+    }
+
+    /** @param list<int> $plexPorts */
+    private static function renderDocuments(string $token, GuestQuota $quota, array $plexPorts, bool $labeledNamespace): string
+    {
+        $token = self::validateToken($token);
+        $namespace = self::namespace($token);
+        $ports = array_values(array_unique(array_map('intval', array_filter($plexPorts, fn (mixed $port): bool => is_numeric($port) && (int) $port > 0))));
+        sort($ports);
+
+        $data = [
+            'token' => $token,
+            'namespace' => $namespace,
+            'quota' => $quota,
+            'plexPorts' => $ports,
+        ];
+
+        $namespaceManifest = $labeledNamespace
+            ? trim(view('k8s.guest.namespace', $data)->render())
+            : "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: {$namespace}";
+
+        return implode("\n---\n", [
+            $namespaceManifest,
+            trim(view('k8s.guest.quota', $data)->render()),
+            trim(view('k8s.guest.network-policy', $data)->render()),
+        ])."\n";
     }
 }
