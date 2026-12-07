@@ -149,6 +149,7 @@ abstract class OutlineInitCommand extends AbstractToolInitCommand
         }
 
         $manifest = view('k8s.outline.shared', [
+            'namespace' => $ns,
             'host' => $host,
             'aliasHosts' => $aliasHosts,
             'deploymentName' => $deploymentName,

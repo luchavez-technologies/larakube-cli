@@ -556,6 +556,20 @@ final class PlexService
      *
      * @return string|null why it failed, or null on success
      */
+    /**
+     * Whether the running SeaweedFS reads the public-buckets list. A Commons installed before public
+     * file links existed doesn't, so listing a bucket there changes nothing until plex:init applies
+     * the current Commons template.
+     */
+    public function servesPublicBuckets(): bool
+    {
+        $volumes = Process::run(
+            $this->kubectl().' get deploy seaweedfs -n '.self::NAMESPACE.' -o jsonpath='.escapeshellarg('{.spec.template.spec.volumes[*].configMap.name}'),
+        )->output();
+
+        return in_array(self::PUBLIC_BUCKETS_CONFIGMAP, preg_split('/\s+/', trim($volumes)) ?: [], true);
+    }
+
     public function makeBucketPublic(string $bucket): ?string
     {
         $buckets = $this->publicBuckets();

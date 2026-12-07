@@ -15,7 +15,7 @@ trait InteractsWithInsights
     /** The namespace the insights stack lives in. */
     protected function insightsNamespace(): string
     {
-        return 'larakube-shared';
+        return \App\Enums\ClusterTool::METABASE->namespace();
     }
 
     /** Insights (metabase) Deployment present? */

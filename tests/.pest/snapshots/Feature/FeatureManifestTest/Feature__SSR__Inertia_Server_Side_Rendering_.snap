@@ -1,7 +1,3 @@
---- FILE: base/config.yaml ---
-# Redundant - Assets moved to volumes.yaml and Runtime Config
-
-
 --- FILE: base/kustomization.yaml ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -17,9 +13,13 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: web
+  annotations:
+    # Restart when laravel-secrets or laravel-config change, e.g. after OpenBao rotates the database password.
+    reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
   strategy:
+    # SQLite is one file, so only one pod may have it open: stop the old pod first.
     type: Recreate
   selector:
     matchLabels:
@@ -631,6 +631,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: node-ssr
+  annotations:
+    # Restart when laravel-secrets or laravel-config change, e.g. after OpenBao rotates the database password.
+    reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
   strategy:

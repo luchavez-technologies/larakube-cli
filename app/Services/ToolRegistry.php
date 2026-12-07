@@ -212,6 +212,33 @@ class ToolRegistry
         });
     }
 
+    /** @return list<array<string, mixed>> */
+    public function entriesForGuest(string $token): array
+    {
+        $token = GuestSpace::validateToken($token);
+        $namespace = GuestSpace::namespace($token);
+
+        return array_values(array_filter(
+            $this->rows(),
+            fn (array $row): bool => ($row['guest'] ?? null) === $token || ($row['namespace'] ?? null) === $namespace,
+        ));
+    }
+
+    public function unregisterGuest(string $token): bool
+    {
+        $token = GuestSpace::validateToken($token);
+        $namespace = GuestSpace::namespace($token);
+
+        return $this->mutate(function (array $rows) use ($token, $namespace): array|bool {
+            $kept = array_values(array_filter(
+                $rows,
+                fn (array $row): bool => ($row['guest'] ?? null) !== $token && ($row['namespace'] ?? null) !== $namespace,
+            ));
+
+            return count($kept) === count($rows) ? true : $kept;
+        });
+    }
+
     public function addAlias(ClusterTool $tool, string $alias, ?string $instance = null): bool
     {
         return $this->mutate(function (array $rows) use ($tool, $alias, $instance): array|bool {

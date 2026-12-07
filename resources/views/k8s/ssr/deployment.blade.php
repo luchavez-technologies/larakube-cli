@@ -16,6 +16,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $feature->getPodName($config) }}
+  annotations:
+    # Restart when laravel-secrets or laravel-config change, e.g. after OpenBao rotates the database password.
+    reloader.stakater.com/auto: "true"
 spec:
 @if(!$config->getAutoscale($environment ?? 'local', 'ssr'))
   replicas: {{ $config->getReplicas($environment ?? 'local', 'ssr') }}

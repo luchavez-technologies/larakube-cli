@@ -15,6 +15,7 @@ class ToolResumeCommand extends Command
     protected $signature = 'tool:resume
                             {environment : The cloud environment whose cluster runs the tool}
                             {--domain= : The tool\'s host (e.g. flow.example.com); omit to pick one}
+                            {--guest= : Guest team token when resuming a guest app}
                             {--context= : Target a specific kube-context}';
 
     protected $description = 'Scale a paused Cluster Tool\'s pods back up to its prior replica count';

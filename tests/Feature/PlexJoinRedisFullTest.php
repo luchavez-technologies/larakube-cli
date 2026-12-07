@@ -68,6 +68,7 @@ function plexJoinRedisFullFakes(): array
     }
 
     return [
+        '*get deploy seaweedfs*' => Process::result(output: 'plex-public-buckets'),
         '*cluster-info*' => Process::result(output: 'Kubernetes control plane is running'),
         '*get configmap plex-commons*' => Process::result(
             output: (string) json_encode(['version' => 1, 'services' => [

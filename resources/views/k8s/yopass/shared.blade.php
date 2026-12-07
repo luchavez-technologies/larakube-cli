@@ -16,7 +16,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $deploymentName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:
     app: {{ $deploymentName }}{!! $labels !!}
 spec:
@@ -97,7 +97,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $deploymentName }}
-  namespace: larakube-shared
+  namespace: {{ $names->namespace() }}
   labels:{!! $labels !!}
 spec:
   selector:

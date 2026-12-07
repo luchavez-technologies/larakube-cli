@@ -11,6 +11,7 @@
  */
 
 use App\Facades\State;
+use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -93,4 +94,21 @@ test('cluster:grant accepts --output and --export-rbac options without validatio
     ]);
 
     expect(State::lastError())->not->toContain('does not exist');
+});
+
+test('a failing identity apply reports kubectl\'s own reason, so Cloud can show why', function (): void {
+    Process::fake([
+        '*apply -f*' => Process::result(errorOutput: 'getting credentials: exec: executable gke-gcloud-auth-plugin not found', exitCode: 1),
+        '*' => Process::result(),
+    ]);
+
+    $this->artisan('cluster:grant', [
+        '--name' => 'larakube-cloud-reader',
+        '--context' => 'gke-example',
+        '--cluster' => true,
+        '--read' => true,
+        '--no-interaction' => true,
+    ]);
+
+    expect(State::lastError())->toContain('Failed to create the teammate identity: getting credentials: exec: executable gke-gcloud-auth-plugin not found');
 });

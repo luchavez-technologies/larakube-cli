@@ -15,6 +15,7 @@ class ToolPauseCommand extends Command
     protected $signature = 'tool:pause
                             {environment : The cloud environment whose cluster runs the tool}
                             {--domain= : The tool\'s host (e.g. flow.example.com); omit to pick one}
+                            {--guest= : Guest team token when pausing a guest app}
                             {--context= : Target a specific kube-context}';
 
     protected $description = 'Scale a Cluster Tool\'s pods to zero to free RAM — data (PVCs, Secrets) is preserved';

@@ -232,7 +232,7 @@ abstract class OcisInitCommand extends AbstractToolInitCommand
 
     protected function driveNamespace(): string
     {
-        return 'larakube-shared';
+        return ClusterTool::OCIS->namespace();
     }
 
     protected function driveOfficeInstalled(string $kubectl, string $ns): bool

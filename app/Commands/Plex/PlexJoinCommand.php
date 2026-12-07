@@ -583,6 +583,13 @@ class PlexJoinCommand extends Command
             return true;
         }
 
+        if (! $plex->servesPublicBuckets()) {
+            $this->laraKubeError("This Commons predates public file links, so '{$bucket}' can't be made public-read yet and Storage::url() links won't load.");
+            $this->laraKubeLine('    Run `larakube plex:init` to update the Commons (it keeps existing data), then re-run this command.');
+
+            return false;
+        }
+
         if (in_array($bucket, $plex->publicBuckets(), true)) {
             return true;
         }

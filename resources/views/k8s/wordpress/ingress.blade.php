@@ -2,7 +2,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ $ingressName ?? 'data' }}
-  namespace: larakube-shared
+  namespace: {{ $namespace }}
   labels:
 @foreach($labels ?? [] as $key => $value)
     {{ $key }}: {{ $value }}

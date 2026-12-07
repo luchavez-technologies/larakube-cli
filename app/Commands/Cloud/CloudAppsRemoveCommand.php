@@ -3,6 +3,7 @@
 namespace App\Commands\Cloud;
 
 use App\Enums\ClusterTool;
+use App\Services\GuestSpace;
 use App\Support\Console\MaskedLogOutput;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InstallsForLaraKubeCloud;
@@ -25,6 +26,7 @@ class CloudAppsRemoveCommand extends Command
         {app : The app to remove}
         {--kubeconfig= : Kubeconfig with a short-lived token for this cluster}
         {--domain= : The app\'s host, for an app that can run more than once}
+        {--guest= : Guest team token when removing an app from an isolated guest namespace}
         {--purge : Also destroy its data. Irreversible.}
         {--json : Emit one machine-readable JSON result on stdout}';
 
@@ -54,6 +56,12 @@ class CloudAppsRemoveCommand extends Command
                 }
                 $arguments['--domain'] = $domain;
                 $result['host'] = $domain;
+            }
+            $guestRaw = trim((string) ($this->option('guest') ?: ''));
+            $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
+            if ($guestToken !== null) {
+                $arguments['--guest'] = $guestToken;
+                $result['namespace'] = GuestSpace::namespace($guestToken);
             }
             if ($this->option('purge')) {
                 $arguments['--purge'] = true;

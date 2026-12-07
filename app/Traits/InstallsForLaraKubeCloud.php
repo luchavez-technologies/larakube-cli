@@ -2,12 +2,16 @@
 
 namespace App\Traits;
 
+use App\Services\GuestSpace;
+use App\Support\Console\MaskedLogOutput;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
-/** What cloud:apps:install and cloud:apps:remove share: the runner's short-lived kubeconfig, and a short error. */
+/** What Cloud app commands share: the runner's short-lived kubeconfig, host checks, and pause/resume flow. */
 trait InstallsForLaraKubeCloud
 {
     /**
@@ -38,6 +42,72 @@ trait InstallsForLaraKubeCloud
         @chmod($default, 0600);
 
         return $context;
+    }
+
+    protected function validatedCloudDomain(string $raw): string
+    {
+        $domain = strtolower(trim($raw));
+        if ($domain === '') {
+            throw new InvalidArgumentException('Pass --domain=<host> to say which app.');
+        }
+
+        if (preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain) !== 1) {
+            throw new InvalidArgumentException("{$domain} is not a valid host.");
+        }
+
+        return $domain;
+    }
+
+    protected function toggleCloudAppPause(bool $pausing): int
+    {
+        $json = (bool) $this->option('json');
+        if ($json) {
+            $this->enableJsonMode();
+        }
+
+        $result = ['success' => false, 'host' => null, 'error' => null];
+
+        try {
+            $domain = $this->validatedCloudDomain((string) $this->option('domain'));
+            $result['host'] = $domain;
+
+            $guestRaw = $this->hasOption('guest') ? trim((string) ($this->option('guest') ?: '')) : '';
+            $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
+            if ($guestToken !== null) {
+                $result['namespace'] = GuestSpace::namespace($guestToken);
+            }
+
+            $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
+            $output = new MaskedLogOutput($this->output);
+            $arguments = [
+                'environment' => 'production',
+                '--context' => $context,
+                '--domain' => $domain,
+                '--no-interaction' => true,
+            ];
+            if ($guestToken !== null) {
+                $arguments['--guest'] = $guestToken;
+            }
+            $exit = Artisan::call($pausing ? 'tool:pause' : 'tool:resume', $arguments, $output);
+
+            $result['success'] = $exit === 0;
+            $result['error'] = $exit === 0
+                ? null
+                : $this->lastLines($output->fetch(), $pausing ? 'The pause did not finish.' : 'The resume did not finish.');
+        } catch (Throwable $e) {
+            $result['error'] = $e->getMessage();
+        }
+
+        $host = (string) ($result['host'] ?? 'app');
+        $result['success']
+            ? $this->laraKubeInfo($pausing ? "✅ Paused {$host}." : "✅ Resumed {$host}.")
+            : $this->laraKubeError((string) $result['error']);
+
+        if ($json) {
+            $this->jsonOutput($result);
+        }
+
+        return $result['success'] ? 0 : 1;
     }
 
     protected function lastLines(string $output, string $fallback = 'The install did not finish.'): string
