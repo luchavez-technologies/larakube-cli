@@ -2,9 +2,13 @@
 
 namespace App\Commands\Cloud;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\AppSpecStore;
 use App\Enums\ClusterTool;
 use App\Services\GuestSpace;
+use App\Services\Kubectl;
 use App\Services\PlexService;
+use App\Services\ToolRegistry;
 use App\Services\Tools\InitOption;
 use App\Services\Tools\ToolInitSpec;
 use App\Support\Console\MaskedLogOutput;
@@ -130,6 +134,18 @@ class CloudAppsInstallCommand extends Command
                 $exit = Artisan::call('app:install', $arguments, $output);
                 $result['success'] = $exit === 0;
                 $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch());
+
+                if ($result['success']) {
+                    $credentials = $this->captureDataAppCredentials(
+                        $app,
+                        $context,
+                        is_string($result['host']) ? $result['host'] : null,
+                    );
+
+                    if ($credentials !== null) {
+                        $result['credentials'] = $credentials;
+                    }
+                }
             } else {
                 $command = $app === 'plex' ? 'plex:init' : 'tool:init';
                 $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
@@ -400,5 +416,55 @@ class CloudAppsInstallCommand extends Command
         }
 
         return $arguments;
+    }
+
+    /**
+     * Reads `app.yaml` `access:` credentials from the installed instance's Secrets cleanly
+     * without printing sensitive values into operation logs.
+     *
+     * @return array<string, string>|null
+     */
+    private function captureDataAppCredentials(string $slug, string $context, ?string $host): ?array
+    {
+        try {
+            $cluster = Kubectl::forContext($context);
+            $entries = ToolRegistry::on($cluster->prefix())->entriesBySlug($slug);
+            if ($entries === []) {
+                return null;
+            }
+
+            $row = null;
+            foreach ($entries as $candidate) {
+                if ($host !== null && $host !== '' && ($candidate['host'] ?? null) === $host) {
+                    $row = $candidate;
+                    break;
+                }
+            }
+            $row ??= $entries[0];
+
+            $namespace = (string) ($row['namespace'] ?? "larakube-{$slug}");
+            $specCm = (string) ($row['spec_configmap'] ?? '');
+            $instance = (string) ($row['instance'] ?? '');
+            if ($specCm === '' || $instance === '') {
+                return null;
+            }
+
+            $loaded = app(AppSpecStore::class)->load($cluster, $namespace, $specCm);
+            if ($loaded === null) {
+                return null;
+            }
+
+            $inputs = is_array($loaded['meta']['inputs'] ?? null) ? $loaded['meta']['inputs'] : [];
+
+            return app(AppLifecycleManager::class)->resolveAccessCredentials(
+                $cluster,
+                $namespace,
+                $loaded['spec'],
+                $instance,
+                $inputs,
+            );
+        } catch (Throwable) {
+            return null;
+        }
     }
 }

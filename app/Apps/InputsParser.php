@@ -4,6 +4,7 @@ namespace App\Apps;
 
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
+use Throwable;
 
 /**
  * Shared input/spec resolution and KEY=VALUE parsing helper for `app:*` commands.
@@ -11,9 +12,10 @@ use Symfony\Component\Yaml\Yaml;
 final class InputsParser
 {
     /**
-     * Resolves an AppSpec from `--path=` or the local app cache (`~/.larakube/apps/{slug}/{release}`).
+     * Resolves an AppSpec from `--path=`, local cache (`~/.larakube/apps/{slug}/{release}`),
+     * or by downloading and verifying the signed release from LaraKube Cloud.
      */
-    public static function resolveSpec(?string $path, string $slug, ?string $release = null): AppSpec
+    public static function resolveSpec(?string $path, string $slug, ?string $release = null, ?AppReleaseStore $store = null): AppSpec
     {
         $trimmedPath = trim((string) $path);
         if ($trimmedPath !== '') {
@@ -25,15 +27,26 @@ final class InputsParser
         }
 
         $base = home_path(".larakube/apps/{$slug}");
-        if ($release !== null && trim($release) !== '') {
-            return AppSpec::fromDirectory("{$base}/".trim($release));
+        $trimmedRelease = $release !== null && trim($release) !== '' ? trim($release) : null;
+        if ($trimmedRelease !== null && is_file("{$base}/{$trimmedRelease}/app.yaml")) {
+            return AppSpec::fromDirectory("{$base}/{$trimmedRelease}");
         }
 
-        if (is_dir("{$base}/latest")) {
+        if ($trimmedRelease === null && is_file("{$base}/latest/app.yaml")) {
             return AppSpec::fromDirectory("{$base}/latest");
         }
 
-        throw new InvalidArgumentException("No cached release found for '{$slug}'; pass --path=<dir> or download a release first.");
+        try {
+            $downloadedDir = ($store ?? app(AppReleaseStore::class))->download($slug, $trimmedRelease);
+
+            return AppSpec::fromDirectory($downloadedDir);
+        } catch (Throwable $e) {
+            throw new InvalidArgumentException(
+                "No cached release found for '{$slug}' and remote download failed ({$e->getMessage()}).",
+                0,
+                $e,
+            );
+        }
     }
 
     /**

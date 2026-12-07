@@ -57,9 +57,19 @@ final class AppLifecycleManager
         // Ensure Layer 2 custom env overlay ConfigMap + Secret always exist (empty-safe) without clobbering existing keys.
         $this->syncCustomEnvOverlay($kubectl, $namespace, $spec, $instance, $customEnv, $customEnvSecrets, $labels);
 
+        $effectiveInputs = array_merge($spec->defaultInputs(), $context->inputs);
+
         // Ensure Layer 3 generated credentials exist idempotently.
         if ($spec->secrets !== []) {
-            $this->secretGenerator->sync($kubectl, $namespace, $spec, $instance, $labels);
+            $this->secretGenerator->sync(
+                $kubectl,
+                $namespace,
+                $spec,
+                $instance,
+                $labels,
+                $effectiveInputs,
+                $context->cluster,
+            );
         }
 
         // Write external backing service password Secrets without storing plaintext passwords in the ConfigMap.
@@ -357,6 +367,90 @@ final class AppLifecycleManager
             'secret' => $secretName,
             'data' => $data,
         ];
+    }
+
+    /**
+     * Resolves bootstrap credentials declared in `app.yaml` `access:` without exposing secret values to logs.
+     *
+     * @param  array<string, mixed>  $inputs
+     * @return array<string, string>|null
+     */
+    public function resolveAccessCredentials(
+        Kubectl $kubectl,
+        string $namespace,
+        AppSpec $spec,
+        string $instance,
+        array $inputs = [],
+    ): ?array {
+        $access = $spec->access;
+        if ($access === []) {
+            return null;
+        }
+
+        $credentials = [];
+        $effectiveInputs = array_merge($spec->defaultInputs(), $inputs);
+        $secretCache = [];
+
+        $readSecretKey = function (string $secretName, string $key) use ($kubectl, $namespace, $spec, $instance, &$secretCache): ?string {
+            $resolvedSecret = strtr($secretName, [
+                '${credentials_secret}' => $spec->tokenName('credentials', $instance),
+                '${name}' => $spec->resourceStem($instance),
+            ]);
+            if (preg_match('/^\$\{secret:([A-Za-z0-9_.-]+)\.name\}$/', $resolvedSecret) === 1) {
+                $resolvedSecret = $spec->tokenName('credentials', $instance);
+            }
+
+            if (! array_key_exists($resolvedSecret, $secretCache)) {
+                $secret = $kubectl->get(new ResourceRef('Secret', $resolvedSecret, $namespace));
+                $decoded = [];
+                foreach ((array) ($secret['data'] ?? []) as $k => $v) {
+                    $val = base64_decode((string) $v, true);
+                    if ($val !== false) {
+                        $decoded[(string) $k] = $val;
+                    }
+                }
+                $secretCache[$resolvedSecret] = $decoded;
+            }
+
+            $value = $secretCache[$resolvedSecret][$key] ?? null;
+
+            return is_string($value) && $value !== '' ? $value : null;
+        };
+
+        if (is_string($access['username'] ?? null) && trim($access['username']) !== '') {
+            $username = preg_replace_callback(
+                '/\$\{input:([A-Za-z0-9_.-]+)\}/',
+                static fn (array $m): string => (string) ($effectiveInputs[$m[1]] ?? ''),
+                trim($access['username']),
+            ) ?? '';
+            if ($username !== '') {
+                $credentials['username'] = $username;
+            }
+        }
+
+        if (is_array($access['username_secret'] ?? null)) {
+            $secName = (string) ($access['username_secret']['name'] ?? '${credentials_secret}');
+            $secKey = (string) ($access['username_secret']['key'] ?? '');
+            if ($secKey !== '') {
+                $value = $readSecretKey($secName, $secKey);
+                if ($value !== null) {
+                    $credentials['username'] = $value;
+                }
+            }
+        }
+
+        if (is_array($access['password_secret'] ?? null)) {
+            $secName = (string) ($access['password_secret']['name'] ?? '${credentials_secret}');
+            $secKey = (string) ($access['password_secret']['key'] ?? '');
+            if ($secKey !== '') {
+                $value = $readSecretKey($secName, $secKey);
+                if ($value !== null) {
+                    $credentials['password'] = $value;
+                }
+            }
+        }
+
+        return $credentials !== [] ? $credentials : null;
     }
 
     /**

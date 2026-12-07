@@ -193,7 +193,7 @@ final class ManifestRenderer
         }
 
         foreach ($spec->secrets as $secret) {
-            $secName = (string) ($secret['name'] ?? '');
+            $secName = (string) ($secret['name'] ?? $secret['key'] ?? '');
             if ($secName !== '') {
                 $map["secret:{$secName}.name"] = $spec->tokenName('credentials', $context->instance);
             }

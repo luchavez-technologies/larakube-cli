@@ -14,8 +14,14 @@ use RuntimeException;
  */
 final class AppSecretGenerator
 {
+    public function __construct(
+        private readonly ExpressionEvaluator $evaluator = new ExpressionEvaluator,
+    ) {}
+
     /**
      * @param  array<string, string>  $labels
+     * @param  array<string, mixed>  $inputs
+     * @param  array<string, mixed>  $cluster
      * @return array<string, string> Resolved plaintext secret key => value pairs
      */
     public function sync(
@@ -24,6 +30,8 @@ final class AppSecretGenerator
         AppSpec $spec,
         string $instance,
         array $labels = [],
+        array $inputs = [],
+        array $cluster = [],
     ): array {
         $secretName = $spec->tokenName('credentials', $instance);
         $existingResource = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
@@ -42,11 +50,12 @@ final class AppSecretGenerator
         // First pass: generate independent secret kinds; second pass: derived hashes (argon2id).
         $deferred = [];
         foreach ($spec->secrets as $def) {
-            $name = (string) ($def['name'] ?? '');
+            $name = (string) ($def['name'] ?? $def['key'] ?? '');
             $kind = (string) ($def['kind'] ?? 'password');
             $reuse = (bool) ($def['reuse_existing'] ?? true);
+            $when = isset($def['when']) && is_string($def['when']) ? $def['when'] : null;
 
-            if ($name === '') {
+            if ($name === '' || ($when !== null && ! $this->evaluator->evaluate($when, $inputs, $cluster))) {
                 continue;
             }
 
@@ -66,7 +75,7 @@ final class AppSecretGenerator
         }
 
         foreach ($deferred as $def) {
-            $name = (string) ($def['name'] ?? '');
+            $name = (string) ($def['name'] ?? $def['key'] ?? '');
             $hashOf = (string) ($def['hash_of'] ?? '');
             $plain = $resolved[$hashOf] ?? '';
 
