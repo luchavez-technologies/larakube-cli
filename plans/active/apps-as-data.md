@@ -214,56 +214,64 @@ The capability commands, `*:wire`, stay as they are (decision 5).
 
 ## Phase 0 inventory
 
-Gathered from the code on 2026-12-07:
-- **Contracts:** the interfaces each vendor implements.
-- **Init lines:** the length of its init command, a rough measure of procedural setup.
+Audited against the live codebase on 2026-12-07:
+- **Catalog reality:** `ClusterTool` has **35 cases**, `config('templates.downloadable')` has **36 entries** (`plex` + all 35 `ClusterTool` cases), and `CloudAppsInstallCommand::APPS` has **35 entries** (`plex` + 34 cases; excludes `external-dns`). `office` (Collabora Online) is NOT a `ClusterTool` case — it is component `code` inside `OcisTool` (`drive:office:init`, 195 lines, `k8s/ocis/code.blade.php`).
+- **Discrepancies found vs initial notes:** `OutlineInitCommand.php` is 401 lines (not 400); `headlamp`'s extra command signature is `dashboard:trust` (not `headlamp:trust`); `Supabase` and `Wordpress` have no `:logs` command (`wordpress:new` / `wp:new` scaffolds a local Bedrock *project*, not a cluster app); `metabase` and `chatwoot` prompt/store `admin-email` in Secrets without reading it in Blade; `glitchtip` generates `secret-key` dynamically via `Str::random(50)` on every render and hardcodes `admin@larakube.local`; `resume` hardcodes `/0` in `REDIS_URL` without allocating a Redis index.
 
-Phase 0's job is to check every row by reading the init and wire commands, list what falls outside the `app.yaml` table, and fix the verdicts.
+| App | Init lines | Blade files | Extra cmds | Contracts / procedural steps outside basic `app.yaml` | Phase 0 verdict |
+|---|---:|--:|:--|:--|:--|
+| **Platform (stays in CLI):** | | | | | |
+| `plex` | 647 | 1 (`commons`) | 15 `plex:*` cmds | Postgres, Redis, MySQL/MariaDB, SeaweedFS, Garage, Browserless | **Platform (PHP)** |
+| `openbao` | 366 | 10 | `openbao:{seal,unseal}`, `secrets:*` | Auto-init/unseal vault, Raft, ESO CRDs, Reloader, OIDC | **Platform (PHP)** |
+| `external-dns` | 508 | 1 (`zone`) | `external-dns:list` (no `:show`) | Interactive Cloudflare API token/zone verification & owner ID | **Platform (PHP)** |
+| **Pilots (Phase 1):** | | | | | |
+| `kuma` | 104 | 2 (`ingress`, `shared`) | None | SQLite PVC only; VPN wiring; prints Uptime guide | **Pilot** |
+| `planka` | 122 | 3 (`ingress`, `planka`, `shared`) | None | Postgres only (`db-password`, `secret-key`), SMTP, VPN, rotatable DB | **Pilot** (cleanest Postgres pilot) |
+| `umami` | 117 | 2 (`ingress`, `shared`) | None | Postgres only (`db-password`, `app-secret`), VPN | **Pilot** |
+| `n8n` | 149 | 2 (`ingress`, `shared`) | None | `--db=postgres\|sqlite`, `HasToolSettings` defaults ConfigMap, `--custom-env[-secret]`, 2 containers (`n8n`+`runners`), SMTP, VPN | **Pilot** (needs `settings` / `custom_env` + `sqlite_alternative`) |
+| `pocketbase` | 240 | 2 (`ingress`, `pocketbase`) | `pocketbase:{backup,restore,shell}` | Postgres/PVC `/pb_data`, `onBootstrap.pb.js` admin seeding, multi-instance collision check (`DataTool`), `ssoLicenseCaveat`, `data:wire`, 6 OpenBao keys | **Pilot / Early Data** (keep 3 operational cmds in PHP; needs `DataTool` collision + `data:wire` metadata) |
+| **Data candidates:** | | | | | |
+| `headlamp` | 102 | 2 (`ingress`, `headlamp`) | `dashboard:trust` | Creates 2 `ClusterRoleBinding`s; conditional OIDC secret from `sso` state; VPN; components | **Data** (with `exceptions: [ClusterRoleBinding]`; keep `dashboard:trust` in PHP) or **Built-in** |
+| `kutt` | 133 | 2 (`ingress`, `shared`) | None | Postgres, Redis, OIDC, SMTP, white label | **Data** |
+| `windmill` | 137 | 2 (`ingress`, `shared`) | None | `--db=postgres\|sqlite`; 3 containers (`server`, `worker`, `lsp`); runs `psql` on Commons Postgres to create shared `windmill_admin`/`windmill_user` roles | **Data** (needs `requires.postgres.roles` post-DB hook) |
+| `erpnext` | 139 | 2 (`ingress`, `erpnext`) | None | MariaDB + Redis + OpenBao; ConfigMap `bootstrap.sh` + `sync-wiring.py`; `bootstrap` initContainer (`bench new-site`); 5 containers (`backend` consumes `LARAKUBE_OIDC_*`/`SMTP_*`) | **Data** (needs `requires.mysql`, multi-container `sync-wiring`, ConfigMap scripts) |
+| `vaultwarden` | 139 | 2 (`ingress`, `shared`) | None | Optional Postgres (`sqlite_alternative`); hashes `plain-token` with `PASSWORD_ARGON2ID` for `admin-token`; OpenBao `postgresql://` template | **Data** (needs `secrets.kind: argon2id`, optional DB, DSN secret template) |
+| `metabase` | 153 | 2 (`ingress`, `shared`) | None | `--no-plex` (SQLite vs Postgres), VPN, white label (`admin-email` currently unused in Blade -> `admin: first_signup`) | **Data** |
+| `resume` | 154 | 2 (`ingress`, `shared`) | None | Postgres, S3 (`STORAGE_BUCKET`), Chrome env, OpenBao (fix unused/hardcoded Redis `/0` on export) | **Data** |
+| `chatwoot` | 155 | 2 (`ingress`, `shared`) | None | Postgres, Redis, S3, SMTP, white label, components (`admin-email` unused in Blade + signup disabled -> confirm `admin` setup before move) | **Data** |
+| `yopass` | 173 | 2 (`ingress`, `shared`) | None | Hard requires Redis; **optional S3** (`wireOptionalFileStorage` if Commons has SeaweedFS/Garage) | **Data** (needs `requires.optional: [s3]`) |
+| `sendrec` | 175 | 2 (`ingress`, `shared`) | None | `--allow-registration` toggle, Postgres + S3 (internal + public URLs), OpenBao, **`UsesForwardAuth`** (`sso-forwardauth` Traefik middleware on Ingress) | **Data** (needs `wiring.oidc.mode: forwardauth`) |
+| `documenso` | 180 | 2 (`ingress`, `shared`) | None | Postgres + S3 + `RenderDriver::HEADLESS_CHROME`; generates 2048-bit RSA + self-signed X.509 cert + PKCS#12 binary `cert.p12` | **Data** (needs `secrets.kind: pkcs12` + `requires.headless_chrome`) |
+| `twenty` | 195 | 2 (`ingress`, `shared`) | None | 2 Deployments (`server` + `worker`, shared secret), sequential rollouts, Postgres + Redis + S3 (internal + public), OpenBao | **Data** (needs ordered multi-deployment wait) |
+| `teable` | 204 | 2 (`ingress`, `teable`) | None | **2 S3 buckets** (`public`, `private`), `database-url` DSN secret, OpenBao template, OIDC, SMTP, VPN | **Data** (needs multi-bucket `requires.s3` + DSN template) |
+| `penpot` | 215 | 2 (`ingress`, `shared`) | None | 3 Deployments (`backend`, `frontend`, optional `exporter` via `--with-exporter`), `ReconcilesPenpotFlags::ensureDesignBaselineFlags()` (also mutated by `sso:wire` and `mail:wire`) | **Data** (needs declarative `PENPOT_FLAGS` composer) or **Built-in** |
+| `directus` | 241 | 2 (`ingress`, `directus`) | None | Multi-instance (`DataTool`), collision check, 7 OpenBao secrets, `ssoLicenseCaveat`, `oidcEnv.string_cast: [client_id]`, `data:wire` | **Data** (needs `string_cast` + `DataTool` collision + `data:wire` metadata) |
+| `glitchtip` | 241 | 2 (`ingress`, `shared`) | None | `--no-plex` bundles Postgres+Valkey; deletes immutable `job/migrations` before apply; sequential Job->Deployment waits; `smtp+ssl://` DSN in `MailWireCommand`; fix Blade `Str::random(50)` | **Data** (needs pre-apply Job cleanup, Job wait, `smtp` DSN format) |
+| `wordpress` | 286 | 2 (`ingress`, `wordpress`) | `wordpress:new` *(project cmd; no `:logs`)* | `--db=sqlite\|mysql`, multi-instance collision check, 4 `initContainers` (downloads SQLite plugin zip from wordpress.org), `ssoLicenseCaveat`, `data:wire`, `:show` creds | **Data** (with `db_engine: [sqlite, mysql]` + `initContainers`; keep `wordpress:new` in PHP) |
+| `ocis` *(+ `office`)* | 247 | 4 (`ocis`, `csp`, `code`, `ingress`) | `drive:ext:{add,remove,show}`, `drive:office:init` | `--db=postgres\|sqlite`, `CSP_CHECKSUM` ConfigMap, live `code` (Collabora) detection, `public_client` OIDC + post-logout URIs, post-rollout extension `unzip`, custom `OcisRemoveCommand` protects encryption keys | **Built-in** (stay PHP in Phases 1–4 until extension/companion hooks & key-safe remove exist) |
+| `outline` | 401 | 2 (`ingress`, `shared`) | None | Cannot boot without OIDC: inline Zitadel self-wire OR interactive 5-field external OIDC prompts | **Built-in** (until engine supports pre-boot mandatory OIDC) |
+| `supabase` | 341 | 6 (`core`, `db`, `gateway`, `ingress`, `optional`, `partials/wait-for-db`) | `supabase:functions:*`, `supabase:mcp` (no `:logs`) | `SupabaseKeys` (HS256 + EC P-256 JWK + ES256 + `sb_*` keys), embedded config stubs, `--no-*` cleanup deletes, `psql` `pgvector` + read-only role | **Built-in** |
+| **Built-in Cluster Services (8):** | | | | | |
+| `zitadel` | 327 | 4 | `sso:*` | Core OIDC broker, `CREATEDB`, `pat-reader` sidecar PAT capture, REST SMTP | **Built-in (PHP)** |
+| `forgejo` | 449 | 2 | `git:login` | 2-pass apply, `su-exec git forgejo` pod CLI (`UsesCliOidc`), SSH LB ports | **Built-in (PHP)** |
+| `grafana` | 479 | 4 | None | Destructive confirm on `--no-logs`/`--no-traces` PVC, dashboard JSON sync, Promtail `DaemonSet`+`ClusterRole`, `host:port` SMTP | **Built-in (PHP)** |
+| `livekit` | 144 | 3 | `meet:wire`, `meet:unwire` | `hostPort` 7881/7882, firewall ports, consumer key registry | **Built-in (PHP)** |
+| `matrix` | 563 | 9 | `chat:{room,use-mas,user}` | `mas-config-gen-*` pod, `ConfiguresViaConfigFile` (`homeserver.yaml`), custom SSO/SMTP/Meet wiring | **Built-in (PHP)** |
+| `stalwart` | 729 | 2 | 20+ `mail:*` | Post-rollout JMAP/REST provisioning, Cloudflare DNS checks, mail ports | **Built-in (PHP)** |
+| `bulwark` | 196 | 2 | None | Requires `Stalwart`; mutates Stalwart JMAP CORS + restarts `stalwart` | **Built-in (PHP)** |
+| `netbird` | 953 | 6 | `netbird:*`, `vpn:*` | Interactive TLS/DoH waits, `/api/setup`, PAT adoption, VPN client + split-DNS | **Built-in (PHP)** |
 
-| App | Init lines | Blade files | Contracts beyond images and base name | Proposed verdict |
-|:--|--:|--:|:--|:--|
-| **Platform:** | | | | |
-| plex | 647 | — | (own enum, `PlexProvisionable`) | Platform, stays |
-| openbao | 366 | 10 | Commons DB, OIDC, VPN, presence, access | Platform, stays |
-| external-dns | 508 | — | — | Platform, stays |
-| **Pilots (Phase 1):** | | | | |
-| n8n | 149 | 2 | Commons DB, SMTP, VPN, settings | **Pilot** |
-| kuma | 104 | 2 | VPN | **Pilot** |
-| umami | 117 | 2 | Commons DB, DB secret, rotatable password, VPN | **Pilot** |
-| pocketbase | 240 | 2 | Commons DB and bucket, OIDC, SMTP, SSO caveat, rotatable password | **Pilot** |
-| **Data candidates:** | | | | |
-| headlamp | 102 | 2 | OIDC, VPN, components | Data |
-| planka | 122 | 3 | Commons DB, SMTP, VPN, rotatable password | Data |
-| kutt | 133 | 2 | Commons DB and Redis, OIDC, SMTP, white label | Data |
-| windmill | 137 | 2 | Commons DB, SMTP, VPN | Data |
-| erpnext | 139 | 2 | Commons DB and Redis, OIDC, SMTP, VPN, OpenBao | Data; check its site-creation Job |
-| vaultwarden | 139 | 2 | Commons DB, OIDC, SMTP, VPN, OpenBao, presence, access | Data |
-| metabase | 153 | 2 | Commons DB, admin email, VPN, white label | Data; check first-admin setup |
-| resume | 154 | 2 | Commons DB, Redis and bucket, OIDC, SMTP, VPN, OpenBao, access | Data |
-| chatwoot | 155 | 2 | Commons DB and Redis, admin email, SMTP, white label, components | Data; check first-admin setup |
-| yopass | 173 | 2 | Commons Redis and bucket, VPN | Data |
-| sendrec | 175 | 2 | Commons DB and bucket, cluster DB key, OIDC, SMTP, VPN, forward auth | Data |
-| documenso | 180 | 2 | Commons DB and bucket, cluster DB key, OIDC, SMTP, VPN | Data; check signing certificate generation |
-| twenty | 195 | 2 | Commons DB, Redis and bucket, admin email, SMTP, VPN, components | Data |
-| teable | 204 | 2 | Commons DB, Redis and bucket, OIDC, SMTP, VPN, OpenBao | Data |
-| penpot | 215 | 2 | Commons DB, Redis and bucket, baseline flags, OIDC, SMTP, VPN, OpenBao | Data |
-| directus | 241 | 2 | Commons DB and bucket, OIDC, SMTP, SSO caveat | Data |
-| glitchtip | 241 | 2 | Commons DB and Redis, admin email, SMTP, VPN, white label | Data |
-| ocis | 247 | 4 | Commons bucket, OIDC, SMTP, VPN, access, components | Data; check its config generation |
-| wordpress | 286 | 2 | Commons DB and bucket, OIDC, SMTP, SSO caveat, `db` select | Data |
-| outline | 400 | 2 | Commons DB, Redis and bucket, admin email, OIDC, SMTP, VPN, OpenBao | Data after checking its 400 lines |
-| supabase | 341 | 6 | Commons bucket, SMTP, VPN, components, many toggles | Data after checking the JWT key generation (likely a `secrets` kind: `jwt`) |
-| **Expected built-in (confirm in Phase 0):** | | | | |
-| zitadel | 327 | 4 | Commons DB, admin email, access | Built-in: it's the OIDC provider the others wire to |
-| forgejo | 449 | 2 | almost all, plus `UsesCliOidc` | Probably built-in (runners, registry, CLI OIDC) |
-| grafana | 479 | 4 | almost all | Probably built-in (the monitoring tier is cluster infrastructure) |
-| livekit | 144 | 3 | components | Built-in until host ports are handled (`hostPort` isn't safe to run twice on a node) |
-| matrix | 563 | 9 | config file, meet bridge, almost all | Built-in (MAS cut-over, config files) |
-| stalwart | 729 | 2 | almost all | Built-in (JMAP configuration, DKIM) |
-| bulwark | 196 | 2 | VPN, components | Built-in while it depends on Stalwart's OIDC trust |
-| netbird | 953 | 6 | almost all | Built-in (account birth, embedded Dex) |
+### Phase 0 findings: engine capabilities and extra command verdicts
 
-Apps on the `downloadable` list that Cloud can't install today (`external-dns`) and engines like `office` stay as they are until Phase 0 says otherwise.
+- **Extra per-app commands verdict:** Keep operational/project commands that mutate runtime state outside manifests in PHP (`dashboard:trust`, `pocketbase:{backup,restore,shell}`, `wordpress:new`, `drive:ext:*`, `drive:office:init`, `supabase:functions:*`, `supabase:mcp`, and all built-in service commands under `chat:*`, `netbird:*`, `mail:*`, `openbao:*`, `external-dns:list`). All `:init`, `:show`, `:logs`, `:remove` commands on moved apps are deleted in favor of `app:install` / `tool:init`, `tool:show`, `tool:logs`, `app:remove` / `tool:remove`, `tool:shell` (optional generic exec), and `backup:run` / `backup:restore`.
+- **New `app.yaml` capabilities required before migrating specific Data apps (not needed for the simplest Phase 1 pilots `kuma`, `planka`, `umami`):**
+  1. `settings` & `custom_env` support (`ToolSetting` editable ConfigMap + `--custom-env` / `--custom-env-secret`): needed by `n8n` (Pilot).
+  2. `secrets.kind` additions: `argon2id` (`hash_of` key, for `vaultwarden`) and `pkcs12` (2048-bit RSA + self-signed X.509 + P12 passphrase, for `documenso`).
+  3. `requires` extensions: `mysql` (`erpnext`, `wordpress`), `headless_chrome` (`documenso`), `optional: [s3]` (`yopass`), multi-bucket named S3 (`teable`), internal + public S3 endpoint placeholders (`twenty`, `teable`, `sendrec`), `sqlite_alternative` (`n8n`, `windmill`, `metabase`, `vaultwarden`, `wordpress`), and PostgreSQL `roles` (`windmill_admin`/`windmill_user` for `windmill`).
+  4. `wiring` extensions: `wiring.oidc.mode: forwardauth` (`sendrec`), `wiring.oidc.string_cast` (`directus`), `wiring.smtp.format: email_url` (`glitchtip`), multi-container targeting (`erpnext` `backend`), and declarative flag composition (`penpot`).
+  5. Workload lifecycle extensions: ordered multi-workload rollouts + pre-apply `Job` replacement (`glitchtip`, `twenty`, `erpnext`), plus `exceptions: [ClusterRoleBinding]` if `headlamp` moves.
+  6. Shared data-engine metadata: `multi_instance_group: data` (namespace & slug collision check across `pocketbase`/`directus`/`wordpress` + `data:wire` URL template).
+- **Schema details:** See [`cli/docs/apps/app-yaml.md`](../../docs/apps/app-yaml.md) and [ADR 0048](../../docs/decisions/0048-apps-are-data.md).
 
 ## Phases, with stopping points
 
@@ -423,4 +431,9 @@ These are kept as background:
 
 ## Progress
 
-(Each phase adds a dated line here: what was done, its commits, and anything the owner must run.)
+- [x] Phase 0: inventory, ADR 0048, and `app.yaml` schema (`2026-12-07` — audited all 35 `ClusterTool` cases + `plex` + `office`, wrote `cli/docs/decisions/0048-apps-are-data.md` and `cli/docs/apps/app-yaml.md`, awaiting owner review before Phase 1).
+- [ ] Phase 1: the engine and the pilots (CLI, plus `larakube-apps`)
+- [ ] Phase 2: Cloud installs from the catalog
+- [ ] Phase 3: Hermes
+- [ ] Phase 4: move the rest
+- [ ] Phase 5: community submissions
