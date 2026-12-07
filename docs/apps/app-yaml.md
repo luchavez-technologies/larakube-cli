@@ -100,12 +100,17 @@ Cluster backing services provisioned before applying manifests:
 - `postgres`, `mysql` (MariaDB), `redis`, `s3`, `headless_chrome`:
   - `required`: boolean or conditional `when` expression (e.g. `inputs.db == 'postgres'`).
   - `min_version`: optional minimum constraint.
-  - `source`: `commons | own | external` (default `commons`).
+  - `source`: `commons | own | external` (default `commons`; per-instance active `bindings.<service>` stored in `${name}-app-spec` allow transitioning an existing install from Plex Commons to external managed services like AWS RDS, ElastiCache, or R2/S3 via `app:update` with zero manifest changes).
   - `sqlite_alternative`: boolean when `--db=sqlite` / `--no-plex` bypasses Commons DB.
   - `roles`: optional post-create PostgreSQL roles/grants (for `windmill`).
   - `buckets`: single string or map `{ public: ..., private: ... }` for S3 multi-bucket apps.
   - `optional`: boolean (provision only if Commons provides the capability, e.g. `yopass` S3).
   - `db_secret_template`: optional Go template string for OpenBao static role rotation (`secrets:wire`).
+
+External backing-service safety rules when `bindings.<service>.source == external`:
+- `app:remove` **never** drops an external database, Redis, or S3 bucket (Commons tenants are only dropped when `source == commons`).
+- `backup:run` respects external managed services (does not attempt to dump a retired Commons tenant).
+- `secrets:wire` configures Commons dynamic/static rotation only when `source == commons`.
 
 ### `components`
 Workloads owned by the app (used by `tool:pause`, `tool:resume`, `tool:list`, capacity checks, and logs):
@@ -194,7 +199,7 @@ Only these placeholders are recognized by `ManifestRenderer`; any unknown placeh
 - Inputs & Defaults: `${input:<key>}`, `${defaults_configmap}`, `${custom_env_configmap}`, `${custom_env_secret}`
 - Secrets: `${secret:<key>.name}` (or Secret resource name `${credentials_secret}` + key reference; secret *values* are NEVER interpolated into plain YAML Deployments or ConfigMaps)
 - Labels & Storage: `${labels_yaml}`, `${volume:<key>.name}`, `${volume:<key>.size}`
-- Requires: `${requires.<service>.host|port|database|user|password_secret_name|password_secret_key|internal_url|public_url|bucket}`
+- Requires: `${requires.<service>.host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket}`
 - Wiring & Middleware: `${wiring.vpn.middleware}`, `${wiring.forward_auth.middleware}`, `${ingress.annotations_yaml}`
 - Components: `${components.<name>.memory}`, `${components.<name>.cpu}`
 
@@ -215,6 +220,7 @@ All interpolated scalar values are YAML-escaped by `ManifestRenderer`.
    `Deployment`, `StatefulSet`, `Service`, `Ingress`, `ConfigMap`, `Secret`, `PersistentVolumeClaim`, `Job`, `CronJob`, `ServiceAccount`, `Role`, `RoleBinding`, `NetworkPolicy`, `PodDisruptionBudget`, `HorizontalPodAutoscaler`.
 7. Any primary app `Deployment` or `StatefulSet` missing `${custom_env_configmap}` and `${custom_env_secret}` in `envFrom` (ordered after `${defaults_configmap}` when defaults are declared).
 8. Any key declared in `settings` or `env` (Layer 1 tunable defaults) also defined inline in `containers[].env:` (which would silently shadow Layer 2 user overrides in Kubernetes).
+9. Hardcoded Plex cluster hostnames (`*.svc.cluster.local`) in manifests when `requires.<service>` is declared (must use `${requires.<service>.*}` so apps can rebind cleanly to external managed services such as AWS RDS with TLS).
 
 ---
 

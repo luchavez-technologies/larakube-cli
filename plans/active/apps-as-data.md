@@ -178,7 +178,7 @@ Today each app has its own set of commands, for example `n8n:init`, `n8n:show`, 
 |:--|:--|
 | `<app>:init` | `app:install <slug>`, also reachable as `tool:init <slug>` |
 | `<app>:show` | `tool:show <slug>` |
-| `<app>:logs` | **a new `tool:logs <slug> [component]`**, built in Phase 1 from `AbstractToolLogsCommand`. There's no general logs command today. |
+| `<app>:logs` | **a new `tool:logs [environment] --tool=<slug>`**, built in Phase 1 from `AbstractToolLogsCommand` (following the one-positional `CommandShapeTest` contract). There's no general logs command today. |
 | `<app>:remove` | `app:remove <slug>`, also reachable as `tool:remove <slug>` |
 | `<app>:backup` / `:restore` | `backup:run` / `backup:restore`, through the app's `backup` section |
 | `<app>:shell` | `tool:shell <slug> [component]`, a new general command, if an app needs a shell. Otherwise drop it. |
@@ -282,6 +282,7 @@ Audited against the live codebase on 2026-12-07:
 5. **External OIDC Redirect URI preview:** Require `wiring.oidc.redirect_path` so Cloud, Desktop, and CLI compute and show `https://<host><redirect_path>` with a copy action above `Issuer URL` / `Client ID` / `Client Secret`.
 6. **Frozen JSON contracts:** Add contract tests freezing `tool:list --json`, `tool:show --json`, `tool:env --json`, and `tool:catalog --json` for Desktop (`ToolCatalog`) and Cloud (`InstallableApps`) compatibility.
 7. **Hygiene, safety & local authoring:** Mount runner `--inputs-file` from a short-lived Secret/`tmpfs` (never logged, deleted on completion), add `breaking`/`upgrade_notes` for pre-upgrade backup prompts, support `app:install --path=./apps/<slug>` for local authoring, and classify custom env keys via ADR 0042.
+8. **Provider-abstracted backing services:** Record active per-instance `bindings.<service>` (`commons` or `external`) in `${name}-app-spec`, ban hardcoded `*.svc.cluster.local` hostnames in manifests when `requires.<service>` is declared, and expose `${requires.<service>.ssl_mode}`, `ssl_enabled`, and `url` so apps graduate from Plex Commons to AWS RDS / external Redis / external S3 with zero manifest changes (`app:remove`, `backup:run`, and `secrets:wire` never drop or mutate external providers).
 
 ## Phases, with stopping points
 
