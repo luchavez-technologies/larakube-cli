@@ -1,0 +1,381 @@
+<?php
+
+use App\Apps\AppSchema;
+use App\Apps\AppSpec;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+
+function writeTempApp(string $appYaml, array $manifests): string
+{
+    $dir = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $base = $dir->path();
+    mkdir("{$base}/manifests", 0755, true);
+    file_put_contents("{$base}/app.yaml", $appYaml);
+    foreach ($manifests as $name => $content) {
+        file_put_contents("{$base}/{$name}", $content);
+    }
+
+    // Keep directory alive for the duration of the test run via static pool.
+    static $pool = [];
+    $pool[] = $dir;
+
+    return $base;
+}
+
+function validDigest(): string
+{
+    return 'sha256:'.str_repeat('a', 64);
+}
+
+function minimalValidAppYaml(array $overrides = []): string
+{
+    $digest = validDigest();
+    $slug = $overrides['slug'] ?? 'sample';
+    $exceptions = $overrides['exceptions'] ?? '';
+    $extra = $overrides['extra'] ?? '';
+
+    return <<<YAML
+schema: 1
+name: Sample App
+slug: {$slug}
+version: 1.0.0
+category: utility
+description: Minimal sample app
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+    digest: {$digest}
+components:
+  - name: {$slug}
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+manifests:
+  - file: manifests/shared.yaml
+{$exceptions}{$extra}
+YAML;
+}
+
+function minimalValidManifest(): string
+{
+    return <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    ${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: app
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML;
+}
+
+test('validates a well-formed app definition with OIDC and settings', function (): void {
+    $yaml = minimalValidAppYaml([
+        'slug' => 'n8n',
+        'extra' => <<<'YAML'
+settings:
+  - key: N8N_RUNNERS_TASK_TIMEOUT
+    label: Task Timeout
+    help: Seconds per task
+    type: number
+    default: "300"
+wiring:
+  oidc:
+    redirect_path: /rest/oauth2-credential/callback
+YAML,
+    ]);
+
+    $manifest = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    spec:
+      containers:
+        - name: n8n
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${defaults_configmap}
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+          env:
+            - name: N8N_HOST
+              value: ${host}
+YAML;
+
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => $manifest]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+
+    expect($result->isValid())->toBeTrue($result->errors === [] ? '' : implode("\n", $result->errors));
+});
+
+test('refuses un-digested images when requireDigests is enabled', function (): void {
+    $yaml = str_replace('digest: '.validDigest(), 'digest: ""', minimalValidAppYaml());
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => minimalValidManifest()]);
+
+    $schema = new AppSchema;
+    $spec = AppSpec::fromDirectory($dir);
+
+    expect($schema->validate($spec)->isValid())->toBeFalse()
+        ->and($schema->validate($spec, requireDigests: false)->isValid())->toBeTrue();
+});
+
+test('refuses hostPath, hostNetwork, hostPID, and privileged containers', function (string $badBlock, string $expectedError): void {
+    $manifest = <<<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: \${name}
+  namespace: \${namespace}
+spec:
+  template:
+    spec:
+{$badBlock}
+YAML;
+
+    $dir = writeTempApp(minimalValidAppYaml(), ['manifests/shared.yaml' => $manifest]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+
+    expect($result->isValid())->toBeFalse()
+        ->and(implode("\n", $result->errors))->toContain($expectedError);
+})->with([
+    'hostNetwork' => [
+        <<<'YAML'
+      hostNetwork: true
+      containers:
+        - name: app
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML,
+        'hostNetwork: true',
+    ],
+    'hostPID' => [
+        <<<'YAML'
+      hostPID: true
+      containers:
+        - name: app
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML,
+        'hostPID: true',
+    ],
+    'hostPath' => [
+        <<<'YAML'
+      containers:
+        - name: app
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+      volumes:
+        - name: host
+          hostPath:
+            path: /var/run/docker.sock
+YAML,
+        'hostPath',
+    ],
+    'privileged' => [
+        <<<'YAML'
+      containers:
+        - name: app
+          image: ${image:app}
+          securityContext:
+            privileged: true
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML,
+        'securityContext.privileged: true',
+    ],
+]);
+
+test('refuses ClusterRoleBinding unless official exception exists and never for community', function (): void {
+    $crb = <<<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sample-binding
+YAML;
+
+    $withoutException = writeTempApp(minimalValidAppYaml(), ['manifests/shared.yaml' => $crb]);
+    $withException = writeTempApp(minimalValidAppYaml([
+        'exceptions' => <<<'YAML'
+exceptions:
+  - kind: ClusterRoleBinding
+    reason: Read-only dashboard RBAC binding required for cluster view.
+YAML,
+    ]), ['manifests/shared.yaml' => $crb]);
+
+    $schema = new AppSchema;
+
+    expect($schema->validate(AppSpec::fromDirectory($withoutException))->isValid())->toBeFalse()
+        ->and($schema->validate(AppSpec::fromDirectory($withException), community: false)->isValid())->toBeTrue()
+        ->and($schema->validate(AppSpec::fromDirectory($withException), community: true)->isValid())->toBeFalse();
+});
+
+test('refuses hardcoded namespace, literal Secrets, and disallowed kinds', function (): void {
+    $manifest = <<<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bad-cm
+  namespace: kube-system
+data:
+  a: b
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bad-secret
+  namespace: ${namespace}
+stringData:
+  password: supersecretliteral
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: foo.example.com
+YAML;
+
+    $dir = writeTempApp(minimalValidAppYaml(), ['manifests/shared.yaml' => $manifest]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+    $joined = implode("\n", $result->errors);
+
+    expect($result->isValid())->toBeFalse()
+        ->and($joined)->toContain('kube-system')
+        ->and($joined)->toContain('literal stringData.password')
+        ->and($joined)->toContain('CustomResourceDefinition');
+});
+
+test('refuses missing custom envFrom refs and Layer 1 overlap in inline env', function (): void {
+    $yaml = minimalValidAppYaml([
+        'extra' => <<<'YAML'
+env:
+  TZ: UTC
+YAML,
+    ]);
+
+    $manifest = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: ${image:app}
+          env:
+            - name: TZ
+              value: America/New_York
+YAML;
+
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => $manifest]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+    $joined = implode("\n", $result->errors);
+
+    expect($result->isValid())->toBeFalse()
+        ->and($joined)->toContain('${custom_env_configmap}')
+        ->and($joined)->toContain('${defaults_configmap}')
+        ->and($joined)->toContain("defines 'TZ' inline");
+});
+
+test('refuses hardcoded svc.cluster.local when requires.postgres is declared and unknown placeholders', function (): void {
+    $yaml = minimalValidAppYaml([
+        'extra' => <<<'YAML'
+requires:
+  postgres:
+    source: commons
+YAML,
+    ]);
+
+    $manifest = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+          env:
+            - name: DB_HOST
+              value: postgres.larakube-plex.svc.cluster.local
+            - name: BAD_PH
+              value: ${unknown.magic}
+YAML;
+
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => $manifest]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+    $joined = implode("\n", $result->errors);
+
+    expect($result->isValid())->toBeFalse()
+        ->and($joined)->toContain('.svc.cluster.local')
+        ->and($joined)->toContain('${unknown.magic}');
+});
+
+test('requires redirect_path when OIDC wiring is configured', function (): void {
+    $yaml = minimalValidAppYaml([
+        'extra' => <<<'YAML'
+wiring:
+  oidc:
+    required: true
+YAML,
+    ]);
+
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => minimalValidManifest()]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+
+    expect($result->isValid())->toBeFalse()
+        ->and(implode("\n", $result->errors))->toContain('redirect_path');
+});

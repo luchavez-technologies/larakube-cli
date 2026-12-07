@@ -1,0 +1,345 @@
+<?php
+
+namespace App\Apps;
+
+use App\Data\ToolInstance;
+use App\Services\GuestSpace;
+use InvalidArgumentException;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * Parsed immutable representation of an `app.yaml` release definition.
+ */
+final readonly class AppSpec
+{
+    /**
+     * @param  array<string, array<string, mixed>>  $images
+     * @param  list<array<string, mixed>>  $inputs
+     * @param  list<array<string, mixed>>  $settings
+     * @param  array<string, string>  $env
+     * @param  list<array<string, mixed>>  $secrets
+     * @param  array<string, array<string, mixed>>  $requires
+     * @param  list<array<string, mixed>>  $components
+     * @param  list<array<string, mixed>>  $hosts
+     * @param  array<string, mixed>  $wiring
+     * @param  array<string, mixed>  $whiteLabel
+     * @param  array<string, mixed>  $admin
+     * @param  array<string, mixed>  $health
+     * @param  array<string, mixed>  $backup
+     * @param  array<string, mixed>  $access
+     * @param  list<array<string, mixed>>  $manifests
+     * @param  list<array<string, mixed>>  $exceptions
+     */
+    public function __construct(
+        public int $schema,
+        public string $name,
+        public string $slug,
+        public string $version,
+        public string $category,
+        public ?string $icon,
+        public string $description,
+        public ?string $multiInstanceGroup,
+        public bool $breaking,
+        public ?string $upgradeNotes,
+        public ?string $namespaceOverride,
+        public array $images,
+        public array $inputs,
+        public array $settings,
+        public array $env,
+        public array $secrets,
+        public array $requires,
+        public array $components,
+        public array $hosts,
+        public array $wiring,
+        public array $whiteLabel,
+        public array $admin,
+        public array $health,
+        public array $backup,
+        public array $access,
+        public array $manifests,
+        public array $exceptions,
+        public string $rawYaml,
+        public ?string $directory = null,
+    ) {}
+
+    public static function fromDirectory(string $directory): self
+    {
+        $trimmed = rtrim($directory, '/');
+        $manifestPath = "{$trimmed}/app.yaml";
+
+        if (! is_file($manifestPath)) {
+            throw new InvalidArgumentException("Missing app.yaml in '{$trimmed}'.");
+        }
+
+        $yaml = file_get_contents($manifestPath);
+        if ($yaml === false) {
+            throw new InvalidArgumentException("Unable to read '{$manifestPath}'.");
+        }
+
+        return self::fromYaml($yaml, $trimmed);
+    }
+
+    public static function fromYaml(string $yaml, ?string $directory = null): self
+    {
+        $parsed = Yaml::parse($yaml);
+        if (! is_array($parsed)) {
+            throw new InvalidArgumentException('app.yaml must parse to a YAML mapping.');
+        }
+
+        $env = [];
+        foreach ((array) ($parsed['env'] ?? []) as $key => $value) {
+            $env[(string) $key] = is_bool($value)
+                ? ($value ? 'true' : 'false')
+                : (string) $value;
+        }
+
+        $images = [];
+        foreach ((array) ($parsed['images'] ?? []) as $key => $config) {
+            if (is_array($config)) {
+                $images[(string) $key] = $config;
+            }
+        }
+
+        $requires = [];
+        foreach ((array) ($parsed['requires'] ?? []) as $service => $config) {
+            if (is_array($config)) {
+                $requires[(string) $service] = $config;
+            }
+        }
+
+        return new self(
+            schema: (int) ($parsed['schema'] ?? 0),
+            name: (string) ($parsed['name'] ?? ''),
+            slug: (string) ($parsed['slug'] ?? ''),
+            version: (string) ($parsed['version'] ?? ''),
+            category: (string) ($parsed['category'] ?? ''),
+            icon: isset($parsed['icon']) ? (string) $parsed['icon'] : null,
+            description: (string) ($parsed['description'] ?? ''),
+            multiInstanceGroup: isset($parsed['multi_instance_group']) && $parsed['multi_instance_group'] !== ''
+                ? (string) $parsed['multi_instance_group']
+                : null,
+            breaking: (bool) ($parsed['breaking'] ?? false),
+            upgradeNotes: isset($parsed['upgrade_notes']) && $parsed['upgrade_notes'] !== ''
+                ? (string) $parsed['upgrade_notes']
+                : null,
+            namespaceOverride: isset($parsed['namespace']) && $parsed['namespace'] !== ''
+                ? (string) $parsed['namespace']
+                : null,
+            images: $images,
+            inputs: self::listOfMaps($parsed['inputs'] ?? []),
+            settings: self::listOfMaps($parsed['settings'] ?? []),
+            env: $env,
+            secrets: self::listOfMaps($parsed['secrets'] ?? []),
+            requires: $requires,
+            components: self::listOfMaps($parsed['components'] ?? []),
+            hosts: self::listOfMaps($parsed['hosts'] ?? []),
+            wiring: (array) ($parsed['wiring'] ?? []),
+            whiteLabel: (array) ($parsed['white_label'] ?? []),
+            admin: (array) ($parsed['admin'] ?? []),
+            health: (array) ($parsed['health'] ?? []),
+            backup: (array) ($parsed['backup'] ?? []),
+            access: (array) ($parsed['access'] ?? []),
+            manifests: self::listOfMaps($parsed['manifests'] ?? []),
+            exceptions: self::listOfMaps($parsed['exceptions'] ?? []),
+            rawYaml: $yaml,
+            directory: $directory !== null ? rtrim($directory, '/') : null,
+        );
+    }
+
+    public function defaultNamespace(): string
+    {
+        return $this->namespaceOverride ?: "larakube-{$this->slug}";
+    }
+
+    /**
+     * Resolves guest namespace isolation automatically per ADR 0047.
+     */
+    public function resolveNamespace(?string $guestToken = null): string
+    {
+        $token = $guestToken !== null && trim($guestToken) !== ''
+            ? GuestSpace::validateToken($guestToken)
+            : GuestSpace::activeToken();
+
+        return $token !== null ? GuestSpace::namespace($token) : $this->defaultNamespace();
+    }
+
+    public function primaryComponentName(): string
+    {
+        $first = $this->components[0]['name'] ?? '';
+
+        return is_string($first) && $first !== '' ? $first : $this->slug;
+    }
+
+    /**
+     * ADR 0021 deployment/service/resource stem (`{component}` or `{component}-{instance}`).
+     */
+    public function resourceStem(string $instance, ?string $component = null): string
+    {
+        $stem = $component !== null && $component !== '' ? $component : $this->primaryComponentName();
+
+        return $instance === '' ? $stem : "{$stem}-{$instance}";
+    }
+
+    /**
+     * ADR 0021 sub-resource name (`{component}-{token}-{instance}`).
+     */
+    public function tokenName(string $token, string $instance, ?string $component = null): string
+    {
+        $stem = $component !== null && $component !== '' ? $component : $this->primaryComponentName();
+
+        return $instance === '' ? "{$stem}-{$token}" : "{$stem}-{$token}-{$instance}";
+    }
+
+    /**
+     * Derive ADR 0012 instance slug from a domain hostname.
+     */
+    public static function instanceSlugFromHost(string $host): string
+    {
+        $normalized = ToolInstance::normalizeHost($host);
+        $slug = strtolower(str_replace('.', '-', $normalized));
+        $slug = trim((string) preg_replace('/[^a-z0-9-]/', '-', $slug), '-');
+
+        return strlen($slug) > 40 ? substr($slug, 0, 32).'-'.substr(md5($slug), 0, 6) : $slug;
+    }
+
+    public function imageRef(string $key, bool $includeDigest = true): string
+    {
+        $image = $this->images[$key] ?? null;
+        if ($image === null) {
+            throw new InvalidArgumentException("Unknown image key '{$key}' in app '{$this->slug}'.");
+        }
+
+        $repository = (string) ($image['repository'] ?? '');
+        $tag = (string) ($image['tag'] ?? '');
+        $digest = (string) ($image['digest'] ?? '');
+
+        $ref = $tag !== '' ? "{$repository}:{$tag}" : $repository;
+
+        return $includeDigest && $digest !== '' ? "{$ref}@{$digest}" : $ref;
+    }
+
+    /**
+     * Layer 1 env keys declared across `settings` and `env`.
+     *
+     * @return list<string>
+     */
+    public function declaredDefaultEnvKeys(): array
+    {
+        $keys = array_keys($this->env);
+        foreach ($this->settings as $setting) {
+            $key = (string) ($setting['key'] ?? '');
+            if ($key !== '') {
+                $keys[] = $key;
+            }
+        }
+
+        return array_values(array_unique($keys));
+    }
+
+    /**
+     * Effective Layer 1 defaults key/value map merged from `settings` defaults and `env`.
+     *
+     * @return array<string, string>
+     */
+    public function defaultEnvMap(): array
+    {
+        $map = [];
+        foreach ($this->settings as $setting) {
+            $key = (string) ($setting['key'] ?? '');
+            if ($key !== '' && array_key_exists('default', $setting)) {
+                $val = $setting['default'];
+                $map[$key] = is_bool($val) ? ($val ? 'true' : 'false') : (string) $val;
+            }
+        }
+
+        foreach ($this->env as $key => $value) {
+            $map[$key] = $value;
+        }
+
+        return $map;
+    }
+
+    public function hasOidc(): bool
+    {
+        return isset($this->wiring['oidc']) && is_array($this->wiring['oidc']);
+    }
+
+    public function requiresPreBootOidc(): bool
+    {
+        return (bool) ($this->wiring['oidc']['required'] ?? false);
+    }
+
+    public function oidcRedirectPath(): ?string
+    {
+        $path = $this->wiring['oidc']['redirect_path'] ?? null;
+
+        return is_string($path) && $path !== '' ? $path : null;
+    }
+
+    /**
+     * @return list<array{file: string, when: ?string, patch: bool}>
+     */
+    public function manifestFiles(): array
+    {
+        $files = [];
+        foreach ($this->manifests as $entry) {
+            $files[] = [
+                'file' => (string) ($entry['file'] ?? ''),
+                'when' => isset($entry['when']) && $entry['when'] !== '' ? (string) $entry['when'] : null,
+                'patch' => (bool) ($entry['patch'] ?? false),
+            ];
+        }
+
+        return $files;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function defaultInputs(): array
+    {
+        $defaults = [];
+        foreach ($this->inputs as $input) {
+            $key = (string) ($input['key'] ?? '');
+            if ($key !== '' && array_key_exists('default', $input)) {
+                $defaults[$key] = $input['default'];
+            }
+        }
+
+        return $defaults;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function secretInputKeys(): array
+    {
+        $keys = [];
+        foreach ($this->inputs as $input) {
+            if (($input['type'] ?? null) === 'secret' && isset($input['key'])) {
+                $keys[] = (string) $input['key'];
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private static function listOfMaps(mixed $raw): array
+    {
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $result = [];
+        foreach ($raw as $item) {
+            if (is_array($item)) {
+                $result[] = $item;
+            }
+        }
+
+        return $result;
+    }
+}

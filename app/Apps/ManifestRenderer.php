@@ -1,0 +1,614 @@
+<?php
+
+namespace App\Apps;
+
+use App\Support\Labels;
+use InvalidArgumentException;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * Deterministically renders an AppSpec's manifests, strategic-merge
+ * patches, defaults ConfigMap, and engine-generated Ingress into YAML.
+ */
+final class ManifestRenderer
+{
+    public function __construct(
+        private readonly ExpressionEvaluator $evaluator = new ExpressionEvaluator,
+    ) {}
+
+    public function render(AppSpec $spec, RenderContext $context): RenderedManifests
+    {
+        if ($spec->directory === null) {
+            throw new InvalidArgumentException("AppSpec '{$spec->slug}' requires a directory path to render manifests.");
+        }
+
+        $namespace = $spec->resolveNamespace($context->guestToken);
+        $stem = $spec->resourceStem($context->instance);
+        $effectiveInputs = array_merge($spec->defaultInputs(), $context->inputs);
+        $labels = $this->defaultLabels($spec, $context->instance);
+        $annotations = $this->ingressAnnotations($spec, $context);
+        $placeholders = $this->buildPlaceholderMap($spec, $context, $namespace, $stem, $effectiveInputs);
+
+        $documents = [];
+        $baseReal = realpath($spec->directory) ?: $spec->directory;
+
+        foreach ($spec->manifestFiles() as $entry) {
+            if ($entry['when'] !== null && ! $this->evaluator->evaluate($entry['when'], $effectiveInputs, $context->cluster)) {
+                continue;
+            }
+
+            $filePath = $baseReal.'/'.$entry['file'];
+            $raw = file_get_contents($filePath);
+            if ($raw === false) {
+                throw new InvalidArgumentException("Unable to read manifest '{$entry['file']}'.");
+            }
+
+            $rendered = $this->interpolate($raw, $placeholders, $labels, $annotations);
+            $parsedDocs = $this->parseYamlDocuments($rendered, $entry['file']);
+
+            if ($entry['patch']) {
+                foreach ($parsedDocs as $patchDoc) {
+                    $documents = $this->applyStrategicMergePatch($documents, $patchDoc);
+                }
+
+                continue;
+            }
+
+            foreach ($parsedDocs as $doc) {
+                $documents[] = $doc;
+            }
+        }
+
+        $documents = $this->ensureDefaultsConfigMap($documents, $spec, $context->instance, $namespace, $labels);
+        $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations);
+
+        $yamlParts = array_map(
+            static fn (array $doc): string => trim(Yaml::dump($doc, 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE)),
+            $documents,
+        );
+
+        return new RenderedManifests($documents, implode("\n---\n", $yamlParts).($yamlParts !== [] ? "\n" : ''));
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function defaultLabels(AppSpec $spec, string $instance): array
+    {
+        return array_filter([
+            Labels::MANAGED_BY => 'larakube',
+            Labels::TOOL => $spec->slug,
+            Labels::COMPONENT => $spec->primaryComponentName(),
+            Labels::INSTANCE => $instance,
+        ], static fn (string $value): bool => $value !== '');
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function ingressAnnotations(AppSpec $spec, RenderContext $context): array
+    {
+        $annotations = [
+            'traefik.ingress.kubernetes.io/router.entrypoints' => 'websecure',
+            'traefik.ingress.kubernetes.io/router.tls' => 'true',
+        ];
+
+        if (! $context->isLocal()) {
+            $annotations['traefik.ingress.kubernetes.io/router.tls.certresolver'] = 'letsencrypt';
+            if ($context->proxied) {
+                $annotations['external-dns.alpha.kubernetes.io/cloudflare-proxied'] = 'true';
+            }
+        }
+
+        $middlewares = [];
+        if ($context->vpnOnly) {
+            $vpnMiddleware = $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, $spec->resolveNamespace($context->guestToken));
+            if ($vpnMiddleware !== '') {
+                $middlewares[] = $vpnMiddleware;
+            }
+        }
+
+        if ($context->forwardAuthMiddleware !== null && $context->forwardAuthMiddleware !== '') {
+            $middlewares[] = $context->forwardAuthMiddleware;
+        }
+
+        if ($middlewares !== []) {
+            $annotations['traefik.ingress.kubernetes.io/router.middlewares'] = implode(',', $middlewares);
+        }
+
+        return $annotations;
+    }
+
+    private function defaultVpnMiddleware(AppSpec $spec, string $instance, string $namespace): string
+    {
+        $configured = $spec->wiring['vpn']['middleware_name'] ?? null;
+        $mwName = is_string($configured) && $configured !== ''
+            ? strtr($configured, [
+                '${instance}' => $instance,
+                '${name}' => $spec->resourceStem($instance),
+            ])
+            : $spec->tokenName('vpn-only', $instance);
+
+        return "{$namespace}-{$mwName}@kubernetescrd";
+    }
+
+    /**
+     * @param  array<string, mixed>  $effectiveInputs
+     * @return array<string, string>
+     */
+    private function buildPlaceholderMap(
+        AppSpec $spec,
+        RenderContext $context,
+        string $namespace,
+        string $stem,
+        array $effectiveInputs,
+    ): array {
+        $map = [
+            'app.slug' => $spec->slug,
+            'app.version' => $spec->version,
+            'namespace' => $namespace,
+            'name' => $stem,
+            'instance' => $context->instance,
+            'host' => $context->host,
+            'plex.namespace' => $context->plexNamespace,
+            'defaults_configmap' => $spec->tokenName('defaults', $context->instance),
+            'custom_env_configmap' => $spec->tokenName('custom', $context->instance),
+            'custom_env_secret' => $spec->tokenName('custom', $context->instance),
+            'credentials_secret' => $spec->tokenName('credentials', $context->instance),
+            'wiring.vpn.middleware' => $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, $namespace),
+            'wiring.forward_auth.middleware' => $context->forwardAuthMiddleware ?? '',
+        ];
+
+        foreach ($spec->images as $key => $_) {
+            $map["image:{$key}"] = $spec->imageRef($key, $context->includeDigests);
+        }
+
+        foreach ($effectiveInputs as $key => $value) {
+            $map["input:{$key}"] = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+        }
+
+        foreach ($context->hosts as $prefix => $hostValue) {
+            $map["hosts.{$prefix}"] = $hostValue;
+        }
+
+        foreach ($spec->hosts as $hostSpec) {
+            $prefix = (string) ($hostSpec['prefix'] ?? '');
+            if ($prefix !== '' && ! isset($map["hosts.{$prefix}"])) {
+                $map["hosts.{$prefix}"] = $context->host;
+            }
+        }
+
+        foreach ($spec->components as $component) {
+            $compName = (string) ($component['name'] ?? '');
+            if ($compName === '') {
+                continue;
+            }
+            $requests = (array) ($component['resources']['requests'] ?? []);
+            $map["components.{$compName}.memory"] = (string) ($requests['memory'] ?? '256Mi');
+            $map["components.{$compName}.cpu"] = (string) ($requests['cpu'] ?? '100m');
+        }
+
+        foreach ($spec->secrets as $secret) {
+            $secName = (string) ($secret['name'] ?? '');
+            if ($secName !== '') {
+                $map["secret:{$secName}.name"] = $spec->tokenName('credentials', $context->instance);
+            }
+        }
+
+        // Standard volume placeholders (from backup/common names plus any volumeSizes provided).
+        $knownVolumeKeys = array_keys($context->volumeSizes);
+        $knownVolumeKeys[] = 'storage';
+        foreach ((array) ($spec->backup['volumes'] ?? []) as $vol) {
+            if (is_array($vol) && isset($vol['claim'])) {
+                $knownVolumeKeys[] = (string) $vol['claim'];
+            }
+        }
+        foreach (array_unique($knownVolumeKeys) as $volKey) {
+            $map["volume:{$volKey}.name"] = $spec->tokenName($volKey, $context->instance);
+            $map["volume:{$volKey}.size"] = $context->volumeSizes[$volKey] ?? '2Gi';
+        }
+
+        foreach (array_unique([...array_keys($spec->requires), ...array_keys($context->bindings)]) as $service) {
+            $resolved = $this->resolveServicePlaceholders($spec, $context, $service);
+            foreach ($resolved as $field => $val) {
+                $map["requires.{$service}.{$field}"] = $val;
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Resolves Commons vs external backing service properties (enabling zero-manifest-change RDS/managed upgrades).
+     *
+     * @return array<string, string>
+     */
+    private function resolveServicePlaceholders(AppSpec $spec, RenderContext $context, string $service): array
+    {
+        $binding = $context->bindings[$service] ?? [];
+        $source = (string) ($binding['source'] ?? $spec->requires[$service]['source'] ?? 'commons');
+        $safeDb = str_replace('-', '_', $spec->slug).($context->instance !== '' ? '_'.str_replace('-', '_', $context->instance) : '');
+
+        if ($source === 'external') {
+            $defaultPort = match ($service) {
+                'postgres' => '5432',
+                'mysql' => '3306',
+                'redis' => '6379',
+                's3' => '443',
+                default => '',
+            };
+            $host = (string) ($binding['host'] ?? '');
+            $port = (string) ($binding['port'] ?? $defaultPort);
+            $database = (string) ($binding['database'] ?? $safeDb);
+            $user = (string) ($binding['user'] ?? $spec->slug);
+            $sslMode = (string) ($binding['ssl_mode'] ?? 'require');
+            $sslEnabled = array_key_exists('ssl_enabled', $binding)
+                ? ((bool) $binding['ssl_enabled'] ? 'true' : 'false')
+                : ($sslMode === 'disable' ? 'false' : 'true');
+            $secretName = (string) ($binding['password_secret_name'] ?? $spec->tokenName("external-{$service}", $context->instance));
+            $secretKey = (string) ($binding['password_secret_key'] ?? 'password');
+            $defaultUrl = match ($service) {
+                'postgres' => "postgresql://{$user}@{$host}:{$port}/{$database}?sslmode={$sslMode}",
+                'mysql' => "mysql://{$user}@{$host}:{$port}/{$database}",
+                'redis' => ($sslEnabled === 'true' ? 'rediss' : 'redis')."://{$host}:{$port}/0",
+                's3' => (string) ($binding['internal_url'] ?? $binding['public_url'] ?? "https://{$host}"),
+                default => '',
+            };
+
+            return [
+                'host' => $host,
+                'port' => $port,
+                'database' => $database,
+                'user' => $user,
+                'password_secret_name' => $secretName,
+                'password_secret_key' => $secretKey,
+                'ssl_mode' => $sslMode,
+                'ssl_enabled' => $sslEnabled,
+                'url' => (string) ($binding['url'] ?? $defaultUrl),
+                'internal_url' => (string) ($binding['internal_url'] ?? ($host !== '' ? "https://{$host}" : '')),
+                'public_url' => (string) ($binding['public_url'] ?? ($host !== '' ? "https://{$host}" : '')),
+                'bucket' => (string) ($binding['bucket'] ?? "{$spec->slug}-storage-{$context->instance}"),
+            ];
+        }
+
+        $commonsHost = match ($service) {
+            'postgres' => "postgres.{$context->plexNamespace}.svc.cluster.local",
+            'mysql' => "mariadb.{$context->plexNamespace}.svc.cluster.local",
+            'redis' => "redis.{$context->plexNamespace}.svc.cluster.local",
+            's3' => "seaweedfs-s3.{$context->plexNamespace}.svc.cluster.local",
+            'headless_chrome' => "browserless.{$context->plexNamespace}.svc.cluster.local",
+            default => '',
+        };
+        $commonsPort = match ($service) {
+            'postgres' => '5432',
+            'mysql' => '3306',
+            'redis' => '6379',
+            's3' => '8333',
+            'headless_chrome' => '3000',
+            default => '',
+        };
+        $host = (string) ($binding['host'] ?? $commonsHost);
+        $port = (string) ($binding['port'] ?? $commonsPort);
+        $database = (string) ($binding['database'] ?? $safeDb);
+        $user = (string) ($binding['user'] ?? $database);
+        $secretName = (string) ($binding['password_secret_name'] ?? $spec->tokenName('credentials', $context->instance));
+        $secretKey = (string) ($binding['password_secret_key'] ?? 'db-password');
+        $sslMode = (string) ($binding['ssl_mode'] ?? 'disable');
+        $sslEnabled = array_key_exists('ssl_enabled', $binding) ? ((bool) $binding['ssl_enabled'] ? 'true' : 'false') : 'false';
+        $internalUrl = (string) ($binding['internal_url'] ?? ($service === 's3' ? "http://{$host}:{$port}" : ''));
+        $publicUrl = (string) ($binding['public_url'] ?? $internalUrl);
+        $bucket = (string) ($binding['bucket'] ?? ($context->instance !== '' ? "{$spec->slug}-storage-{$context->instance}" : "{$spec->slug}-storage"));
+        $defaultUrl = match ($service) {
+            'postgres' => "postgres://{$user}@{$host}:{$port}/{$database}?sslmode={$sslMode}",
+            'mysql' => "mysql://{$user}@{$host}:{$port}/{$database}",
+            'redis' => "redis://{$host}:{$port}/".(string) ($binding['db_index'] ?? '0'),
+            's3' => $internalUrl,
+            default => '',
+        };
+
+        return [
+            'host' => $host,
+            'port' => $port,
+            'database' => $database,
+            'user' => $user,
+            'password_secret_name' => $secretName,
+            'password_secret_key' => $secretKey,
+            'ssl_mode' => $sslMode,
+            'ssl_enabled' => $sslEnabled,
+            'url' => (string) ($binding['url'] ?? $defaultUrl),
+            'internal_url' => $internalUrl,
+            'public_url' => $publicUrl,
+            'bucket' => $bucket,
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $placeholders
+     * @param  array<string, string>  $labels
+     * @param  array<string, string>  $annotations
+     */
+    private function interpolate(string $raw, array $placeholders, array $labels, array $annotations): string
+    {
+        $withMaps = preg_replace_callback(
+            '/^([ \t]*)\$\{(labels_yaml|ingress\.annotations_yaml)\}[ \t]*$/m',
+            function (array $matches) use ($labels, $annotations): string {
+                $indent = $matches[1];
+                $map = $matches[2] === 'labels_yaml' ? $labels : $annotations;
+
+                if ($map === []) {
+                    return '';
+                }
+
+                $lines = [];
+                foreach ($map as $key => $value) {
+                    $escaped = trim(Yaml::dump($value, 1, 2));
+                    $lines[] = "{$indent}{$key}: {$escaped}";
+                }
+
+                return implode("\n", $lines);
+            },
+            $raw,
+        ) ?? $raw;
+
+        return preg_replace_callback(
+            '/\$\{([^}]+)\}/',
+            function (array $matches) use ($placeholders): string {
+                $key = $matches[1];
+                if (! array_key_exists($key, $placeholders)) {
+                    throw new InvalidArgumentException("Unknown or unresolved placeholder '\${{$key}}'.");
+                }
+
+                return $this->escapeScalarForYaml($placeholders[$key]);
+            },
+            $withMaps,
+        ) ?? $withMaps;
+    }
+
+    private function escapeScalarForYaml(string $value): string
+    {
+        if ($value === '') {
+            return '';
+        }
+
+        // Prevent YAML control chars / injection when an interpolated scalar sits in an unquoted line.
+        if (strpbrk($value, "\r\n") !== false) {
+            return str_replace(["\r", "\n"], ' ', $value);
+        }
+
+        return $value;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function parseYamlDocuments(string $yaml, string $file): array
+    {
+        $docs = [];
+        foreach (preg_split('/^---\s*$/m', $yaml) ?: [] as $docYaml) {
+            if (trim($docYaml) === '') {
+                continue;
+            }
+
+            $parsed = Yaml::parse($docYaml);
+            if (! is_array($parsed)) {
+                throw new InvalidArgumentException("Rendered manifest '{$file}' produced a non-mapping YAML document.");
+            }
+            $docs[] = $parsed;
+        }
+
+        return $docs;
+    }
+
+    /**
+     * Strategic merge patch targeting an existing resource matching kind + metadata.name.
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, mixed>  $patch
+     * @return list<array<string, mixed>>
+     */
+    private function applyStrategicMergePatch(array $documents, array $patch): array
+    {
+        $kind = (string) ($patch['kind'] ?? '');
+        $name = (string) ($patch['metadata']['name'] ?? '');
+
+        foreach ($documents as $i => $doc) {
+            if (($doc['kind'] ?? '') === $kind && ($doc['metadata']['name'] ?? '') === $name) {
+                $documents[$i] = $this->mergeResource($doc, $patch);
+
+                return $documents;
+            }
+        }
+
+        throw new InvalidArgumentException("Strategic-merge patch target '{$kind}/{$name}' was not declared in an earlier manifest.");
+    }
+
+    /**
+     * @param  array<string, mixed>  $base
+     * @param  array<string, mixed>  $patch
+     * @return array<string, mixed>
+     */
+    private function mergeResource(array $base, array $patch): array
+    {
+        foreach ($patch as $key => $value) {
+            if ($key === 'containers' || $key === 'initContainers') {
+                $base[$key] = $this->mergeNamedList((array) ($base[$key] ?? []), (array) $value, 'name', fn (array $a, array $b) => $this->mergeResource($a, $b));
+            } elseif ($key === 'env') {
+                $base[$key] = $this->mergeNamedList((array) ($base[$key] ?? []), (array) $value, 'name', static fn (array $a, array $b): array => array_merge($a, $b));
+            } elseif ($key === 'volumeMounts') {
+                $base[$key] = $this->mergeNamedList((array) ($base[$key] ?? []), (array) $value, 'mountPath', static fn (array $a, array $b): array => array_merge($a, $b));
+            } elseif ($key === 'volumes') {
+                $base[$key] = $this->mergeNamedList((array) ($base[$key] ?? []), (array) $value, 'name', static fn (array $a, array $b): array => array_replace_recursive($a, $b));
+            } elseif ($key === 'envFrom') {
+                $existing = (array) ($base[$key] ?? []);
+                foreach ((array) $value as $item) {
+                    if (! in_array($item, $existing, true)) {
+                        $existing[] = $item;
+                    }
+                }
+                $base[$key] = $existing;
+            } elseif (is_array($value) && isset($base[$key]) && is_array($base[$key]) && ! array_is_list($value) && ! array_is_list($base[$key])) {
+                $base[$key] = $this->mergeResource($base[$key], $value);
+            } else {
+                $base[$key] = $value;
+            }
+        }
+
+        return $base;
+    }
+
+    /**
+     * @param  array<int, mixed>  $baseList
+     * @param  array<int, mixed>  $patchList
+     * @param  callable(array<string, mixed>, array<string, mixed>): array<string, mixed>  $mergeFn
+     * @return list<array<string, mixed>>
+     */
+    private function mergeNamedList(array $baseList, array $patchList, string $mergeKey, callable $mergeFn): array
+    {
+        $result = [];
+        $indexByKey = [];
+
+        foreach ($baseList as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $k = (string) ($item[$mergeKey] ?? '');
+            $indexByKey[$k] = count($result);
+            $result[] = $item;
+        }
+
+        foreach ($patchList as $patchItem) {
+            if (! is_array($patchItem)) {
+                continue;
+            }
+            $k = (string) ($patchItem[$mergeKey] ?? '');
+            if ($k !== '' && isset($indexByKey[$k])) {
+                $idx = $indexByKey[$k];
+                $result[$idx] = $mergeFn($result[$idx], $patchItem);
+            } else {
+                $indexByKey[$k] = count($result);
+                $result[] = $patchItem;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, string>  $labels
+     * @return list<array<string, mixed>>
+     */
+    private function ensureDefaultsConfigMap(
+        array $documents,
+        AppSpec $spec,
+        string $instance,
+        string $namespace,
+        array $labels,
+    ): array {
+        $defaults = $spec->defaultEnvMap();
+        if ($defaults === []) {
+            return $documents;
+        }
+
+        $cmName = $spec->tokenName('defaults', $instance);
+        foreach ($documents as $doc) {
+            if (($doc['kind'] ?? '') === 'ConfigMap' && ($doc['metadata']['name'] ?? '') === $cmName) {
+                return $documents;
+            }
+        }
+
+        $defaultsDoc = [
+            'apiVersion' => 'v1',
+            'kind' => 'ConfigMap',
+            'metadata' => [
+                'name' => $cmName,
+                'namespace' => $namespace,
+                'labels' => $labels,
+            ],
+            'data' => $defaults,
+        ];
+
+        array_unshift($documents, $defaultsDoc);
+
+        return $documents;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, string>  $labels
+     * @param  array<string, string>  $annotations
+     * @return list<array<string, mixed>>
+     */
+    private function ensureIngresses(
+        array $documents,
+        AppSpec $spec,
+        RenderContext $context,
+        string $stem,
+        string $namespace,
+        array $labels,
+        array $annotations,
+    ): array {
+        if ($spec->hosts === []) {
+            return $documents;
+        }
+
+        foreach ($documents as $doc) {
+            if (($doc['kind'] ?? '') === 'Ingress') {
+                return $documents;
+            }
+        }
+
+        foreach ($spec->hosts as $idx => $hostDef) {
+            $prefix = (string) ($hostDef['prefix'] ?? $spec->slug);
+            $hostName = $context->hosts[$prefix] ?? $context->host;
+            $port = (int) ($hostDef['port'] ?? 80);
+            $paths = (array) ($hostDef['paths'] ?? ['/']);
+            $ingressName = $idx === 0 ? $stem : "{$stem}-{$prefix}";
+
+            $allHosts = array_values(array_unique([$hostName, ...($idx === 0 ? $context->aliasHosts : [])]));
+            $rules = [];
+            foreach ($allHosts as $h) {
+                $httpPaths = [];
+                foreach ($paths as $path) {
+                    $httpPaths[] = [
+                        'path' => (string) $path,
+                        'pathType' => 'Prefix',
+                        'backend' => [
+                            'service' => [
+                                'name' => $stem,
+                                'port' => [
+                                    'number' => $port,
+                                ],
+                            ],
+                        ],
+                    ];
+                }
+                $rules[] = [
+                    'host' => $h,
+                    'http' => [
+                        'paths' => $httpPaths,
+                    ],
+                ];
+            }
+
+            $documents[] = [
+                'apiVersion' => 'networking.k8s.io/v1',
+                'kind' => 'Ingress',
+                'metadata' => [
+                    'name' => $ingressName,
+                    'namespace' => $namespace,
+                    'labels' => $labels,
+                    'annotations' => $annotations,
+                ],
+                'spec' => [
+                    'rules' => $rules,
+                    'tls' => [
+                        ['hosts' => $allHosts],
+                    ],
+                ],
+            ];
+        }
+
+        return $documents;
+    }
+}

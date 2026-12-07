@@ -67,6 +67,20 @@ class ToolRegistry
         }));
     }
 
+    /** @return list<array<string, mixed>> */
+    public function entriesBySlug(string $slug): array
+    {
+        $tool = ClusterTool::tryFrom($slug);
+        if ($tool !== null) {
+            return $this->entries($tool);
+        }
+
+        return array_values(array_filter(
+            $this->rows(),
+            fn (array $row): bool => (string) ($row['tool'] ?? '') === $slug,
+        ));
+    }
+
     /**
      * The row for $tool at $instance. A null $instance means "no preference":
      * the tool's sole row, or null when it has several (never a guess).
@@ -81,6 +95,24 @@ class ToolRegistry
     }
 
     /** @return array<string, mixed>|null */
+    public function entryBySlug(string $slug, ?string $instance = null): ?array
+    {
+        $index = $this->matchIndexBySlug($this->rows(), $slug, $instance);
+
+        return $index === null ? null : $this->rows()[$index];
+    }
+
+    public function has(ClusterTool $tool, ?string $instance = null): bool
+    {
+        return $this->entry($tool, $instance) !== null;
+    }
+
+    public function hasSlug(string $slug, ?string $instance = null): bool
+    {
+        return $this->entryBySlug($slug, $instance) !== null;
+    }
+
+    /** @return array<string, mixed>|null */
     public function entryForHost(ClusterTool $tool, string $host): ?array
     {
         foreach ($this->entries($tool) as $row) {
@@ -90,11 +122,6 @@ class ToolRegistry
         }
 
         return null;
-    }
-
-    public function has(ClusterTool $tool, ?string $instance = null): bool
-    {
-        return $this->entry($tool, $instance) !== null;
     }
 
     /** @return list<string> every registered instance slug of $tool */
@@ -182,16 +209,24 @@ class ToolRegistry
      */
     public function register(ClusterTool $tool, array $metadata = [], ?string $instance = null): bool
     {
+        return $this->registerSlug($tool->value, $metadata, $instance);
+    }
+
+    /**
+     * Record or update an instance keyed by app slug (built-in or data app).
+     */
+    public function registerSlug(string $slug, array $metadata = [], ?string $instance = null): bool
+    {
         $metadata = array_filter($metadata, fn ($value) => $value !== null && $value !== '');
 
-        return $this->mutate(function (array $rows) use ($tool, $metadata, $instance): array {
+        return $this->mutate(function (array $rows) use ($slug, $metadata, $instance): array {
             $now = Carbon::now()->toIso8601String();
-            $index = $this->matchIndex($rows, $tool, $instance, selfHeal: true);
+            $index = $this->matchIndexBySlug($rows, $slug, $instance, selfHeal: true);
 
             if ($index !== null) {
-                $rows[$index] = array_merge($rows[$index], ['tool' => $tool->value], $metadata, $instance !== null ? ['instance' => $instance] : [], ['updatedAt' => $now]);
+                $rows[$index] = array_merge($rows[$index], ['tool' => $slug], $metadata, $instance !== null ? ['instance' => $instance] : [], ['updatedAt' => $now]);
             } else {
-                $rows[] = array_merge(['tool' => $tool->value, 'instance' => $instance, 'aliases' => [], 'installedAt' => $now], $metadata, ['updatedAt' => $now]);
+                $rows[] = array_merge(['tool' => $slug, 'instance' => $instance, 'aliases' => [], 'installedAt' => $now], $metadata, ['updatedAt' => $now]);
             }
 
             return $rows;
@@ -200,8 +235,13 @@ class ToolRegistry
 
     public function unregister(ClusterTool $tool, ?string $instance = null): bool
     {
-        return $this->mutate(function (array $rows) use ($tool, $instance): array|bool {
-            $index = $this->matchIndex($rows, $tool, $instance);
+        return $this->unregisterSlug($tool->value, $instance);
+    }
+
+    public function unregisterSlug(string $slug, ?string $instance = null): bool
+    {
+        return $this->mutate(function (array $rows) use ($slug, $instance): array|bool {
+            $index = $this->matchIndexBySlug($rows, $slug, $instance);
             if ($index === null) {
                 return true;
             }
@@ -382,23 +422,27 @@ class ToolRegistry
     }
 
     /**
-     * Which row is $tool at $instance. With $selfHeal (register() only), an
-     * instance that matches nothing may heal onto the tool's sole row, but
-     * only when that row still carries a legacy ''/null/'main' instance.
-     *
      * @param  list<array<string, mixed>>  $rows
      */
     private function matchIndex(array $rows, ClusterTool $tool, ?string $instance, bool $selfHeal = false): ?int
     {
+        return $this->matchIndexBySlug($rows, $tool->value, $instance, $selfHeal);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     */
+    private function matchIndexBySlug(array $rows, string $slug, ?string $instance, bool $selfHeal = false): ?int
+    {
+        $targetTool = ClusterTool::tryFrom($slug);
         $forTool = [];
         foreach ($rows as $i => $row) {
-            $rowToolSlug = $row['tool'] ?? null;
-            if ($rowToolSlug === null) {
+            $rowToolSlug = (string) ($row['tool'] ?? '');
+            if ($rowToolSlug === '') {
                 continue;
             }
 
-            $rowTool = ClusterTool::tryFrom((string) $rowToolSlug);
-            if ($rowTool === $tool) {
+            if ($targetTool !== null ? ClusterTool::tryFrom($rowToolSlug) === $targetTool : $rowToolSlug === $slug) {
                 $forTool[] = $i;
             }
         }
