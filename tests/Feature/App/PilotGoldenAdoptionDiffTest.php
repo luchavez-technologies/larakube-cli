@@ -666,10 +666,10 @@ YAML]);
     ));
 });
 
-test('all 5 real larakube-apps pilot packages pass schema validation and match Blade adoption output', function (string $slug): void {
-    $appsRoot = dirname(base_path()).'/larakube-apps/apps';
+test('all 5 official cloud pilot packages pass schema validation and match Blade adoption output', function (string $slug): void {
+    $appsRoot = dirname(base_path()).'/cloud/database/data/apps';
     if (! is_dir($appsRoot)) {
-        $this->markTestSkipped('Sibling larakube-apps checkout not present.');
+        $this->markTestSkipped('Cloud pilot packages directory not present.');
     }
 
     $spec = AppSpec::fromDirectory("{$appsRoot}/{$slug}");
