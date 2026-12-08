@@ -9,10 +9,17 @@ test('a PHP version with a published builder image names it in the registry, and
         ->and(BuilderImage::php('7.4'))->toBeNull();
 });
 
-test('a prebuilt builder only runs the installer, a plain image first installs Node and the installer', function (): void {
-    expect(BuilderImage::laravelNewScript(true, 'apk add --no-cache nodejs npm', 'my-app', '--no-boost'))
-        ->toBe('laravel new my-app --no-boost')
-        ->and(BuilderImage::laravelNewScript(false, 'apk add --no-cache nodejs npm', 'my-app', '--no-boost'))->toBe('apk add --no-cache nodejs npm && composer config -g bin-dir /usr/local/bin && composer global require laravel/installer && laravel new my-app --no-boost');
+test('a prebuilt builder only runs the Laravel CLI, a plain image installs the pinned CLI first (checksum-verified)', function (): void {
+    $prebuilt = BuilderImage::laravelNewScript(true, 'my-app', '--no-boost');
+    $fallback = BuilderImage::laravelNewScript(false, 'my-app', '--no-boost');
+
+    expect($prebuilt)->toBe('laravel new my-app --php --no-boost')
+        ->and($fallback)->toContain('https://github.com/laravel/cli-releases/releases/download/'.BuilderImage::LARAVEL_CLI_VERSION.'/sha256.sum')
+        ->and($fallback)->toContain('sha256sum -c -')
+        ->and($fallback)->toContain('install -m 0755 "$tmp/laravel" /usr/local/bin/laravel')
+        ->and($fallback)->toContain('laravel new my-app --php --no-boost')
+        ->and($fallback)->not->toContain('composer global require laravel/installer')
+        ->and($fallback)->not->toContain('curl | sh');
 });
 
 test('new prefers the builder image and keeps the plain image as the fallback', function (): void {

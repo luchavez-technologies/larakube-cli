@@ -29,19 +29,40 @@ final class BuilderImage
         return in_array($version, self::PYTHON_VERSIONS, true) ? self::REGISTRY.'/python:'.$version : null;
     }
 
-    /**
-     * What runs inside the container. A builder image already has Node, the installer and its place
-     * on the PATH; the plain base image needs all three first.
-     *
-     * @param  string  $prepare  the command that installs Node on a plain image
-     */
-    public static function laravelNewScript(bool $prebuilt, string $prepare, string $appName, string $flags): string
-    {
-        $new = "laravel new {$appName} {$flags}";
+    /** Pinned Laravel CLI release used by scaffolding fallback installs. */
+    public const LARAVEL_CLI_VERSION = 'v0.5.2';
 
-        return $prebuilt
-            ? $new
-            : "{$prepare} && composer config -g bin-dir /usr/local/bin && composer global require laravel/installer && {$new}";
+    /**
+     * What runs inside the container. A builder image already has the Laravel CLI on the PATH.
+     * The plain base image downloads the pinned Laravel CLI binary (checksum-verified) instead.
+     */
+    public static function laravelNewScript(bool $prebuilt, string $appName, string $flags): string
+    {
+        $new = "laravel new {$appName} --php {$flags}";
+
+        if ($prebuilt) {
+            return $new;
+        }
+
+        $version = self::LARAVEL_CLI_VERSION;
+        $base = "https://github.com/laravel/cli-releases/releases/download/{$version}";
+
+        return implode(' && ', [
+            'set -eu',
+            'arch=$(uname -m)',
+            'case "$arch" in x86_64|amd64) target=x86_64-unknown-linux-musl ;; aarch64|arm64) target=aarch64-unknown-linux-gnu ;; *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; esac',
+            "artifact=laravel-cli-\${target}.tar.xz",
+            "url={$base}/\${artifact}",
+            "sum_url={$base}/sha256.sum",
+            'tmp=$(mktemp -d)',
+            'curl -fsSL "$url" -o "$tmp/$artifact"',
+            'curl -fsSL "$sum_url" -o "$tmp/sha256.sum"',
+            '(cd "$tmp" && grep " \*$artifact\$" sha256.sum | sha256sum -c -)',
+            'tar -xJf "$tmp/$artifact" -C "$tmp"',
+            'install -m 0755 "$tmp/laravel" /usr/local/bin/laravel',
+            'rm -rf "$tmp"',
+            $new,
+        ]);
     }
 
     /** Why a pull failed, as the one line worth showing: the last thing the container engine said on stderr. */

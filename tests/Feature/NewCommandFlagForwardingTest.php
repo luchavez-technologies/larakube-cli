@@ -34,11 +34,10 @@ test('flags before the name no longer swallow the name argument', function (): v
         ->and($input->getOption('fast'))->toBeTrue();
 });
 
-test('value-taking installer flags consume their values correctly', function (): void {
-    $input = bindNewCommandInput('--branch develop --using acme/kit myapp');
+test('value-taking Laravel CLI flags consume their values correctly', function (): void {
+    $input = bindNewCommandInput('--using acme/kit myapp');
 
     expect($input->getArgument('name'))->toBe('myapp')
-        ->and($input->getOption('branch'))->toBe('develop')
         ->and($input->getOption('using'))->toBe('acme/kit');
 });
 
@@ -50,17 +49,17 @@ test('--database stays a LaraKube boolean (cache/scout driver), not the installe
     expect($definition->getOption('database')->acceptValue())->toBeFalse();
 });
 
-test('every documented laravel new flag is bindable', function (): void {
+test('every supported Laravel CLI PHP flag is bindable (parity)', function (): void {
     $input = bindNewCommandInput(
-        '--dev --git --github --organization acme --react --svelte --vue --livewire '
+        '--react --svelte --vue --livewire '
         .'--livewire-class-components --workos --teams --no-authentication --pest --phpunit '
-        .'--npm --pnpm --bun --yarn --no-node --boost --no-boost --force myapp',
+        .'--npm --no-node --boost --no-boost --force --using=acme/kit myapp',
     );
 
     expect($input->getArgument('name'))->toBe('myapp')
         ->and($input->getOption('workos'))->toBeTrue()
         ->and($input->getOption('no-authentication'))->toBeTrue()
-        ->and($input->getOption('organization'))->toBe('acme');
+        ->and($input->getOption('using'))->toBe('acme/kit');
 });
 
 test('--fast defaults build a config without crashing alongside installer flags', function (): void {

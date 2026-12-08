@@ -45,7 +45,7 @@ class NewCommand extends Command
     use CheckPrerequisites, GathersInfrastructureConfig, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithDynamicOptions, InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, StreamsProcessOutput;
 
     /**
-     * Native `laravel new` options (installer v5.x), declared here so Symfony
+     * Native `laravel new` PHP options (Laravel CLI, e.g. v0.5.2), declared here so Symfony
      * can BIND them. ignoreValidationErrors() alone is not enough: binding
      * aborts at the first unknown option, so `larakube new --teams myapp`
      * would silently lose `myapp` (and any later flag like --fast) and fall
@@ -61,14 +61,13 @@ class NewCommand extends Command
      * runLaravelNew() always scaffolds with --database=sqlite and
      * reconfigures afterwards.
      *
+     * Parity with the Laravel CLI: only flags the CLI actually supports are
+     * forwarded. The old installer v5 flags (--dev, --git, --branch, --github,
+     * --organization, --pnpm, --bun, --yarn) are intentionally not forwarded.
+     *
      * @var array<string, int>
      */
     private const LARAVEL_NEW_OPTIONS = [
-        'dev' => InputOption::VALUE_NONE,
-        'git' => InputOption::VALUE_NONE,
-        'branch' => InputOption::VALUE_REQUIRED,
-        'github' => InputOption::VALUE_OPTIONAL,
-        'organization' => InputOption::VALUE_REQUIRED,
         'react' => InputOption::VALUE_NONE,
         'svelte' => InputOption::VALUE_NONE,
         'vue' => InputOption::VALUE_NONE,
@@ -80,9 +79,6 @@ class NewCommand extends Command
         'pest' => InputOption::VALUE_NONE,
         'phpunit' => InputOption::VALUE_NONE,
         'npm' => InputOption::VALUE_NONE,
-        'pnpm' => InputOption::VALUE_NONE,
-        'bun' => InputOption::VALUE_NONE,
-        'yarn' => InputOption::VALUE_NONE,
         'no-node' => InputOption::VALUE_NONE,
         'boost' => InputOption::VALUE_NONE,
         'no-boost' => InputOption::VALUE_NONE,
@@ -381,35 +377,26 @@ class NewCommand extends Command
             return true;
         });
 
-        // Add Package Manager & Frontend Stack
-        if ($pmFlag = $config->getPackageManager()?->getOptionFlag()) {
-            $extraArgs[] = $pmFlag;
-        }
-
+        // Add Frontend Stack (the Laravel CLI accepts starter-kit flags; LaraKube owns package-manager choice).
         if ($frontendFlag = $config->getFrontend()?->getOptionFlag()) {
             $extraArgs[] = $frontendFlag;
         }
 
-        // Laravel Boost should be disabled during "laravel new"
-        // This will be taken care of by the orchestration process
+        // Always disable Boost during scaffolding (handled by orchestration) and avoid interactive npm prompts.
         $extraArgs[] = '--no-boost';
+        $extraArgs[] = '--no-node';
 
-        // Always scaffold with sqlite first to ensure offline installer migrations succeed;
+        // Always scaffold with sqlite first to ensure migrations succeed without a running database;
         // LaraKube pre-provisions Plex database/redis/S3 and reconfigures .env during orchestration.
         $extraArgs[] = '--database=sqlite';
 
         $interactive = $this->installerCanPrompt((bool) $this->option('no-interaction'), ! app()->runningUnitTests() && stream_isatty(STDIN));
 
-        if (! $interactive) {
-            $extraArgs[] = '--no-interaction';
-        }
-
         $extraFlags = implode(' ', $extraArgs);
         $ttyFlag = $interactive ? '-it ' : '';
 
-        $pkgCommand = $this->getNodeInstallationCommand($image);
         $baseDir = dirname($projectPath);
-        $script = BuilderImage::laravelNewScript($prebuilt, $pkgCommand, $appName, $extraFlags);
+        $script = BuilderImage::laravelNewScript($prebuilt, $appName, $extraFlags);
 
         $cmd = "$runtime run --rm {$ttyFlag}-v $baseDir:/var/www/html -e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false --user root $image ".
                "sh -c '$script'";
