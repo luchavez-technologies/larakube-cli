@@ -66,6 +66,7 @@ class FrameworkCatalog
             'deployable' => $framework->isDeployable(),
             'hidden' => $framework->isHidden(),
             'comingSoon' => $framework->comingSoon(),
+            'beta' => $framework->isBeta(),
             'command' => $framework->scaffoldCommand(),
             'args' => $framework->scaffoldArgs(),
             // `init` on an existing project asks for the Let's Encrypt email for these.
@@ -158,6 +159,7 @@ class FrameworkCatalog
 
         return match ($framework) {
             AppFramework::LARAVEL => [...$fields, $this->email(), ...$this->laravelFields()],
+            AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST => [...$fields, $this->email(), ...$this->laravelCliFields()],
             AppFramework::STATAMIC => [...$fields, $this->email(), ...$this->statamicFields()],
             AppFramework::NEXTJS => [...$fields, ...$this->nextjsFields()],
             AppFramework::VITE => [...$fields, $this->template('Template', 'react-ts', [
@@ -266,6 +268,49 @@ class FrameworkCatalog
         $fields = [];
 
         foreach ((new LaravelQuestions)->all() as $question) {
+            $field = [
+                'key' => $question['key'],
+                'type' => $question['multiple'] ? 'multiselect' : 'select',
+                'label' => $question['label'],
+                'required' => ! $question['nullable'] && ! $question['multiple'],
+                'multiple' => $question['multiple'],
+                'nullable' => $question['nullable'],
+                'default' => $question['default'],
+                'options' => $question['options'],
+            ];
+
+            foreach (['conflicts', 'requiresFeature'] as $extra) {
+                if (isset($question[$extra])) {
+                    $field[$extra] = $question[$extra];
+                }
+            }
+
+            $fields[] = $field + $this->laravelRules($question['key']) + $this->laravelSuggestion($question['key']);
+
+            if ($question['key'] === 'frontend') {
+                $fields[] = $this->teamsField();
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Fields for Laravel CLI frameworks (PHP, Go, Rust) — shared questions
+     * without PHP-specific ones (server, PHP version, OS, package manager).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function laravelCliFields(): array
+    {
+        $fields = [];
+
+        foreach ((new LaravelQuestions)->all() as $question) {
+            // Skip PHP-specific questions for Go/Rust
+            if (in_array($question['key'], ['server', 'php', 'os', 'packageManager'], true)) {
+                continue;
+            }
+
             $field = [
                 'key' => $question['key'],
                 'type' => $question['multiple'] ? 'multiselect' : 'select',

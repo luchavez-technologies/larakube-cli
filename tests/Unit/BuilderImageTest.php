@@ -16,7 +16,8 @@ test('a prebuilt builder only runs the Laravel CLI, a plain image installs the p
     expect($prebuilt)->toBe('laravel new my-app --php --no-boost')
         ->and($fallback)->toContain('https://github.com/laravel/cli-releases/releases/download/'.BuilderImage::LARAVEL_CLI_VERSION.'/sha256.sum')
         ->and($fallback)->toContain('sha256sum -c -')
-        ->and($fallback)->toContain('install -m 0755 "$tmp/laravel" /usr/local/bin/laravel')
+        ->and($fallback)->toContain('bin=$(find "$tmp" -type f -name laravel | head -n1)')
+        ->and($fallback)->toContain('install -m 0755 "$bin" /usr/local/bin/laravel')
         ->and($fallback)->toContain('laravel new my-app --php --no-boost')
         ->and($fallback)->not->toContain('composer global require laravel/installer')
         ->and($fallback)->not->toContain('curl | sh');

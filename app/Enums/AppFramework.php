@@ -19,6 +19,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::FASTAPI => 'FastAPI',
             self::SPRINGBOOT => 'Spring Boot',
             self::DOTNET => '.NET Core',
+            self::LARAVEL_GO => 'Laravel Go',
+            self::LARAVEL_RUST => 'Laravel Rust',
             self::GIN => 'Gin (Go)',
             self::AXUM => 'Axum (Rust)',
             self::NESTJS => 'NestJS',
@@ -43,6 +45,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::ADONISJS => 'TypeScript-first MVC web framework for Node.js.',
             self::SPRINGBOOT => 'Production-ready Java application framework.',
             self::DOTNET => 'Cross-platform, high-performance .NET web application.',
+            self::LARAVEL_GO => 'A Laravel application built with Go (Inertia, Vite, queues, scheduler).',
+            self::LARAVEL_RUST => 'A Laravel application built with Rust (Inertia, Vite, queues, scheduler).',
             self::GIN => 'Ultra-fast HTTP web framework written in Go.',
             self::AXUM => 'Ergonomic and modular web framework built with Tokio and Rust.',
             self::VITE => 'A single-page app, served as static files.',
@@ -72,6 +76,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::NESTJS, self::ADONISJS => 'Node',
             self::SPRINGBOOT => 'Java',
             self::DOTNET => '.NET',
+            self::LARAVEL_GO => 'Go',
+            self::LARAVEL_RUST => 'Rust',
             self::GIN => 'Go',
             self::AXUM => 'Rust',
             self::ASTRO => 'Astro',
@@ -83,7 +89,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function scaffoldCommand(): string
     {
         return match ($this) {
-            self::LARAVEL => 'new',
+            self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST => 'new',
             self::DOCUSAURUS => 'docs:new',
             default => "{$this->value}:new",
         };
@@ -114,6 +120,22 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         return in_array($this, [self::LARAVEL, self::STATAMIC], true);
     }
 
+    /** Laravel-family apps (PHP, Go, Rust) that share Laravel app semantics (DB/queue/scheduler/migrations). */
+    public function isLaravelApp(): bool
+    {
+        return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC], true);
+    }
+
+    public function isLaravelCliFramework(): bool
+    {
+        return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST], true);
+    }
+
+    public function isBeta(): bool
+    {
+        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true);
+    }
+
     /** Offered in the CLI but kept out of pickers, for now. */
     public function isHidden(): bool
     {
@@ -123,6 +145,17 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function comingSoon(): bool
     {
         return false;
+    }
+
+    /** The Laravel CLI language flag for scaffolding, or null for non-Laravel-CLI frameworks. */
+    public function laravelCliLanguageFlag(): ?string
+    {
+        return match ($this) {
+            self::LARAVEL => '--php',
+            self::LARAVEL_GO => '--go',
+            self::LARAVEL_RUST => '--rust',
+            default => null,
+        };
     }
 
     /** What a UI draws for it: an id a renderer knows, or later a URL. */
@@ -162,7 +195,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function supportedCacheDrivers(): array
     {
         return match ($this) {
-            self::LARAVEL, self::STATAMIC => [
+            self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC => [
                 CacheDriver::REDIS,
                 CacheDriver::MEMCACHED,
                 CacheDriver::DATABASE,
@@ -207,6 +240,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::WORDPRESS => '/wp/wp-includes/version.php',
             self::NEXTJS => '/api/health',
             self::SPRINGBOOT => '/actuator/health',
+            self::LARAVEL_GO, self::LARAVEL_RUST => '/up',
             self::DJANGO, self::FASTAPI, self::DOTNET, self::GIN, self::AXUM, self::NESTJS, self::ADONISJS => '/healthz',
             self::ASTRO, self::VITE, self::DOCUSAURUS => '/',
         };
@@ -266,6 +300,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::NESTJS, self::NEXTJS => 3000,
             self::ADONISJS => 3333,
             self::DJANGO, self::FASTAPI => 8000,
+            self::LARAVEL_GO, self::LARAVEL_RUST => 8000,
             self::GIN, self::AXUM, self::SPRINGBOOT, self::DOTNET => 8080,
             default => 80,
         };
@@ -280,8 +315,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::DJANGO, self::FASTAPI => WorkspaceRuntime::PYTHON,
             self::SPRINGBOOT => WorkspaceRuntime::JAVA,
             self::DOTNET => WorkspaceRuntime::DOTNET,
-            self::GIN => WorkspaceRuntime::GO,
-            self::AXUM => WorkspaceRuntime::RUST,
+            self::LARAVEL_GO, self::GIN => WorkspaceRuntime::GO,
+            self::LARAVEL_RUST, self::AXUM => WorkspaceRuntime::RUST,
         };
     }
 
@@ -294,7 +329,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function devPorts(): array
     {
         return match ($this) {
-            self::LARAVEL, self::STATAMIC => [['name' => 'App', 'port' => 8000], ['name' => 'Vite', 'port' => 5173]],
+            self::LARAVEL, self::STATAMIC, self::LARAVEL_GO, self::LARAVEL_RUST => [['name' => 'App', 'port' => 8000], ['name' => 'Vite', 'port' => 5173]],
             self::WORDPRESS, self::DJANGO, self::FASTAPI => [['name' => 'App', 'port' => 8000]],
             self::NEXTJS, self::NESTJS, self::DOCUSAURUS => [['name' => 'App', 'port' => 3000]],
             self::ADONISJS => [['name' => 'App', 'port' => 3333]],
@@ -310,6 +345,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     {
         return match ($this) {
             self::LARAVEL, self::STATAMIC => 'composer run dev',
+            self::LARAVEL_GO => 'go run .',
+            self::LARAVEL_RUST => 'cargo run',
             self::WORDPRESS => 'php -S 0.0.0.0:8000 -t web',
             self::NEXTJS, self::ASTRO, self::VITE => 'npm run dev',
             self::NESTJS => 'npm run start:dev',
@@ -332,6 +369,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function migrateCommand(bool $hasPrisma): ?string
     {
         return match ($this) {
+            self::LARAVEL_GO, self::LARAVEL_RUST => './app migrate --force',
             self::NESTJS => $hasPrisma ? 'npx --yes prisma@6 migrate deploy' : null,
             default => null,
         };
@@ -340,7 +378,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Whether dependencies come from npm, so CI audits them with `npm audit`. */
     public function usesNpm(): bool
     {
-        return $this->isStaticSpa() || in_array($this, [self::NEXTJS, self::NESTJS, self::ADONISJS], true);
+        return $this->isStaticSpa() || in_array($this, [self::NEXTJS, self::NESTJS, self::ADONISJS, self::LARAVEL_GO, self::LARAVEL_RUST], true);
     }
 
     public function isStaticSpa(): bool
@@ -512,7 +550,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     {
         return match ($this) {
             // Laravel and Statamic ship their browser assets through Vite too.
-            self::VITE, self::LARAVEL, self::STATAMIC => ['VITE_'],
+            self::VITE, self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC => ['VITE_'],
             self::ASTRO => ['PUBLIC_'],
             self::NEXTJS => ['NEXT_PUBLIC_'],
             default => [],
@@ -526,6 +564,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     {
         return match ($this) {
             self::LARAVEL, self::STATAMIC => 'php artisan',
+            self::LARAVEL_GO, self::LARAVEL_RUST => './app',
             self::WORDPRESS => 'wp',
             self::NEXTJS, self::NESTJS => 'node',
             self::ADONISJS => 'node ace',
@@ -557,6 +596,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     {
         return match ($this) {
             self::LARAVEL, self::STATAMIC => 'php artisan key:generate --no-interaction',
+            self::LARAVEL_GO, self::LARAVEL_RUST => null,
             default => null,
         };
     }
@@ -644,7 +684,9 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::FASTAPI => [['main.py']],
             self::SPRINGBOOT => [['build.gradle.kts'], ['pom.xml']],
             self::DOTNET => [['Program.cs']],
+            self::LARAVEL_GO => [['go.mod']],
             self::GIN => [['go.mod']],
+            self::LARAVEL_RUST => [['Cargo.toml']],
             self::AXUM => [['Cargo.toml']],
             self::NESTJS => [['nest-cli.json']],
             self::ADONISJS => [['adonisrc.ts'], ['adonisrc.js']],
@@ -738,6 +780,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     case FASTAPI = 'fastapi';
     case SPRINGBOOT = 'springboot';
     case DOTNET = 'dotnet';
+    case LARAVEL_GO = 'laravel-go';
+    case LARAVEL_RUST = 'laravel-rust';
     case GIN = 'gin';
     case AXUM = 'axum';
     case NESTJS = 'nestjs';

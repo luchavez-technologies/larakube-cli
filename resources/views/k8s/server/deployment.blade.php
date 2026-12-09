@@ -57,10 +57,11 @@ spec:
             - secretRef:
                 name: laravel-secrets
 @endif
+@php($sqliteMount = in_array($framework, [\App\Enums\AppFramework::LARAVEL_GO, \App\Enums\AppFramework::LARAVEL_RUST], true) ? '/app/storage' : '/app/prisma')
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)
           volumeMounts:
             - name: sqlite-data
-              mountPath: /app/prisma
+              mountPath: {{ $sqliteMount }}
 @endif
 @endif
       containers:
@@ -120,10 +121,11 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 10
+@php($sqliteMount = in_array($framework, [\App\Enums\AppFramework::LARAVEL_GO, \App\Enums\AppFramework::LARAVEL_RUST], true) ? '/app/storage' : '/app/prisma')
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)
           volumeMounts:
             - name: sqlite-data
-              mountPath: /app/prisma
+              mountPath: {{ $sqliteMount }}
 @endif
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)
       volumes:

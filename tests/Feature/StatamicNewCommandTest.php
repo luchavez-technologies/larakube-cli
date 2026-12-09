@@ -8,8 +8,10 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 // ── AppFramework Enum Tests ──────────────────────────────────────────────────
 
 test('AppFramework has the expected cases', function (): void {
-    expect(AppFramework::cases())->toHaveCount(15)
+    expect(AppFramework::cases())->toHaveCount(17)
         ->and(AppFramework::LARAVEL->value)->toBe('laravel')
+        ->and(AppFramework::LARAVEL_GO->value)->toBe('laravel-go')
+        ->and(AppFramework::LARAVEL_RUST->value)->toBe('laravel-rust')
         ->and(AppFramework::STATAMIC->value)->toBe('statamic')
         ->and(AppFramework::WORDPRESS->value)->toBe('wordpress')
         ->and(AppFramework::NEXTJS->value)->toBe('nextjs');

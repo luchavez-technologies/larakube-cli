@@ -17,6 +17,13 @@ final class BuilderImage
 
     public const PYTHON_VERSIONS = ['3.12'];
 
+    public const GO_VERSIONS = ['1.27'];
+
+    public const RUST_VERSIONS = ['1.100'];
+
+    /** Pinned Laravel CLI release used by scaffolding fallback installs. */
+    public const LARAVEL_CLI_VERSION = 'v0.5.2';
+
     /** The PHP builder (Laravel installer, Statamic CLI, Node, Bun) for a PHP version, or null when none is published. */
     public static function php(string $version): ?string
     {
@@ -29,16 +36,37 @@ final class BuilderImage
         return in_array($version, self::PYTHON_VERSIONS, true) ? self::REGISTRY.'/python:'.$version : null;
     }
 
-    /** Pinned Laravel CLI release used by scaffolding fallback installs. */
-    public const LARAVEL_CLI_VERSION = 'v0.5.2';
+    /** The Go builder (Go toolchain, Node, Laravel CLI) for a Go version, or null when none is published. */
+    public static function go(string $version): ?string
+    {
+        return in_array($version, self::GO_VERSIONS, true) ? self::REGISTRY.'/go:'.$version : null;
+    }
+
+    /** The Rust builder (Rust toolchain, Node, Laravel CLI) for a Rust version, or null when none is published. */
+    public static function rust(string $version): ?string
+    {
+        return in_array($version, self::RUST_VERSIONS, true) ? self::REGISTRY.'/rust:'.$version : null;
+    }
 
     /**
      * What runs inside the container. A builder image already has the Laravel CLI on the PATH.
      * The plain base image downloads the pinned Laravel CLI binary (checksum-verified) instead.
+     *
+     * NOTE (2026-12-08): Laravel CLI v0.5.2 publishes aarch64-unknown-linux-gnu but no
+     * aarch64-unknown-linux-musl asset. On Alpine arm64 we install gcompat so the gnu binary
+     * runs. If a future Laravel CLI release adds aarch64-unknown-linux-musl, prefer it on
+     * Alpine and drop the gcompat workaround (here and in larakube-builder php/Dockerfile).
+     *
+     * @param  'php'|'go'|'rust'  $language
      */
-    public static function laravelNewScript(bool $prebuilt, string $appName, string $flags): string
+    public static function laravelNewScript(bool $prebuilt, string $appName, string $flags, string $language = 'php'): string
     {
-        $new = "laravel new {$appName} --php {$flags}";
+        $langFlag = match ($language) {
+            'go' => '--go',
+            'rust' => '--rust',
+            default => '--php',
+        };
+        $new = trim("laravel new {$appName} {$langFlag} {$flags}");
 
         if ($prebuilt) {
             return $new;
@@ -51,7 +79,8 @@ final class BuilderImage
             'set -eu',
             'arch=$(uname -m)',
             'case "$arch" in x86_64|amd64) target=x86_64-unknown-linux-musl ;; aarch64|arm64) target=aarch64-unknown-linux-gnu ;; *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; esac',
-            "artifact=laravel-cli-\${target}.tar.xz",
+            'if [ "$target" = "aarch64-unknown-linux-gnu" ] && command -v apk >/dev/null 2>&1; then apk add --no-cache gcompat >/dev/null; fi',
+            'artifact=laravel-cli-${target}.tar.xz',
             "url={$base}/\${artifact}",
             "sum_url={$base}/sha256.sum",
             'tmp=$(mktemp -d)',
@@ -59,7 +88,8 @@ final class BuilderImage
             'curl -fsSL "$sum_url" -o "$tmp/sha256.sum"',
             '(cd "$tmp" && grep " \*$artifact\$" sha256.sum | sha256sum -c -)',
             'tar -xJf "$tmp/$artifact" -C "$tmp"',
-            'install -m 0755 "$tmp/laravel" /usr/local/bin/laravel',
+            'bin=$(find "$tmp" -type f -name laravel | head -n1)',
+            'install -m 0755 "$bin" /usr/local/bin/laravel',
             'rm -rf "$tmp"',
             $new,
         ]);

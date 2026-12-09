@@ -28,12 +28,14 @@ use App\Traits\InteractsWithDynamicOptions;
 use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
+use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\StreamsProcessOutput;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Str;
 
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\info;
+use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
@@ -42,7 +44,7 @@ use Symfony\Component\Console\Input\InputOption;
 
 class NewCommand extends Command
 {
-    use CheckPrerequisites, GathersInfrastructureConfig, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithDynamicOptions, InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, StreamsProcessOutput;
+    use CheckPrerequisites, GathersInfrastructureConfig, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithDynamicOptions, InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, RequiresFlagsWhenNonInteractive, StreamsProcessOutput;
 
     /**
      * Native `laravel new` PHP options (Laravel CLI, e.g. v0.5.2), declared here so Symfony
@@ -94,7 +96,10 @@ class NewCommand extends Command
     protected $signature = 'new {name? : The name of the app}
                             {--fast : Skip the LaraKube wizard and use ideal defaults}
                             {--email= : Email for Let\'s Encrypt certificates (skips the email prompt)}
-                            {--no-plex : Skip Plex Commons auto-provisioning and use self-hosted databases}';
+                            {--no-plex : Skip Plex Commons auto-provisioning and use self-hosted databases}
+                            {--php : Scaffold a Laravel PHP application}
+                            {--go : Scaffold a Laravel Go application}
+                            {--rust : Scaffold a Laravel Rust application}';
 
     /**
      * The console command description.
@@ -146,14 +151,33 @@ class NewCommand extends Command
         $config = $this->buildConfigFromFlags();
         $config->setIsScaffolding(true);
 
+        // Language selection (PHP, Go, Rust) — required for headless runs.
+        $language = $this->selectLanguage();
+        $config->framework = match ($language) {
+            'go' => AppFramework::LARAVEL_GO,
+            'rust' => AppFramework::LARAVEL_RUST,
+            default => AppFramework::LARAVEL,
+        };
+
         if (! $this->applyEmailOption($config)) {
             return 1;
         }
 
-        $config = $this->gatherConfig($config);
+        if ($language === 'php') {
+            $config = $this->gatherConfig($config);
+        }
 
-        // Architectural Guard: FrankenPHP + SQLite
-        if ($config->getServerVariation() === ServerVariation::FRANKENPHP && in_array(DatabaseDriver::SQLITE, $config->getDatabases())) {
+        // Preserve framework chosen by language selection.
+        $config->framework = match ($language) {
+            'go' => AppFramework::LARAVEL_GO,
+            'rust' => AppFramework::LARAVEL_RUST,
+            default => AppFramework::LARAVEL,
+        };
+
+        // Architectural Guard: FrankenPHP + SQLite (PHP only)
+        if ($config->framework === AppFramework::LARAVEL
+            && $config->getServerVariation() === ServerVariation::FRANKENPHP
+            && in_array(DatabaseDriver::SQLITE, $config->getDatabases())) {
             $this->laraKubeError('Architectural Incompatibility Detected:');
             $this->line('  FrankenPHP keeps persistent workers that lock SQLite files, causing issues for other pods.');
             $this->newLine();
@@ -166,8 +190,6 @@ class NewCommand extends Command
                 return 1;
             }
         }
-
-        $config->framework = AppFramework::LARAVEL;
         $config->setName(Str::slug($inputName));
 
         $appName = $config->getName();
@@ -319,11 +341,15 @@ class NewCommand extends Command
 
         $uid = $this->hostUid();
         $gid = $this->hostGid();
-        $image = $config->getPhpImage(true);
 
-        // A published builder image already has Node and the installer. Without one (an older PHP, or
-        // the registry not reachable) the plain base image is used and set up on each run, as before.
-        $builder = BuilderImage::php($config->getPhpVersion()->value);
+        // Language-specific setup
+        $isPhp = $config->framework === AppFramework::LARAVEL;
+        $isGo = $config->framework === AppFramework::LARAVEL_GO;
+        $isRust = $config->framework === AppFramework::LARAVEL_RUST;
+
+        // Select builder image based on language
+        $language = $isGo ? 'go' : ($isRust ? 'rust' : 'php');
+        $builder = $this->selectBuilderImage($config, $language);
         $prebuilt = false;
 
         if ($builder !== null) {
@@ -339,15 +365,17 @@ class NewCommand extends Command
         if ($prebuilt) {
             $image = $builder;
         } else {
-            $this->laraKubeInfo("Pulling builder image: $image...");
-            $this->pullImage($image);
+            $fallbackImage = $isPhp ? $config->getPhpImage(true) : ($isGo ? 'docker.io/library/golang:1.27-bookworm' : 'docker.io/library/rust:1.100-bookworm');
+            $this->laraKubeInfo("Pulling builder image: $fallbackImage...");
+            $this->pullImage($fallbackImage);
+            $image = $fallbackImage;
         }
 
         $runtime = $this->containerRuntime();
 
         // Skip LaraKube-specific flags (Dynamic from Enums)
         $larakubeFlags = array_merge(
-            ['fast', 'force', 'no-interaction', 'no-plex', 'email'],
+            ['fast', 'force', 'no-interaction', 'no-plex', 'email', 'php', 'go', 'rust'],
             Blueprint::getCommandOptions(),
             array_column(CacheDriver::getCommandOptionArrays(), 'name'),
             DeploymentStrategy::getCommandOptions(),
@@ -382,13 +410,19 @@ class NewCommand extends Command
             $extraArgs[] = $frontendFlag;
         }
 
-        // Always disable Boost during scaffolding (handled by orchestration) and avoid interactive npm prompts.
-        $extraArgs[] = '--no-boost';
-        $extraArgs[] = '--no-node';
+        // Language-specific scaffolding flags
+        if ($isPhp) {
+            // Always disable Boost during scaffolding (handled by orchestration) and avoid interactive npm prompts.
+            $extraArgs[] = '--no-boost';
+            $extraArgs[] = '--no-node';
 
-        // Always scaffold with sqlite first to ensure migrations succeed without a running database;
-        // LaraKube pre-provisions Plex database/redis/S3 and reconfigures .env during orchestration.
-        $extraArgs[] = '--database=sqlite';
+            // Always scaffold with sqlite first to ensure migrations succeed without a running database;
+            // LaraKube pre-provisions Plex database/redis/S3 and reconfigures .env during orchestration.
+            $extraArgs[] = '--database=sqlite';
+        } else {
+            // Go/Rust: no --database flag (they use DATABASE_URL), no Boost/node flags
+            $extraArgs[] = '--no-node';
+        }
 
         $interactive = $this->installerCanPrompt((bool) $this->option('no-interaction'), ! app()->runningUnitTests() && stream_isatty(STDIN));
 
@@ -396,9 +430,10 @@ class NewCommand extends Command
         $ttyFlag = $interactive ? '-it ' : '';
 
         $baseDir = dirname($projectPath);
-        $script = BuilderImage::laravelNewScript($prebuilt, $appName, $extraFlags);
+        $script = BuilderImage::laravelNewScript($prebuilt, $appName, $extraFlags, $language);
 
-        $cmd = "$runtime run --rm {$ttyFlag}-v $baseDir:/var/www/html -e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false --user root $image ".
+        $workdir = $isPhp ? '/var/www/html' : '/app';
+        $cmd = "$runtime run --rm {$ttyFlag}-v $baseDir:$workdir -e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false --user root $image ".
                "sh -c '$script'";
 
         $this->runInteractive($cmd);
@@ -408,7 +443,60 @@ class NewCommand extends Command
         // could silently no-op (notably on WSL) and leave a root-owned project you'd need
         // sudo to manage. Uses the host user's real uid/gid (see InteractsWithDocker::hostUid).
         if (is_dir($projectPath)) {
-            $this->runStreaming("$runtime run --rm -v $baseDir:/var/www/html --user root -e SHOW_WELCOME_MESSAGE=false $image chown -R {$this->containerChownSpec($uid, $gid)} /var/www/html/$appName");
+            $this->runStreaming("$runtime run --rm -v $baseDir:$workdir --user root -e SHOW_WELCOME_MESSAGE=false $image chown -R {$this->containerChownSpec($uid, $gid)} $workdir/$appName");
         }
+    }
+
+    /**
+     * Select the appropriate builder image for the given language.
+     */
+    private function selectBuilderImage(ConfigData $config, string $language): ?string
+    {
+        return match ($language) {
+            'go' => BuilderImage::go('1.27'),
+            'rust' => BuilderImage::rust('1.100'),
+            default => BuilderImage::php($config->getPhpVersion()->value),
+        };
+    }
+
+    /**
+     * Select the Laravel language (PHP, Go, or Rust).
+     * In headless mode, a language flag is required.
+     */
+    private function selectLanguage(): string
+    {
+        $php = $this->option('php');
+        $go = $this->option('go');
+        $rust = $this->option('rust');
+
+        $given = array_filter(['php' => $php, 'go' => $go, 'rust' => $rust], fn ($value) => (bool) $value);
+        if (count($given) > 1) {
+            $this->laraKubeError('Only one of --php, --go, --rust may be given.');
+
+            throw new \Symfony\Component\Console\Exception\RuntimeException('Only one of --php, --go, --rust may be given.');
+        }
+
+        if (count($given) === 1) {
+            return array_key_first($given);
+        }
+
+        if (! $this->input->isInteractive()) {
+            throw new \App\Exceptions\MissingFlagException(
+                flag: 'php|go|rust',
+                purpose: 'choose the Laravel language to scaffold',
+                example: 'larakube new my-app --go --no-interaction',
+            );
+        }
+
+        // Interactive: ask the user.
+        return select(
+            label: 'Which Laravel language would you like?',
+            options: [
+                'php' => 'Laravel (PHP)',
+                'go' => 'Laravel Go (Go)',
+                'rust' => 'Laravel Rust (Rust)',
+            ],
+            default: 'php',
+        );
     }
 }

@@ -44,6 +44,14 @@ final class EnvKeyClassifier
         $override = $this->overrides()[$key] ?? [];
         $matchedPrefix = $this->matchingBuildPrefix($key);
 
+        // Laravel Go/Rust use DATABASE_URL for database connection (secret)
+        if (($this->framework === AppFramework::LARAVEL_GO || $this->framework === AppFramework::LARAVEL_RUST)
+            && $key === 'DATABASE_URL') {
+            if (! array_key_exists('secret', $override)) {
+                $override['secret'] = true;
+            }
+        }
+
         if ($this->framework->isStaticSpa()) {
             $hasSecretOverride = array_key_exists('secret', $override);
             $hasBuildOverride = array_key_exists('build', $override);
