@@ -1,0 +1,64 @@
+# Written by `pun migrate` from pint.json.
+[extensions]
+pest = "on"
+phpunit = "on"
+carbon = "on"
+mockery = "on"
+
+[format]
+preset = "laravel"
+
+[format.rules]
+"imports/fully-qualified-strict-types" = true
+"imports/ordered" = { sort = "alphabetical" }
+"arrays/trailing-comma-multiline" = { elements = ["arrays", "arguments", "parameters", "match"] }
+"imports/global-namespace" = { import-classes = true, import-constants = true, import-functions = true }
+
+[lint]
+sets = ["pest/coding-style"]
+exclude = ["rector.php"]
+
+[lint.rules]
+"refactor/rename-phpdoc-tag" = "error"
+"functions/no-unused-closure-use" = "error"
+"style/no-alias-function" = "error"
+"statements/no-empty" = "error"
+"phpdoc/no-superfluous-tags" = { allow-mixed = true }
+"functions/no-unreachable-default-argument-value" = "error"
+"imports/no-unused" = "error"
+"control-flow/no-useless-return" = "error"
+"style/require-ordered-traits" = "error"
+"phpunit/require-method-casing" = { case = "snake-case" }
+"phpunit/require-protected-setup" = "error"
+"phpdoc/no-access" = "error"
+"phpdoc/no-package" = "error"
+"phpdoc/no-useless-inheritdoc" = "error"
+"classes/prefer-self-in-final" = "error"
+"classes/require-member-order" = { order = ["use_trait", "constant_public", "constant_protected", "constant_private", "property_public", "property_protected", "property_private", "construct", "method_public", "method_protected", "method_private"] }
+"types/add-closure-void-return" = "error"
+"dead-code/no-unused-foreach-key" = "error"
+"complexity/no-phpdoc-class-case-mismatch" = "error"
+"refactor/rename-function" = { split = "explode", join = "implode", sizeof = "count", chop = "rtrim", doubleval = "floatval", gzputs = "gzwrite", fputs = "fwrite", ini_alter = "ini_set", is_double = "is_float", is_integer = "is_int", is_long = "is_int", is_real = "is_float", is_writeable = "is_writable", key_exists = "array_key_exists", pos = "current", strchr = "strstr", mbstrcut = "mb_strcut", mbstrlen = "mb_strlen", mbstrpos = "mb_strpos", mbstrrpos = "mb_strrpos", mbsubstr = "mb_substr" }
+"dead-code/no-duplicate-array-key" = "off"
+"laravel/no-useless-value-call" = "off"
+"laravel/no-useless-with-call" = "off"
+
+[[lint.overrides]]
+files = ["app"]
+rules = { "dead-code/no-duplicate-array-key" = "error", "laravel/no-useless-value-call" = "error", "laravel/no-useless-with-call" = "error" }
+
+[analyse]
+preset = "phpstan/level_0"
+paths = ["app"]
+
+[[analyse.ignore]]
+rule = "undefined/method"
+identifier = "method.notFound"
+
+[[analyse.ignore]]
+rule = "laravel/no-env-outside-config"
+identifier = "larastan.noEnvCallsOutsideOfConfig"
+
+[[analyse.ignore]]
+rule = "laravel/undefined-console-input"
+identifier = "larastan.console.undefinedOption"
