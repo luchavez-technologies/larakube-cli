@@ -102,7 +102,6 @@ test('non-Laravel scaffolders correctly do NOT offer Laravel features', function
     // is meaningless there, so the missing prompt is right, not a gap.
     foreach ([
         'app/Commands/Wordpress/WordpressNewCommand.php',
-        'app/Commands/Gin/GinNewCommand.php',
         'app/Commands/Django/DjangoNewCommand.php',
     ] as $file) {
         expect((string) file_get_contents(base_path($file)))->not->toContain('LaravelFeature::getSelectOptions');

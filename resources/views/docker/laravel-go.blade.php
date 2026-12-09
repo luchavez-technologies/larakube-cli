@@ -27,12 +27,12 @@ COPY . .
 
 {{-- CGO_ENABLED=0 for static binary; adjust if SQLite/CGO deps are needed --}}
 ENV CGO_ENABLED=0
-RUN go build -trimpath -ldflags="-s -w" -o /out/app .
+RUN mkdir -p /out && go build -trimpath -ldflags="-s -w" -o /out/app .
 
 ############################################
 # Runtime
 ############################################
-FROM ghcr.io/luchavez-technologies/larakube-runtime/go:1.27-runtime AS runtime
+FROM ghcr.io/luchavez-technologies/larakube-runtime/go:1.27-runtime AS deploy
 
 COPY --from=go-builder /out/app /app/app
 COPY --from=node-builder /src/public /app/public

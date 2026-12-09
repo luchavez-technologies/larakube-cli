@@ -21,24 +21,46 @@ spec:
             - containerPort: {{ $driver->dbPort() }}
           env:
             - name: MYSQL_DATABASE
+@if($envSecret ?? null)
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $envSecret }}
+                  key: DB_DATABASE
+@else
               valueFrom:
                 configMapKeyRef:
                   name: laravel-config
                   key: DB_DATABASE
+@endif
             - name: MYSQL_USER
+@if($envSecret ?? null)
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $envSecret }}
+                  key: DB_USERNAME
+@else
               valueFrom:
                 configMapKeyRef:
                   name: laravel-config
                   key: DB_USERNAME
+@endif
             - name: MYSQL_PASSWORD
               valueFrom:
                 secretKeyRef:
+@if($envSecret ?? null)
+                  name: {{ $envSecret }}
+@else
                   name: laravel-secrets
+@endif
                   key: DB_PASSWORD
             - name: MYSQL_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:
+@if($envSecret ?? null)
+                  name: {{ $envSecret }}
+@else
                   name: laravel-secrets
+@endif
                   key: DB_PASSWORD
           readinessProbe:
             tcpSocket:

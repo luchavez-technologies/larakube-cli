@@ -6,6 +6,16 @@ namespace: {{ $namespace }}
 resources:
   - namespace.yaml
   - deployment.yaml
+@if($workerCommand)
+  - worker-deployment.yaml
+@endif
+@if($schedulerCommand)
+  - scheduler-cronjob.yaml
+@endif
+@if($selfHostedDatabase)
+  - database.yaml
+  - database-volumes.yaml
+@endif
   - service.yaml
   - ingress.yaml
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)

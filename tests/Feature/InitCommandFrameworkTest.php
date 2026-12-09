@@ -167,8 +167,8 @@ test('an existing server app is adopted with its own image and the server-app ma
             ->and(glob("{$project}/.infrastructure/k8s/overlays/local/preview/deployment.yaml"))->not->toBeEmpty();
     });
 })->with([
-    'gin' => ['gin', ['go.mod' => "module site\n\ngo 1.23\n", 'main.go' => 'package main'], 'Dockerfile.gin'],
-    'axum' => ['axum', ['Cargo.toml' => "[package]\nname = \"site\"\nversion = \"0.1.0\"\n", 'src/../main.rs' => 'fn main() {}'], 'Dockerfile.axum'],
+    'Laravel Go' => ['laravel-go', ['go.mod' => "module site\n\ngo 1.27\n\nrequire github.com/laravel/framework-go v0.1.0\n", 'main.go' => 'package main'], 'Dockerfile.laravel-go'],
+    'Laravel Rust' => ['laravel-rust', ['Cargo.toml' => "[package]\nname = \"site\"\nversion = \"0.1.0\"\n\n[dependencies]\nlaravel-rust = \"0.1\"\n", 'main.rs' => 'fn main() {}'], 'Dockerfile.laravel-rust'],
     'spring boot' => ['springboot', ['build.gradle.kts' => '', 'settings.gradle.kts' => 'rootProject.name = "site"'], 'Dockerfile.springboot'],
     '.NET' => ['dotnet', ['Program.cs' => '', 'site.csproj' => '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>'], 'Dockerfile.dotnet'],
 ]);

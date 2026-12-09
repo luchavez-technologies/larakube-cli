@@ -385,13 +385,28 @@ class PlexJoinCommand extends Command
                 $dbConfig = 'plex-'.$dbService;
                 if ($this->databaseEngineMounted($kubectl) && $this->kubernetesAuthEnabled($kubectl)) {
                     $roleName = 'tenant-'.$tenant;
+                    $databaseUrlTemplate = null;
+                    if ($config->framework?->usesDatabaseUrl() && ($dbDriver = $config->getDatabase()) !== null) {
+                        $tenantDbEnv = $this->commonsEnvValues($tenant, $password, $redisIndex, $services);
+                        if (isset($tenantDbEnv['DB_HOST'], $tenantDbEnv['DB_DATABASE'])) {
+                            $databaseUrlTemplate = $dbDriver->connectionUrlTemplate(
+                                (string) $tenantDbEnv['DB_HOST'],
+                                (string) $tenantDbEnv['DB_DATABASE'],
+                            );
+                        }
+                    }
                     // registerStaticRole()'s POST is idempotent — a no-op for
                     // an already-registered role's password. That's correct
                     // here: joining/re-joining should never reset a
                     // credential as a side effect. An explicit reset is
                     // plex:rotate's job (rotateStaticRole), not this one's.
                     if ($this->registerStaticRole($kubectl, $roleName, $dbConfig, $tenant, '168h')
-                        && $this->wireTenantDbSecret($kubectl, $targetNs, $roleName)) {
+                        && $this->wireTenantDbSecret(
+                            $kubectl,
+                            $targetNs,
+                            $roleName,
+                            databaseUrlTemplate: $databaseUrlTemplate,
+                        )) {
                         $dbHandledByOpenBao = true;
                     } else {
                         $this->laraKubeWarn("Could not wire OpenBao rotation for '{$tenant}'s DB password — falling back to .env.");
@@ -399,6 +414,20 @@ class PlexJoinCommand extends Command
                 }
                 if (! $dbHandledByOpenBao) {
                     $this->pushClusterSecret($kubectl, 'DB_PASSWORD', $password, $env);
+                    if ($config->framework?->usesDatabaseUrl() && ($dbDriver = $config->getDatabase()) !== null) {
+                        $tenantDbEnv = $this->commonsEnvValues($tenant, $password, $redisIndex, $services);
+                        if (isset($tenantDbEnv['DB_HOST'], $tenantDbEnv['DB_DATABASE'], $tenantDbEnv['DB_USERNAME'])) {
+                            $databaseUrl = $dbDriver->connectionUrl(
+                                (string) $tenantDbEnv['DB_USERNAME'],
+                                $password,
+                                (string) $tenantDbEnv['DB_HOST'],
+                                (string) $tenantDbEnv['DB_DATABASE'],
+                            );
+                            if ($databaseUrl !== null) {
+                                $this->pushClusterSecret($kubectl, 'DATABASE_URL', $databaseUrl, $env);
+                            }
+                        }
+                    }
                 }
             }
             // S3 keys are NOT synced into a Kubernetes Secret here. A tenant-scoped
@@ -525,6 +554,18 @@ class PlexJoinCommand extends Command
     protected function writeTenantConfig(string $projectPath, ConfigData $config, string $env, string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null, bool $dbHandledByOpenBao = false): void
     {
         $values = $this->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search);
+        $database = $config->getDatabase();
+        if ($config->framework?->usesDatabaseUrl()
+            && $database !== null
+            && in_array($database->commonsServiceName(), $services, true)
+            && isset($values['DB_HOST'], $values['DB_DATABASE'], $values['DB_USERNAME'], $values['DB_PASSWORD'])) {
+            $values['DATABASE_URL'] = $database->connectionUrl(
+                (string) $values['DB_USERNAME'],
+                (string) $values['DB_PASSWORD'],
+                (string) $values['DB_HOST'],
+                (string) $values['DB_DATABASE'],
+            ) ?? '';
+        }
 
         // Not just omitted from what's WRITTEN — actively stripped from what's
         // already there. Omission alone leaves a stale DB_PASSWORD line from
@@ -534,6 +575,10 @@ class PlexJoinCommand extends Command
         if ($dbHandledByOpenBao) {
             unset($values['DB_PASSWORD']);
             $removeKeys[] = 'DB_PASSWORD';
+            if ($config->framework?->usesDatabaseUrl()) {
+                unset($values['DATABASE_URL']);
+                $removeKeys[] = 'DATABASE_URL';
+            }
         }
 
         // Local reads .env (what the hostPath-mounted pod loads); cloud envs use

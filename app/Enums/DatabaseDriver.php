@@ -41,6 +41,8 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
      */
     public const PGVECTOR_IMAGE = 'pgvector/pgvector:0.8.7-pg17-trixie';
 
+    private const SELF_HOSTED_PASSWORD = 'larakubesecretpassword';
+
     public function getPodName(?ConfigData $config = null): string
     {
         return $this->value;
@@ -304,12 +306,24 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
     public function getSecretEnvironmentVariables(?ConfigData $config = null, string $environment = 'local'): array
     {
         if ($this === self::SQLITE) {
-            return [];
+            return $config?->framework?->usesDatabaseUrl()
+                ? ['DATABASE_URL' => $this->connectionUrl('', '', '', '')]
+                : [];
         }
 
         $envs = [
-            'DB_PASSWORD' => 'larakubesecretpassword',
+            'DB_PASSWORD' => self::SELF_HOSTED_PASSWORD,
         ];
+
+        if ($config?->framework?->usesDatabaseUrl()) {
+            $public = $this->getPublicEnvironmentVariables($config, $environment);
+            $envs['DATABASE_URL'] = $this->connectionUrl(
+                (string) ($public['DB_USERNAME'] ?? ''),
+                self::SELF_HOSTED_PASSWORD,
+                (string) ($public['DB_HOST'] ?? $this->dbHost()),
+                (string) ($public['DB_DATABASE'] ?? 'laravel'),
+            ) ?? '';
+        }
 
         if ($this === self::MONGODB) {
             $host = $config ? $config->getInternalFqdn($this, $environment) : 'mongodb';
@@ -380,6 +394,53 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
             self::SQLITE => null,
             default => null,
         };
+    }
+
+    public function databaseUrlScheme(): ?string
+    {
+        return match ($this) {
+            self::MYSQL, self::MARIADB => 'mysql',
+            self::POSTGRESQL => 'postgresql',
+            default => null,
+        };
+    }
+
+    public function connectionUrl(string $username, string $password, string $host, string $database): ?string
+    {
+        if ($this === self::SQLITE) {
+            return 'file:./storage/database.sqlite';
+        }
+
+        $scheme = $this->databaseUrlScheme();
+        if ($scheme === null) {
+            return null;
+        }
+
+        return sprintf(
+            '%s://%s:%s@%s:%d/%s',
+            $scheme,
+            rawurlencode($username),
+            rawurlencode($password),
+            $host,
+            $this->dbPort(),
+            rawurlencode($database),
+        );
+    }
+
+    public function connectionUrlTemplate(string $host, string $database): ?string
+    {
+        $scheme = $this->databaseUrlScheme();
+        if ($scheme === null) {
+            return null;
+        }
+
+        return sprintf(
+            '%s://{{ .username }}:{{ .password }}@%s:%d/%s',
+            $scheme,
+            $host,
+            $this->dbPort(),
+            rawurlencode($database),
+        );
     }
 
     public function isExternal(): bool

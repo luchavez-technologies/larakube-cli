@@ -18,8 +18,8 @@ test('requiresEnvFile returns false for static SPAs and true for server framewor
         ->and(AppFramework::FASTAPI->requiresEnvFile())->toBeTrue()
         ->and(AppFramework::SPRINGBOOT->requiresEnvFile())->toBeTrue()
         ->and(AppFramework::DOTNET->requiresEnvFile())->toBeTrue()
-        ->and(AppFramework::GIN->requiresEnvFile())->toBeTrue()
-        ->and(AppFramework::AXUM->requiresEnvFile())->toBeTrue()
+        ->and(AppFramework::LARAVEL_GO->requiresEnvFile())->toBeTrue()
+        ->and(AppFramework::LARAVEL_RUST->requiresEnvFile())->toBeTrue()
         ->and(AppFramework::NESTJS->requiresEnvFile())->toBeTrue()
         ->and(AppFramework::ADONISJS->requiresEnvFile())->toBeTrue();
 });
@@ -33,8 +33,8 @@ test('postEnvSetupCommand returns key:generate for Laravel and Statamic and null
         ->and(AppFramework::FASTAPI->postEnvSetupCommand())->toBeNull()
         ->and(AppFramework::SPRINGBOOT->postEnvSetupCommand())->toBeNull()
         ->and(AppFramework::DOTNET->postEnvSetupCommand())->toBeNull()
-        ->and(AppFramework::GIN->postEnvSetupCommand())->toBeNull()
-        ->and(AppFramework::AXUM->postEnvSetupCommand())->toBeNull()
+        ->and(AppFramework::LARAVEL_GO->postEnvSetupCommand())->toBeNull()
+        ->and(AppFramework::LARAVEL_RUST->postEnvSetupCommand())->toBeNull()
         ->and(AppFramework::NESTJS->postEnvSetupCommand())->toBeNull()
         ->and(AppFramework::ADONISJS->postEnvSetupCommand())->toBeNull()
         ->and(AppFramework::VITE->postEnvSetupCommand())->toBeNull()
@@ -85,8 +85,8 @@ test('hasMissingDependencies detects missing vendor and node_modules appropriate
         ->and(AppFramework::DOCUSAURUS->hasMissingDependencies($nodePath, $nodeConfig))->toBeFalse();
 
     // Compiled / server apps: return false
-    expect(AppFramework::GIN->hasMissingDependencies($nodePath, $nodeConfig))->toBeFalse()
-        ->and(AppFramework::AXUM->hasMissingDependencies($nodePath, $nodeConfig))->toBeFalse()
+    expect(AppFramework::LARAVEL_GO->hasMissingDependencies($nodePath, $nodeConfig))->toBeFalse()
+        ->and(AppFramework::LARAVEL_RUST->hasMissingDependencies($nodePath, $nodeConfig))->toBeFalse()
         ->and(AppFramework::DJANGO->hasMissingDependencies($nodePath, $nodeConfig))->toBeFalse();
 
     $dir->delete();
@@ -158,6 +158,7 @@ test('localPersistentVolumeNames returns storage and data PVs for PHP and empty 
             'my-app-laravel-storage-pv',
         ])
         ->and(AppFramework::NEXTJS->localPersistentVolumeNames('my-app', $nextConfig))->toBeEmpty()
-        ->and(AppFramework::GIN->localPersistentVolumeNames('my-app', $nextConfig))->toBeEmpty()
+        ->and(AppFramework::LARAVEL_GO->localPersistentVolumeNames('my-app', $nextConfig))->toBeEmpty()
+        ->and(AppFramework::LARAVEL_RUST->localPersistentVolumeNames('my-app', $nextConfig))->toBeEmpty()
         ->and(AppFramework::VITE->localPersistentVolumeNames('my-app', $nextConfig))->toBeEmpty();
 });

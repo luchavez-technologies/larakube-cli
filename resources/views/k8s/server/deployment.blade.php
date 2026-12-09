@@ -40,8 +40,14 @@ spec:
       imagePullSecrets:
         - name: {{ $pullSecret }}
 @endif
-@if($migrate)
+@if($waitForDatabase || $migrate)
       initContainers:
+@if($waitForDatabase)
+        - name: wait-for-database
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z -w 2 {{ $config->getDatabase()->getPodName($config) }} {{ $config->getDatabase()->dbPort() }}; do echo 'Waiting for database...'; sleep 2; done"]
+@endif
+@if($migrate)
         - name: migrate
           image: {{ $config->getName() }}:latest
           imagePullPolicy: IfNotPresent
@@ -50,6 +56,9 @@ spec:
 @if($envSecret)
             - secretRef:
                 name: {{ $envSecret }}
+            - secretRef:
+                name: laravel-secrets
+                optional: true
 @else
             - configMapRef:
                 name: laravel-config
@@ -62,6 +71,7 @@ spec:
           volumeMounts:
             - name: sqlite-data
               mountPath: {{ $sqliteMount }}
+@endif
 @endif
 @endif
       containers:
@@ -77,6 +87,9 @@ spec:
 @if($envSecret)
             - secretRef:
                 name: {{ $envSecret }}
+            - secretRef:
+                name: laravel-secrets
+                optional: true
 @else
             - configMapRef:
                 name: laravel-config

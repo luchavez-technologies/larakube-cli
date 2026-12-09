@@ -42,8 +42,8 @@ class WslBridge
         'shell', 'test', 'logs', 'tunnel',
         // Local project scaffolding & local image builds
         'new', 'docs:new',
-        'adonisjs:new', 'astro:new', 'axum:new', 'django:new', 'dotnet:new', 'fastapi:new',
-        'gin:new', 'nestjs:new', 'nextjs:new', 'next:new', 'springboot:new', 'statamic:new', 'vite:new', 'wordpress:new', 'wp:new',
+        'adonisjs:new', 'astro:new', 'django:new', 'dotnet:new', 'fastapi:new',
+        'nestjs:new', 'nextjs:new', 'next:new', 'springboot:new', 'statamic:new', 'vite:new', 'wordpress:new', 'wp:new',
         'clone', 'init', 'purge', 'build', 'static:build', 'smoke',
         // Local companions, features & shares
         'companion:add', 'companion:remove', 'companion:start', 'companion:stop', 'companion:update', 'companion:list',

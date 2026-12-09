@@ -25,6 +25,7 @@ trait WiresTenantDbSecrets
         string $roleName,
         string $secretName = 'laravel-secrets',
         string $passwordKey = 'DB_PASSWORD',
+        ?string $databaseUrlTemplate = null,
     ): bool {
         $kube = Kubectl::fromPrefix($kubectl);
 
@@ -44,6 +45,7 @@ trait WiresTenantDbSecrets
             'secretName' => $secretName,
             'roleName' => $roleName,
             'passwordKey' => $passwordKey,
+            'databaseUrlTemplate' => $databaseUrlTemplate,
         ])->render();
 
         $temporaryDirectory = TemporaryDirectory::make();

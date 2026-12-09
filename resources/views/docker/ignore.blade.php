@@ -30,7 +30,7 @@ web/app/uploads/*
 # Build output: the image restores and publishes it itself.
 bin
 obj
-@elseif($config->framework === \App\Enums\AppFramework::AXUM)
+@elseif($config->framework === \App\Enums\AppFramework::LARAVEL_RUST)
 # Build output: the image compiles for its own platform.
 target
 @elseif($config->framework === \App\Enums\AppFramework::SPRINGBOOT)

@@ -131,7 +131,7 @@ test('the catalog names its categories, each framework\'s fixed arguments and wh
 test('every server framework asks database, cache, storage and search from one shared list', function (): void {
     $catalog = collect(newFrameworksCatalog())->keyBy('slug');
 
-    foreach (['django', 'fastapi', 'nestjs', 'adonisjs', 'springboot', 'dotnet', 'gin', 'axum'] as $slug) {
+    foreach (['django', 'fastapi', 'nestjs', 'adonisjs', 'springboot', 'dotnet'] as $slug) {
         $fields = collect($catalog[$slug]['fields'])->keyBy('key');
 
         $defaultDb = $slug === 'nestjs' ? 'sqlite' : 'postgres';
@@ -184,7 +184,7 @@ test('the server stack questions are answered by flags, then by --fast, and neve
 test('apps that join the Commons by default offer an opt-out and say which choices are shared', function (): void {
     $catalog = collect(newFrameworksCatalog())->keyBy('slug');
 
-    foreach (['laravel', 'statamic', 'wordpress', 'nextjs'] as $slug) {
+    foreach (['laravel', 'laravel-go', 'laravel-rust', 'statamic', 'wordpress', 'nextjs'] as $slug) {
         $fields = collect($catalog[$slug]['fields'])->keyBy('key');
         $optOut = collect($catalog[$slug]['fields'])->firstWhere('role', 'commons-opt-out');
 
@@ -197,7 +197,7 @@ test('apps that join the Commons by default offer an opt-out and say which choic
 
     expect($postgres['commons'])->toBe('postgres');
 
-    foreach (['django', 'gin', 'vite'] as $slug) {
+    foreach (['django', 'fastapi', 'vite'] as $slug) {
         expect(collect($catalog[$slug]['fields'])->firstWhere('role', 'commons-opt-out'))->toBeNull();
     }
 });

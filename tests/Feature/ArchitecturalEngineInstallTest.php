@@ -49,7 +49,12 @@ test('a non-PHP app gets no composer, artisan or Laravel JS step', function (App
     expect($host->ran)->toBe([]);
 
     $dir->delete();
-})->with([AppFramework::NEXTJS, AppFramework::DJANGO, AppFramework::GIN]);
+})->with([
+    AppFramework::NEXTJS,
+    AppFramework::DJANGO,
+    AppFramework::LARAVEL_GO,
+    AppFramework::LARAVEL_RUST,
+]);
 
 test('a non-PHP app still gets the components\' env values', function (): void {
     $dir = TemporaryDirectory::make();

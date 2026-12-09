@@ -29,12 +29,14 @@ COPY . .
 
 # The stub's timestamp must not make cargo think the real sources are unchanged.
 RUN touch src/main.rs && cargo build --release \
-    && cp target/release/{{ $config->getName() }} /out/app
+    && mkdir -p /out \
+    && BIN="$(find target/release -maxdepth 1 -type f -executable ! -name '*.so' ! -name '*-*' | head -n1)" \
+    && cp "${BIN:-target/release/{{ $config->getName() }}}" /out/app
 
 ############################################
 # Runtime
 ############################################
-FROM ghcr.io/luchavez-technologies/larakube-runtime/rust:1.100-runtime AS runtime
+FROM ghcr.io/luchavez-technologies/larakube-runtime/rust:1.100-runtime AS deploy
 
 COPY --from=rust-builder /out/app /app/app
 COPY --from=node-builder /src/public /app/public

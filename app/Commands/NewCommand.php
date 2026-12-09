@@ -40,6 +40,7 @@ use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
 use Random\RandomException;
+use RuntimeException;
 use Symfony\Component\Console\Input\InputOption;
 
 class NewCommand extends Command
@@ -158,6 +159,9 @@ class NewCommand extends Command
             'rust' => AppFramework::LARAVEL_RUST,
             default => AppFramework::LARAVEL,
         };
+        if (! $this->configureDatabaseForFramework($config)) {
+            return 1;
+        }
 
         if (! $this->applyEmailOption($config)) {
             return 1;
@@ -213,6 +217,10 @@ class NewCommand extends Command
             $this->laraKubeError('Failed to create Laravel application.');
 
             return 1;
+        }
+
+        if ($config->framework === AppFramework::LARAVEL_GO || $config->framework === AppFramework::LARAVEL_RUST) {
+            $this->ensureLaravelCliAppKey($projectPath);
         }
 
         $scaffolded = $this->withSpin('Orchestrating infrastructure manifests...', function () use ($config): void {
@@ -447,6 +455,27 @@ class NewCommand extends Command
         }
     }
 
+    protected function configureDatabaseForFramework(ConfigData $config): bool
+    {
+        $framework = $config->framework;
+        if (! $framework?->usesDatabaseUrl()) {
+            return true;
+        }
+
+        $database = $config->getDatabase()
+            ?? $config->getDatabases()[0]
+            ?? DatabaseDriver::POSTGRESQL;
+        if (! in_array($database, $framework->supportedDatabaseDrivers(), true)) {
+            $this->laraKubeError("{$framework->getLabel()} does not support the {$database->getLabel()} database driver.");
+
+            return false;
+        }
+
+        $config->setDatabase($database);
+
+        return true;
+    }
+
     /**
      * Select the appropriate builder image for the given language.
      */
@@ -457,6 +486,30 @@ class NewCommand extends Command
             'rust' => BuilderImage::rust('1.100'),
             default => BuilderImage::php($config->getPhpVersion()->value),
         };
+    }
+
+    private function ensureLaravelCliAppKey(string $projectPath): void
+    {
+        $envPath = "{$projectPath}/.env";
+        if (! is_file($envPath)) {
+            $examplePath = "{$projectPath}/.env.example";
+            if (! is_file($examplePath)) {
+                throw new RuntimeException('The Laravel CLI scaffold did not create an .env or .env.example file.');
+            }
+
+            if (! copy($examplePath, $envPath)) {
+                throw new RuntimeException('Could not create .env from .env.example.');
+            }
+        }
+
+        $existingKey = $this->readDotEnv($envPath)['APP_KEY'] ?? '';
+        if ($existingKey !== '' && $existingKey !== 'base64:') {
+            return;
+        }
+
+        $this->syncEnvFile($projectPath, [
+            'APP_KEY' => 'base64:'.base64_encode(random_bytes(32)),
+        ]);
     }
 
     /**

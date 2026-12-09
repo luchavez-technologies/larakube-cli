@@ -1,6 +1,6 @@
 # Laravel Go and Laravel Rust replace Gin and Axum; the Laravel CLI replaces `laravel/installer`
 
-**Status:** approved to build, not started. Written for Antigravity.
+**Status:** approved; implementation is in progress. CLI work remains local and unpublished.
 
 **Repos:**
 - **cli:** most of the work (framework integration, Dockerfile templates, manifests, tests).
@@ -10,7 +10,7 @@
 - **larakube-workspace:** only if local development needs it. The owner pushes that repo, never an agent.
 - **desktop:** nothing. Its framework list comes from `larakube new:frameworks --json`.
 
-**ADR:** CLI ADR 0051, written in Phase 2.
+**ADR:** [CLI ADR 0051](../docs/decisions/0051-laravel-go-and-rust.md).
 
 ---
 
@@ -271,11 +271,11 @@ The docs status changes to `verified` only after this passes.
 
 ## Phase 0 findings
 
-(Antigravity fills this in.)
+Live container verification is still pending. The builder image publication and Go/Rust runtime images have not been confirmed, so do not mark either framework verified yet.
 
 ## Progress
 
-- [ ] Phase 0: try it for real
-- [ ] Phase 1: the Laravel CLI replaces `laravel/installer`
-- [ ] Phase 2: Laravel Go and Laravel Rust (ADR 0051)
-- [ ] Phase 3: remove Gin and Axum (same release as Phase 2)
+- [ ] Phase 0: try it for real — blocked on published builder/runtime images and owner-run container checks.
+- [x] Phase 1: the Laravel CLI replaces `laravel/installer` — local CLI commit `ba788544`; not pushed.
+- [ ] Phase 2: Laravel Go and Laravel Rust (ADR 0051) — CLI wiring, manifests, tests, and docs are implemented locally; format, static analysis, and the full CLI suite pass. Live verification remains blocked on published images and owner-run container checks.
+- [x] Phase 3: remove Gin and Axum (same release as Phase 2) — CLI commands/templates/tests and docs/catalog entries are removed; the full CLI suite passes.

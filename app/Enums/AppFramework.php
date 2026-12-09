@@ -21,8 +21,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::DOTNET => '.NET Core',
             self::LARAVEL_GO => 'Laravel Go',
             self::LARAVEL_RUST => 'Laravel Rust',
-            self::GIN => 'Gin (Go)',
-            self::AXUM => 'Axum (Rust)',
             self::NESTJS => 'NestJS',
             self::ADONISJS => 'AdonisJS',
             self::ASTRO => 'Astro',
@@ -47,8 +45,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::DOTNET => 'Cross-platform, high-performance .NET web application.',
             self::LARAVEL_GO => 'A Laravel application built with Go (Inertia, Vite, queues, scheduler).',
             self::LARAVEL_RUST => 'A Laravel application built with Rust (Inertia, Vite, queues, scheduler).',
-            self::GIN => 'Ultra-fast HTTP web framework written in Go.',
-            self::AXUM => 'Ergonomic and modular web framework built with Tokio and Rust.',
             self::VITE => 'A single-page app, served as static files.',
             self::ASTRO => 'A content site, served as static files.',
             self::DOCUSAURUS => 'A documentation site, served as static files.',
@@ -78,8 +74,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::DOTNET => '.NET',
             self::LARAVEL_GO => 'Go',
             self::LARAVEL_RUST => 'Rust',
-            self::GIN => 'Go',
-            self::AXUM => 'Rust',
             self::ASTRO => 'Astro',
             self::DOCUSAURUS => 'Docs',
         };
@@ -112,7 +106,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function joinsCommons(): bool
     {
-        return in_array($this, [self::LARAVEL, self::STATAMIC, self::WORDPRESS, self::NEXTJS], true);
+        return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC, self::WORDPRESS, self::NEXTJS], true);
     }
 
     public function isLaravel(): bool
@@ -129,6 +123,32 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function isLaravelCliFramework(): bool
     {
         return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST], true);
+    }
+
+    public function usesDatabaseUrl(): bool
+    {
+        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true);
+    }
+
+    public function consoleCommand(string $command): ?string
+    {
+        return match ($this) {
+            self::LARAVEL_GO, self::LARAVEL_RUST => './app '.$command,
+            self::LARAVEL, self::STATAMIC => 'php artisan '.$command,
+            default => null,
+        };
+    }
+
+    public function runsQueueWorkers(?ConfigData $config = null): bool
+    {
+        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true)
+            && $config?->hasFeature(LaravelFeature::QUEUES);
+    }
+
+    public function runsScheduler(?ConfigData $config = null): bool
+    {
+        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true)
+            && $config?->hasFeature(LaravelFeature::TASK_SCHEDULING);
     }
 
     public function isBeta(): bool
@@ -241,7 +261,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::NEXTJS => '/api/health',
             self::SPRINGBOOT => '/actuator/health',
             self::LARAVEL_GO, self::LARAVEL_RUST => '/up',
-            self::DJANGO, self::FASTAPI, self::DOTNET, self::GIN, self::AXUM, self::NESTJS, self::ADONISJS => '/healthz',
+            self::DJANGO, self::FASTAPI, self::DOTNET, self::NESTJS, self::ADONISJS => '/healthz',
             self::ASTRO, self::VITE, self::DOCUSAURUS => '/',
         };
     }
@@ -254,9 +274,9 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function isDeployable(): bool
     {
         return in_array($this, [
-            self::LARAVEL, self::STATAMIC, self::WORDPRESS,
+            self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC, self::WORDPRESS,
             self::NEXTJS, self::NESTJS,
-            self::SPRINGBOOT, self::DOTNET, self::GIN, self::AXUM,
+            self::SPRINGBOOT, self::DOTNET,
             self::ASTRO, self::VITE, self::DOCUSAURUS,
         ], true);
     }
@@ -301,7 +321,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::ADONISJS => 3333,
             self::DJANGO, self::FASTAPI => 8000,
             self::LARAVEL_GO, self::LARAVEL_RUST => 8000,
-            self::GIN, self::AXUM, self::SPRINGBOOT, self::DOTNET => 8080,
+            self::SPRINGBOOT, self::DOTNET => 8080,
             default => 80,
         };
     }
@@ -315,8 +335,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::DJANGO, self::FASTAPI => WorkspaceRuntime::PYTHON,
             self::SPRINGBOOT => WorkspaceRuntime::JAVA,
             self::DOTNET => WorkspaceRuntime::DOTNET,
-            self::LARAVEL_GO, self::GIN => WorkspaceRuntime::GO,
-            self::LARAVEL_RUST, self::AXUM => WorkspaceRuntime::RUST,
+            self::LARAVEL_GO => WorkspaceRuntime::GO,
+            self::LARAVEL_RUST => WorkspaceRuntime::RUST,
         };
     }
 
@@ -335,7 +355,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::ADONISJS => [['name' => 'App', 'port' => 3333]],
             self::ASTRO => [['name' => 'App', 'port' => 4321]],
             self::VITE => [['name' => 'App', 'port' => 5173]],
-            self::SPRINGBOOT, self::GIN, self::AXUM => [['name' => 'App', 'port' => 8081]],
+            self::SPRINGBOOT => [['name' => 'App', 'port' => 8081]],
             self::DOTNET => [['name' => 'App', 'port' => 5000]],
         };
     }
@@ -356,8 +376,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::FASTAPI => 'fastapi dev --host 0.0.0.0',
             self::SPRINGBOOT => "./gradlew bootRun --args='--server.port=8081'",
             self::DOTNET => 'dotnet watch run --urls http://0.0.0.0:5000',
-            self::GIN => 'PORT=8081 go run .',
-            self::AXUM => 'PORT=8081 cargo run',
         };
     }
 
@@ -369,7 +387,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function migrateCommand(bool $hasPrisma): ?string
     {
         return match ($this) {
-            self::LARAVEL_GO, self::LARAVEL_RUST => './app migrate --force',
+            self::LARAVEL_GO, self::LARAVEL_RUST => $this->consoleCommand('migrate --force'),
             self::NESTJS => $hasPrisma ? 'npx --yes prisma@6 migrate deploy' : null,
             default => null,
         };
@@ -572,8 +590,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::FASTAPI => 'python',
             self::SPRINGBOOT => 'java -jar app.jar',
             self::DOTNET => 'dotnet',
-            self::GIN => 'go run .',
-            self::AXUM => 'cargo run',
             self::ASTRO, self::VITE, self::DOCUSAURUS => 'npm run dev',
         };
     }
@@ -685,9 +701,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::SPRINGBOOT => [['build.gradle.kts'], ['pom.xml']],
             self::DOTNET => [['Program.cs']],
             self::LARAVEL_GO => [['go.mod']],
-            self::GIN => [['go.mod']],
             self::LARAVEL_RUST => [['Cargo.toml']],
-            self::AXUM => [['Cargo.toml']],
             self::NESTJS => [['nest-cli.json']],
             self::ADONISJS => [['adonisrc.ts'], ['adonisrc.js']],
             self::ASTRO => [['astro.config.mjs'], ['astro.config.ts'], ['astro.config.js']],
@@ -706,12 +720,20 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         // single source of truth, checked in priority order (most specific
         // first — a Next.js/NestJS/Adonis project can also carry a package.json
         // that would otherwise be ambiguous with a plain Node setup).
-        foreach ([self::NEXTJS, self::NESTJS, self::ADONISJS, self::DJANGO, self::FASTAPI, self::GIN, self::AXUM, self::SPRINGBOOT, self::DOTNET, self::DOCUSAURUS, self::ASTRO, self::VITE] as $case) {
+        foreach ([self::NEXTJS, self::NESTJS, self::ADONISJS, self::DJANGO, self::FASTAPI, self::SPRINGBOOT, self::DOTNET, self::DOCUSAURUS, self::ASTRO, self::VITE] as $case) {
             foreach ($case->markerFiles() as $files) {
                 if (self::allFilesExist($projectPath, $files)) {
                     return $case;
                 }
             }
+        }
+
+        if (self::hasLaravelRuntimeDependency("$projectPath/go.mod", self::LARAVEL_GO)) {
+            return self::LARAVEL_GO;
+        }
+
+        if (self::hasLaravelRuntimeDependency("$projectPath/Cargo.toml", self::LARAVEL_RUST)) {
+            return self::LARAVEL_RUST;
         }
 
         // WordPress: wp-config.php OR composer.json containing roots/bedrock
@@ -772,6 +794,24 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         return true;
     }
 
+    private static function hasLaravelRuntimeDependency(string $manifestPath, self $framework): bool
+    {
+        if (! is_file($manifestPath)) {
+            return false;
+        }
+
+        $manifest = file_get_contents($manifestPath);
+        if ($manifest === false) {
+            return false;
+        }
+
+        return match ($framework) {
+            self::LARAVEL_GO => preg_match('/^\s*(?:require\s+)?[^\s()]*laravel[^\s()]*\s+v[^\s]+/im', $manifest) === 1,
+            self::LARAVEL_RUST => preg_match('/^\s*[A-Za-z0-9_-]*laravel[A-Za-z0-9_-]*\s*=/im', $manifest) === 1,
+            default => false,
+        };
+    }
+
     case LARAVEL = 'laravel';    // Default (backwards-compatible when field omitted)
     case STATAMIC = 'statamic';
     case WORDPRESS = 'wordpress';
@@ -782,8 +822,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     case DOTNET = 'dotnet';
     case LARAVEL_GO = 'laravel-go';
     case LARAVEL_RUST = 'laravel-rust';
-    case GIN = 'gin';
-    case AXUM = 'axum';
     case NESTJS = 'nestjs';
     case ADONISJS = 'adonisjs';
     case ASTRO = 'astro';

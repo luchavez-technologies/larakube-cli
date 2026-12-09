@@ -55,6 +55,9 @@ spec:
 @else
         {{ $passwordKey ?? 'DB_PASSWORD' }}: "@{{ .password }}"
 @endif
+@if(!empty($databaseUrlTemplate))
+        DATABASE_URL: "{!! $databaseUrlTemplate !!}"
+@endif
   dataFrom:
   - sourceRef:
       generatorRef:

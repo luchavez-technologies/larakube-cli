@@ -215,7 +215,7 @@ test('handle() passes registerStaticRole\'s $roleName, not the bare $tenant, to 
 
     expect($src)->toContain('$roleName = \'tenant-\'.$tenant;')
         ->and($src)->toContain('registerStaticRole($kubectl, $roleName, $dbConfig, $tenant, \'168h\')')
-        ->and($src)->toContain('wireTenantDbSecret($kubectl, $targetNs, $roleName)')
+        ->and($src)->toMatch('/wireTenantDbSecret\(\s*\$kubectl,\s*\$targetNs,\s*\$roleName,\s*databaseUrlTemplate:/')
         ->and($src)->not->toContain('wireTenantDbSecret($kubectl, $targetNs, $tenant)');
 });
 
@@ -235,7 +235,7 @@ test('plex:join has no --rotate flag and never force-rotates a credential', func
         ->and($src)->not->toContain("option('rotate')")
         ->and($src)->not->toContain('$this->rotateStaticRole(') // no CALL to it — a comment pointing at plex:rotate is fine
         ->and($src)->toContain('registerStaticRole($kubectl, $roleName, $dbConfig, $tenant, \'168h\')')
-        ->and($src)->toContain('wireTenantDbSecret($kubectl, $targetNs, $roleName)');
+        ->and($src)->toMatch('/wireTenantDbSecret\(\s*\$kubectl,\s*\$targetNs,\s*\$roleName,\s*databaseUrlTemplate:/');
 });
 
 test('writeTenantConfig omits DB_PASSWORD from the env file when OpenBao already owns it', function (): void {

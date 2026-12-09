@@ -102,6 +102,8 @@ test('publicEnvPrefixes reflects what each bundle can actually read', function (
     expect(AppFramework::VITE->publicEnvPrefixes())->toBe(['VITE_'])
         // Laravel and Statamic ship browser assets through Vite too.
         ->and(AppFramework::LARAVEL->publicEnvPrefixes())->toBe(['VITE_'])
+        ->and(AppFramework::LARAVEL_GO->publicEnvPrefixes())->toBe(['VITE_'])
+        ->and(AppFramework::LARAVEL_RUST->publicEnvPrefixes())->toBe(['VITE_'])
         ->and(AppFramework::ASTRO->publicEnvPrefixes())->toBe(['PUBLIC_'])
         ->and(AppFramework::NEXTJS->publicEnvPrefixes())->toBe(['NEXT_PUBLIC_']);
 });
@@ -109,7 +111,7 @@ test('publicEnvPrefixes reflects what each bundle can actually read', function (
 test('server-rendered and prefix-less frameworks return an empty list', function (): void {
     // They read the environment directly; the caller emits the bare name.
     expect(AppFramework::DJANGO->publicEnvPrefixes())->toBeEmpty()
-        ->and(AppFramework::GIN->publicEnvPrefixes())->toBeEmpty()
+        ->and(AppFramework::SPRINGBOOT->publicEnvPrefixes())->toBeEmpty()
         // Docusaurus has no standard client-env prefix.
         ->and(AppFramework::DOCUSAURUS->publicEnvPrefixes())->toBeEmpty();
 });

@@ -1096,6 +1096,55 @@ trait GeneratesProjectInfrastructure
         $env = $this->readDotEnv($config->getPath().'/.env');
         $envSecret = $config->getName().'-'.$framework->value.'-secrets';
         $migrate = $framework->migrateCommand(file_exists($config->getPath().'/prisma/schema.prisma'));
+        $workerCommand = $framework->runsQueueWorkers($config)
+            ? $framework->consoleCommand('queue:work')
+            : null;
+        $schedulerCommand = $framework->runsScheduler($config)
+            ? $framework->consoleCommand('schedule:run')
+            : null;
+        $database = $config->getDatabase();
+        $previewDatabaseEnvironment = $framework->usesDatabaseUrl()
+            ? $database?->getEnvironmentVariables($config, 'local') ?? []
+            : [];
+        $hasInClusterDatabase = fn (string $environment): bool => $framework->usesDatabaseUrl()
+            && $database !== null
+            && $database !== DatabaseDriver::SQLITE
+            && ! in_array($database->value, $config->getExternallyHosted($environment), true);
+        $renderDatabase = function (string $directory, string $environment, ?string $secretName) use ($config, $database, $framework, $render): void {
+            if ($database === null) {
+                return;
+            }
+
+            if ($database === DatabaseDriver::SQLITE) {
+                $render("$directory/sqlite-pvc.yaml", 'k8s.server.sqlite-pvc', [
+                    'config' => $config,
+                    'environment' => $environment,
+                ]);
+
+                return;
+            }
+
+            if (! $framework->usesDatabaseUrl() || in_array($database->value, $config->getExternallyHosted($environment), true)) {
+                return;
+            }
+
+            $workloadView = $database->getWorkloadViewName();
+            $volumesView = $database->getStorageViewName();
+            if ($workloadView === null || $volumesView === null) {
+                return;
+            }
+
+            $render("$directory/database.yaml", $workloadView, [
+                'config' => $config,
+                'driver' => $database,
+                'envSecret' => $secretName,
+            ]);
+            $render("$directory/database-volumes.yaml", $volumesView, [
+                'config' => $config,
+                'driver' => $database,
+                'environment' => $environment,
+            ]);
+        };
 
         $previewData = [
             'config' => $config,
@@ -1105,17 +1154,31 @@ trait GeneratesProjectInfrastructure
             'hosts' => [$config->getServiceHost('preview', 'local')],
             'envSecret' => $envSecret,
             'migrate' => $migrate,
+            'workerCommand' => $workerCommand,
+            'schedulerCommand' => $schedulerCommand,
+            'workerName' => 'worker-preview',
+            'schedulerName' => 'scheduler-preview',
+            'webServiceName' => 'web-preview',
+            'waitForDatabase' => $hasInClusterDatabase('local'),
+            'selfHostedDatabase' => $hasInClusterDatabase('local'),
         ];
         $render('overlays/local/preview/kustomization.yaml', 'k8s.server.preview-kustomization', $previewData);
         $render('overlays/local/preview/deployment.yaml', 'k8s.server.deployment', $previewData);
+        $renderDatabase('overlays/local/preview', 'local', $envSecret);
+        if ($workerCommand !== null) {
+            $render('overlays/local/preview/worker-deployment.yaml', 'k8s.server.worker-deployment', $previewData);
+        }
+        if ($schedulerCommand !== null) {
+            $render('overlays/local/preview/scheduler-cronjob.yaml', 'k8s.server.scheduler-cronjob', $previewData);
+        }
         $render('overlays/local/preview/service.yaml', 'k8s.server.service', $previewData);
         $render('overlays/local/preview/ingress.yaml', 'k8s.server.ingress', $previewData);
-        if ($config->getDatabase() === DatabaseDriver::SQLITE) {
-            $render('overlays/local/preview/sqlite-pvc.yaml', 'k8s.server.sqlite-pvc', $previewData);
-        }
         $render('overlays/local/preview/secret.yaml', 'k8s.server.secret', [
             'envSecret' => $envSecret,
-            'secrets' => array_filter($env, fn ($value): bool => $value !== ''),
+            'secrets' => array_merge(
+                $previewDatabaseEnvironment,
+                array_filter($env, fn ($value): bool => $value !== ''),
+            ),
         ]);
 
         foreach ($config->getCloudEnvironments() as $cloudEnv) {
@@ -1127,15 +1190,26 @@ trait GeneratesProjectInfrastructure
                 'hosts' => $config->getWebHosts($cloudEnv),
                 'envSecret' => null,
                 'migrate' => $migrate,
+                'workerCommand' => $workerCommand,
+                'schedulerCommand' => $schedulerCommand,
+                'workerName' => $config->getName().'-'.$framework->value.'-worker',
+                'schedulerName' => $config->getName().'-'.$framework->value.'-scheduler',
+                'webServiceName' => $framework->workloadName((string) $config->getName()),
+                'waitForDatabase' => $hasInClusterDatabase($cloudEnv),
+                'selfHostedDatabase' => $hasInClusterDatabase($cloudEnv),
             ];
             $render("overlays/$cloudEnv/kustomization.yaml", 'k8s.server.cloud-kustomization', $cloudData);
             $render("overlays/$cloudEnv/namespace.yaml", 'k8s.overlays.production.namespace', $cloudData);
             $render("overlays/$cloudEnv/deployment.yaml", 'k8s.server.deployment', $cloudData);
+            $renderDatabase("overlays/$cloudEnv", $cloudEnv, null);
+            if ($workerCommand !== null) {
+                $render("overlays/$cloudEnv/worker-deployment.yaml", 'k8s.server.worker-deployment', $cloudData);
+            }
+            if ($schedulerCommand !== null) {
+                $render("overlays/$cloudEnv/scheduler-cronjob.yaml", 'k8s.server.scheduler-cronjob', $cloudData);
+            }
             $render("overlays/$cloudEnv/service.yaml", 'k8s.server.service', $cloudData);
             $render("overlays/$cloudEnv/ingress.yaml", 'k8s.server.ingress', $cloudData);
-            if ($config->getDatabase() === DatabaseDriver::SQLITE) {
-                $render("overlays/$cloudEnv/sqlite-pvc.yaml", 'k8s.server.sqlite-pvc', $cloudData);
-            }
         }
     }
 
