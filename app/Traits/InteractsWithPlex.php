@@ -18,9 +18,9 @@ use App\Services\Redis\RedisLogin;
 use App\Services\Redis\RedisLogins;
 use App\Services\Storage\StorageLogin;
 use App\Services\Storage\StorageLogins;
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Process\FakeInvokedProcess;
 use Illuminate\Process\InvokedProcess;
-use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
 
@@ -855,7 +855,7 @@ trait InteractsWithPlex
         // The spinner reports a thrown error (a timeout, say) itself, leaving no result.
         if (! $result instanceof ProcessResult) {
             $this->laraKubeError("Could not create the Commons S3 bucket '{$bucket}': {$driver->value} didn't answer.");
-            $this->laraKubeLine("  <fg=gray>Fix:</> check it runs (larakube plex:show), then run this command again.");
+            $this->laraKubeLine('  <fg=gray>Fix:</> check it runs (larakube plex:show), then run this command again.');
 
             return false;
         }

@@ -149,6 +149,14 @@ final class RedisLogins
         return $missing;
     }
 
+    /** Whether the running Valkey builds its ACL file from the owner Secret. */
+    public function valkeyReadsUsers(): bool
+    {
+        $volumes = $this->kube()->raw(['get', 'deploy', 'redis', '-n', PlexService::NAMESPACE, '-o', 'jsonpath={.spec.template.spec.volumes[*].secret.secretName}'])->output;
+
+        return in_array(self::OWNER_SECRET, preg_split('/\s+/', trim($volumes)) ?: [], true);
+    }
+
     /**
      * Whether every app workload in the namespace (one that loads the app's own `laravel-secrets`;
      * a Vite pod doesn't) loads the delivered login and has finished rolling out with it, so no
@@ -192,14 +200,6 @@ final class RedisLogins
         }
 
         return true;
-    }
-
-    /** Whether the running Valkey builds its ACL file from the owner Secret. */
-    public function valkeyReadsUsers(): bool
-    {
-        $volumes = $this->kube()->raw(['get', 'deploy', 'redis', '-n', PlexService::NAMESPACE, '-o', 'jsonpath={.spec.template.spec.volumes[*].secret.secretName}'])->output;
-
-        return in_array(self::OWNER_SECRET, preg_split('/\s+/', trim($volumes)) ?: [], true);
     }
 
     /** @return array<string, string> */
