@@ -68,8 +68,8 @@ test('Laravel Go and Rust expose only supported runtime and shared creation fiel
             ->and(array_column($fields['features']['options'], 'value'))->toBe(['queues', 'scheduler'])
             ->and(array_column($fields['cache']['options'], 'flag'))->toBe(['--cache=database', '--cache=redis'])
             ->and($fields['cache']['default'])->toBe('database')
-            ->and($fields['cache']['forcedWhen'][1])->toMatchArray(['when' => ['schedulerBackend' => 'redis'], 'value' => 'redis', 'by' => 'Redis scheduler locks'])
-            ->and($fields['cache']['forcedWhen'][1]['reason'])->toContain('keeps its locks in the app cache')
+            ->and($fields['cache']['forcedWhen'][1])->toMatchArray(['when' => ['schedulerBackend' => 'redis'], 'value' => 'redis', 'by' => 'scheduler locks'])
+            ->and($fields['cache']['forcedWhen'][1]['reason'])->toStartWith('Locked to Redis')
             ->and($fields['queueBackend']['visibleWhen'])->toBe(['features' => 'queues'])
             ->and($fields['schedulerBackend']['visibleWhen'])->toBe(['features' => 'scheduler'])
             ->and(array_column($fields['schedulerBackend']['options'], 'flag'))->toBe(['--scheduler=database', '--scheduler=redis']);
