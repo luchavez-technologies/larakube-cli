@@ -128,6 +128,12 @@ final class PlexService
             }
         }
 
+        // A saved image is LaraKube's own earlier pin, not a choice, when it is the same image
+        // repository: it moves to this build's pin, so plex:update can roll a new version out.
+        foreach ($resolved as $name => $service) {
+            $resolved[$name]['image'] = self::followPin($name, (string) $service['image'], (string) $defaults[$name]['image']);
+        }
+
         // The Commons Postgres runs the pgvector image so a Laravel AI tenant can
         // turn the extension on. One saved on the plain Postgres 17 image moves
         // to it: same major and Debian release, so the data folder carries over.
@@ -140,6 +146,33 @@ final class PlexService
             'version' => $spec['version'] ?? 1,
             'services' => $resolved,
         ];
+    }
+
+    /**
+     * The image a Commons service should run: this build's pin when the saved image is an earlier
+     * pin of the same repository, otherwise the saved image. Services that keep data only move
+     * within one major version, so their data folder stays readable. Meilisearch never moves on
+     * its own: a newer release can't open an older release's data without a dump and restore.
+     * A different repository is a custom image and is always kept. Pure.
+     */
+    public static function followPin(string $service, string $saved, string $pin): string
+    {
+        [$savedRepo, $savedTag] = self::splitImage($saved);
+        [$pinRepo, $pinTag] = self::splitImage($pin);
+
+        if ($saved === $pin || $savedRepo !== $pinRepo || $service === 'meilisearch') {
+            return $saved;
+        }
+
+        if (in_array($service, ['redis', 'headless-shell'], true)) {
+            return $pin;
+        }
+
+        // Same major and the same variant (-pg17-trixie, -alpine…): another Debian or libc release
+        // can change how text sorts, which quietly breaks Postgres indexes.
+        return self::majorOf($savedTag) !== null
+            && self::majorOf($savedTag) === self::majorOf($pinTag)
+            && self::variantOf($savedTag) === self::variantOf($pinTag) ? $pin : $saved;
     }
 
     /**
@@ -1033,6 +1066,29 @@ final class PlexService
     public function buildDropTenantSql(string $db, string $role): string
     {
         return (string) DatabaseDriver::POSTGRESQL->commonsDropSql($db, $role);
+    }
+
+    /** A tag without its leading version: "0.8.7-pg17-trixie" → "-pg17-trixie", "8.4" → "". */
+    private static function variantOf(string $tag): string
+    {
+        return (string) preg_replace('/^v?\d+(\.\d+)*/', '', $tag);
+    }
+
+    /** @return array{0: string, 1: string} repository (without a docker.io/library prefix) and tag */
+    private static function splitImage(string $image): array
+    {
+        $image = (string) preg_replace('#^docker\.io/(library/)?#', '', $image);
+        $colon = strrpos($image, ':');
+
+        return $colon === false || str_contains(substr($image, $colon), '/')
+            ? [$image, 'latest']
+            : [substr($image, 0, $colon), substr($image, $colon + 1)];
+    }
+
+    /** The first number in a tag. Postgres's own major sits in the variant (-pg17) for pgvector tags. */
+    private static function majorOf(string $tag): ?string
+    {
+        return preg_match('/^v?(\d+)/', $tag, $m) === 1 ? $m[1] : null;
     }
 
     /**
