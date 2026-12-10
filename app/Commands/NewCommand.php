@@ -438,7 +438,7 @@ class NewCommand extends Command
         $script = BuilderImage::laravelNewScript($prebuilt, $appName, $extraFlags, $language);
 
         $workdir = $isPhp ? '/var/www/html' : '/app';
-        $cmd = "$runtime run --rm {$ttyFlag}-v $baseDir:$workdir --workdir $workdir -e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false --user root $image ".
+        $cmd = "$runtime run --rm {$ttyFlag}-v $baseDir:$workdir --workdir $workdir ".BuilderImage::cacheArguments($language)." -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false --user root $image ".
                "sh -c '$script'";
 
         $this->runInteractive($cmd);

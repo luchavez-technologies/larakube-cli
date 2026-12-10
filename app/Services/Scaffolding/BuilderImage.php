@@ -24,6 +24,12 @@ final class BuilderImage
     /** Pinned Laravel CLI release used by scaffolding fallback installs. */
     public const LARAVEL_CLI_VERSION = 'v0.5.2';
 
+    /** Named volume that keeps package downloads between scaffolding runs. */
+    public const CACHE_VOLUME = 'larakube-scaffold-cache';
+
+    /** Named volume for the Cargo registry (Rust keeps it under CARGO_HOME, next to its own binaries). */
+    public const CARGO_CACHE_VOLUME = 'larakube-scaffold-cargo';
+
     /** The PHP builder (Laravel installer, Statamic CLI, Node, Bun) for a PHP version, or null when none is published. */
     public static function php(string $version): ?string
     {
@@ -93,6 +99,33 @@ final class BuilderImage
             'rm -rf "$tmp"',
             $new,
         ]);
+    }
+
+    /**
+     * Container arguments that point Composer, npm, Yarn, Bun and Go at a named volume, so a
+     * retried or second `larakube new` reuses what the first one downloaded. Rust gets the
+     * Cargo registry mounted in place, because moving CARGO_HOME would hide the toolchain.
+     *
+     * @param  'php'|'go'|'rust'  $language
+     */
+    public static function cacheArguments(string $language = 'php'): string
+    {
+        $root = '/larakube-cache';
+        $arguments = [
+            '-v '.self::CACHE_VOLUME.':'.$root,
+            "-e COMPOSER_CACHE_DIR={$root}/composer",
+            "-e npm_config_cache={$root}/npm",
+            "-e YARN_CACHE_FOLDER={$root}/yarn",
+            "-e BUN_INSTALL_CACHE_DIR={$root}/bun",
+            "-e GOMODCACHE={$root}/go/mod",
+            "-e GOCACHE={$root}/go/build",
+        ];
+
+        if ($language === 'rust') {
+            $arguments[] = '-v '.self::CARGO_CACHE_VOLUME.':/usr/local/cargo/registry';
+        }
+
+        return implode(' ', $arguments);
     }
 
     /** Why a pull failed, as the one line worth showing: the last thing the container engine said on stderr. */

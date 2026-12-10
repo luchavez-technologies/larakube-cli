@@ -61,3 +61,26 @@ test('a failed pull is explained by the last line the container engine printed',
     expect(BuilderImage::pullFailure("Trying to pull ghcr.io/x...\nError: initializing source docker://ghcr.io/x: unauthorized\n"))->toBe('Error: initializing source docker://ghcr.io/x: unauthorized')
         ->and(BuilderImage::pullFailure(''))->toBe('no reason was given');
 });
+
+test('scaffolding keeps package downloads in a named volume, and only Rust mounts the Cargo registry', function (): void {
+    $php = BuilderImage::cacheArguments('php');
+    $go = BuilderImage::cacheArguments('go');
+    $rust = BuilderImage::cacheArguments('rust');
+
+    expect($php)->toContain('-v larakube-scaffold-cache:/larakube-cache')
+        ->toContain('-e COMPOSER_CACHE_DIR=/larakube-cache/composer')
+        ->toContain('-e npm_config_cache=/larakube-cache/npm')
+        ->not->toContain('/dev/null')
+        ->not->toContain('cargo')
+        ->and($go)->toContain('-e GOMODCACHE=/larakube-cache/go/mod')
+        ->toContain('-e GOCACHE=/larakube-cache/go/build')
+        ->and($rust)->toContain('-v larakube-scaffold-cargo:/usr/local/cargo/registry')
+        ->not->toContain('CARGO_HOME');
+});
+
+test('new passes the download cache to the builder container', function (): void {
+    $source = (string) file_get_contents(base_path('app/Commands/NewCommand.php'));
+
+    expect($source)->toContain('BuilderImage::cacheArguments($language)')
+        ->not->toContain('COMPOSER_CACHE_DIR=/dev/null');
+});
