@@ -345,3 +345,18 @@ function databaseLoginWorksFakes(): array
         '*get secret database-login*--ignore-not-found*' => 'secret/database-login',
     ];
 }
+
+/**
+ * Process fakes under which an app's own S3 key on the Commons already exists, is mounted by
+ * SeaweedFS, and passes the signed check. Spread these BEFORE broader patterns.
+ *
+ * @return array<string, string>
+ */
+function storageLoginWorksFakes(): array
+{
+    return [
+        '*get deploy seaweedfs*secret.secretName*' => 'plex-public-buckets plex-s3-keys',
+        '*get secret plex-s3-keys*' => base64_encode('GKexisting'),
+        '*run s3-check-*' => '',
+    ];
+}

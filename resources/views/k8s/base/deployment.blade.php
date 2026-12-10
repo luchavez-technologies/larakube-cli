@@ -102,6 +102,12 @@ spec:
             - secretRef:
                 name: database-login
                 optional: true
+            - secretRef:
+                name: storage-login
+                optional: true
+            - secretRef:
+                name: redis-login
+                optional: true
           # Gate liveness/readiness behind startup so a slow first boot
           # (composer/artisan migrate before the server binds) can't be
           # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.

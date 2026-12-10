@@ -32,6 +32,12 @@ spec:
             - secretRef:
                 name: database-login
                 optional: true
+            - secretRef:
+                name: storage-login
+                optional: true
+            - secretRef:
+                name: redis-login
+                optional: true
           env:
             # Override Kubernetes auto-injected service discovery vars with ConfigMap values.
             # (Explicit env takes precedence over envFrom, which takes precedence over service links)
@@ -135,6 +141,12 @@ spec:
                     name: laravel-secrets
                 - secretRef:
                     name: database-login
+                    optional: true
+                - secretRef:
+                    name: storage-login
+                    optional: true
+                - secretRef:
+                    name: redis-login
                     optional: true
               env:
                 # Override Kubernetes service discovery auto-injection.

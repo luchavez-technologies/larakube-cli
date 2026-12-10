@@ -57,6 +57,7 @@ function plexJoinPublicStorageFakes(string $publicBuckets = '', bool $commonsSer
 {
     return [
         ...databaseLoginWorksFakes(),
+        ...storageLoginWorksFakes(),
         '*get deploy seaweedfs*' => Process::result(output: $commonsServesPublicBuckets ? 'plex-public-buckets' : ''),
         '*cluster-info*' => Process::result(output: 'Kubernetes control plane is running'),
         '*get configmap plex-commons*' => Process::result(output: (string) json_encode(['version' => 1, 'services' => [

@@ -406,8 +406,11 @@ final class PlexService
             // can carry); SeaweedFS tolerates either, so one rule fits all backends.
             $bucket = $this->plexBucketName($tenant);
             $values['FILESYSTEM_DISK'] = 's3';
-            $values['AWS_ACCESS_KEY_ID'] = $s3['access'];
-            $values['AWS_SECRET_ACCESS_KEY'] = $s3['secret'];
+            // A project's own key is delivered in its storage-login Secret instead.
+            if (isset($s3['access'], $s3['secret'])) {
+                $values['AWS_ACCESS_KEY_ID'] = $s3['access'];
+                $values['AWS_SECRET_ACCESS_KEY'] = $s3['secret'];
+            }
             $values['AWS_DEFAULT_REGION'] = 'us-east-1';
             $values['AWS_BUCKET'] = $bucket;
             $values['AWS_ENDPOINT'] = 'http://'.$s3['service'].'.'.$ns.'.svc.cluster.local:'.$s3['port'];

@@ -32,6 +32,12 @@ spec:
                 - secretRef:
                     name: database-login
                     optional: true
+                - secretRef:
+                    name: storage-login
+                    optional: true
+                - secretRef:
+                    name: redis-login
+                    optional: true
 @else
                 - configMapRef:
                     name: laravel-config
@@ -40,6 +46,12 @@ spec:
                     name: laravel-secrets
                 - secretRef:
                     name: database-login
+                    optional: true
+                - secretRef:
+                    name: storage-login
+                    optional: true
+                - secretRef:
+                    name: redis-login
                     optional: true
 @endif
 @php($resources = $config->getResources($environment, 'scheduler'))

@@ -76,6 +76,12 @@ spec:
             - secretRef:
                 name: database-login
                 optional: true
+            - secretRef:
+                name: storage-login
+                optional: true
+            - secretRef:
+                name: redis-login
+                optional: true
           env:
             - name: AUTORUN_ENABLED
               value: "false"

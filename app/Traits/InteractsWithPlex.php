@@ -14,6 +14,10 @@ use App\Services\Databases\DatabaseLogins;
 use App\Services\Databases\LoginDelivery;
 use App\Services\Kubectl;
 use App\Services\PlexService;
+use App\Services\Redis\RedisLogin;
+use App\Services\Redis\RedisLogins;
+use App\Services\Storage\StorageLogin;
+use App\Services\Storage\StorageLogins;
 use Illuminate\Process\FakeInvokedProcess;
 use Illuminate\Process\InvokedProcess;
 use Illuminate\Support\Facades\Process;
@@ -442,6 +446,54 @@ trait InteractsWithPlex
         }
 
         $this->laraKubeError("The database login for '{$login->role}' isn't working ({$result->failedStep}): {$result->reason}");
+        if ($result->fix !== null) {
+            $this->laraKubeLine("  <fg=gray>Fix:</> {$result->fix}");
+        }
+
+        return false;
+    }
+
+    /** Give an app its own Valkey login on its index, explaining what failed and how to fix it. */
+    protected function ensureRedisLogin(RedisLogin $login, ?PlexService $plex = null): bool
+    {
+        $plex ??= $this->plex();
+        $result = null;
+
+        $this->withSpin("Checking the Redis login for '{$login->username}'...", function () use ($plex, $login, &$result) {
+            $result = (new RedisLogins($plex))->ensure($login);
+
+            return $result->ok;
+        });
+
+        if ($result->ok) {
+            return true;
+        }
+
+        $this->laraKubeError("The Redis login for '{$login->username}' isn't working ({$result->failedStep}): {$result->reason}");
+        if ($result->fix !== null) {
+            $this->laraKubeLine("  <fg=gray>Fix:</> {$result->fix}");
+        }
+
+        return false;
+    }
+
+    /** Give an app its own S3 key on its bucket, explaining what failed and how to fix it. */
+    protected function ensureStorageLogin(StorageLogin $login, ?PlexService $plex = null): bool
+    {
+        $plex ??= $this->plex();
+        $result = null;
+
+        $this->withSpin("Checking the storage key for '{$login->bucket}'...", function () use ($plex, $login, &$result) {
+            $result = (new StorageLogins($plex))->ensure($login);
+
+            return $result->ok;
+        });
+
+        if ($result->ok) {
+            return true;
+        }
+
+        $this->laraKubeError("The storage key for '{$login->bucket}' isn't working ({$result->failedStep}): {$result->reason}");
         if ($result->fix !== null) {
             $this->laraKubeLine("  <fg=gray>Fix:</> {$result->fix}");
         }

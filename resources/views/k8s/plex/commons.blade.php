@@ -411,12 +411,39 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "9121"
     spec:
+      initContainers:
+        # Each app's own login, from the {{ \App\Services\Redis\RedisLogins::OWNER_SECRET }} Secret:
+        # it may use only its own index and no admin commands. Logins added
+        # while Valkey runs are applied live too; this rebuilds them on start.
+        # The default login stays open until every Commons tool has one.
+        - name: acl-users
+          image: {{ $spec['services']['redis']['image'] }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              : > /acl/users.acl
+              for PASSWORD_FILE in /users/*.password; do
+                [ -f "$PASSWORD_FILE" ] || continue
+                NAME=$(basename "$PASSWORD_FILE" .password)
+                echo "$NAME" | grep -qE '^[a-z0-9][a-z0-9_-]{0,62}$' || continue
+                DB=$(cat "/users/${NAME}.db" 2>/dev/null || true)
+                echo "$DB" | grep -qE '^[0-9]+$' || continue
+                HASH=$(printf '%s' "$(cat "$PASSWORD_FILE")" | sha256sum | cut -d' ' -f1)
+                echo "user ${NAME} on #${HASH} ~* &* +@all -@admin db=${DB}" >> /acl/users.acl
+              done
+          volumeMounts:
+            - name: acl
+              mountPath: /acl
+            - name: app-users
+              mountPath: /users
       containers:
         - name: redis
           image: {{ $spec['services']['redis']['image'] }}
-@if(! empty($spec['services']['redis']['maxclients']) || ! empty($spec['services']['redis']['maxmemory_policy']) || ! empty($spec['services']['redis']['timeout']))
           command:
             - "redis-server"
+            - "--aclfile"
+            - "/acl/users.acl"
 @if(! empty($spec['services']['redis']['maxclients']))
             - "--maxclients"
             - "{{ $spec['services']['redis']['maxclients'] }}"
@@ -429,7 +456,9 @@ spec:
             - "--timeout"
             - "{{ $spec['services']['redis']['timeout'] }}"
 @endif
-@endif
+          volumeMounts:
+            - name: acl
+              mountPath: /acl
           ports:
             - containerPort: {{ $spec['services']['redis']['port'] }}
           resources:
@@ -468,6 +497,13 @@ spec:
               memory: "32Mi"
               cpu: "50m"
 @endif
+      volumes:
+        - name: acl
+          emptyDir: {}
+        - name: app-users
+          secret:
+            secretName: {{ \App\Services\Redis\RedisLogins::OWNER_SECRET }}
+            optional: true
 ---
 apiVersion: v1
 kind: Service
@@ -617,6 +653,8 @@ spec:
         # {{ \App\Services\PlexService::PUBLIC_BUCKETS_CONFIGMAP }} ConfigMap get an anonymous
         # identity that may only read objects in those buckets: no listing, no
         # writes, and every other tenant's bucket stays private.
+        # Each app's own key, from the {{ \App\Services\Storage\StorageLogins::OWNER_SECRET }} Secret,
+        # may read, write and list only its own bucket.
         - name: s3-identities
           image: {{ $spec['services']['seaweedfs']['image'] }}
           command: ["sh", "-c"]
@@ -630,6 +668,14 @@ spec:
                   ANONYMOUS=", { \"name\": \"anonymous\", \"actions\": [${ACTIONS}] }"
                 fi
               fi
+              APPS=""
+              for ACCESS_FILE in /keys/*.access; do
+                [ -f "$ACCESS_FILE" ] || continue
+                BUCKET=$(basename "$ACCESS_FILE" .access)
+                echo "$BUCKET" | grep -qE '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || continue
+                [ -f "/keys/${BUCKET}.secret" ] || continue
+                APPS="${APPS}, { \"name\": \"app-${BUCKET}\", \"credentials\": [ { \"accessKey\": \"$(cat "$ACCESS_FILE")\", \"secretKey\": \"$(cat "/keys/${BUCKET}.secret")\" } ], \"actions\": [\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"List:${BUCKET}\", \"Tagging:${BUCKET}\"] }"
+              done
               cat > /s3/config.json <<JSON
               {
                 "identities": [
@@ -639,7 +685,7 @@ spec:
                       { "accessKey": "${S3_ACCESS_KEY}", "secretKey": "${S3_SECRET_KEY}" }
                     ],
                     "actions": ["Admin", "Read", "Write", "List", "Tagging"]
-                  }${ANONYMOUS}
+                  }${ANONYMOUS}${APPS}
                 ]
               }
               JSON
@@ -659,6 +705,8 @@ spec:
               mountPath: /s3
             - name: public-buckets
               mountPath: /public
+            - name: app-keys
+              mountPath: /keys
       containers:
         - name: seaweedfs
           image: {{ $spec['services']['seaweedfs']['image'] }}
@@ -691,6 +739,10 @@ spec:
         - name: public-buckets
           configMap:
             name: {{ \App\Services\PlexService::PUBLIC_BUCKETS_CONFIGMAP }}
+            optional: true
+        - name: app-keys
+          secret:
+            secretName: {{ \App\Services\Storage\StorageLogins::OWNER_SECRET }}
             optional: true
 ---
 apiVersion: v1

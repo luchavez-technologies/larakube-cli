@@ -5,6 +5,10 @@ namespace App\Commands\Plex;
 use App\Data\ConfigData;
 use App\Enums\DatabaseDriver;
 use App\Enums\StorageDriver;
+use App\Services\Redis\RedisLogin;
+use App\Services\Redis\RedisLogins;
+use App\Services\Kubectl;
+use App\Services\Storage\StorageLogin;
 use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
@@ -350,12 +354,25 @@ class PlexLeaveCommand extends Command
         //    index.
         if ($redisIndex !== null) {
             $this->flushTenantRedis($ns, $redisIndex, force: true);
+            // Its login opened only this index, so it goes too.
+            (new RedisLogins($this->plex()))->revoke($tenant);
         }
 
         // 6. Delete the tenant's S3 bucket from the Commons (best-effort) —
         //    now that its contents are safely mirrored back.
         if ($s3Bucket) {
             $this->deleteTenantBucket($ns, $s3Service, $s3Bucket);
+        }
+
+        // The app's pods load these Secrets last, so left behind they would keep
+        // overriding the self-hosted credentials with the dropped Commons ones.
+        $leftovers = array_values(array_filter([
+            $db ? 'database-login' : null,
+            $s3Bucket ? StorageLogin::DELIVERY_SECRET : null,
+            $redisIndex !== null ? RedisLogin::DELIVERY_SECRET : null,
+        ]));
+        if ($leftovers !== []) {
+            Kubectl::fromPrefix($this->plexKubectl())->raw(['delete', 'secret', ...$leftovers, '-n', $namespace, '--ignore-not-found']);
         }
 
         // 7. Update or remove the tenant from the Commons registry.

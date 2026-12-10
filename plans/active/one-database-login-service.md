@@ -151,6 +151,34 @@ No one-time migration code (pre-release rule). Existing tools are adopted by ste
   - `plex:rotate` rotates recorded logins through it.
   - Every project workload loads a `database-login` Secret last, so it wins over anything stale.
   - `plex:migrate` and `plex:provision` still set a password directly. That's harmless: `plex:migrate` finishes with `plex:join`, which puts the owner's password back. `plex:provision` hands out a login for outside use and moves in phase 3.
+- **Phase 5, S3 part, code-complete, not yet tried on a real cluster:**
+  - `App\Services\Storage\StorageLogins` gives each project an S3 key of its own.
+    - The owner is the `plex-s3-keys` Secret in `larakube-plex`, holding `<bucket>.access` and `<bucket>.secret`.
+    - It's delivered to the app's `storage-login` Secret, which every workload loads last. `.env` no longer holds S3 keys.
+    - It's checked with a signed bucket listing from a one-shot `curlimages/curl` pod, with the keys on stdin.
+  - **Garage:** `key import` plus `bucket allow --read --write`, live. Checked against the v2.1.0 and v2.6.0 CLIs.
+    - Garage's image has no shell, so the secret is passed as an argument to `kubectl exec`.
+  - **SeaweedFS:** the init container adds an identity per key with `Read`, `Write`, `List` and `Tagging` on its own bucket. A new key needs one restart, which happens only when the check fails.
+    - A SIGHUP also reloads the file (tested on 4.56) and could replace that restart later.
+    - Tested on 4.56: a scoped key can't read, write or list another bucket, and can't create buckets.
+    - An older Commons without the `plex-s3-keys` mount stops with "run `plex:init`".
+  - `plex:leave` and `plex:evict` revoke the key. `plex:leave` also deletes the app's `database-login` and `storage-login` Secrets; before this, a leftover `database-login` kept overriding the self-hosted password.
+  - The Commons tools still use the shared `plex-admin` key. Moving them is the next S3 step.
+- **Phase 5, Redis steps 1 and 2 for projects, code-complete, not yet tried on a real cluster:**
+  - `App\Services\Redis\RedisLogins` gives each project a Valkey login of its own.
+    - The owner is the `plex-redis-users` Secret, holding `<user>.password` and `<user>.db`.
+    - The rule is `~* &* +@all -@admin db=<index>`.
+    - It's applied live with `ACL SETUSER … reset`, with commands on stdin, so nothing restarts.
+    - It's delivered to the app's `redis-login` Secret: `REDIS_USERNAME` and `REDIS_PASSWORD` for Laravel PHP, or `REDIS_URL` with the credentials inside for Go and Rust. Both Go and Rust read only `REDIS_URL`, and their `.env` never overrides the process environment.
+    - It's checked by logging in, selecting the index and writing a key that expires.
+  - **Valkey's init container builds `/acl/users.acl` from the owner Secret** (SHA-256 hashes), and Valkey starts with `--aclfile`, so logins survive restarts.
+    - Tested on 9.2.2: a `db=3` user can `PING` and `SELECT 3`, but gets `NOPERM` on any other index and on `FLUSHALL`, `SWAPDB`, `MOVE` and `CONFIG`. So no user needs index 0, contrary to the note above.
+    - The `default` login stays open.
+    - An older Commons without the mount stops with "run `plex:init`".
+  - `plex:leave` and `plex:evict` delete the login, and `plex:leave` deletes the app's `redis-login` Secret.
+- **Phase 5, Redis next:**
+  - **Move each Commons tool to its own login:** CRM, ERPNext, errors, links, mail, notes, résumé, sheets, support, Yopass, design and git forge. Each builds its Redis URL differently (URL, host/port, a command-line flag), and résumé uses index 0. Check each tool's support for usernames.
+  - **Then turn the `default` login off.** First add an admin login for the LaraKube CLI's own `redis-cli` calls and for the metrics exporter.
 
 ## Found while building phase 1 (not fixed yet)
 

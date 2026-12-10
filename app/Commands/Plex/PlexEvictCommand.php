@@ -3,6 +3,7 @@
 namespace App\Commands\Plex;
 
 use App\Enums\DatabaseDriver;
+use App\Services\Redis\RedisLogins;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
@@ -149,6 +150,8 @@ class PlexEvictCommand extends Command
 
         if ($redisIndex !== null) {
             $this->flushTenantRedis($ns, $redisIndex);
+            // Its login opened only this index, so it goes too.
+            (new RedisLogins($this->plex()))->revoke($tenant);
         }
 
         if ($s3Bucket) {

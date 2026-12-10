@@ -8,6 +8,8 @@ use App\Enums\StorageDriver;
 use App\Services\Databases\DatabaseLogins;
 use App\Services\Kubectl;
 use App\Services\PlexService;
+use App\Services\Redis\RedisLogin;
+use App\Services\Storage\StorageLogin;
 use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
@@ -283,6 +285,21 @@ class PlexJoinCommand extends Command
             }
         }
 
+        // Redis: a login of the app's own, allowed on its index only, delivered to its
+        // redis-login Secret and checked by logging in (ADR 0052).
+        if ($redisIndex !== null) {
+            $redisLogin = new RedisLogin(
+                username: $tenant,
+                index: (int) $redisIndex,
+                namespace: $config->getNamespace($env),
+                redisUrl: $config->framework?->usesDatabaseUrl() ?? false,
+            );
+
+            if (! $this->ensureRedisLogin($redisLogin, $plex)) {
+                return 1;
+            }
+        }
+
         // Database: the tenant's declared engine (Postgres/MySQL/MariaDB) maps to its own Commons
         // service. DatabaseLogins creates the login, has its owner (OpenBao, or a cluster Secret
         // without it) set the password, delivers it to the app's database-login Secret and logs in
@@ -300,29 +317,17 @@ class PlexJoinCommand extends Command
             $plex->registerTenantDatabase($tenant, $dbDriver);
         }
 
-        // Object storage: a per-tenant bucket on the shared Commons S3, using the
-        // shared Commons credentials (bucket-per-tenant isolation).
-        // Object storage: details come from the tenant's OWN StorageDriver (its
-        // commonsServiceName + port), so this works for whichever S3 backend the
-        // app declared — no hardcoded service.
+        // Object storage: a bucket of the app's own on the Commons backend the app declared
+        // (its StorageDriver's service and port), and a key allowed on that bucket only. The
+        // key goes to the app's storage-login Secret, never into .env (ADR 0052).
         $s3 = null;
         $storage = $config->getObjectStorage();
         if ($storage !== null && in_array($storage->commonsServiceName(), $services, true)) {
-            $creds = $plex->s3Credentials();
-
-            if ($creds === null) {
-                $this->laraKubeError('Commons S3 credentials (plex-admin) not found. Re-run `larakube plex:init`.');
-
-                return 1;
-            }
-
             $svc = $storage->commonsServiceName();
             $bucket = $plex->plexBucketName($tenant);
             $s3 = [
                 'service' => $svc,
                 'port' => $storage->port(),
-                'access' => $creds['access'],
-                'secret' => $creds['secret'],
                 'host' => $plex->commonsSpec()['services'][$svc]['host'] ?? null,  // public host for AWS_URL
             ];
 
@@ -331,6 +336,10 @@ class PlexJoinCommand extends Command
             }
 
             if (! $this->option('private-storage') && ! $this->allowPublicReads($storage, $bucket, $plex)) {
+                return 1;
+            }
+
+            if (! $this->ensureStorageLogin(new StorageLogin($storage, $bucket, $config->getNamespace($env)), $plex)) {
                 return 1;
             }
         }
@@ -371,8 +380,7 @@ class PlexJoinCommand extends Command
 
         // Nothing from this join goes into OpenBao's environment-wide keys: those are shared by
         // every project on the cluster, so one project's join would overwrite another's. The
-        // database password was delivered above; the S3 keys go into .env.{env} below, and
-        // dotenv:push stores them under this app's own prefix.
+        // database password and the app's own S3 key were delivered above, to Secrets of their own.
 
         // 8. Write tenant config (.env + managed). The database password stays out of .env: it
         //    lives only in the database-login Secret, so nothing can go stale (ADR 0052).
@@ -509,6 +517,11 @@ class PlexJoinCommand extends Command
         // before this tenant became OpenBao-managed sitting in the file
         // forever, silently diverging from the real (rotating) value.
         $removeKeys = [];
+        if ($s3 !== null && ! isset($s3['access'])) {
+            // The app's own S3 key lives in its storage-login Secret.
+            $removeKeys[] = 'AWS_ACCESS_KEY_ID';
+            $removeKeys[] = 'AWS_SECRET_ACCESS_KEY';
+        }
         if ($dbHandledByOpenBao) {
             unset($values['DB_PASSWORD']);
             $removeKeys[] = 'DB_PASSWORD';

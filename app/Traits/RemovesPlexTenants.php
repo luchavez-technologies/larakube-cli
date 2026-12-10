@@ -7,6 +7,7 @@ use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Services\Storage\StorageLogins;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -156,6 +157,9 @@ trait RemovesPlexTenants
 
             return $last?->ok ?? true;
         });
+
+        // The app's own key opened only this bucket, so it goes with it.
+        (new StorageLogins($this->plex()))->revoke($driver, $bucket);
     }
 
     /**
