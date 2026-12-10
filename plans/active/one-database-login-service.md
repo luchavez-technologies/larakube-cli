@@ -123,3 +123,21 @@ The user runs it after `./build`.
 4. Alternating logins for zero-downtime production rotation, plus the 30-day default.
 
 No one-time migration code (pre-release rule). Existing tools are adopted by step 1 of `ensure()` (the role exists, OpenBao already owns it) the next time their `*:init` runs.
+
+## Progress
+
+- **Phase 0 done:**
+  - ADR 0052;
+  - OpenBao's health checks now wait 5 seconds, and liveness allows 6 failures before restarting it.
+- **Phase 1 code-complete, not yet tried on a real cluster:**
+  - `DatabaseLogins` exists.
+  - `plex:join` creates its login through it.
+  - `up` repairs the local login before deploying.
+  - `plex:rotate` rotates recorded logins through it.
+  - Every project workload loads a `database-login` Secret last, so it wins over anything stale.
+  - `plex:migrate` and `plex:provision` still set a password directly. That's harmless: `plex:migrate` finishes with `plex:join`, which puts the owner's password back. `plex:provision` hands out a login for outside use and moves in phase 3.
+
+## Found while building phase 1 (not fixed yet)
+
+- **One shared slot for every project's password.** The old `pushClusterSecret()` wrote every project's database password to one OpenBao key per environment, `secret/<env>/DB_PASSWORD`, so local projects overwrote each other. Nothing writes that key any more, but old values may still be there. The S3 keys are pushed the same way, to `secret/<env>/<SERVICE>_KEY_ID`.
+- **Another project's secrets in `laravel-secrets`.** A project's `laravel-secrets` can hold another project's keys. `go-high-local` had `TELNYX_KEY`, `SLACK_*` and `RESEND_API_KEY` that it never set. It looks like a sync of the whole `secret/local/` area without an app prefix. This needs its own fix under ADR 0042: scope every project sync by app.

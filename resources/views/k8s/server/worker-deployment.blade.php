@@ -32,12 +32,18 @@ spec:
             - secretRef:
                 name: laravel-secrets
                 optional: true
+            - secretRef:
+                name: database-login
+                optional: true
 @else
             - configMapRef:
                 name: laravel-config
                 optional: true
             - secretRef:
                 name: laravel-secrets
+            - secretRef:
+                name: database-login
+                optional: true
 @endif
 @php($resources = $config->getResources($environment, 'worker'))
 @if(!empty($resources['requests']) || !empty($resources['limits']))

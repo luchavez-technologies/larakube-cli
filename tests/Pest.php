@@ -330,3 +330,18 @@ function openBaoRegistryRow(): array
 {
     return ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'];
 }
+
+/**
+ * Fakes for a DatabaseLogins check on a cluster without OpenBao: the owner Secret and the
+ * delivered database-login Secret hold the same password. Spread first into a Process::fake().
+ *
+ * @return array<string, mixed>
+ */
+function databaseLoginWorksFakes(): array
+{
+    return [
+        '*get secret login-*' => base64_encode('login-pw'),
+        '*get secret database-login*DB_PASSWORD*' => base64_encode('login-pw'),
+        '*get secret database-login*--ignore-not-found*' => 'secret/database-login',
+    ];
+}

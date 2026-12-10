@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
+use App\Data\KubectlResult;
 use App\Data\ToolInstance;
 use App\Enums\CacheDriver;
 use App\Enums\ClusterTool;
@@ -686,6 +687,39 @@ final class PlexService
      * DatabaseDriver enum, so this one path serves Postgres, MySQL and MariaDB.
      * Null when the engine has no tenant SQL, so there is nothing to run.
      */
+    /**
+     * Create a login's database and role in the Commons, for ADR 0052's DatabaseLogins. A null
+     * password creates a missing role without one and never changes an existing role's password,
+     * because OpenBao owns it.
+     */
+    public function runLoginSql(DatabaseDriver $driver, string $database, string $role, ?string $password, bool $withVector = false): ?ProcessResult
+    {
+        $sql = $driver->commonsTenantSql($database, $role, $password, $withVector);
+
+        return $sql === null ? null : $this->runAdminSql($driver, $sql, 'login.sql');
+    }
+
+    /**
+     * Try a real password login, over TCP so Postgres can't fall back to its trusted local socket.
+     * The password goes in on stdin, so it never shows up in a process list.
+     */
+    public function canLogIn(DatabaseDriver $driver, string $database, string $role, string $password): KubectlResult
+    {
+        $script = match ($driver) {
+            DatabaseDriver::POSTGRESQL => 'IFS= read -r PGPASSWORD; export PGPASSWORD; psql -h "$(hostname -i | cut -d" " -f1)" -U "$1" -d "$2" -tAc "select 1"',
+            DatabaseDriver::MARIADB => 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; mariadb -h 127.0.0.1 -u "$1" "$2" -e "select 1"',
+            default => 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; mysql -h 127.0.0.1 -u "$1" "$2" -e "select 1"',
+        };
+
+        return Kubectl::fromPrefix($this->kubectl())->exec(
+            self::NAMESPACE,
+            'deploy/'.$driver->value,
+            ['sh', '-c', $script, 'sh', $role, $database],
+            $password."\n",
+            timeoutSeconds: 30,
+        );
+    }
+
     public function runTenantDatabaseSql(DatabaseDriver $driver, string $tenant, string $password, bool $withVector = false): ?ProcessResult
     {
         $sql = $driver->commonsTenantSql($tenant, $tenant, $password, $withVector);

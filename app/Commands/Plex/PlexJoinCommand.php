@@ -4,8 +4,8 @@ namespace App\Commands\Plex;
 
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
-use App\Enums\LaravelFeature;
 use App\Enums\StorageDriver;
+use App\Services\Databases\DatabaseLogins;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use App\Traits\InteractsWithPlex;
@@ -283,28 +283,21 @@ class PlexJoinCommand extends Command
             }
         }
 
-        $password = bin2hex(random_bytes(16));
-
-        // Database: the tenant's declared engine (Postgres/MySQL/MariaDB) maps to
-        // its own Commons service — allocate the per-tenant DB + login there.
+        // Database: the tenant's declared engine (Postgres/MySQL/MariaDB) maps to its own Commons
+        // service. DatabaseLogins creates the login, has its owner (OpenBao, or a cluster Secret
+        // without it) set the password, delivers it to the app's database-login Secret and logs in
+        // with it (ADR 0052). The password never goes into .env.
         $dbDriver = $config->getDatabase();
         $dbService = $dbDriver?->commonsServiceName();
-        if ($dbDriver !== null && $dbService !== null && in_array($dbService, $services, true)) {
-            // Once OpenBao's database secrets engine already owns this
-            // tenant's static role ('tenant-{$tenant}'), defer to ITS
-            // current password instead of clobbering Postgres with a fresh
-            // random one on every join/re-join — that's exactly the "should
-            // never reset a credential as a side effect" behavior the
-            // registerStaticRole() call further down already documents as
-            // the intent, but couldn't actually deliver on its own: its
-            // idempotent no-op only protects OpenBao's OWN bookkeeping, not
-            // Postgres, which allocateDatabase() below unconditionally
-            // ALTERs regardless. See resolveManagedDbPassword()'s docblock.
-            $password = $this->resolveManagedDbPassword($plex->kubectl(), "tenant-{$tenant}", $password);
+        $databaseJoined = $dbDriver !== null && $dbService !== null && in_array($dbService, $services, true);
+        if ($databaseJoined) {
+            $login = $this->projectDatabaseLogin($config, $env, $plex, $services);
 
-            if (! $this->allocateDatabase($dbDriver, $tenant, $password, $plex, withVector: $config->hasFeature(LaravelFeature::AI))) {
+            if ($login === null || ! $this->ensureDatabaseLogin($login, $plex)) {
                 return 1;
             }
+
+            $plex->registerTenantDatabase($tenant, $dbDriver);
         }
 
         // Object storage: a per-tenant bucket on the shared Commons S3, using the
@@ -376,60 +369,10 @@ class PlexJoinCommand extends Command
         ]);
         $plex->saveRegistry($registry);
 
-        // Push secrets to OpenBao if bootstrapped
+        // Push the S3 keys to OpenBao if it's set up. The database password is never pushed here:
+        // DatabaseLogins delivered it above.
         $kubectl = $plex->kubectl();
-        $dbHandledByOpenBao = false;
         if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
-            $targetNs = $config->getNamespace($env);
-            if ($dbService !== null) {
-                $dbConfig = 'plex-'.$dbService;
-                if ($this->databaseEngineMounted($kubectl) && $this->kubernetesAuthEnabled($kubectl)) {
-                    $roleName = 'tenant-'.$tenant;
-                    $databaseUrlTemplate = null;
-                    if ($config->framework?->usesDatabaseUrl() && ($dbDriver = $config->getDatabase()) !== null) {
-                        $tenantDbEnv = $this->commonsEnvValues($tenant, $password, $redisIndex, $services);
-                        if (isset($tenantDbEnv['DB_HOST'], $tenantDbEnv['DB_DATABASE'])) {
-                            $databaseUrlTemplate = $dbDriver->connectionUrlTemplate(
-                                (string) $tenantDbEnv['DB_HOST'],
-                                (string) $tenantDbEnv['DB_DATABASE'],
-                            );
-                        }
-                    }
-                    // registerStaticRole()'s POST is idempotent — a no-op for
-                    // an already-registered role's password. That's correct
-                    // here: joining/re-joining should never reset a
-                    // credential as a side effect. An explicit reset is
-                    // plex:rotate's job (rotateStaticRole), not this one's.
-                    if ($this->registerStaticRole($kubectl, $roleName, $dbConfig, $tenant, '168h')
-                        && $this->wireTenantDbSecret(
-                            $kubectl,
-                            $targetNs,
-                            $roleName,
-                            databaseUrlTemplate: $databaseUrlTemplate,
-                        )) {
-                        $dbHandledByOpenBao = true;
-                    } else {
-                        $this->laraKubeWarn("Could not wire OpenBao rotation for '{$tenant}'s DB password — falling back to .env.");
-                    }
-                }
-                if (! $dbHandledByOpenBao) {
-                    $this->pushClusterSecret($kubectl, 'DB_PASSWORD', $password, $env);
-                    if ($config->framework?->usesDatabaseUrl() && ($dbDriver = $config->getDatabase()) !== null) {
-                        $tenantDbEnv = $this->commonsEnvValues($tenant, $password, $redisIndex, $services);
-                        if (isset($tenantDbEnv['DB_HOST'], $tenantDbEnv['DB_DATABASE'], $tenantDbEnv['DB_USERNAME'])) {
-                            $databaseUrl = $dbDriver->connectionUrl(
-                                (string) $tenantDbEnv['DB_USERNAME'],
-                                $password,
-                                (string) $tenantDbEnv['DB_HOST'],
-                                (string) $tenantDbEnv['DB_DATABASE'],
-                            );
-                            if ($databaseUrl !== null) {
-                                $this->pushClusterSecret($kubectl, 'DATABASE_URL', $databaseUrl, $env);
-                            }
-                        }
-                    }
-                }
-            }
             // S3 keys are NOT synced into a Kubernetes Secret here. A tenant-scoped
             // sync now exists (syncOpenBaoToNamespace's $prefix param, added for
             // dotenv:push), but wiring this tenant's S3 keys through it is a
@@ -442,12 +385,9 @@ class PlexJoinCommand extends Command
             }
         }
 
-        // 8. Write tenant config (.env + managed). DB_PASSWORD is omitted when
-        //    OpenBao/ESO now owns it via laravel-secrets — a build-time .env
-        //    snapshot would go stale the moment OpenBao rotates it later, with
-        //    nothing to re-trigger a redeploy, so there must be exactly one
-        //    source of truth, not two.
-        $this->writeTenantConfig($projectPath, $config, $env, $tenant, $password, $redisIndex, $services, $s3, $search, $dbHandledByOpenBao);
+        // 8. Write tenant config (.env + managed). The database password stays out of .env: it
+        //    lives only in the database-login Secret, so nothing can go stale (ADR 0052).
+        $this->writeTenantConfig($projectPath, $config, $env, $tenant, '', $redisIndex, $services, $s3, $search, $databaseJoined);
 
         // 9. Regenerate manifests so this env's overlay DROPS the now-managed
         //    services (heal writes their delete-patches) instead of shipping

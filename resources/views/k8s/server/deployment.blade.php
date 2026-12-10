@@ -64,12 +64,18 @@ spec:
             - secretRef:
                 name: laravel-secrets
                 optional: true
+            - secretRef:
+                name: database-login
+                optional: true
 @else
             - configMapRef:
                 name: laravel-config
                 optional: true
             - secretRef:
                 name: laravel-secrets
+            - secretRef:
+                name: database-login
+                optional: true
 @endif
 @php($sqliteMount = in_array($framework, [\App\Enums\AppFramework::LARAVEL_GO, \App\Enums\AppFramework::LARAVEL_RUST], true) ? '/app/storage' : '/app/prisma')
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)
@@ -95,12 +101,18 @@ spec:
             - secretRef:
                 name: laravel-secrets
                 optional: true
+            - secretRef:
+                name: database-login
+                optional: true
 @else
             - configMapRef:
                 name: laravel-config
                 optional: true
             - secretRef:
                 name: laravel-secrets
+            - secretRef:
+                name: database-login
+                optional: true
 @endif
 @php($resources = $config->getResources($environment, 'web'))
 @if(!empty($resources['requests']) || !empty($resources['limits']))

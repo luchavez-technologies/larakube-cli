@@ -576,7 +576,7 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
      * pgvector in a Postgres tenant's database (Laravel AI): the extension is not
      * trusted, so the tenant cannot create it and the admin does it here. Pure.
      */
-    public function commonsTenantSql(string $db, string $user, string $password, bool $withVector = false): ?string
+    public function commonsTenantSql(string $db, string $user, ?string $password, bool $withVector = false): ?string
     {
         return match ($this) {
             self::POSTGRESQL => $this->postgresCommonsCreateSql($db, $user, $password, $withVector),
@@ -885,13 +885,15 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
      * database + the public schema so migrations can create tables (PG 15+ locks
      * `public` down for non-owners) — full per-tenant isolation, no shared grants.
      */
-    private function postgresCommonsCreateSql(string $db, string $role, string $password, bool $withVector = false): string
+    private function postgresCommonsCreateSql(string $db, string $role, ?string $password, bool $withVector = false): string
     {
-        $pw = str_replace("'", "''", $password);
+        // A null password means OpenBao owns it: create the role without one and never change it.
+        $pw = $password === null ? null : str_replace("'", "''", $password);
+        $create = $pw === null ? "CREATE ROLE \"{$role}\" LOGIN" : "CREATE ROLE \"{$role}\" LOGIN PASSWORD '{$pw}'";
 
         return implode("\n", array_filter([
-            "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{$role}') THEN CREATE ROLE \"{$role}\" LOGIN PASSWORD '{$pw}'; END IF; END \$\$;",
-            "ALTER ROLE \"{$role}\" PASSWORD '{$pw}';",
+            "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{$role}') THEN {$create}; END IF; END \$\$;",
+            $pw === null ? null : "ALTER ROLE \"{$role}\" PASSWORD '{$pw}';",
             "SELECT 'CREATE DATABASE \"{$db}\" OWNER \"{$role}\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{$db}')\\gexec",
             "ALTER DATABASE \"{$db}\" OWNER TO \"{$role}\";",
             "GRANT ALL PRIVILEGES ON DATABASE \"{$db}\" TO \"{$role}\";",
@@ -912,18 +914,21 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
      * utf8mb4 for full Unicode. The engine caps user names at 32 chars — tenant
      * identifiers (app names) are short, but we truncate to stay valid.
      */
-    private function mysqlCommonsCreateSql(string $db, string $user, string $password): string
+    private function mysqlCommonsCreateSql(string $db, string $user, ?string $password): string
     {
-        $pw = addslashes($password);
+        // A null password means OpenBao owns it: a new user gets a throwaway password that
+        // OpenBao replaces straight away, and an existing user's password is left alone.
+        $owned = $password === null;
+        $pw = addslashes($password ?? bin2hex(random_bytes(24)));
         $user = substr($user, 0, 32);
 
-        return implode("\n", [
+        return implode("\n", array_filter([
             "CREATE DATABASE IF NOT EXISTS `{$db}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
             "CREATE USER IF NOT EXISTS '{$user}'@'%' IDENTIFIED BY '{$pw}';",
-            "ALTER USER '{$user}'@'%' IDENTIFIED BY '{$pw}';",
+            $owned ? null : "ALTER USER '{$user}'@'%' IDENTIFIED BY '{$pw}';",
             "GRANT ALL PRIVILEGES ON `{$db}`.* TO '{$user}'@'%';",
             'FLUSH PRIVILEGES;',
-        ]);
+        ]));
     }
 
     case MYSQL = 'mysql';

@@ -5,6 +5,8 @@ namespace App\Commands\Plex;
 use App\Enums\ClusterTool;
 use App\Enums\CommonsSecret;
 use App\Enums\DatabaseDriver;
+use App\Services\Databases\DatabaseLogin;
+use App\Services\Databases\DatabaseLogins;
 use App\Services\Kubectl;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\InteractsWithPlex;
@@ -260,6 +262,15 @@ class PlexRotateCommand extends Command
                 continue;
             }
 
+            // A login recorded by DatabaseLogins is rotated through its owner, then delivered and
+            // checked (ADR 0052). Tools not yet moved onto it keep the path below.
+            $logins = new DatabaseLogins($this->plex(), $this->targetsLocalCluster());
+            if (($login = $logins->recorded($driver, $tenant)) !== null) {
+                $ok = $this->rotateRecordedLogin($kubectl, $logins, $login) && $ok;
+
+                continue;
+            }
+
             // A tenant already wired through OpenBao's static-role mechanism
             // must be rotated THROUGH OpenBao — directly ALTERing its
             // Postgres password below would desync it from OpenBao's cached
@@ -333,6 +344,30 @@ class PlexRotateCommand extends Command
         }
 
         return $ok;
+    }
+
+    /** Rotate a DatabaseLogins-recorded login, then restart the app so it reads the new password. */
+    protected function rotateRecordedLogin(string $kubectl, DatabaseLogins $logins, DatabaseLogin $login): bool
+    {
+        $result = $logins->rotate($login);
+
+        if (! $result->ok) {
+            $this->laraKubeError("Could not rotate '{$login->role}' ({$result->failedStep}): {$result->reason}");
+            if ($result->fix !== null) {
+                $this->line("  <fg=gray>Fix:</> {$result->fix}");
+            }
+
+            return false;
+        }
+
+        foreach ($login->deliveries as $delivery) {
+            Kubectl::fromPrefix($kubectl)->raw(['rollout', 'restart', 'deployment', '-n', $delivery->namespace,
+                '-l', \App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share']);
+        }
+
+        $this->line("  <fg=green>✔</> <fg=cyan>{$login->role}</> <fg=gray>rotated through {$result->owner?->value}, checked, and restarted.</>");
+
+        return true;
     }
 
     /**

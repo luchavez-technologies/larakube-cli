@@ -7,7 +7,11 @@ use App\Data\ConfigData;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
+use App\Enums\LaravelFeature;
 use App\Enums\StorageDriver;
+use App\Services\Databases\DatabaseLogin;
+use App\Services\Databases\DatabaseLogins;
+use App\Services\Databases\LoginDelivery;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use Illuminate\Process\FakeInvokedProcess;
@@ -389,6 +393,60 @@ trait InteractsWithPlex
         foreach ($services as $service) {
             $this->ensurePlexServiceRunning($service, $kubectl);
         }
+    }
+
+    /**
+     * The project's login on the Commons database for an environment, or null when its database
+     * isn't on the Commons there. plex:join and up both build it here, so they always agree.
+     * $services overrides the recorded Commons services (plex:join hasn't recorded them yet).
+     *
+     * @param  list<string>|null  $services
+     */
+    protected function projectDatabaseLogin(ConfigData $config, string $env, ?PlexService $plex = null, ?array $services = null): ?DatabaseLogin
+    {
+        $driver = $config->getDatabase();
+        $service = $driver?->commonsServiceName();
+
+        if ($driver === null || $service === null || ! in_array($service, $services ?? $config->getPlex($env), true)) {
+            return null;
+        }
+
+        $tenant = ($plex ?? $this->plex())->plexTenantIdentifier($config->getName(), $env);
+
+        return new DatabaseLogin(
+            driver: $driver,
+            database: $tenant,
+            role: $tenant,
+            deliveries: [new LoginDelivery(
+                namespace: $config->getNamespace($env),
+                databaseUrl: $config->framework?->usesDatabaseUrl() ?? false,
+            )],
+            withVector: $config->hasFeature(LaravelFeature::AI),
+        );
+    }
+
+    /** Create or repair a database login, explaining what failed and how to fix it. */
+    protected function ensureDatabaseLogin(DatabaseLogin $login, ?PlexService $plex = null): bool
+    {
+        $plex ??= $this->plex();
+        $result = null;
+
+        $this->withSpin("Checking the database login for '{$login->role}'...", function () use ($plex, $login, &$result) {
+            $result = (new DatabaseLogins($plex, $this->targetsLocalCluster()))->ensure($login);
+
+            return $result->ok;
+        });
+
+        if ($result->ok) {
+            return true;
+        }
+
+        $this->laraKubeError("The database login for '{$login->role}' isn't working ({$result->failedStep}): {$result->reason}");
+        if ($result->fix !== null) {
+            $this->laraKubeLine("  <fg=gray>Fix:</> {$result->fix}");
+        }
+
+        return false;
     }
 
     protected function joinPlexCommons(ConfigData $config, string $projectPath): void

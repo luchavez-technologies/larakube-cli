@@ -99,6 +99,9 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+            - secretRef:
+                name: database-login
+                optional: true
           # Gate liveness/readiness behind startup so a slow first boot
           # (composer/artisan migrate before the server binds) can't be
           # SIGKILLed mid-flight. failureThreshold 30 x 10s = up to 5 min.

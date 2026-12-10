@@ -310,6 +310,13 @@ class UpCommand extends Command
             // Only wake the Commons services this project already joined; never allocate here.
             $this->wakeJoinedCommonsServices($config);
 
+            // Repair the project's database login before deploying, so a broken password stops here
+            // with its reason instead of as a pod that never becomes ready (ADR 0052).
+            $login = $this->projectDatabaseLogin($config, 'local');
+            if ($login !== null && $this->plexContextReachable() && ! $this->ensureDatabaseLogin($login)) {
+                return 1;
+            }
+
             $syncK8s = ! $this->option('no-k8s');
             $syncEnv = ! $this->option('no-env');
 

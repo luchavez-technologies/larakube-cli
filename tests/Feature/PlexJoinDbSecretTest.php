@@ -202,40 +202,28 @@ test('handle() wires registerStaticRole and wireTenantDbSecret to the SAME OpenB
         ->and($appliedManifest)->toContain('database/static-creds/'.$roleName);
 });
 
-test('handle() passes registerStaticRole\'s $roleName, not the bare $tenant, to wireTenantDbSecret', function (): void {
-    openBaoRegistered();
-    // The actual regression guard: registerStaticRole() registers under
-    // 'tenant-'.$tenant ($roleName), so wireTenantDbSecret() — which reads
-    // that same role back — must be called with $roleName too, not $tenant.
-    // A full handle() run needs a huge fixture surface (project config,
-    // registry, multiselect prompts, allocateDatabase, …) for no extra
-    // safety over reading the one line that wires them together — this is
-    // the same source-consistency style already used by PlexContextWiringTest.
+test('plex:join hands the database login to DatabaseLogins and never sets or pushes a password itself', function (): void {
+    // ADR 0052: one owner per login. plex:join used to register the static role, wire the
+    // ExternalSecret and, when that failed, push its own (by then wrong) password. Now the
+    // shared service does all of it and stops on failure.
     $src = file_get_contents(base_path('app/Commands/Plex/PlexJoinCommand.php'));
 
-    expect($src)->toContain('$roleName = \'tenant-\'.$tenant;')
-        ->and($src)->toContain('registerStaticRole($kubectl, $roleName, $dbConfig, $tenant, \'168h\')')
-        ->and($src)->toMatch('/wireTenantDbSecret\(\s*\$kubectl,\s*\$targetNs,\s*\$roleName,\s*databaseUrlTemplate:/')
-        ->and($src)->not->toContain('wireTenantDbSecret($kubectl, $targetNs, $tenant)');
+    expect($src)->toContain('$this->projectDatabaseLogin($config, $env, $plex, $services)')
+        ->and($src)->toContain('$this->ensureDatabaseLogin($login, $plex)')
+        ->and($src)->not->toContain('registerStaticRole(')
+        ->and($src)->not->toContain('resolveManagedDbPassword(')
+        ->and($src)->not->toContain('allocateDatabase(')
+        ->and($src)->not->toContain("pushClusterSecret(\$kubectl, 'DB_PASSWORD'")
+        ->and($src)->not->toContain("pushClusterSecret(\$kubectl, 'DATABASE_URL'");
 });
 
 test('plex:join has no --rotate flag and never force-rotates a credential', function (): void {
-    openBaoRegistered();
-    // plex:join used to have a --rotate flag that both (a) let you re-run the
-    // join to add a service to an already-joined tenant, and (b) forced a
-    // credential reset as a side effect — a flag on a JOIN command for
-    // "actually reset the password" was exactly the kind of hidden, distinct
-    // operation this CLI avoids elsewhere. Removed 2026-08-01: re-running
-    // plex:join is now always safe (registerStaticRole's idempotent no-op is
-    // itself the "safe to re-run" guarantee); resetting a credential is
-    // plex:rotate's job, exclusively.
     $src = file_get_contents(base_path('app/Commands/Plex/PlexJoinCommand.php'));
 
-    expect($src)->not->toContain('{--rotate') // the actual signature declaration
+    expect($src)->not->toContain('{--rotate')
         ->and($src)->not->toContain("option('rotate')")
-        ->and($src)->not->toContain('$this->rotateStaticRole(') // no CALL to it — a comment pointing at plex:rotate is fine
-        ->and($src)->toContain('registerStaticRole($kubectl, $roleName, $dbConfig, $tenant, \'168h\')')
-        ->and($src)->toMatch('/wireTenantDbSecret\(\s*\$kubectl,\s*\$targetNs,\s*\$roleName,\s*databaseUrlTemplate:/');
+        ->and($src)->not->toContain('rotateStaticRole(')
+        ->and($src)->not->toContain('->rotate(');
 });
 
 test('writeTenantConfig omits DB_PASSWORD from the env file when OpenBao already owns it', function (): void {

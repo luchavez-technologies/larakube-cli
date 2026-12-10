@@ -73,6 +73,9 @@ spec:
                 name: laravel-config
             - secretRef:
                 name: laravel-secrets
+            - secretRef:
+                name: database-login
+                optional: true
           env:
             - name: AUTORUN_ENABLED
               value: "false"

@@ -37,7 +37,7 @@ trait WiresTenantDbSecrets
             return false;
         }
 
-        $refreshTimeBefore = $this->externalSecretRefreshTime($kubectl, $namespace, 'laravel-secrets-db');
+        $refreshTimeBefore = $this->externalSecretRefreshTime($kubectl, $namespace, $secretName.'-db');
 
         $manifest = view('k8s.openbao.eso-db-static', [
             'namespace' => $namespace,
@@ -58,9 +58,9 @@ trait WiresTenantDbSecrets
             return false;
         }
 
-        $this->forceExternalSecretReconcile($kubectl, $namespace, 'laravel-secrets-db');
+        $this->forceExternalSecretReconcile($kubectl, $namespace, $secretName.'-db');
 
-        if (! $this->waitForExternalSecretSynced($kubectl, $namespace, 'laravel-secrets-db', $refreshTimeBefore)) {
+        if (! $this->waitForExternalSecretSynced($kubectl, $namespace, $secretName.'-db', $refreshTimeBefore)) {
             return false;
         }
 
