@@ -70,18 +70,33 @@ final class MaskedLogOutput extends BufferedOutput
                 continue;
             }
 
-            if (preg_match(self::CREDENTIAL, $plain) !== 1) {
+            if (preg_match(self::CREDENTIAL, $plain, $match, PREG_OFFSET_CAPTURE) !== 1) {
                 continue;
             }
 
-            if (str_ends_with($plain, ':')) {
+            // The value starts at the first colon after the credential word. When the text in
+            // between is a sentence or a command (prose mentioning Secrets, then `tool:resume`),
+            // that colon isn't a label's.
+            $colon = strpos($plain, ':', $match[0][1]);
+            if ($colon === false) {
+                $colon = strpos($plain, ':');
+                if ($colon === false) {
+                    continue;
+                }
+            } else {
+                $between = substr($plain, $match[0][1], $colon - $match[0][1]);
+                if (str_contains($between, '`') || preg_match('/[.!?]\s/', $between) === 1) {
+                    continue;
+                }
+            }
+
+            if ($colon === strlen($plain) - 1) {
                 $this->maskNext = true;
 
                 continue;
             }
 
-            $colon = strpos($plain, ':');
-            $parts[$i] = $colon === false ? $line : '  '.substr($plain, 0, $colon + 1).' ••••••';
+            $parts[$i] = '  '.substr($plain, 0, $colon + 1).' ••••••';
         }
 
         return implode('', $parts);
