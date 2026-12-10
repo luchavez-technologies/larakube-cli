@@ -140,4 +140,4 @@ No one-time migration code (pre-release rule). Existing tools are adopted by ste
 ## Found while building phase 1 (not fixed yet)
 
 - **One shared slot for every project's password.** The old `pushClusterSecret()` wrote every project's database password to one OpenBao key per environment, `secret/<env>/DB_PASSWORD`, so local projects overwrote each other. Nothing writes that key any more, but old values may still be there. The S3 keys are pushed the same way, to `secret/<env>/<SERVICE>_KEY_ID`.
-- **Another project's secrets in `laravel-secrets`.** A project's `laravel-secrets` can hold another project's keys. `go-high-local` had `TELNYX_KEY`, `SLACK_*` and `RESEND_API_KEY` that it never set. It looks like a sync of the whole `secret/local/` area without an app prefix. This needs its own fix under ADR 0042: scope every project sync by app.
+- **Checked and ruled out: other projects' secrets in `laravel-secrets`.** `go-high-local` had `TELNYX_KEY`, `SLACK_*` and `RESEND_API_KEY`, but they came from the Laravel Go starter app's own `.env.example`, with empty values. The OpenBao sync is scoped per app (`dotenv:push` uses the app prefix).
