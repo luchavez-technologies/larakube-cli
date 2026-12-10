@@ -390,11 +390,11 @@ final class PlexService
                 $values['REDIS_HOST'] = "redis.{$ns}.svc.cluster.local";
                 $values['REDIS_PORT'] = 6379;
             }
+            // Cache on the same index: a tenant's login may use only its own (Laravel's cache
+            // connection otherwise defaults to index 1, another tenant's).
             if ($redisIndex !== null) {
                 $values['REDIS_DB'] = $redisIndex;
-                if ($useRedisUrl) {
-                    $values['REDIS_CACHE_DB'] = $redisIndex;
-                }
+                $values['REDIS_CACHE_DB'] = $redisIndex;
             }
         }
 

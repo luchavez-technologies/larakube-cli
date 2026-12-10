@@ -269,7 +269,9 @@ test('commonsEnvValues points a tenant at the Commons services', function (): vo
 
     expect($values['DB_HOST'])->toBe('postgres.larakube-plex.svc.cluster.local')
         ->and($values['DB_DATABASE'])->toBe('shop')
-        ->and($values['REDIS_DB'])->toBe(2);
+        ->and($values['REDIS_DB'])->toBe(2)
+        // Found live: Laravel's cache connection defaults to index 1, which the tenant's login can't use.
+        ->and($values['REDIS_CACHE_DB'])->toBe(2);
 });
 
 test('commonsEnvValues configures Redis URLs and isolated cache indexes for Go and Rust tenants', function (): void {
