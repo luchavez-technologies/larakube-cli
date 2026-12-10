@@ -308,7 +308,7 @@ test('the first flag given for a question wins, and a flag outside what Statamic
 });
 
 test('statamic:new takes the same backend flags as new, with values', function (): void {
-    $definition = Illuminate\Support\Facades\Artisan::all()['statamic:new']->getDefinition();
+    $definition = Artisan::all()['statamic:new']->getDefinition();
     $input = new Symfony\Component\Console\Input\ArgvInput(['larakube', 'blog', '--queues=redis', '--scheduler', '--cache=redis', '--sessions=database'], $definition);
 
     expect($input->getOption('queues'))->toBe('redis')

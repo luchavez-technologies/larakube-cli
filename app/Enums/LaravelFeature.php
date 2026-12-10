@@ -91,7 +91,7 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
     public function getLabel(): string
     {
         return match ($this) {
-            self::QUEUES => 'Queues (without Redis)',
+            self::QUEUES => 'Queues',
             self::TASK_SCHEDULING => 'Task Scheduling',
             self::HORIZON => 'Horizon (with Redis)',
             self::REVERB => 'Reverb',
