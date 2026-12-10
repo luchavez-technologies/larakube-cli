@@ -1,0 +1,125 @@
+# One service for database logins
+
+Status: proposed, not started. ADR to write first: `docs/decisions/0052-one-owner-per-database-login.md`.
+
+## The problem
+
+Every database login (a project on Plex Commons, or a tool such as Forgejo or Zitadel) has one password that lives in up to four places: Postgres/MySQL, OpenBao, the app's Kubernetes Secret, and `.env`. About 30 commands each run their own copy of "create role, set password, register with OpenBao, read back, set up the sync":
+- 29 `*:init` commands;
+- `plex:join`, `plex:migrate`, `plex:provision` and `plex:rotate`;
+- `secrets:wire` and `secrets:rotate`.
+
+Any step that fails partway leaves the copies disagreeing. Fallbacks then hide the failure, and nothing ever logs in to check. This has caused incidents in Zitadel, Forgejo, Vaultwarden, Chat, Stalwart and now `plex:join`.
+
+Two of these gaps are in the code today:
+- **`plex:join` doesn't read the password back.** It registers the OpenBao static role, which immediately changes the Postgres password, but never reads the new one back. When the ExternalSecret then fails, it falls back to its own, now-wrong password.
+- **A failed OpenBao read counts as "OpenBao isn't in charge".** `resolveManagedDbPassword()` then treats the request as a brand-new password. If OpenBao is sealed or the port-forward drops, the command overwrites the password that OpenBao owns.
+
+## The rules
+
+1. **Each login has exactly one owner, and only the owner writes the password.**
+   - **OpenBao**, when it's installed. LaraKube never runs `ALTER ROLE ... PASSWORD` for these. It asks OpenBao to rotate, which sets Postgres itself.
+   - **The cluster**, when OpenBao isn't installed. The owner is a Secret in the database's namespace. LaraKube sets Postgres from it, and only from it.
+2. **The owner is recorded, not guessed.** A ConfigMap `larakube-database-logins`, in the namespace of the database it belongs to, lists each login with:
+   - engine, role and owner;
+   - where it's delivered: namespace, Secret and keys.
+
+   A failed API call never changes the owner.
+3. **No silent fallback.** OpenBao owns the login but is sealed, unreachable, or the sync can't be set up? The command stops and says which step failed and which command fixes it.
+4. **The password goes only into Kubernetes Secrets, never into `.env`.**
+   - `.env` keeps host, port, database and username.
+   - `DATABASE_URL` comes from the Secret, built from a template where OpenBao is the owner.
+5. **Every change ends with a real login.** A one-shot pod in the app's namespace loads the delivered Secret and connects, using the Commons database image, which is already pulled. If OpenBao owns the login, it first forces the ExternalSecret to sync and waits for it. Only a successful login counts as done.
+6. **Running it again repairs it.** The service reads the current state and fixes only what differs, so a half-finished run is fixed by running the same command again.
+
+## The service
+
+`App\Services\Databases\DatabaseLogins`. Everything above goes through one method:
+
+```php
+$logins->ensure(new DatabaseLogin(
+    engine: DatabaseDriver::POSTGRESQL,
+    database: 'go_high_local',
+    role: 'go_high_local',
+    deliverTo: new LoginDelivery(namespace: 'go-high-local', secret: 'laravel-secrets',
+        passwordKey: 'DB_PASSWORD', databaseUrl: true),
+));
+// returns LoginResult: ok, or the failed step + the command that fixes it
+```
+
+Also `check()` (read-only: compare the record, the owner and a real login) and `rotate()`. `ensure()` runs in this order:
+1. Read the record. If there is none, pick the owner from what's installed now: OpenBao if it's installed, initialized and has the database engine mounted, otherwise the cluster.
+2. Create the database and role if they're missing.
+   - **Cluster owner:** set the password from the owner Secret, generating one only if that Secret doesn't exist.
+   - **OpenBao owner:** create the role with no password, register the static role, then ask OpenBao to rotate it.
+3. Deliver: an ExternalSecret if OpenBao is the owner, otherwise a plain Secret copied by the CLI. It always uses the delivery keys the caller asked for.
+4. Check with a real login. Save the record.
+
+## Where it runs (making it seamless)
+
+- **`plex:join`, `plex:provision`, `plex:migrate`, `plex:rotate` and every `*:init`** call `ensure()` and drop their own copies of the steps.
+- **`larakube up`** calls `ensure()` for the project's logins before "Waiting for the app to be ready". A broken login is repaired there, or `up` stops with the exact reason instead of "failed". Desktop's Up button gets this for free.
+- **`secrets:status`** lists every login: owner, last rotation and "login works" yes/no. Desktop shows the same.
+- **`heal` stays as it is,** for regenerating manifests. The repair lives in `ensure()`, so `up` and re-running `plex:join` or `*:init` are the repair.
+
+## When OpenBao isn't installed
+
+The cluster is the owner, and everything else is the same:
+- logins work and are checked;
+- `plex:rotate` changes a password on demand;
+- nothing rotates on a schedule.
+
+**Installing OpenBao later:** `secrets:wire` hands each recorded login over to OpenBao through `ensure()`. That means registering the role, rotating it, switching delivery to an ExternalSecret, then checking. The cluster-owned Secret is deleted only after the check passes.
+
+## Rotation
+
+- **Production:** OpenBao rotates on a schedule. 30 days is proposed as the default; it's 168h today.
+- **Local:** no scheduled rotation. The rotation period is set to a year, so a sleeping laptop never wakes to a rotated password.
+- **On demand:** `plex:rotate` and `secrets:rotate` call `rotate()`, which is the same code locally and in production, and it ends with the login check. That's how the OpenBao path gets tested on a local cluster: run the rotation on purpose and watch it pass, instead of waiting a week for it to happen by surprise.
+
+### Zero-downtime rotation in production (phase 4)
+
+OpenBao's static roles replace the password at once. Running pods keep working connections, but new connections fail until the ExternalSecret syncs (`refreshInterval: 5m`) and Reloader restarts the pods. For Laravel PHP, every request opens a new connection, so that's up to five minutes of errors on every rotation.
+
+The fix is **alternating logins**:
+- Each app gets two login roles, `<role>_a` and `<role>_b`, both members of one owner role. Each login is set to act as the owner role, so tables stay owned by the owner role whichever login ran the migration.
+- A rotation changes the login the app is *not* using, points the Secret at it, and lets the restart roll out.
+- The old login keeps working until the next rotation.
+
+For MySQL and MariaDB this needs no owner role, because their tables have no owner.
+
+## Local OpenBao must be boring
+
+- **Phase 0:** find out why `openbao-openbao-test` on Kiri restarted 97 times in 7 days, when ESO, the cert controller and Reloader restarted 10 times each.
+  - Suspects: the 1-second liveness timeout on a busy laptop, or memory (64Mi requested, no limit set).
+  - Fix it in the OpenBao manifest, not by hand.
+- **Auto-unseal already exists (ADR 0016).** Add a check that `ensure()` runs first: if OpenBao is sealed, unseal it automatically, or stop with `secrets:unseal`.
+
+## Testing
+
+**Pest, with every process and HTTP call faked:**
+- each owner (OpenBao, cluster);
+- OpenBao sealed: must stop, must not fall back;
+- the sync fails: stops with a clear reason;
+- the record is missing but the role exists: adopt it, don't overwrite;
+- `up` repairs a broken login;
+- `secrets:wire` hands logins over;
+- MySQL and MariaDB versions of the above.
+
+**A live script, `scripts/e2e/database-logins.sh`, on Kiri:**
+1. `new` with Plex, then check the login;
+2. `plex:rotate`, then check;
+3. delete the OpenBao pod, wait for it to come back, then `up` and check;
+4. a cluster without OpenBao: `new`, check, `plex:rotate`, check.
+
+The user runs it after `./build`.
+
+## Phases
+
+0. ADR 0052, plus the OpenBao restart investigation.
+1. The `DatabaseLogins` service and its tests, then `plex:join`, `plex:provision`, `plex:migrate`, `plex:rotate` and `up` on it. Projects work end to end, with OpenBao and without.
+2. The 5 tools with OpenBao static roles move onto it: Zitadel, Grafana, Stalwart, Forgejo and Vaultwarden, plus `secrets:wire`, `secrets:rotate` and `secrets:status`.
+3. The remaining `*:init` commands move onto it. Delete `resolveManagedDbPassword()`, `wireTenantDbSecret()`'s fallback callers, and the per-command copies.
+4. Alternating logins for zero-downtime production rotation, plus the 30-day default.
+
+No one-time migration code (pre-release rule). Existing tools are adopted by step 1 of `ensure()` (the role exists, OpenBao already owns it) the next time their `*:init` runs.
