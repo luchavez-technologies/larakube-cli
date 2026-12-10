@@ -4,7 +4,7 @@
     "files": {
       "eso.blade.php": "sha256:ac9a1d2cfe3c512ece883938c11fd4aad898e8f79aa7fbcfc2e07590ee783171",
       "ingress.blade.php": "sha256:5a5b685f171503a2b25669c986d91f83ff541e7f7e64d3826923fbe51de9fefd",
-      "openbao.blade.php": "sha256:ce0d4efe3454c43dfcd143d6bc90c6ae7bf777c12cc08a98c559ebd07e7579d8",
+      "openbao.blade.php": "sha256:71d7e743b0d01bce8f485671f6033a326f5ac3500e1afd622900e1ac3a6191f9",
       "tool-es.blade.php": "sha256:67d151e278a0b0ca3b28d71d2442533a4a31e6be6dfa9a92147fee220b8890cb",
       "eso-crds.blade.php": "sha256:e2def15759ea723ddd1865705baa225696074a39f7e479c8823bd96891f6d65f",
       "eso-sync.blade.php": "sha256:27c9ed277530eb985bed6596e81978fa6a5db1aa9e1f30b761b3bf2a1ee8fc46",
@@ -48,7 +48,7 @@
       }
     ]
   },
-  "signature": "GiXrk1RwEhNV5gj3K99ABPhs86tNzjHfj4nkdulxYrjks9taiCw8J49nZHYzM1d5pelz34iZz7FSi6OuC0QdAw==",
+  "signature": "/vBZ97ROSk1442LD5jHfDAQDVV9clQx6lczAWFEQ0QX0pamFQq5vzPwIODyhWwF1fOAnK2v5CGFysyz7PiorAQ==",
   "key_id": "dev-local",
-  "public_key": "7M2q6pbohkN0YceNVNa5ZfQqy1Xr8falinARuqmRCUQ="
+  "public_key": "jbG9ivd2J9oaqL+3tD0p7diU659ym9r3FXqZPlnW/k8="
 }

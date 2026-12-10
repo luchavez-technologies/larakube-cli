@@ -164,3 +164,23 @@ test('openbao gets an auto-unseal postStart hook when autoUnseal is true', funct
     expect($bootstrap['secret']['optional'] ?? null)->toBeTrue();
     expect($bootstrap['secret']['secretName'] ?? null)->toBe('openbao-secrets-secrets-example-com');
 });
+
+test('openbao health checks allow slow answers so a busy node does not restart it', function (): void {
+    openBaoRegistered();
+    $rendered = view('k8s.openbao.openbao', [
+        'namespace' => 'larakube-secrets',
+        'image' => 'openbao/openbao:2.6.1',
+        'port' => 8200,
+        'instance' => 'secrets-example-com',
+        'host' => 'secrets.example.com',
+    ])->render();
+
+    $deployment = collect(preg_split('/^---$/m', $rendered))
+        ->map(fn (string $doc) => Yaml::parse(trim($doc)) ?? [])
+        ->first(fn (array $doc) => ($doc['kind'] ?? null) === 'Deployment');
+    $container = $deployment['spec']['template']['spec']['containers'][0];
+
+    expect($container['readinessProbe']['timeoutSeconds'])->toBe(5)
+        ->and($container['livenessProbe']['timeoutSeconds'])->toBe(5)
+        ->and($container['livenessProbe']['failureThreshold'])->toBe(6);
+});

@@ -65,3 +65,4 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0047](0047-guest-isolation-on-shared-servers.md) | Guests on a shared server get their own isolated Kubernetes namespace (`larakube-guest-<token>`) with ResourceQuota, LimitRange, NetworkPolicy, and Pod Security Admission | Accepted |
 | [0048](0048-apps-are-data.md) | Apps are data: data-only signed app releases replace per-app PHP enums, vendors, Blade views, and lifecycle commands | Accepted |
 | [0051](0051-laravel-go-and-rust.md) | Laravel applications use PHP, Go, or Rust; the Laravel CLI scaffolds all three | Accepted |
+| [0052](0052-one-owner-per-database-login.md) | Every database login has one owner (OpenBao or a cluster Secret); one service creates, rotates, delivers and checks it | Accepted |
