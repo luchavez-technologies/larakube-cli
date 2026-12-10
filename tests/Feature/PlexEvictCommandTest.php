@@ -116,7 +116,7 @@ test('plex:evict drops the database, flushes redis, deletes the bucket and frees
         ->assertExitCode(0)
         ->expectsOutputToContain('Removed')
         // Two tenants held an index; evicting one leaves 15 of 16 free.
-        ->expectsOutputToContain('Redis slots free: 15/16');
+        ->expectsOutputToContain('Valkey slots free: 15/16');
 
     Process::assertRan(fn ($process) => str_contains((string) $process->input, "SELECT 3\nFLUSHDB"));
     Process::assertRan(fn ($process) => str_contains((string) $process->command, 'deploy/seaweedfs'));

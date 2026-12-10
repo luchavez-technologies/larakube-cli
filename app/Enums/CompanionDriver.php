@@ -24,7 +24,7 @@ enum CompanionDriver: string
             self::ADMINER => 'Lightweight admin for MySQL, MariaDB, PostgreSQL, and more (recommended)',
             self::PHPMYADMIN => 'Full-featured MySQL/MariaDB admin in arbitrary-server mode',
             self::PGADMIN => 'Full-featured PostgreSQL admin interface',
-            self::REDISINSIGHT => 'GUI for Redis — browse keys, run commands, inspect streams',
+            self::REDISINSIGHT => 'GUI for Valkey — browse keys, run commands, inspect streams',
             self::MONGO_EXPRESS => 'Web-based MongoDB admin interface',
         };
     }

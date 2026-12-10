@@ -216,7 +216,7 @@ class StatamicNewCommand extends Command
         if ($config->hasFeature(LaravelFeature::HORIZON)) {
             // Not a prompt: Horizon IS Redis queues, so offering Memcached here
             // would let the wizard produce a Horizon install with nothing to run on.
-            $this->laraKubeInfo('Horizon detected: Auto-selecting Redis for caching and queues.');
+            $this->laraKubeInfo('Horizon detected: Auto-selecting Valkey for caching and queues.');
             $cacheDriver = CacheDriver::REDIS;
         } else {
             $cacheValue = ($this->backendFlagChoices()['cache'] ?? $this->flaggedCase(CacheDriver::class))?->value ?? ($this->option('fast')

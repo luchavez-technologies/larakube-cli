@@ -195,7 +195,7 @@ class FeatureAddCommand extends Command
             }
 
             $options['database'] = 'Database Engine (MySQL, Postgres, etc.)';
-            $options['cache'] = 'Cache Driver (Redis, Memcached)';
+            $options['cache'] = 'Cache Driver (Valkey, Memcached)';
             $options['storage'] = 'Object Storage (SeaweedFS, Garage)';
 
             if ($config->isPhp()) {

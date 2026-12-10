@@ -213,7 +213,7 @@ trait RemovesPlexTenants
                 : "{$dbDriver->getLabel()} database \"{$entry['db']}\" and login \"{$tenant}\" (all data)";
         }
         if (($entry['redis_index'] ?? null) !== null) {
-            $lines[] = "Redis logical DB {$entry['redis_index']} (flushed, then freed for reuse)";
+            $lines[] = "Valkey logical DB {$entry['redis_index']} (flushed, then freed for reuse)";
         }
         if (! empty($entry['s3_bucket'])) {
             $lines[] = "Object-storage bucket \"{$entry['s3_bucket']}\" (all objects)";

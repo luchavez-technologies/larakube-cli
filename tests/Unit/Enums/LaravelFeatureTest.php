@@ -4,7 +4,7 @@ use App\Data\ConfigData;
 use App\Enums\LaravelFeature;
 
 test('laravel feature has correct labels', function (): void {
-    expect(LaravelFeature::HORIZON->getLabel())->toBe('Horizon (with Redis)')
+    expect(LaravelFeature::HORIZON->getLabel())->toBe('Horizon (with Valkey)')
         ->and(LaravelFeature::REVERB->getLabel())->toBe('Reverb')
         ->and(LaravelFeature::OCTANE->getLabel())->toBe('Octane (requires FrankenPHP)');
 });
@@ -26,7 +26,7 @@ test('octane is hidden when using frankenphp', function (): void {
 test('laravel feature select options are valid', function (): void {
     $options = LaravelFeature::getSelectOptions();
     expect($options)->toBeArray()
-        ->and($options)->toHaveKey('horizon', 'Horizon (with Redis)');
+        ->and($options)->toHaveKey('horizon', 'Horizon (with Valkey)');
 });
 
 test('from pod name mapping', function (): void {

@@ -1343,7 +1343,7 @@ class ConfigData extends Data
         // Laravel Go and Rust take scheduler locks from the default cache.
         if ($what === 'scheduler' && $driver === CacheDriver::REDIS
             && $this->framework?->usesDatabaseUrl() && $this->getCacheDriver() !== CacheDriver::REDIS) {
-            $notes[] = 'The '.$this->framework->getLabel().' scheduler keeps its locks in the app cache, so the cache moves to Redis too. Sessions stay where they are.';
+            $notes[] = 'The '.$this->framework->getLabel().' scheduler keeps its locks in the app cache, so the cache moves to Valkey too. Sessions stay where they are.';
             $this->chooseBackend('cache', CacheDriver::REDIS);
         }
 

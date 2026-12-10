@@ -93,7 +93,7 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
         return match ($this) {
             self::QUEUES => 'Queues',
             self::TASK_SCHEDULING => 'Task Scheduling',
-            self::HORIZON => 'Horizon (with Redis)',
+            self::HORIZON => 'Horizon (with Valkey)',
             self::REVERB => 'Reverb',
             self::SCOUT => 'Scout',
             self::OCTANE => 'Octane (requires FrankenPHP)',

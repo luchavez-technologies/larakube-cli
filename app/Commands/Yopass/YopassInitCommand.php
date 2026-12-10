@@ -74,7 +74,7 @@ abstract class YopassInitCommand extends AbstractToolInitCommand
         $redisIndex = $this->allocateCommonsRedisIndex(ClusterTool::YOPASS->commonsRedisTenants($instance)[0]);
 
         if ($redisIndex === null) {
-            $this->laraKubeError('Every Commons Redis index (0-15) is already allocated — free one up (larakube <tool>:remove --purge) and retry.');
+            $this->laraKubeError('Every Commons Valkey index (0-15) is already allocated — free one up (larakube <tool>:remove --purge) and retry.');
 
             return 1;
         }

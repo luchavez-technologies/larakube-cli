@@ -293,7 +293,7 @@ abstract class GrafanaInitCommand extends AbstractToolInitCommand
         }
         $this->newLine();
         if ($env === 'local') {
-            $this->line('  Run <fg=yellow>larakube up</> to wire local per-service exporters (MySQL, Redis, etc.).');
+            $this->line('  Run <fg=yellow>larakube up</> to wire local per-service exporters (MySQL, Valkey, etc.).');
         } else {
             $this->line('  Services with <fg=gray>prometheus.io/scrape=true</> annotations are automatically scraped.');
         }

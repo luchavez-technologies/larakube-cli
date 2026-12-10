@@ -474,7 +474,7 @@ trait InteractsWithPlex
             return true;
         }
 
-        $this->laraKubeError("The Redis login for '{$login->username}' isn't working ({$result->failedStep}): {$result->reason}");
+        $this->laraKubeError("The Valkey login for '{$login->username}' isn't working ({$result->failedStep}): {$result->reason}");
         if ($result->fix !== null) {
             $this->laraKubeLine("  <fg=gray>Fix:</> {$result->fix}");
         }
@@ -1212,7 +1212,7 @@ trait InteractsWithPlex
         $this->laraKubeWarn('This change restarts running Commons service(s): '.implode(', ', $restarts).'.');
         $this->laraKubeLine('  Every tool using them is briefly unavailable while they restart.');
         if (in_array('redis', $restarts, true)) {
-            $this->laraKubeLine('  Redis keeps its data in memory only: sessions, caches and queued jobs are lost.');
+            $this->laraKubeLine('  Valkey keeps its data in memory only: sessions, caches and queued jobs are lost.');
         }
 
         // The explicit escape hatch for a caller that already confirmed this

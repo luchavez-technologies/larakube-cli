@@ -88,7 +88,7 @@ class LaravelQuestions
                 'value' => CacheDriver::REDIS->value,
                 // What a form shows on the locked choice, and why it is locked.
                 'by' => 'scheduler locks',
-                'reason' => 'Locked to Redis: the scheduler keeps its locks in the cache. To choose another cache, set the scheduler lock backend to Database.',
+                'reason' => 'Locked to Valkey: the scheduler keeps its locks in the cache. To choose another cache, set the scheduler lock backend to Database.',
             ]] : []),
         ];
 

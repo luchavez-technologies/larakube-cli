@@ -42,7 +42,7 @@ trait PreparesNextjsProject
         $database = DatabaseDriver::from($dbValue);
 
         // 2. CacheDriver — Redis ONLY (mandatory for distributed ISR/RSC, plan §2b)
-        $this->laraKubeInfo('Cache: Redis is mandatory for distributed ISR/RSC caching across pods (@fortedigital/nextjs-cache-handler).');
+        $this->laraKubeInfo('Cache: Valkey is mandatory for distributed ISR/RSC caching across pods (@fortedigital/nextjs-cache-handler).');
         $cacheDriver = CacheDriver::REDIS;
 
         // 3. StorageDriver — S3-compatible pre-signed URL uploads (plan §2d)
@@ -124,7 +124,7 @@ const nextConfig: NextConfig = {
 
 export default nextConfig;
 TS);
-            $this->laraKubeInfo('Created next.config.ts with standalone output + Redis cache handler.');
+            $this->laraKubeInfo('Created next.config.ts with standalone output + Valkey cache handler.');
 
             return;
         }
@@ -144,7 +144,7 @@ $1
 TS;
             $content = preg_replace('/(const\s+nextConfig[^=]*=\s*\{)/', $inject, $content, 1);
             file_put_contents($configFile, $content);
-            $this->laraKubeInfo('Patched next.config: standalone output + Redis cache handler.');
+            $this->laraKubeInfo('Patched next.config: standalone output + Valkey cache handler.');
         }
     }
 
@@ -183,7 +183,7 @@ export default CacheHandler;
 JS;
 
         file_put_contents("$projectDir/cache-handler.mjs", $content);
-        $this->laraKubeInfo('Generated cache-handler.mjs for distributed Redis ISR caching.');
+        $this->laraKubeInfo('Generated cache-handler.mjs for distributed Valkey ISR caching.');
     }
 
     /**
@@ -356,7 +356,7 @@ TS;
         $healthRoute = $this->nextjsHealthRoutePath($projectDir).'/route.ts';
 
         return array_values(array_filter([
-            $this->nextjsHasStandaloneOutput($projectDir) ? null : "next.config: output: 'standalone' + Redis cache handler",
+            $this->nextjsHasStandaloneOutput($projectDir) ? null : "next.config: output: 'standalone' + Valkey cache handler",
             file_exists("{$projectDir}/cache-handler.mjs") ? null : 'cache-handler.mjs + npm install @fortedigital/nextjs-cache-handler redis',
             file_exists("{$projectDir}/prisma/schema.prisma") ? null : 'Prisma (npm install prisma@6 @prisma/client@6, prisma init)',
             file_exists($healthRoute) ? null : substr($healthRoute, strlen($projectDir) + 1).' (the readiness/liveness probe target)',

@@ -50,7 +50,7 @@ spec:
 @if($waitForRedis)
         - name: wait-for-redis
           image: busybox:1.36
-          command: ["sh", "-c", "until nc -z -w 2 redis {{ \App\Enums\CacheDriver::REDIS->dbPort() }}; do echo 'Waiting for Redis...'; sleep 2; done"]
+          command: ["sh", "-c", "until nc -z -w 2 redis {{ \App\Enums\CacheDriver::REDIS->dbPort() }}; do echo 'Waiting for Valkey...'; sleep 2; done"]
 @endif
 @if($migrate)
         - name: migrate

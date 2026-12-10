@@ -110,7 +110,7 @@ class PlexJoinCommand extends Command
         }
 
         if (empty($services)) {
-            $this->laraKubeError('No Commons-eligible services found. Plex shares a database (Postgres/MySQL/MariaDB), Redis, Meilisearch or S3;');
+            $this->laraKubeError('No Commons-eligible services found. Plex shares a database (Postgres/MySQL/MariaDB), Valkey, Meilisearch or S3;');
             $this->laraKubeLine('  this app declares none that are shareable (SQLite / Memcached / database-cache are not shared).');
 
             return 1;
@@ -271,14 +271,14 @@ class PlexJoinCommand extends Command
             if ($redisIndex === null) {
                 // Drop only Redis: .env, the managed/plex markers and heal's
                 // delete-patches all read $services, so Redis keeps its own pod.
-                $this->laraKubeWarn('The Commons Redis is full (16 logical DBs) — this app keeps its own Redis pod.');
+                $this->laraKubeWarn('The Commons Valkey is full (16 logical DBs) — this app keeps its own Valkey pod.');
                 $this->laraKubeLine('  <fg=gray>Free a slot with</> <fg=cyan>larakube plex:evict '.$env.' --tenant=…</><fg=gray>, then re-run</> <fg=cyan>larakube plex:join '.$env.'</><fg=gray>.</>');
                 $this->laraKubeNewLine();
 
                 $services = array_values(array_diff($services, ['redis']));
 
                 if ($services === []) {
-                    $this->laraKubeError('Redis was the only service to join — nothing left to do.');
+                    $this->laraKubeError('Valkey was the only service to join — nothing left to do.');
 
                     return 1;
                 }

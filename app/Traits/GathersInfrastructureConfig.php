@@ -279,7 +279,7 @@ trait GathersInfrastructureConfig
 
         // 12. Cache
         if ($config->hasFeature(LaravelFeature::HORIZON)) {
-            $this->laraKubeInfo('Horizon detected: Auto-selecting Redis for caching and queues.');
+            $this->laraKubeInfo('Horizon detected: Auto-selecting Valkey for caching and queues.');
             $config->setCacheDriver(CacheDriver::REDIS);
         } else {
             $cache = select(

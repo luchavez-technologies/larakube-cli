@@ -69,7 +69,7 @@ abstract class GlitchTipInitCommand extends AbstractToolInitCommand
 
             $redisIndex = $this->allocateCommonsRedisIndex($names->redisTenant());
             if ($redisIndex === null) {
-                $this->laraKubeError('Every Commons Redis index (0-15) is already allocated — free one up (larakube <tool>:remove --purge) and retry.');
+                $this->laraKubeError('Every Commons Valkey index (0-15) is already allocated — free one up (larakube <tool>:remove --purge) and retry.');
 
                 return 1;
             }

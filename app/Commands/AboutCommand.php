@@ -390,7 +390,7 @@ class AboutCommand extends Command
         $this->newLine();
         $this->laraKubeInfo("Plex Commons ({$environment})");
 
-        $sectionLabels = ['database' => 'Database', 'redis' => 'Redis', 's3' => 'S3'];
+        $sectionLabels = ['database' => 'Database', 'redis' => 'Valkey', 's3' => 'S3'];
         $rows = [];
         foreach ($creds as $section => $pairs) {
             foreach ($pairs as $key => $value) {

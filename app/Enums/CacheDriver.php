@@ -34,7 +34,7 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
     public function getLabel(): ?string
     {
         return match ($this) {
-            self::REDIS => 'Redis',
+            self::REDIS => 'Valkey',
             self::MEMCACHED => 'Memcached',
             self::DATABASE => 'Database (uses your primary DB)',
         };

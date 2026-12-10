@@ -35,7 +35,7 @@ class PlexEvictCommand extends Command
         {--no-backup : Skip the safety backup before dropping (dangerous)}
         {--force : Skip the confirmation (and the tenant-still-deployed guard)}';
 
-    protected $description = 'Evict an orphaned tenant from the Commons, freeing its database, bucket and Redis index';
+    protected $description = 'Evict an orphaned tenant from the Commons, freeing its database, bucket and Valkey index';
 
     public function handle(): int
     {
@@ -164,7 +164,7 @@ class PlexEvictCommand extends Command
 
         $this->laraKubeNewLine();
         $free = 16 - count($this->registryUsedRedisIndexes($registry));
-        $this->laraKubeInfo("Evicted '{$tenant}'. Redis slots free: {$free}/16.");
+        $this->laraKubeInfo("Evicted '{$tenant}'. Valkey slots free: {$free}/16.");
 
         return 0;
     }

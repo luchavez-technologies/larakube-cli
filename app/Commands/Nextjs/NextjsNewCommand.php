@@ -40,7 +40,7 @@ class NextjsNewCommand extends Command
                             {--fast : Skip wizard and use ideal defaults}
                             {--no-plex : Skip Plex Commons auto-provisioning and use self-hosted database/redis}';
 
-    protected $description = 'Scaffold a new Next.js application with Kubernetes infrastructure (standalone output + Redis cache handler)';
+    protected $description = 'Scaffold a new Next.js application with Kubernetes infrastructure (standalone output + Valkey cache handler)';
 
     /**
      * Backward-compatible alias for those who prefer the shorthand.
@@ -148,7 +148,7 @@ class NextjsNewCommand extends Command
         $this->newLine();
         $this->line('  <fg=gray>Key configuration applied:</>');
         $this->line("  <fg=gray>  • output: 'standalone' — patched in next.config.ts</>");
-        $this->line('  <fg=gray>  • Redis cache handler — cache-handler.mjs via @fortedigital/nextjs-cache-handler</>');
+        $this->line('  <fg=gray>  • Valkey cache handler — cache-handler.mjs via @fortedigital/nextjs-cache-handler</>');
         $this->line('  <fg=gray>  • Health check route — app/api/health/route.ts</>');
         $this->line('  <fg=gray>  • Prisma migrations — run via K8s init container</>');
         $this->newLine();
