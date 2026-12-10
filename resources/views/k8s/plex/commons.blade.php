@@ -415,7 +415,9 @@ spec:
         # Each app's own login, from the {{ \App\Services\Redis\RedisLogins::OWNER_SECRET }} Secret:
         # it may use only its own index and no admin commands. Logins added
         # while Valkey runs are applied live too; this rebuilds them on start.
-        # The default login stays open until every Commons tool has one.
+        # The `{{ \App\Services\Redis\RedisLogins::ADMIN_USER }}` login is the LaraKube CLI's and the exporter's.
+        # The open default login is switched off only once every tenant has a
+        # login of its own; the LaraKube CLI records that in the same Secret.
         - name: acl-users
           image: {{ $spec['services']['redis']['image'] }}
           command: ["sh", "-c"]
@@ -423,6 +425,13 @@ spec:
             - |
               set -e
               : > /acl/users.acl
+              if [ -n "${ADMIN_PASSWORD:-}" ]; then
+                HASH=$(printf '%s' "$ADMIN_PASSWORD" | sha256sum | cut -d' ' -f1)
+                echo "user {{ \App\Services\Redis\RedisLogins::ADMIN_USER }} on #${HASH} ~* &* +@all" >> /acl/users.acl
+                if [ "$(cat /users/{{ \App\Services\Redis\RedisLogins::DEFAULT_KEY }} 2>/dev/null || true)" = "off" ]; then
+                  echo "user default off" >> /acl/users.acl
+                fi
+              fi
               for PASSWORD_FILE in /users/*.password; do
                 [ -f "$PASSWORD_FILE" ] || continue
                 NAME=$(basename "$PASSWORD_FILE" .password)
@@ -432,6 +441,13 @@ spec:
                 HASH=$(printf '%s' "$(cat "$PASSWORD_FILE")" | sha256sum | cut -d' ' -f1)
                 echo "user ${NAME} on #${HASH} ~* &* +@all -@admin db=${DB}" >> /acl/users.acl
               done
+          env:
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: plex-admin
+                  key: {{ \App\Services\Redis\RedisLogins::ADMIN_PASSWORD_KEY }}
+                  optional: true
           volumeMounts:
             - name: acl
               mountPath: /acl
@@ -489,6 +505,14 @@ spec:
           env:
             - name: REDIS_ADDR
               value: "redis://127.0.0.1:6379"
+            - name: REDIS_USER
+              value: {{ \App\Services\Redis\RedisLogins::ADMIN_USER }}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: plex-admin
+                  key: {{ \App\Services\Redis\RedisLogins::ADMIN_PASSWORD_KEY }}
+                  optional: true
           resources:
             requests:
               memory: "16Mi"

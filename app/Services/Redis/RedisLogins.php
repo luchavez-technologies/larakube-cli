@@ -18,11 +18,21 @@ use App\Services\PlexService;
  * changed login is also applied live with ACL SETUSER, so nothing restarts.
  *
  * App logins get every command except admin ones, on their index only (Valkey 9.1's `db=`).
- * Valkey's default login stays open until every Commons tool has a login of its own.
+ * The `larakube` admin login (password in plex-admin) is for the LaraKube CLI and the metrics
+ * exporter. Valkey's open default login is switched off once every tenant with a Redis index
+ * has a login of its own, and back on when one without a login arrives, so it never locks out
+ * an app that still connects without a password.
  */
 final class RedisLogins
 {
     public const OWNER_SECRET = 'plex-redis-users';
+
+    public const ADMIN_USER = 'larakube';
+
+    public const ADMIN_PASSWORD_KEY = 'REDIS_ADMIN_PASSWORD';
+
+    /** Owner Secret key the Valkey init container reads: `off` keeps the default login off on start. */
+    public const DEFAULT_KEY = '_default';
 
     public function __construct(private readonly PlexService $plex) {}
 
@@ -57,7 +67,12 @@ final class RedisLogins
             return LoginResult::failed(LoginOwner::CLUSTER, 'deliver', "Could not write {$login->namespace}/{$login->secret}.");
         }
 
-        return $this->verify($login);
+        $verified = $this->verify($login);
+        if ($verified->ok) {
+            $this->syncDefault();
+        }
+
+        return $verified;
     }
 
     /** Remove an app's login from Valkey and the owner Secret. Safe to run when it's already gone. */
@@ -65,6 +80,66 @@ final class RedisLogins
     {
         $this->valkey("ACL DELUSER {$username}\n");
         $this->kube()->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$username}.password" => null, "{$username}.db" => null]);
+        $this->syncDefault();
+    }
+
+    /**
+     * Switch the open default login off when every tenant with a Redis index has a login of its
+     * own and the admin login works, or back on otherwise. Applied live and recorded in the owner
+     * Secret for restarts.
+     *
+     * @return list<string> tenants that still connect without a login (the default stays on for them)
+     */
+    public function syncDefault(): array
+    {
+        $missing = $this->tenantsWithoutLogin();
+        $admin = $this->adminPassword();
+
+        if ($missing === [] && $admin !== null) {
+            // Make sure the admin login exists and answers before anything is locked.
+            $result = $this->valkey("ACL SETUSER ".self::ADMIN_USER." reset on >{$admin} ~* &* +@all\nAUTH ".self::ADMIN_USER." {$admin}\nACL SETUSER default off\n");
+            $replies = $this->replies($result->output);
+
+            if ($result->ok && array_slice($replies, -3) === ['OK', 'OK', 'OK']) {
+                $this->saveOwner([self::DEFAULT_KEY => 'off']);
+
+                return [];
+            }
+        }
+
+        $this->valkey("ACL SETUSER default on nopass ~* &* +@all\n");
+        $this->saveOwner([self::DEFAULT_KEY => null]);
+
+        return $missing;
+    }
+
+    /**
+     * Commands on the Commons Valkey as the admin login (or the default login while it is open),
+     * on stdin. Returns the replies to $commands only.
+     */
+    public function run(string $commands): KubectlResult
+    {
+        return $this->valkey($commands);
+    }
+
+    /**
+     * Tenants holding a Redis index without a login of their own.
+     *
+     * @return list<string>
+     */
+    public function tenantsWithoutLogin(): array
+    {
+        $raw = $this->kube()->raw(['get', 'secret', self::OWNER_SECRET, '-n', PlexService::NAMESPACE, '--ignore-not-found', '-o', 'json'])->output;
+        $keys = array_keys((array) (json_decode($raw, true)['data'] ?? []));
+
+        $missing = [];
+        foreach ($this->plex->registry()['tenants'] ?? [] as $tenant => $allocation) {
+            if (is_int($allocation['redis_index'] ?? null) && ! in_array("{$tenant}.password", $keys, true)) {
+                $missing[] = (string) $tenant;
+            }
+        }
+
+        return $missing;
     }
 
     /** Whether the running Valkey builds its ACL file from the owner Secret. */
@@ -105,7 +180,7 @@ final class RedisLogins
         }
 
         $attempt = $this->valkey("AUTH {$username} {$password}\nSELECT {$login->index}\nSET larakube:login-check 1 EX 30\n");
-        $replies = array_values(array_filter(array_map('trim', explode("\n", $attempt->output))));
+        $replies = $this->replies($attempt->output);
 
         if (! $attempt->ok || $replies !== ['OK', 'OK', 'OK']) {
             return LoginResult::failed(LoginOwner::CLUSTER, 'check', "The login in {$where} can't use index {$login->index}: ".$this->lastLine($attempt->error.$attempt->output), $this->fix());
@@ -114,10 +189,47 @@ final class RedisLogins
         return LoginResult::ok(LoginOwner::CLUSTER);
     }
 
-    /** Commands on stdin, so no password reaches a command line. */
+    /**
+     * Commands on stdin, so no password reaches a command line. Logs in as the admin first when
+     * its password exists, and leaves that reply out. A failed admin login (one Valkey hasn't
+     * loaded yet) leaves the connection on the default login, which is open in that case.
+     */
     private function valkey(string $commands): KubectlResult
     {
-        return $this->kube()->exec(PlexService::NAMESPACE, 'deploy/redis', ['valkey-cli'], $commands, 'redis', 30);
+        $admin = $this->adminPassword();
+        $prefix = $admin !== null ? 'AUTH '.self::ADMIN_USER." {$admin}\n" : '';
+        $result = $this->kube()->exec(PlexService::NAMESPACE, 'deploy/redis', ['valkey-cli'], $prefix.$commands, 'redis', 30);
+
+        if ($prefix === '') {
+            return $result;
+        }
+
+        $lines = explode("\n", ltrim($result->output, "\n"));
+        array_shift($lines);
+
+        return new KubectlResult($result->ok, implode("\n", $lines), $result->error);
+    }
+
+    private function adminPassword(): ?string
+    {
+        $password = $this->kube()->secretValue(PlexService::NAMESPACE, 'plex-admin', self::ADMIN_PASSWORD_KEY);
+
+        return $password !== null && $password !== '' ? $password : null;
+    }
+
+    /** @param  array<string, string|null>  $values */
+    private function saveOwner(array $values): void
+    {
+        $kube = $this->kube();
+        if (! $kube->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, $values)->ok) {
+            $kube->putSecret(PlexService::NAMESPACE, self::OWNER_SECRET, array_filter($values, fn (?string $v): bool => $v !== null), ['app.kubernetes.io/managed-by' => 'larakube']);
+        }
+    }
+
+    /** @return list<string> */
+    private function replies(string $output): array
+    {
+        return array_values(array_filter(array_map('trim', explode("\n", $output)), fn (string $line): bool => $line !== ''));
     }
 
     private function fix(): string

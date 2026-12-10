@@ -12,6 +12,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\RenderDriver;
 use App\Enums\SearchDriver;
 use App\Enums\StorageDriver;
+use App\Services\Redis\RedisLogins;
 use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -690,7 +691,27 @@ final class PlexService
         $registry['tenants'][$tenant]['redis_index'] = $index;
         $this->saveRegistry($registry);
 
+        // This tenant connects without a login of its own, so the default login must be open.
+        (new RedisLogins($this))->syncDefault();
+
         return $index;
+    }
+
+    /**
+     * The Commons Valkey admin login's password, added to plex-admin once and never rotated here:
+     * a running Valkey and the exporter read it from there.
+     */
+    public function ensureRedisAdminPassword(): void
+    {
+        $kube = Kubectl::fromPrefix($this->kubectl());
+        if (($kube->secretValue(self::NAMESPACE, 'plex-admin', RedisLogins::ADMIN_PASSWORD_KEY) ?? '') !== '') {
+            return;
+        }
+
+        $value = [RedisLogins::ADMIN_PASSWORD_KEY => bin2hex(random_bytes(24))];
+        if (! $kube->patchSecret(self::NAMESPACE, 'plex-admin', $value)->ok) {
+            $kube->putSecret(self::NAMESPACE, 'plex-admin', $value);
+        }
     }
 
     /**
@@ -706,13 +727,15 @@ final class PlexService
             return;
         }
 
-        Process::run($this->kubectl().' exec -n '.self::NAMESPACE." deploy/redis -- redis-cli -n {$index} FLUSHDB");
+        $logins = new RedisLogins($this);
+        $logins->run("SELECT {$index}\nFLUSHDB\n");
 
         unset($registry['tenants'][$tenant]['redis_index']);
         if (($registry['tenants'][$tenant] ?? []) === []) {
             unset($registry['tenants'][$tenant]);
         }
         $this->saveRegistry($registry);
+        $logins->syncDefault();
     }
 
     // ── Allocation ───────────────────────────────────────────────────────────

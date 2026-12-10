@@ -173,12 +173,17 @@ No one-time migration code (pre-release rule). Existing tools are adopted by ste
     - It's checked by logging in, selecting the index and writing a key that expires.
   - **Valkey's init container builds `/acl/users.acl` from the owner Secret** (SHA-256 hashes), and Valkey starts with `--aclfile`, so logins survive restarts.
     - Tested on 9.2.2: a `db=3` user can `PING` and `SELECT 3`, but gets `NOPERM` on any other index and on `FLUSHALL`, `SWAPDB`, `MOVE` and `CONFIG`. So no user needs index 0, contrary to the note above.
-    - The `default` login stays open.
+    - The `default` login is switched off on its own once every tenant with a Redis index has a login (see below).
     - An older Commons without the mount stops with "run `plex:init`".
   - `plex:leave` and `plex:evict` delete the login, and `plex:leave` deletes the app's `redis-login` Secret.
 - **Phase 5, Redis next:**
   - **Move each Commons tool to its own login:** CRM, ERPNext, errors, links, mail, notes, résumé, sheets, support, Yopass, design and git forge. Each builds its Redis URL differently (URL, host/port, a command-line flag), and résumé uses index 0. Check each tool's support for usernames.
-  - **Then turn the `default` login off.** First add an admin login for the LaraKube CLI's own `redis-cli` calls and for the metrics exporter.
+  - **Admin login and default off: built.**
+    - The `larakube` admin login's password is `REDIS_ADMIN_PASSWORD` in `plex-admin`, added whenever a Commons with Redis is applied and never rotated. The init container writes it into the ACL file, and the metrics exporter logs in with it.
+    - Every LaraKube CLI call to Valkey (logins, flush, key count) runs `valkey-cli` with commands on stdin and logs in as the admin first. Until Valkey has loaded the admin login, that first login fails and the open default is used.
+    - `RedisLogins::syncDefault()` turns `default` off only when the admin password exists, every registry tenant with a `redis_index` has a login in `plex-redis-users`, and the admin login is created live and proven first. Otherwise it turns `default` back on. It records `_default: off` in the owner Secret, so a restart keeps it off.
+    - It runs after a login is created or revoked, and when a tool gets or releases an index. So today, any Commons tool on the Commons Redis keeps `default` open, and the move above is what lets it close everywhere.
+    - Tested on Valkey 9.2.2: the admin is created and proven, `default off` gives `NOAUTH` without a login, and `default on` restores it.
 
 ## Found while building phase 1 (not fixed yet)
 

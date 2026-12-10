@@ -38,7 +38,7 @@ function plexEvictFakes(array $overrides = []): array
         // The index is empty unless a test says otherwise — the ordinary case
         // these fixtures were written for. A populated one is guarded now.
         // "0\n" rather than "0": a falsy output is dropped by the fake.
-        '*DBSIZE*' => Process::result(output: "0\n"),
+        '*exec -i*deploy/redis*' => Process::result(output: "OK\n0\n"),
         '*exec *' => Process::result(output: 'DROP DATABASE'),
         '*create configmap plex-registry*' => Process::result(output: 'configured'),
         '*' => Process::result(output: ''),
@@ -95,7 +95,7 @@ test('plex:evict refuses a tenant whose namespace still has workloads', function
         ->expectsOutputToContain('plex:leave');
 
     // Nothing destructive, and the registry is left exactly as it was.
-    Process::assertDidntRun(fn ($process) => str_contains((string) $process->command, 'FLUSHDB'));
+    Process::assertDidntRun(fn ($process) => str_contains((string) $process->input, 'FLUSHDB'));
     Process::assertDidntRun(fn ($process) => str_contains((string) $process->command, 'create configmap plex-registry'));
 });
 
@@ -106,7 +106,7 @@ test('plex:evict --force overrides the still-deployed guard', function (): void 
         ->assertExitCode(0)
         ->expectsOutputToContain('Removed');
 
-    Process::assertRan(fn ($process) => str_contains((string) $process->command, 'FLUSHDB'));
+    Process::assertRan(fn ($process) => str_contains((string) $process->input, 'FLUSHDB'));
 });
 
 test('plex:evict drops the database, flushes redis, deletes the bucket and frees the slot', function (): void {
@@ -118,7 +118,7 @@ test('plex:evict drops the database, flushes redis, deletes the bucket and frees
         // Two tenants held an index; evicting one leaves 15 of 16 free.
         ->expectsOutputToContain('Redis slots free: 15/16');
 
-    Process::assertRan(fn ($process) => str_contains((string) $process->command, 'redis-cli -n 3 FLUSHDB'));
+    Process::assertRan(fn ($process) => str_contains((string) $process->input, "SELECT 3\nFLUSHDB"));
     Process::assertRan(fn ($process) => str_contains((string) $process->command, 'deploy/seaweedfs'));
     Process::assertRan(fn ($process) => str_contains((string) $process->command, 'create configmap plex-registry'));
 });
@@ -134,7 +134,7 @@ test('plex:evict aborts before destroying anything when the backup fails', funct
         ->assertExitCode(1)
         ->expectsOutputToContain('Backup failed');
 
-    Process::assertDidntRun(fn ($process) => str_contains((string) $process->command, 'FLUSHDB'));
+    Process::assertDidntRun(fn ($process) => str_contains((string) $process->input, 'FLUSHDB'));
     Process::assertDidntRun(fn ($process) => str_contains((string) $process->command, 'create configmap plex-registry'));
 });
 
@@ -152,7 +152,7 @@ test('plex:evict asks for confirmation when --force is absent', function (): voi
         ->assertExitCode(0)
         ->expectsOutputToContain('Aborted');
 
-    Process::assertDidntRun(fn ($process) => str_contains((string) $process->command, 'FLUSHDB'));
+    Process::assertDidntRun(fn ($process) => str_contains((string) $process->input, 'FLUSHDB'));
 });
 
 test('plex:evict says so plainly when the registry outlived its database', function (): void {
@@ -169,7 +169,7 @@ test('plex:evict says so plainly when the registry outlived its database', funct
 
     // No dump was attempted, but the login drop and the rest still ran.
     Process::assertDidntRun(fn ($process) => str_contains((string) $process->command, 'pg_dump'));
-    Process::assertRan(fn ($process) => str_contains((string) $process->command, 'FLUSHDB'));
+    Process::assertRan(fn ($process) => str_contains((string) $process->input, 'FLUSHDB'));
     Process::assertRan(fn ($process) => str_contains((string) $process->command, 'create configmap plex-registry'));
 });
 
@@ -237,22 +237,22 @@ test('a Redis index that still holds keys is not flushed', function (): void {
     // attributed db0 to a long-dead `outline` tenant while the mail server was
     // actively using it.
     Process::fake(plexEvictFakes([
-        '*DBSIZE*' => Process::result(output: '13'),
+        '*exec -i*deploy/redis*' => Process::result(output: "OK\n13\n"),
     ]));
 
     $this->artisan('plex:evict', ['environment' => 'local', '--tenant' => 'gone_local', '--force' => true, '--no-backup' => true])
         ->assertExitCode(0);
 
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'redis-cli -n 3 FLUSHDB'));
+    Process::assertNotRan(fn ($process) => str_contains((string) $process->input, "SELECT 3\nFLUSHDB"));
 });
 
 test('an empty Redis index is still flushed', function (): void {
     Process::fake(plexEvictFakes([
-        '*DBSIZE*' => Process::result(output: "0\n"),
+        '*exec -i*deploy/redis*' => Process::result(output: "OK\n0\n"),
     ]));
 
     $this->artisan('plex:evict', ['environment' => 'local', '--tenant' => 'gone_local', '--force' => true, '--no-backup' => true])
         ->assertExitCode(0);
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'redis-cli -n 3 FLUSHDB'));
+    Process::assertRan(fn ($process) => str_contains((string) $process->input, "SELECT 3\nFLUSHDB"));
 });

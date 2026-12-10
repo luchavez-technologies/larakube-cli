@@ -466,6 +466,11 @@ trait InteractsWithPlex
         });
 
         if ($result->ok) {
+            $open = array_values(array_diff((new RedisLogins($plex))->tenantsWithoutLogin(), [$login->username]));
+            if ($open !== []) {
+                $this->laraKubeLine('  <fg=gray>Valkey keeps its open login for '.implode(', ', $open).', which have no login of their own yet.</>');
+            }
+
             return true;
         }
 
@@ -552,6 +557,10 @@ trait InteractsWithPlex
     protected function applyCommons(array $spec, string $label, ?string $onlyService = null): bool
     {
         $plex = $this->plex();
+        if ($spec['services']['redis']['enabled'] ?? false) {
+            $plex->ensureRedisAdminPassword();
+        }
+
         $temporaryDirectory = TemporaryDirectory::make();
         $tmp = $temporaryDirectory->path('larakube-plex-commons.yaml');
         $manifest = $plex->renderCommonsManifest($spec, $this->targetsLocalCluster());

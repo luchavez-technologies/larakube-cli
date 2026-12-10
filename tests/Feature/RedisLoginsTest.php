@@ -20,7 +20,7 @@ function redisLoginsFakes(string $ownerPassword = '', string $deliveredUser = 's
         '*get secret redis-login*REDIS_USERNAME*' => Process::result(output: base64_encode($deliveredUser)),
         '*get secret redis-login*REDIS_PASSWORD*' => Process::result(output: base64_encode($deliveredPassword)),
         '*get secret redis-login*REDIS_URL*' => Process::result(output: base64_encode("redis://{$deliveredUser}:{$deliveredPassword}@redis.larakube-plex.svc.cluster.local:6379")),
-        '*exec -i*deploy/redis*' => Process::sequence()->push(Process::result(output: "OK\n"))->push(Process::result(output: $checkOutput)),
+        '*exec -i*deploy/redis*' => Process::sequence()->push(Process::result(output: "OK\n"))->push(Process::result(output: $checkOutput))->dontFailWhenEmpty(),
         '*' => Process::result(),
     ];
 }
@@ -102,4 +102,68 @@ test('the Commons Valkey rebuilds each app login from the owner Secret on start'
     expect($yaml)->toContain('secretName: '.RedisLogins::OWNER_SECRET)
         ->toContain('- "--aclfile"')
         ->toContain('+@all -@admin db=${DB}');
+});
+
+/** @return array<string, mixed> */
+function redisDefaultFakes(string $admin = 'adminpw', string $execOutput = "OK\nOK\nOK\nOK\n", array $ownerKeys = ['shop_local.password', 'shop_local.db']): array
+{
+    return [
+        '*get secret plex-admin*REDIS_ADMIN_PASSWORD*' => Process::result(output: $admin === '' ? '' : base64_encode($admin)),
+        '*get secret plex-redis-users*-o json*' => Process::result(output: (string) json_encode(['data' => array_fill_keys($ownerKeys, 'eA==')])),
+        '*get configmap plex-registry*' => Process::result(output: '{"tenants":{"shop_local":{"redis_index":3},"cloud_local":{"db":"cloud_local"}}}'),
+        '*exec -i*deploy/redis*' => Process::result(output: $execOutput),
+        '*' => Process::result(),
+    ];
+}
+
+test('the open default login goes off once every tenant with an index has its own login', function (): void {
+    Process::fake(redisDefaultFakes());
+
+    expect(redisLoginsService()->syncDefault())->toBe([]);
+
+    // Admin first (created live, then proven), and only then the default is locked.
+    Process::assertRan(fn ($p): bool => (string) $p->input === "AUTH larakube adminpw\nACL SETUSER larakube reset on >adminpw ~* &* +@all\nAUTH larakube adminpw\nACL SETUSER default off\n");
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'patch secret plex-redis-users') && str_contains((string) $p->input, '"_default":"'.base64_encode('off').'"'));
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->input, 'default on'));
+});
+
+test('a tenant that connects without a login keeps the default login open', function (): void {
+    Process::fake(redisDefaultFakes(ownerKeys: []));
+
+    expect(redisLoginsService()->syncDefault())->toBe(['shop_local']);
+
+    Process::assertRan(fn ($p): bool => str_ends_with((string) $p->input, "ACL SETUSER default on nopass ~* &* +@all\n"));
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'patch secret plex-redis-users') && str_contains((string) $p->input, '"_default":null'));
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->input, 'default off'));
+});
+
+test('the default login stays open without an admin login, or when the admin login is refused', function (): void {
+    Process::fake(redisDefaultFakes(admin: ''));
+    redisLoginsService()->syncDefault();
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->input, 'default off'));
+    Process::assertRan(fn ($p): bool => (string) $p->input === "ACL SETUSER default on nopass ~* &* +@all\n");
+
+    Process::fake(redisDefaultFakes(execOutput: "OK\nOK\nWRONGPASS invalid username-password pair\n\nERR\n"));
+    redisLoginsService()->syncDefault();
+    Process::assertRan(fn ($p): bool => str_ends_with((string) $p->input, "ACL SETUSER default on nopass ~* &* +@all\n"));
+});
+
+test('every CLI command logs in as the admin first and leaves that reply out', function (): void {
+    Process::fake(redisDefaultFakes(execOutput: "OK\n0\n"));
+
+    $result = redisLoginsService()->run("SELECT 3\nDBSIZE\n");
+
+    expect(trim($result->output))->toBe('0');
+    Process::assertRan(fn ($p): bool => (string) $p->input === "AUTH larakube adminpw\nSELECT 3\nDBSIZE\n");
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'adminpw'));
+});
+
+test('the Commons Valkey loads the admin login and keeps the default off across restarts', function (): void {
+    Process::fake(['*' => Process::result()]);
+    $yaml = (new PlexService)->renderCommonsManifest(['services' => ['redis' => ['enabled' => true, 'image' => 'valkey/valkey:9.2.2-alpine', 'port' => 6379, 'memory' => '256Mi']]], true);
+
+    expect($yaml)->toContain('user '.RedisLogins::ADMIN_USER.' on #${HASH} ~* &* +@all')
+        ->toContain('/users/'.RedisLogins::DEFAULT_KEY)
+        ->toContain('echo "user default off"')
+        ->toContain('key: '.RedisLogins::ADMIN_PASSWORD_KEY);
 });
