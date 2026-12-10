@@ -18,19 +18,11 @@ use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 use Illuminate\Support\Arr;
-use InvalidArgumentException;
 use Symfony\Component\Console\Input\InputOption;
 
 trait InteractsWithDynamicOptions
 {
-    /** Feature flags that also take a backend: --queues=redis, --scheduler=redis. */
-    private const BACKEND_FEATURE_OPTIONS = ['queues', 'scheduler'];
-
-    /** Backend-only flags: --cache=redis, --sessions=redis. */
-    private const BACKEND_OPTIONS = [
-        'cache' => 'Where the cache lives: database, redis or memcached',
-        'sessions' => 'Where sessions live: database, redis or memcached',
-    ];
+    use ReadsBackendFlags;
 
     /**
      * Define the dynamic architectural options for the command.
@@ -52,31 +44,17 @@ trait InteractsWithDynamicOptions
             ...DeploymentStrategy::getCommandOptionArrays(),
         ];
 
+        // First, so --queues / --scheduler take their optional backend value.
+        $this->addBackendOptions();
+
         foreach ($options as $option) {
-            $name = Arr::get($option, 'name');
-            $takesBackend = in_array($name, self::BACKEND_FEATURE_OPTIONS, true);
-
-            try {
-                // --queues / --scheduler take an optional backend. The default
-                // is false so "absent" (false) differs from a bare flag (null).
+            // Several enums share a name (database), and backend options came first.
+            if (! $this->getDefinition()->hasOption(Arr::get($option, 'name'))) {
                 $this->addOption(
-                    name: $name,
-                    mode: $takesBackend ? InputOption::VALUE_OPTIONAL : InputOption::VALUE_NONE,
-                    description: $takesBackend
-                        ? Arr::get($option, 'description').' (database by default, or =redis)'
-                        : Arr::get($option, 'description'),
-                    default: $takesBackend ? false : null,
+                    name: Arr::get($option, 'name'),
+                    mode: InputOption::VALUE_NONE,
+                    description: Arr::get($option, 'description'),
                 );
-            } catch (InvalidArgumentException $e) {
-                // Option already exists, skip it
-            }
-        }
-
-        foreach (self::BACKEND_OPTIONS as $name => $description) {
-            try {
-                $this->addOption(name: $name, mode: InputOption::VALUE_REQUIRED, description: $description);
-            } catch (InvalidArgumentException $e) {
-                // Option already exists, skip it
             }
         }
     }
@@ -93,47 +71,6 @@ trait InteractsWithDynamicOptions
                 description: Arr::get($option, 'description'),
             );
         }
-    }
-
-    /** Whether a feature flag was passed, including --queues / --queues=redis. */
-    protected function featureFlagGiven(string $name): bool
-    {
-        if (! $this->hasOption($name)) {
-            return false;
-        }
-
-        $value = $this->option($name);
-
-        return in_array($name, self::BACKEND_FEATURE_OPTIONS, true) ? $value !== false : (bool) $value;
-    }
-
-    /**
-     * The backends named with --cache, --sessions, --queues and --scheduler.
-     *
-     * @return array<string, CacheDriver>
-     */
-    protected function backendFlagChoices(): array
-    {
-        $choices = [];
-
-        foreach (array_keys(ConfigData::BACKEND_CHOICES) as $name) {
-            $value = $this->hasOption($name) ? $this->option($name) : false;
-            if (! is_string($value) || $value === '') {
-                continue;
-            }
-
-            $driver = CacheDriver::tryFrom($value);
-            $allowed = ConfigData::BACKEND_CHOICES[$name];
-            if (! in_array($driver, $allowed, true)) {
-                $names = implode(' or ', array_map(fn (CacheDriver $d) => $d->value, $allowed));
-
-                throw new InvalidArgumentException("--{$name} takes {$names}, not '{$value}'.");
-            }
-
-            $choices[$name] = $driver;
-        }
-
-        return $choices;
     }
 
     /**
@@ -310,7 +247,7 @@ trait InteractsWithDynamicOptions
             }
 
             if (! $config->hasCacheDriver()) {
-                $config->useBackendEverywhere(CacheDriver::REDIS);
+                $config->useBackendEverywhere(CacheDriver::DATABASE);
             }
 
             if (! $config->hasStrategy()) {
@@ -322,10 +259,8 @@ trait InteractsWithDynamicOptions
             }
         }
 
-        foreach ($this->backendFlagChoices() as $what => $driver) {
-            foreach ($config->chooseBackend($what, $driver) as $note) {
-                $this->laraKubeInfo($note);
-            }
+        foreach ($this->applyBackendFlags($config) as $note) {
+            $this->laraKubeInfo($note);
         }
 
         $config->resolveDependencies();

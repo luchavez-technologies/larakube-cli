@@ -42,9 +42,59 @@ class LaravelQuestions
                 'requiresFeature' => LaravelFeature::SCOUT->value,
             ],
             $this->describeQuestion('database', 'Database', DatabaseDriver::class, default: DatabaseDriver::MYSQL),
-            $this->describeQuestion('cache', 'Cache', CacheDriver::class, default: CacheDriver::REDIS),
+            ...self::backendQuestions(),
             $this->describeQuestion('storage', 'Object storage', StorageDriver::class, nullable: true),
             $this->describeQuestion('packageManager', 'JavaScript package manager', PackageManager::class, default: PackageManager::NPM),
+        ];
+    }
+
+    /**
+     * Where the cache, sessions, queues and scheduler locks live. Each option's
+     * flag carries its value (`--cache=redis`), never the `--redis` shortcut,
+     * so one answer moves one thing. Everything defaults to the database.
+     *
+     * Laravel Go and Rust keep scheduler locks in the app cache, so for them a
+     * Redis scheduler forces a Redis cache.
+     *
+     * @param  list<CacheDriver>|null  $only  limit the cache and session backends
+     * @return list<array<string, mixed>>
+     */
+    public static function backendQuestions(bool $schedulerUsesCache = false, ?array $only = null): array
+    {
+        $backend = function (string $key, string $label, string $flag, array $choices, array $extra = []) use ($only): array {
+            $choices = $only === null ? $choices : array_values(array_filter($choices, fn (CacheDriver $d): bool => in_array($d, $only, true)));
+
+            return [
+                'key' => $key,
+                'label' => $label,
+                'multiple' => false,
+                'nullable' => false,
+                'default' => CacheDriver::DATABASE->value,
+                'options' => array_map(fn (CacheDriver $d): array => [
+                    'value' => $d->value,
+                    'label' => $d->getLabel(),
+                    'flag' => "--{$flag}={$d->value}",
+                    'unavailableWith' => [],
+                ], $choices),
+            ] + $extra;
+        };
+
+        $cache = $backend('cache', 'Cache', 'cache', ConfigData::BACKEND_CHOICES['cache']);
+        $cache['forcedWhen'] = [
+            // Horizon runs on Redis, and the CLI keeps its cache there too.
+            ['when' => ['features' => LaravelFeature::HORIZON->value], 'value' => CacheDriver::REDIS->value],
+            ...($schedulerUsesCache ? [['when' => ['schedulerBackend' => CacheDriver::REDIS->value], 'value' => CacheDriver::REDIS->value]] : []),
+        ];
+
+        return [
+            $cache,
+            $backend('sessions', 'Sessions', 'sessions', ConfigData::BACKEND_CHOICES['sessions']),
+            $backend('queueBackend', 'Queue backend', 'queues', ConfigData::BACKEND_CHOICES['queues'], [
+                'requiresFeature' => LaravelFeature::QUEUES->value,
+            ]),
+            $backend('schedulerBackend', 'Scheduler lock backend', 'scheduler', ConfigData::BACKEND_CHOICES['scheduler'], [
+                'requiresFeature' => LaravelFeature::TASK_SCHEDULING->value,
+            ]),
         ];
     }
 

@@ -96,7 +96,7 @@ class FrameworkCatalog
     {
         $enum = match ($field['key']) {
             'database' => DatabaseDriver::class,
-            'cache' => CacheDriver::class,
+            'cache', 'sessions', 'queueBackend', 'schedulerBackend' => CacheDriver::class,
             'search' => SearchDriver::class,
             'storage' => StorageDriver::class,
             default => null,
@@ -268,24 +268,7 @@ class FrameworkCatalog
         $fields = [];
 
         foreach ((new LaravelQuestions)->all() as $question) {
-            $field = [
-                'key' => $question['key'],
-                'type' => $question['multiple'] ? 'multiselect' : 'select',
-                'label' => $question['label'],
-                'required' => ! $question['nullable'] && ! $question['multiple'],
-                'multiple' => $question['multiple'],
-                'nullable' => $question['nullable'],
-                'default' => $question['default'],
-                'options' => $question['options'],
-            ];
-
-            foreach (['conflicts', 'requiresFeature'] as $extra) {
-                if (isset($question[$extra])) {
-                    $field[$extra] = $question[$extra];
-                }
-            }
-
-            $fields[] = $field + $this->laravelRules($question['key']) + $this->laravelSuggestion($question['key']);
+            $fields[] = $this->questionField($question) + $this->laravelRules($question['key']) + $this->laravelSuggestion($question['key']);
 
             if ($question['key'] === 'frontend') {
                 $fields[] = $this->teamsField();
@@ -293,6 +276,50 @@ class FrameworkCatalog
         }
 
         return $fields;
+    }
+
+    /**
+     * A LaravelQuestions question as a form field.
+     *
+     * @param  array<string, mixed>  $question
+     * @return array<string, mixed>
+     */
+    private function questionField(array $question): array
+    {
+        $field = [
+            'key' => $question['key'],
+            'type' => $question['multiple'] ? 'multiselect' : 'select',
+            'label' => $question['label'],
+            'required' => ! $question['nullable'] && ! $question['multiple'],
+            'multiple' => $question['multiple'],
+            'nullable' => $question['nullable'],
+            'default' => $question['default'],
+            'options' => $question['options'],
+        ];
+
+        foreach (['conflicts', 'requiresFeature', 'forcedWhen'] as $extra) {
+            if (isset($question[$extra])) {
+                $field[$extra] = $question[$extra];
+            }
+        }
+
+        // Forms show and hide fields by visibleWhen.
+        if (isset($question['requiresFeature'])) {
+            $field['visibleWhen'] = ['features' => $question['requiresFeature']];
+        }
+
+        return $field;
+    }
+
+    /**
+     * Cache, sessions, queue and scheduler backends.
+     *
+     * @param  list<CacheDriver>|null  $only
+     * @return list<array<string, mixed>>
+     */
+    private function backendFields(bool $schedulerUsesCache = false, ?array $only = null): array
+    {
+        return array_map(fn (array $question): array => $this->questionField($question), LaravelQuestions::backendQuestions($schedulerUsesCache, $only));
     }
 
     /**
@@ -310,6 +337,8 @@ class FrameworkCatalog
                 $this->options([LaravelFeature::QUEUES, LaravelFeature::TASK_SCHEDULING]),
                 multiple: true,
             ),
+            // Memcached isn't offered: Laravel Go and Rust ship no Memcached store.
+            ...$this->backendFields(schedulerUsesCache: true, only: [CacheDriver::DATABASE, CacheDriver::REDIS]),
         ];
     }
 
@@ -361,8 +390,6 @@ class FrameworkCatalog
         return match ($key) {
             // Scout's search driver is only asked when Scout is on.
             'search' => ['visibleWhen' => ['features' => 'scout']],
-            // Horizon needs Redis, so the cache question isn't asked.
-            'cache' => ['forcedWhen' => [['when' => ['features' => 'horizon'], 'value' => 'redis']]],
             // An AI app wants pgvector, so Postgres.
             'database' => [
                 'defaultWhen' => [['when' => ['features' => 'ai'], 'value' => 'postgres']],
@@ -389,9 +416,7 @@ class FrameworkCatalog
             $this->select('database', 'Database', $this->options([DatabaseDriver::MYSQL, DatabaseDriver::MARIADB, DatabaseDriver::POSTGRESQL]), default: DatabaseDriver::MYSQL->value) + [
                 'defaultWhen' => [['when' => ['features' => 'ai'], 'value' => 'postgres']],
             ],
-            $this->select('cache', 'Cache', $this->options(CacheDriver::cases()), default: CacheDriver::REDIS->value) + [
-                'forcedWhen' => [['when' => ['features' => 'horizon'], 'value' => 'redis']],
-            ],
+            ...$this->backendFields(),
             $this->storage(),
             $this->search(),
             [

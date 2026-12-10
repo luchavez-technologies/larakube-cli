@@ -29,7 +29,10 @@ function newOptionsByValue(array $question): array
 test('--json lists every wizard question with the flag that answers each option', function (): void {
     $questions = newOptionsRunJson();
 
-    expect(array_keys($questions))->toBe(['blueprints', 'server', 'php', 'os', 'frontend', 'features', 'search', 'database', 'cache', 'storage', 'packageManager'])
+    expect(array_keys($questions))->toBe(['blueprints', 'server', 'php', 'os', 'frontend', 'features', 'search', 'database', 'cache', 'sessions', 'queueBackend', 'schedulerBackend', 'storage', 'packageManager'])
+        ->and(newOptionsByValue($questions['cache'])['redis']['flag'])->toBe('--cache=redis')
+        ->and(newOptionsByValue($questions['queueBackend'])['redis']['flag'])->toBe('--queues=redis')
+        ->and(array_keys(newOptionsByValue($questions['queueBackend'])))->toBe(['database', 'redis'])
         ->and(newOptionsByValue($questions['database'])['postgres']['flag'])->toBe('--postgres')
         ->and(newOptionsByValue($questions['frontend'])['react']['flag'])->toBe('--react')
         ->and($questions['features']['multiple'])->toBeTrue()
@@ -42,7 +45,8 @@ test('defaults are the ones new --fast fills in', function (): void {
 
     expect($questions['server']['default'])->toBe('frankenphp')
         ->and($questions['database']['default'])->toBe('mysql')
-        ->and($questions['cache']['default'])->toBe('redis')
+        ->and($questions['cache']['default'])->toBe('database')
+        ->and($questions['sessions']['default'])->toBe('database')
         ->and($questions['frontend']['default'])->toBeNull();
 });
 

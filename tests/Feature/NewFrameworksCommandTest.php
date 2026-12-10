@@ -64,8 +64,14 @@ test('Laravel Go and Rust expose only supported runtime and shared creation fiel
         $fields = collect($framework['fields'])->keyBy('key');
 
         expect($framework['beta'])->toBeTrue()
-            ->and($fields->keys()->all())->toBe(['name', 'email', 'features', 'selfContained'])
-            ->and(array_column($fields['features']['options'], 'value'))->toBe(['queues', 'scheduler']);
+            ->and($fields->keys()->all())->toBe(['name', 'email', 'features', 'cache', 'sessions', 'queueBackend', 'schedulerBackend', 'selfContained'])
+            ->and(array_column($fields['features']['options'], 'value'))->toBe(['queues', 'scheduler'])
+            ->and(array_column($fields['cache']['options'], 'flag'))->toBe(['--cache=database', '--cache=redis'])
+            ->and($fields['cache']['default'])->toBe('database')
+            ->and($fields['cache']['forcedWhen'])->toContain(['when' => ['schedulerBackend' => 'redis'], 'value' => 'redis'])
+            ->and($fields['queueBackend']['visibleWhen'])->toBe(['features' => 'queues'])
+            ->and($fields['schedulerBackend']['visibleWhen'])->toBe(['features' => 'scheduler'])
+            ->and(array_column($fields['schedulerBackend']['options'], 'flag'))->toBe(['--scheduler=database', '--scheduler=redis']);
     }
 });
 
@@ -87,7 +93,8 @@ test('every flag the catalog names exists on the command that scaffolds the app'
             $flags = isset($field['flag']) ? [$field['flag']] : array_column($field['options'] ?? [], 'flag');
 
             foreach (array_filter($flags) as $flag) {
-                $option = ltrim(rtrim($flag, '='), '-');
+                // --cache=redis names the option `cache`.
+                $option = strtok(ltrim($flag, '-'), '=');
 
                 expect($definition->hasOption($option))->toBeTrue("{$framework['command']} has no option --{$option} for {$field['key']}");
             }
@@ -100,7 +107,7 @@ test('Statamic and Next.js ask their driver questions by flag, with none spelled
     $statamic = collect($catalog['statamic']['fields'])->keyBy('key');
     $nextjs = collect($catalog['nextjs']['fields'])->keyBy('key');
 
-    expect($statamic->keys()->all())->toBe(['name', 'email', 'php', 'features', 'database', 'cache', 'storage', 'search', 'content', 'starterKit', 'selfContained'])
+    expect($statamic->keys()->all())->toBe(['name', 'email', 'php', 'features', 'database', 'cache', 'sessions', 'queueBackend', 'schedulerBackend', 'storage', 'search', 'content', 'starterKit', 'selfContained'])
         ->and(array_column($statamic['php']['options'], 'value'))->not->toContain('8.1')
         ->and($statamic['cache']['forcedWhen'][0]['value'])->toBe('redis')
         ->and(collect($statamic['storage']['options'])->firstWhere('value', 'none')['flag'])->toBe('--no-storage')

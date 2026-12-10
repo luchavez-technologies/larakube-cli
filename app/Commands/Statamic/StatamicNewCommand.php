@@ -26,6 +26,7 @@ use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ManagesStatamicDatabase;
+use App\Traits\ReadsBackendFlags;
 use App\Traits\StreamsProcessOutput;
 use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
@@ -44,7 +45,7 @@ use Symfony\Component\Process\Process as SymfonyProcess;
 
 class StatamicNewCommand extends Command
 {
-    use AnswersFromFlags, CheckPrerequisites, GathersInfrastructureConfig, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithEnvironments, InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, ManagesStatamicDatabase, StreamsProcessOutput, SyncsClusterSecrets;
+    use AnswersFromFlags, CheckPrerequisites, GathersInfrastructureConfig, GeneratesProjectInfrastructure, HasConsoleInteraction, InteractsWithArchitecturalEngine, InteractsWithDocker, InteractsWithEnvironments, InteractsWithPlex, InteractsWithProjectConfig, LaraKubeOutput, ManagesStatamicDatabase, ReadsBackendFlags, StreamsProcessOutput, SyncsClusterSecrets;
 
     /** The Statamic CLI release line the scaffold installs. */
     private const string STATAMIC_CLI = 'statamic/cli:^3.6';
@@ -218,12 +219,12 @@ class StatamicNewCommand extends Command
             $this->laraKubeInfo('Horizon detected: Auto-selecting Redis for caching and queues.');
             $cacheDriver = CacheDriver::REDIS;
         } else {
-            $cacheValue = $this->flaggedCase(CacheDriver::class)?->value ?? ($this->option('fast')
-                ? CacheDriver::REDIS->value
+            $cacheValue = ($this->backendFlagChoices()['cache'] ?? $this->flaggedCase(CacheDriver::class))?->value ?? ($this->option('fast')
+                ? CacheDriver::DATABASE->value
                 : select(
                     label: 'Which cache driver would you like to use?',
                     options: $allowedCaches,
-                    default: CacheDriver::REDIS->value,
+                    default: CacheDriver::DATABASE->value,
                 ));
             $cacheDriver = CacheDriver::from($cacheValue);
         }
@@ -259,6 +260,16 @@ class StatamicNewCommand extends Command
         // Apply the driver choices to the config built above.
         $config->setDatabase($database);
         $config->setCacheDriver($cacheDriver);
+
+        // --redis / --memcached / --database: the backend for everything it can
+        // serve. --cache= / --sessions= / --queues= / --scheduler= then win for their own use.
+        $shortcut = $this->flaggedCase(CacheDriver::class);
+        if ($shortcut !== null && ! $config->hasFeature(LaravelFeature::HORIZON)) {
+            $config->useBackendEverywhere($shortcut);
+        }
+        foreach ($this->applyBackendFlags($config) as $note) {
+            $this->laraKubeInfo($note);
+        }
         if ($objectStorage) {
             $config->setObjectStorage($objectStorage);
         }
@@ -362,6 +373,7 @@ class StatamicNewCommand extends Command
     {
         parent::configure();
 
+        $this->addBackendOptions();
         $this->addAnswerFlags(PhpVersion::class, LaravelFeature::class, DatabaseDriver::class, CacheDriver::class, StorageDriver::class, SearchDriver::class);
     }
 
