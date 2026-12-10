@@ -294,3 +294,9 @@ test('writeTenantConfig writes DB_PASSWORD normally when OpenBao is not involved
         $temporaryDirectory->delete();
     }
 });
+
+test('plex:join writes nothing to the environment-wide OpenBao keys every project shares', function (): void {
+    $src = file_get_contents(base_path('app/Commands/Plex/PlexJoinCommand.php'));
+
+    expect($src)->not->toContain('pushClusterSecret(');
+});

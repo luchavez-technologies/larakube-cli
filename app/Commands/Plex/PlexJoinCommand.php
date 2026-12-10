@@ -369,21 +369,10 @@ class PlexJoinCommand extends Command
         ]);
         $plex->saveRegistry($registry);
 
-        // Push the S3 keys to OpenBao if it's set up. The database password is never pushed here:
-        // DatabaseLogins delivered it above.
-        $kubectl = $plex->kubectl();
-        if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
-            // S3 keys are NOT synced into a Kubernetes Secret here. A tenant-scoped
-            // sync now exists (syncOpenBaoToNamespace's $prefix param, added for
-            // dotenv:push), but wiring this tenant's S3 keys through it is a
-            // separate change from this one — .env.{env} (written below) remains
-            // the delivery path for these until that's done.
-            if ($s3 !== null && isset($s3['service'])) {
-                $s3Prefix = strtoupper((string) $s3['service']);
-                $this->pushClusterSecret($kubectl, "{$s3Prefix}_KEY_ID", $s3['access'], $env);
-                $this->pushClusterSecret($kubectl, "{$s3Prefix}_SECRET_KEY", $s3['secret'], $env);
-            }
-        }
+        // Nothing from this join goes into OpenBao's environment-wide keys: those are shared by
+        // every project on the cluster, so one project's join would overwrite another's. The
+        // database password was delivered above; the S3 keys go into .env.{env} below, and
+        // dotenv:push stores them under this app's own prefix.
 
         // 8. Write tenant config (.env + managed). The database password stays out of .env: it
         //    lives only in the database-login Secret, so nothing can go stale (ADR 0052).
