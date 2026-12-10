@@ -20,7 +20,7 @@ function plexResourcesFakes(array $overrides = []): array
                     ],
                     'redis' => [
                         'enabled' => true,
-                        'image' => 'valkey/valkey:8.0-alpine',
+                        'image' => 'valkey/valkey:9.2.2-alpine',
                         'port' => 6379,
                         'memory' => '128Mi',
                         'cpu' => '250m',

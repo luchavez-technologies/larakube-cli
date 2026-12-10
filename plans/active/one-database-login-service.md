@@ -121,6 +121,12 @@ The user runs it after `./build`.
 2. The 5 tools with OpenBao static roles move onto it: Zitadel, Grafana, Stalwart, Forgejo and Vaultwarden, plus `secrets:wire`, `secrets:rotate` and `secrets:status`.
 3. The remaining `*:init` commands move onto it. Delete `resolveManagedDbPassword()`, `wireTenantDbSecret()`'s fallback callers, and the per-command copies.
 4. Alternating logins for zero-downtime production rotation, plus the 30-day default.
+5. Per-app credentials for the other Commons services, using the same owner, deliver and check steps:
+   - **Garage:** a key per app, allowed only on its bucket (`garage bucket allow --read --write <bucket> --key <key>`).
+   - **SeaweedFS:** an identity per app with `Read:<bucket>`, `Write:<bucket>` and `List:<bucket>`.
+   - **Redis/Valkey:** an ACL user per app limited to its index with `db=<index>`. It must also allow DB 0, because a connection starts there. Valkey 9.1 added these rules; the Commons was moved to Valkey 9.2.2 for it.
+
+   Apps lose the shared Commons S3 admin key and the shared Redis password.
 
 No one-time migration code (pre-release rule). Existing tools are adopted by step 1 of `ensure()` (the role exists, OpenBao already owns it) the next time their `*:init` runs.
 
@@ -140,5 +146,5 @@ No one-time migration code (pre-release rule). Existing tools are adopted by ste
 ## Found while building phase 1 (not fixed yet)
 
 - **One shared slot for every project's password.** The old `pushClusterSecret()` wrote every project's database password to one OpenBao key per environment, `secret/<env>/DB_PASSWORD`, so local projects overwrote each other. Nothing writes that key any more, but old values may still be there. `plex:join` also pushed the S3 keys to `secret/<env>/<SERVICE>_KEY_ID`, which nothing read; that push is removed. Leftover keys from both are harmless and can be deleted in OpenBao's UI.
-- **Possible later: per-app credentials for S3 and Redis.** Every project shares the Commons S3 admin key and one Redis password. Garage (`garage bucket allow --key`) and SeaweedFS (per-bucket `Read:`/`Write:` identities) can give each app a key limited to its own bucket. Valkey 9.1 added per-database ACLs (`db=`); the Commons runs `valkey/valkey:8.0-alpine`. These would be more logins for `DatabaseLogins`'s owner/delivery/check pattern.
+- **Per-app credentials for S3 and Redis:** approved as phase 5 (see Phases).
 - **Checked and ruled out: other projects' secrets in `laravel-secrets`.** `go-high-local` had `TELNYX_KEY`, `SLACK_*` and `RESEND_API_KEY`, but they came from the Laravel Go starter app's own `.env.example`, with empty values. The OpenBao sync is scoped per app (`dotenv:push` uses the app prefix).

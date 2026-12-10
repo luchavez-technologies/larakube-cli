@@ -176,7 +176,7 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
     public function getDockerImage(?ConfigData $config = null): string
     {
         return match ($this) {
-            self::REDIS => 'valkey/valkey:8.0-alpine',
+            self::REDIS => 'valkey/valkey:9.2.2-alpine',
             self::MEMCACHED => 'memcached:1.6-alpine',
             default => '',
         };

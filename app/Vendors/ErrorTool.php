@@ -26,7 +26,7 @@ final class ErrorTool implements ClusterToolVendor, HasAdminEmailPrompt, HasComm
         return [
             'glitchtip' => 'glitchtip/glitchtip:6.2.2',
             'db' => 'postgres:15-alpine',
-            'cache' => 'valkey/valkey:8.0-alpine',
+            'cache' => 'valkey/valkey:9.2.2-alpine',
         ];
     }
 

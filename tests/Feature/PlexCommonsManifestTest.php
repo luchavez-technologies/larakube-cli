@@ -40,7 +40,7 @@ test('the default Commons manifest has Postgres + Redis, embeds the spec, and om
         ->toContain('image: '.DatabaseDriver::PGVECTOR_IMAGE)
         ->toContain('claimName: postgres-data')
         ->toContain('name: redis')
-        ->toContain('image: valkey/valkey:8.0-alpine')
+        ->toContain('image: valkey/valkey:9.2.2-alpine')
         ->not->toContain('name: meilisearch');
 });
 
