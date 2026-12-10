@@ -97,7 +97,7 @@ final class RedisLogins
 
         if ($missing === [] && $admin !== null) {
             // Make sure the admin login exists and answers before anything is locked.
-            $result = $this->valkey("ACL SETUSER ".self::ADMIN_USER." reset on >{$admin} ~* &* +@all\nAUTH ".self::ADMIN_USER." {$admin}\nACL SETUSER default off\n");
+            $result = $this->valkey('ACL SETUSER '.self::ADMIN_USER." reset on >{$admin} ~* &* +@all\nAUTH ".self::ADMIN_USER." {$admin}\nACL SETUSER default off\n");
             $replies = $this->replies($result->output);
 
             if ($result->ok && array_slice($replies, -3) === ['OK', 'OK', 'OK']) {

@@ -119,7 +119,7 @@ function redisDefaultFakes(string $admin = 'adminpw', string $execOutput = "OK\n
 test('the open default login goes off once every tenant with an index has its own login', function (): void {
     Process::fake(redisDefaultFakes());
 
-    expect(redisLoginsService()->syncDefault())->toBe([]);
+    expect(redisLoginsService()->syncDefault())->toBeEmpty();
 
     // Admin first (created live, then proven), and only then the default is locked.
     Process::assertRan(fn ($p): bool => (string) $p->input === "AUTH larakube adminpw\nACL SETUSER larakube reset on >adminpw ~* &* +@all\nAUTH larakube adminpw\nACL SETUSER default off\n");
