@@ -431,6 +431,49 @@ trait InteractsWithPlex
         );
     }
 
+    /**
+     * The project's Valkey login for an environment, or null when it doesn't use the Commons
+     * Valkey there. $index is the tenant's index (plex:join passes the one it just allocated;
+     * otherwise the registry's). Shared by plex:join and up, like projectDatabaseLogin().
+     *
+     * @param  list<string>|null  $services
+     */
+    protected function projectRedisLogin(ConfigData $config, string $env, ?PlexService $plex = null, ?array $services = null, ?int $index = null): ?RedisLogin
+    {
+        if (! in_array('redis', $services ?? $config->getPlex($env), true)) {
+            return null;
+        }
+
+        $plex ??= $this->plex();
+        $tenant = $plex->plexTenantIdentifier($config->getName(), $env);
+        $index ??= $plex->registry()['tenants'][$tenant]['redis_index'] ?? null;
+
+        return is_int($index) ? new RedisLogin(
+            username: $tenant,
+            index: $index,
+            namespace: $config->getNamespace($env),
+            redisUrl: $config->framework?->usesDatabaseUrl() ?? false,
+        ) : null;
+    }
+
+    /**
+     * The project's S3 key for an environment, or null when its object storage isn't on the
+     * Commons there. Shared by plex:join and up.
+     *
+     * @param  list<string>|null  $services
+     */
+    protected function projectStorageLogin(ConfigData $config, string $env, ?PlexService $plex = null, ?array $services = null): ?StorageLogin
+    {
+        $storage = $config->getObjectStorage();
+        if ($storage === null || ! in_array($storage->commonsServiceName(), $services ?? $config->getPlex($env), true)) {
+            return null;
+        }
+
+        $plex ??= $this->plex();
+
+        return new StorageLogin($storage, $plex->plexBucketName($plex->plexTenantIdentifier($config->getName(), $env)), $config->getNamespace($env));
+    }
+
     /** Create or repair a database login, explaining what failed and how to fix it. */
     protected function ensureDatabaseLogin(DatabaseLogin $login, ?PlexService $plex = null): bool
     {

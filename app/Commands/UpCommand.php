@@ -318,6 +318,18 @@ class UpCommand extends Command
                 return 1;
             }
 
+            // The Valkey login and S3 key too: `larakube down` deletes the namespace and the
+            // Secrets they were delivered to.
+            $redisLogin = $this->projectRedisLogin($config, 'local');
+            if ($redisLogin !== null && $this->plexContextReachable() && ! $this->ensureRedisLogin($redisLogin)) {
+                return 1;
+            }
+
+            $storageLogin = $this->projectStorageLogin($config, 'local');
+            if ($storageLogin !== null && $this->plexContextReachable() && ! $this->ensureStorageLogin($storageLogin)) {
+                return 1;
+            }
+
             $syncK8s = ! $this->option('no-k8s');
             $syncEnv = ! $this->option('no-env');
 

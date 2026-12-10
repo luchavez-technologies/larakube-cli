@@ -123,9 +123,9 @@ final class RedisLogins
     }
 
     /**
-     * Tenants holding a Redis index that still connect without a password: no login of their own
-     * yet, or a login their pods don't run with yet (plex:join gives the login before `larakube up`
-     * rolls the pods out with it).
+     * Tenants holding a Redis index that may still connect without a password: no login of their
+     * own yet, or a login their pods don't run with yet (plex:join gives the login before
+     * `larakube up` rolls the pods out with it).
      *
      * @return list<string>
      */
@@ -158,21 +158,34 @@ final class RedisLogins
     }
 
     /**
-     * Whether every app workload in the namespace (one that loads the app's own `laravel-secrets`;
-     * a Vite pod doesn't) loads the delivered login and has finished rolling out with it, so no
-     * pod there still connects without a password.
+     * Whether every app pod in the namespace (one that loads the app's own `laravel-secrets`; a
+     * Vite pod doesn't) runs with the delivered login: it loads `redis-login` and started after
+     * that Secret was created. Workloads load it as optional, so a pod started while it was
+     * missing (`larakube down` deletes the namespace) runs without a password until it restarts.
+     * CronJobs are checked by their template, since their next pod starts fresh.
      */
     private function podsUseLogin(string $namespace): bool
     {
-        $result = $this->kube()->raw(['get', 'deployments,cronjobs', '-n', $namespace, '-o', 'json']);
+        $kube = $this->kube();
+        $created = trim($kube->raw(['get', 'secret', RedisLogin::DELIVERY_SECRET, '-n', $namespace, '--ignore-not-found', '-o', 'jsonpath={.metadata.creationTimestamp}'])->output);
+        if ($created === '') {
+            return false;
+        }
+
+        $result = $kube->raw(['get', 'pods,cronjobs', '-n', $namespace, '-o', 'json']);
         if (! $result->ok) {
             return false;
         }
 
         foreach ((array) (json_decode($result->output, true)['items'] ?? []) as $item) {
-            $spec = $item['kind'] === 'CronJob' ? ($item['spec']['jobTemplate']['spec'] ?? []) : ($item['spec'] ?? []);
+            $isPod = ($item['kind'] ?? '') === 'Pod';
+            if ($isPod && ! in_array($item['status']['phase'] ?? '', ['Pending', 'Running'], true)) {
+                continue;
+            }
+
+            $podSpec = $isPod ? ($item['spec'] ?? []) : ($item['spec']['jobTemplate']['spec']['template']['spec'] ?? []);
             $secrets = [];
-            foreach ($spec['template']['spec']['containers'] ?? [] as $container) {
+            foreach ($podSpec['containers'] ?? [] as $container) {
                 foreach ($container['envFrom'] ?? [] as $source) {
                     $secrets[] = $source['secretRef']['name'] ?? null;
                 }
@@ -186,16 +199,9 @@ final class RedisLogins
                 return false;
             }
 
-            if ($item['kind'] === 'Deployment') {
-                $wanted = (int) ($item['spec']['replicas'] ?? 1);
-                $status = $item['status'] ?? [];
-                $rolledOut = ($status['observedGeneration'] ?? 0) >= ($item['metadata']['generation'] ?? 0)
-                    && (int) ($status['updatedReplicas'] ?? 0) === $wanted
-                    && (int) ($status['replicas'] ?? 0) === $wanted;
-
-                if (! $rolledOut) {
-                    return false;
-                }
+            // RFC 3339 UTC timestamps from the API compare correctly as strings.
+            if ($isPod && strcmp((string) ($item['metadata']['creationTimestamp'] ?? ''), $created) < 0) {
+                return false;
             }
         }
 

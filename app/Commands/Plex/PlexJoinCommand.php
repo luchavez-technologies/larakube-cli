@@ -304,14 +304,9 @@ class PlexJoinCommand extends Command
         // Redis: a login of the app's own, allowed on its index only, delivered to its
         // redis-login Secret and checked by logging in (ADR 0052).
         if ($redisIndex !== null) {
-            $redisLogin = new RedisLogin(
-                username: $tenant,
-                index: (int) $redisIndex,
-                namespace: $config->getNamespace($env),
-                redisUrl: $config->framework?->usesDatabaseUrl() ?? false,
-            );
+            $redisLogin = $this->projectRedisLogin($config, $env, $plex, $services, (int) $redisIndex);
 
-            if (! $this->ensureRedisLogin($redisLogin, $plex)) {
+            if ($redisLogin === null || ! $this->ensureRedisLogin($redisLogin, $plex)) {
                 return 1;
             }
         }
@@ -355,7 +350,8 @@ class PlexJoinCommand extends Command
                 return 1;
             }
 
-            if (! $this->ensureStorageLogin(new StorageLogin($storage, $bucket, $config->getNamespace($env)), $plex)) {
+            $storageLogin = $this->projectStorageLogin($config, $env, $plex, $services);
+            if ($storageLogin === null || ! $this->ensureStorageLogin($storageLogin, $plex)) {
                 return 1;
             }
         }
