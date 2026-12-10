@@ -8,8 +8,6 @@ use App\Enums\StorageDriver;
 use App\Services\Databases\DatabaseLogins;
 use App\Services\Kubectl;
 use App\Services\PlexService;
-use App\Services\Redis\RedisLogin;
-use App\Services\Storage\StorageLogin;
 use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\LaraKubeOutput;

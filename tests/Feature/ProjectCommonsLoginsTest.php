@@ -35,9 +35,8 @@ test('the Valkey login uses the index the registry records, or the one plex:join
     $host = projectCommonsLoginsHost();
 
     $login = $host->redis(projectCommonsLoginsConfig(), ['redis']);
-    expect($login->username)->toBe('shop_local')->and($login->index)->toBe(3)->and($login->namespace)->toBe('shop-local');
-
-    expect($host->redis(projectCommonsLoginsConfig(), ['redis'], 5)->index)->toBe(5)
+    expect($login->username)->toBe('shop_local')->and($login->index)->toBe(3)->and($login->namespace)->toBe('shop-local')
+        ->and($host->redis(projectCommonsLoginsConfig(), ['redis'], 5)->index)->toBe(5)
         ->and($host->redis(projectCommonsLoginsConfig(), ['postgres']))->toBeNull();
 });
 
