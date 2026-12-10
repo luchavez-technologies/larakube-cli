@@ -449,7 +449,7 @@ trait InteractsWithPlex
 
         $this->laraKubeError("The database login for '{$login->role}' isn't working ({$result->failedStep}): {$result->reason}");
         if ($result->fix !== null) {
-            $this->laraKubeLine("  <fg=gray>Fix:</> ".OutputFormatter::escape((string) $result->fix));
+            $this->laraKubeLine('  <fg=gray>Fix:</> '.OutputFormatter::escape((string) $result->fix));
         }
 
         return false;
@@ -479,7 +479,7 @@ trait InteractsWithPlex
 
         $this->laraKubeError("The Valkey login for '{$login->username}' isn't working ({$result->failedStep}): {$result->reason}");
         if ($result->fix !== null) {
-            $this->laraKubeLine("  <fg=gray>Fix:</> ".OutputFormatter::escape((string) $result->fix));
+            $this->laraKubeLine('  <fg=gray>Fix:</> '.OutputFormatter::escape((string) $result->fix));
         }
 
         return false;
@@ -503,7 +503,7 @@ trait InteractsWithPlex
 
         $this->laraKubeError("The storage key for '{$login->bucket}' isn't working ({$result->failedStep}): {$result->reason}");
         if ($result->fix !== null) {
-            $this->laraKubeLine("  <fg=gray>Fix:</> ".OutputFormatter::escape((string) $result->fix));
+            $this->laraKubeLine('  <fg=gray>Fix:</> '.OutputFormatter::escape((string) $result->fix));
         }
 
         return false;
