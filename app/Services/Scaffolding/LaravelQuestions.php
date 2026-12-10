@@ -83,7 +83,13 @@ class LaravelQuestions
         $cache['forcedWhen'] = [
             // Horizon runs on Redis, and the CLI keeps its cache there too.
             ['when' => ['features' => LaravelFeature::HORIZON->value], 'value' => CacheDriver::REDIS->value],
-            ...($schedulerUsesCache ? [['when' => ['schedulerBackend' => CacheDriver::REDIS->value], 'value' => CacheDriver::REDIS->value]] : []),
+            ...($schedulerUsesCache ? [[
+                'when' => ['schedulerBackend' => CacheDriver::REDIS->value],
+                'value' => CacheDriver::REDIS->value,
+                // What a form shows on the locked choice, and why it is locked.
+                'by' => 'Redis scheduler locks',
+                'reason' => 'The scheduler keeps its locks in the app cache, so Redis locks need a Redis cache. Set the scheduler lock backend to Database to choose another cache.',
+            ]] : []),
         ];
 
         return [
