@@ -360,6 +360,8 @@ test('Go and Rust runtime manifests deploy self-hosted databases with environmen
             'DB_USERNAME' => $database->dbUsername(),
             'DB_PASSWORD' => 'larakubesecretpassword',
         ])
+        ->and($previewSecret['stringData'])->not->toHaveKey('DB_CONNECTION')
+        ->and(Yaml::parseFile($k8s.'/overlays/local/secret.yaml')['stringData'])->not->toHaveKey('DB_CONNECTION')
         ->and($cloudEnv[0]['valueFrom']['configMapKeyRef']['key'])->toBe('DB_DATABASE')
         ->and($cloudEnv[2]['valueFrom']['secretKeyRef'])->toMatchArray([
             'name' => 'laravel-secrets',

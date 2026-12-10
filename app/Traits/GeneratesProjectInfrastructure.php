@@ -1103,8 +1103,10 @@ trait GeneratesProjectInfrastructure
             ? $framework->consoleCommand('schedule:run')
             : null;
         $database = $config->getDatabase();
+        // DB_CONNECTION is left out: in Laravel Go and Rust it must name one of the app's own
+        // connections, and the scaffold's default connection comes from DATABASE_URL instead.
         $previewDatabaseEnvironment = $framework->usesDatabaseUrl()
-            ? $database?->getEnvironmentVariables($config, 'local') ?? []
+            ? array_diff_key($database?->getEnvironmentVariables($config, 'local') ?? [], ['DB_CONNECTION' => true])
             : [];
         $hasInClusterDatabase = fn (string $environment): bool => $framework->usesDatabaseUrl()
             && $database !== null
