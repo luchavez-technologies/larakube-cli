@@ -9,6 +9,7 @@ use App\Enums\LaravelFeature;
 use App\Services\PlexService;
 use App\Traits\GeneratesProjectInfrastructure;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Yaml\Yaml;
 
 test('Laravel Go and Rust database URLs are generated as secrets', function (AppFramework $framework, DatabaseDriver $database, string $scheme): void {
@@ -129,6 +130,47 @@ test('new Go and Rust scaffolds select PostgreSQL unless a supported driver was 
     expect(AppFramework::LARAVEL_GO->supportedDatabaseDrivers())
         ->toContain(DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL, DatabaseDriver::SQLITE)
         ->not->toContain(DatabaseDriver::MONGODB);
+});
+
+test('new Go and Rust scaffolds keep one database and no extras', function (): void {
+    $command = new class extends NewCommand
+    {
+        public function configureDatabase(ConfigData $config): bool
+        {
+            return $this->configureDatabaseForFramework($config);
+        }
+    };
+
+    $picked = (new ConfigData(framework: AppFramework::LARAVEL_GO))->addDatabase(DatabaseDriver::MYSQL);
+    expect($command->configureDatabase($picked))->toBeTrue()
+        ->and($picked->getDatabase())->toBe(DatabaseDriver::MYSQL)
+        ->and($picked->databases)->toBe([])
+        ->and($picked->getDatabases())->toBe([DatabaseDriver::MYSQL]);
+
+    $two = (new ConfigData(framework: AppFramework::LARAVEL_GO))->addDatabase(DatabaseDriver::MYSQL, DatabaseDriver::POSTGRESQL);
+    expect($command->configureDatabase($two))->toBeFalse();
+});
+
+test('new --go --fast defaults the database to Postgres and writes no second connection', function (): void {
+    $command = new class extends NewCommand
+    {
+        public function build(ConfigData $base): ConfigData
+        {
+            return $this->buildConfigFromFlags($base);
+        }
+
+        public function configureDatabase(ConfigData $config): bool
+        {
+            return $this->configureDatabaseForFramework($config);
+        }
+    };
+    $command->setLaravel(app());
+    $command->setInput(new ArrayInput(['name' => 'demo', '--go' => true, '--fast' => true], $command->getDefinition()));
+
+    $config = $command->build(new ConfigData(framework: AppFramework::LARAVEL_GO));
+    expect($command->configureDatabase($config))->toBeTrue()
+        ->and($config->getDatabase())->toBe(DatabaseDriver::POSTGRESQL)
+        ->and($config->getDatabases())->toBe([DatabaseDriver::POSTGRESQL]);
 });
 
 test('framework detection requires a Laravel dependency in Go and Rust manifests', function (): void {

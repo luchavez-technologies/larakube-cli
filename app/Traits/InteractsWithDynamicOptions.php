@@ -243,7 +243,8 @@ trait InteractsWithDynamicOptions
             }
 
             if (empty($config->getDatabases())) {
-                $config->addDatabase(DatabaseDriver::MYSQL);
+                // Laravel Go and Rust default to Postgres (ADR 0051).
+                $config->addDatabase($config->framework?->usesDatabaseUrl() ? DatabaseDriver::POSTGRESQL : DatabaseDriver::MYSQL);
             }
 
             if (! $config->hasCacheDriver()) {

@@ -149,11 +149,19 @@ class NewCommand extends Command
             },
         );
 
-        $config = $this->buildConfigFromFlags();
+        // Language selection (PHP, Go, Rust) — required for headless runs. It
+        // comes first so the flag defaults below know the framework.
+        $language = $this->selectLanguage();
+        $base = new ConfigData;
+        $base->framework = match ($language) {
+            'go' => AppFramework::LARAVEL_GO,
+            'rust' => AppFramework::LARAVEL_RUST,
+            default => AppFramework::LARAVEL,
+        };
+
+        $config = $this->buildConfigFromFlags($base);
         $config->setIsScaffolding(true);
 
-        // Language selection (PHP, Go, Rust) — required for headless runs.
-        $language = $this->selectLanguage();
         $config->framework = match ($language) {
             'go' => AppFramework::LARAVEL_GO,
             'rust' => AppFramework::LARAVEL_RUST,
@@ -459,15 +467,23 @@ class NewCommand extends Command
             return true;
         }
 
-        $database = $config->getDatabase()
-            ?? $config->getDatabases()[0]
-            ?? DatabaseDriver::POSTGRESQL;
+        $databases = array_values($config->getDatabases());
+        if (count($databases) > 1) {
+            $this->laraKubeError("{$framework->getLabel()} connects to one database through DATABASE_URL. Choose one database flag.");
+
+            return false;
+        }
+
+        $database = $databases[0] ?? DatabaseDriver::POSTGRESQL;
         if (! in_array($database, $framework->supportedDatabaseDrivers(), true)) {
             $this->laraKubeError("{$framework->getLabel()} does not support the {$database->getLabel()} database driver.");
 
             return false;
         }
 
+        // The one database is the primary; none is left in the extras list,
+        // where env sync would write a second, self-hosted connection.
+        $config->setDatabases([]);
         $config->setDatabase($database);
 
         return true;
