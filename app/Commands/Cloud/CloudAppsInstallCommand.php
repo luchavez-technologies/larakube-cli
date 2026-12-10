@@ -129,6 +129,8 @@ class CloudAppsInstallCommand extends Command
                 $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
                 $arguments = $this->dataInstallArguments($app, $context, $guestToken);
                 $result['host'] = $arguments['--domain'] ?? null;
+                // Which release installed, so Cloud's activity can show where an install came from.
+                $result['release'] = $arguments['--release'] ?? null;
 
                 $output = new MaskedLogOutput($this->output);
                 $exit = Artisan::call('app:install', $arguments, $output);
@@ -367,16 +369,27 @@ class CloudAppsInstallCommand extends Command
         }
     }
 
+    /**
+     * Whether to install from a data release (app:install) rather than the built-in tool:init.
+     * A release, path or inputs file asks for the data path even for an app that is still a
+     * built-in tool, so Cloud's chosen release is what installs. Without them, a built-in tool
+     * keeps the tool:init path that older Cloud versions and Desktop use.
+     */
     private function isDataAppRequest(string $app): bool
     {
-        if (in_array($app, ['plex', 'openbao', 'external-dns'], true) || ClusterTool::tryFrom($app) !== null) {
+        if (in_array($app, ['plex', 'openbao', 'external-dns'], true)) {
             return false;
         }
 
-        return trim((string) ($this->option('release') ?? '')) !== ''
+        $explicit = trim((string) ($this->option('release') ?? '')) !== ''
             || trim((string) ($this->option('path') ?? '')) !== ''
-            || trim((string) ($this->option('inputs-file') ?? '')) !== ''
-            || is_dir(home_path(".larakube/apps/{$app}"));
+            || trim((string) ($this->option('inputs-file') ?? '')) !== '';
+
+        if (ClusterTool::tryFrom($app) !== null) {
+            return $explicit;
+        }
+
+        return $explicit || is_dir(home_path(".larakube/apps/{$app}"));
     }
 
     /** @return array<string, mixed> */
