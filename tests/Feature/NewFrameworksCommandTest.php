@@ -136,7 +136,10 @@ test('the catalog names its categories, each framework\'s fixed arguments and wh
     $laravel = collect($frameworks['laravel']['fields'])->keyBy('key');
 
     expect(array_column($payload['categories'], 'id'))->toBe(['fullstack', 'cms', 'frontend', 'docs'])
-        ->and($frameworks['laravel']['args'])->toBe(['--fast'])
+        // `new` serves three languages and won't guess one headless.
+        ->and($frameworks['laravel']['args'])->toBe(['--php', '--fast'])
+        ->and($frameworks['laravel-go']['args'])->toBe(['--go', '--fast'])
+        ->and($frameworks['laravel-rust']['args'])->toBe(['--rust', '--fast'])
         ->and($frameworks['statamic']['args'])->toBe(['--fast'])
         ->and($frameworks['nextjs']['args'])->toBe(['--fast'])
         ->and($laravel['database']['group'])->toBe('essential')

@@ -97,7 +97,11 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function scaffoldArgs(): array
     {
-        return ['--fast'];
+        // `new` scaffolds all three Laravel languages, and a headless run
+        // refuses to guess which one.
+        $language = $this->laravelCliLanguageFlag();
+
+        return $language === null ? ['--fast'] : [$language, '--fast'];
     }
 
     /**
