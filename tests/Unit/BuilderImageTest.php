@@ -31,6 +31,21 @@ test('new prefers the builder image and keeps the plain image as the fallback', 
         ->toContain('Could not pull the prebuilt builder image');
 });
 
+test('Go and Rust scaffolding does not receive the PHP-only no-node flag', function (): void {
+    $source = (string) file_get_contents(base_path('app/Commands/NewCommand.php'));
+    $languageSetup = substr($source, strpos($source, '// Language-specific scaffolding flags'));
+
+    expect($languageSetup)->toContain('if ($isPhp)')
+        ->toContain("\$extraArgs[] = '--no-node';")
+        ->not->toContain('} else {');
+});
+
+test('Laravel scaffolding runs from the mounted project directory', function (): void {
+    $source = (string) file_get_contents(base_path('app/Commands/NewCommand.php'));
+
+    expect($source)->toContain('-v $baseDir:$workdir --workdir $workdir');
+});
+
 test('the Python builder names Django\'s image, and Statamic and Django use their builders with a fallback', function (): void {
     expect(BuilderImage::python('3.12'))->toBe('ghcr.io/luchavez-technologies/larakube-builder/python:3.12')
         ->and(BuilderImage::python('3.9'))->toBeNull();

@@ -553,7 +553,15 @@ class PlexJoinCommand extends Command
      */
     protected function writeTenantConfig(string $projectPath, ConfigData $config, string $env, string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null, bool $dbHandledByOpenBao = false): void
     {
-        $values = $this->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search);
+        $values = $this->commonsEnvValues(
+            $tenant,
+            $password,
+            $redisIndex,
+            $services,
+            $s3,
+            $search,
+            $config->framework?->usesDatabaseUrl() ?? false,
+        );
         $database = $config->getDatabase();
         if ($config->framework?->usesDatabaseUrl()
             && $database !== null

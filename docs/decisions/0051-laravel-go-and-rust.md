@@ -19,8 +19,9 @@ The CLI also had separate Gin and Axum scaffolders. Those produced unrelated Go 
    - run migrations with `./app migrate --force`;
    - create queue workers and scheduler CronJobs only when `--queues` and `--scheduler` are selected.
 4. Support PostgreSQL, MySQL, and SQLite. Go and Rust use `DATABASE_URL`; classify it as a secret through the existing environment-key classifier. SQLite's `file:./storage/database.sqlite` is backed by `/app/storage`. Generate an in-project database workload only when the environment does not use Plex Commons or a managed database.
-5. Remove `gin:new`, `axum:new`, and their framework cases in the same CLI release that adds Laravel Go and Laravel Rust. Do not add compatibility migration for old Gin/Axum blueprints.
-6. Keep both new frameworks marked beta/unverified until the published images and a live local and cloud walkthrough have been verified.
+5. Use Laravel Go/Rust's built-in Redis support for cache, sessions, and queues by default. Configure `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` for the shared Plex Redis/Valkey service or a self-hosted Redis workload; use one tenant database index for both Go/Rust connections. Do not add a LaraKube-specific Redis client or custom driver.
+6. Remove `gin:new`, `axum:new`, and their framework cases in the same CLI release that adds Laravel Go and Laravel Rust. Do not add compatibility migration for old Gin/Axum blueprints.
+7. Keep both new frameworks marked beta/unverified until the published images and a live local and cloud walkthrough have been verified.
 
 ## Consequences
 

@@ -272,6 +272,18 @@ test('commonsEnvValues points a tenant at the Commons services', function (): vo
         ->and($values['REDIS_DB'])->toBe(2);
 });
 
+test('commonsEnvValues configures Redis URLs and isolated cache indexes for Go and Rust tenants', function (): void {
+    $values = (new PlexService)->commonsEnvValues('shop', 'secret', 2, ['redis'], useRedisUrl: true);
+
+    expect($values)
+        ->toMatchArray([
+            'REDIS_URL' => 'redis://redis.larakube-plex.svc.cluster.local:6379',
+            'REDIS_DB' => 2,
+            'REDIS_CACHE_DB' => 2,
+        ])
+        ->not->toHaveKeys(['REDIS_HOST', 'REDIS_PORT']);
+});
+
 test('allocating an AI tenant sends the vector extension to the Commons Postgres as its admin', function (): void {
     $sent = null;
     Process::fake(['*exec -i*deploy/postgres*' => function (Illuminate\Process\PendingProcess $process) use (&$sent) {

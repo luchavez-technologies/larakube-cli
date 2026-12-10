@@ -193,15 +193,24 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
     public function getPublicEnvironmentVariables(?ConfigData $config = null, string $environment = 'local'): array
     {
         return match ($this) {
-            self::REDIS => [
-                'REDIS_HOST' => $config ? $config->getInternalFqdn($this, $environment) : 'redis',
-                'REDIS_PORT' => (string) $this->dbPort(),
-                'CACHE_STORE' => 'redis',
-                'SESSION_DRIVER' => 'redis',
-                'QUEUE_CONNECTION' => 'redis',
-                'APP_MAINTENANCE_DRIVER' => 'cache',
-                'APP_MAINTENANCE_STORE' => 'redis',
-            ],
+            self::REDIS => $config?->framework?->usesDatabaseUrl()
+                ? [
+                    'REDIS_URL' => 'redis://'.($config->getInternalFqdn($this, $environment)).':'.$this->dbPort(),
+                    'REDIS_DB' => '0',
+                    'REDIS_CACHE_DB' => '1',
+                    'CACHE_STORE' => 'redis',
+                    'SESSION_DRIVER' => 'redis',
+                    'QUEUE_CONNECTION' => 'redis',
+                ]
+                : [
+                    'REDIS_HOST' => $config ? $config->getInternalFqdn($this, $environment) : 'redis',
+                    'REDIS_PORT' => (string) $this->dbPort(),
+                    'CACHE_STORE' => 'redis',
+                    'SESSION_DRIVER' => 'redis',
+                    'QUEUE_CONNECTION' => 'redis',
+                    'APP_MAINTENANCE_DRIVER' => 'cache',
+                    'APP_MAINTENANCE_STORE' => 'redis',
+                ],
             self::MEMCACHED => [
                 'MEMCACHED_HOST' => $config ? $config->getInternalFqdn($this, $environment) : 'memcached',
                 'MEMCACHED_PORT' => (string) $this->dbPort(),

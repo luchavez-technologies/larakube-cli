@@ -40,18 +40,23 @@ spec:
       imagePullSecrets:
         - name: {{ $pullSecret }}
 @endif
-@if($waitForDatabase || $migrate)
+@if($waitForDatabase || $waitForRedis || $migrate)
       initContainers:
 @if($waitForDatabase)
         - name: wait-for-database
           image: busybox:1.36
           command: ["sh", "-c", "until nc -z -w 2 {{ $config->getDatabase()->getPodName($config) }} {{ $config->getDatabase()->dbPort() }}; do echo 'Waiting for database...'; sleep 2; done"]
 @endif
+@if($waitForRedis)
+        - name: wait-for-redis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z -w 2 redis {{ \App\Enums\CacheDriver::REDIS->dbPort() }}; do echo 'Waiting for Redis...'; sleep 2; done"]
+@endif
 @if($migrate)
         - name: migrate
           image: {{ $config->getName() }}:latest
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", {!! json_encode($migrate) !!}]
+          command: ["sh", "-c", {!! json_encode($migrate, JSON_UNESCAPED_SLASHES) !!}]
           envFrom:
 @if($envSecret)
             - secretRef:

@@ -24,7 +24,7 @@ spec:
         - name: worker
           image: {{ $config->getName() }}:latest
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", {!! json_encode($workerCommand) !!}]
+          command: ["sh", "-c", {!! json_encode($workerCommand, JSON_UNESCAPED_SLASHES) !!}]
           envFrom:
 @if($envSecret)
             - secretRef:

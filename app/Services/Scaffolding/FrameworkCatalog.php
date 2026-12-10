@@ -296,46 +296,21 @@ class FrameworkCatalog
     }
 
     /**
-     * Fields for Laravel CLI frameworks (PHP, Go, Rust) — shared questions
-     * without PHP-specific ones (server, PHP version, OS, package manager).
+     * Runtime infrastructure choices for Laravel Go/Rust. Laravel CLI's
+     * starter-kit, blueprint, and PHP feature questions apply only to PHP.
      *
      * @return list<array<string, mixed>>
      */
     private function laravelCliFields(): array
     {
-        $fields = [];
-
-        foreach ((new LaravelQuestions)->all() as $question) {
-            // Skip PHP-specific questions for Go/Rust
-            if (in_array($question['key'], ['server', 'php', 'os', 'packageManager'], true)) {
-                continue;
-            }
-
-            $field = [
-                'key' => $question['key'],
-                'type' => $question['multiple'] ? 'multiselect' : 'select',
-                'label' => $question['label'],
-                'required' => ! $question['nullable'] && ! $question['multiple'],
-                'multiple' => $question['multiple'],
-                'nullable' => $question['nullable'],
-                'default' => $question['default'],
-                'options' => $question['options'],
-            ];
-
-            foreach (['conflicts', 'requiresFeature'] as $extra) {
-                if (isset($question[$extra])) {
-                    $field[$extra] = $question[$extra];
-                }
-            }
-
-            $fields[] = $field + $this->laravelRules($question['key']) + $this->laravelSuggestion($question['key']);
-
-            if ($question['key'] === 'frontend') {
-                $fields[] = $this->teamsField();
-            }
-        }
-
-        return $fields;
+        return [
+            $this->select(
+                'features',
+                'Runtime features',
+                $this->options([LaravelFeature::QUEUES, LaravelFeature::TASK_SCHEDULING]),
+                multiple: true,
+            ),
+        ];
     }
 
     /**

@@ -56,6 +56,19 @@ test('Laravel asks the same questions as new:options, plus the rules the wizard 
         ->and($fields['features']['conflicts'])->toBe([['horizon', 'queues']]);
 });
 
+test('Laravel Go and Rust expose only supported runtime and shared creation fields', function (): void {
+    $frameworks = collect(newFrameworksCatalog())->keyBy('slug');
+
+    foreach (['laravel-go', 'laravel-rust'] as $slug) {
+        $framework = $frameworks[$slug];
+        $fields = collect($framework['fields'])->keyBy('key');
+
+        expect($framework['beta'])->toBeTrue()
+            ->and($fields->keys()->all())->toBe(['name', 'email', 'features', 'selfContained'])
+            ->and(array_column($fields['features']['options'], 'value'))->toBe(['queues', 'scheduler']);
+    }
+});
+
 test('every flag the catalog names exists on the command that scaffolds the app', function (): void {
     $commands = Artisan::all();
 
@@ -189,8 +202,15 @@ test('apps that join the Commons by default offer an opt-out and say which choic
         $optOut = collect($catalog[$slug]['fields'])->firstWhere('role', 'commons-opt-out');
 
         expect($optOut['flag'])->toBe('--no-plex')
-            ->and($optOut['default'])->toBeFalse()
-            ->and(collect($fields['database']['options'])->firstWhere('value', 'postgres') ?? collect($fields['database']['options'])->first())->toHaveKey('commons');
+            ->and($optOut['default'])->toBeFalse();
+
+        if (in_array($slug, ['laravel-go', 'laravel-rust'], true)) {
+            expect($fields)->not->toHaveKey('database');
+        } else {
+            $databaseOptions = collect($fields['database']['options']);
+
+            expect($databaseOptions->firstWhere('value', 'postgres') ?? $databaseOptions->first())->toHaveKey('commons');
+        }
     }
 
     $postgres = collect(collect($catalog['laravel']['fields'])->firstWhere('key', 'database')['options'])->firstWhere('value', 'postgres');

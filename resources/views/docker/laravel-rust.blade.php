@@ -36,7 +36,7 @@ RUN touch src/main.rs && cargo build --release \
 ############################################
 # Runtime
 ############################################
-FROM ghcr.io/luchavez-technologies/larakube-runtime/rust:1.100-runtime AS deploy
+FROM ghcr.io/luchavez-technologies/larakube-runtime/rust:1.100 AS deploy
 
 COPY --from=rust-builder /out/app /app/app
 COPY --from=node-builder /src/public /app/public

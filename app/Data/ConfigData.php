@@ -452,6 +452,10 @@ class ConfigData extends Data
 
     public function getCacheDriver(): ?CacheDriver
     {
+        if ($this->framework?->usesDatabaseUrl()) {
+            return $this->cacheDriver ?? CacheDriver::REDIS;
+        }
+
         if ($this->framework?->isServerApp()) {
             return $this->cacheDriver;
         }
@@ -461,8 +465,10 @@ class ConfigData extends Data
 
     public function getCacheDrivers(): array
     {
+        $default = $this->framework?->usesDatabaseUrl() ? $this->getCacheDriver() : $this->cacheDriver;
+
         return array_unique(array_filter([
-            $this->cacheDriver,
+            $default,
             ...$this->cacheDrivers,
         ]), SORT_REGULAR);
     }
@@ -1481,9 +1487,10 @@ class ConfigData extends Data
         // they're not in the app's namespace, so an in-namespace `nc <pod>` would
         // never resolve (the app connects to them directly on boot).
         $managed = $this->getExternallyHosted($environment);
+        $cacheDriver = $this->framework?->usesDatabaseUrl() ? $this->getCacheDriver() : $this->cacheDriver;
 
         return array_values(array_filter(
-            [$this->database, $this->cacheDriver],
+            [$this->database, $cacheDriver],
             fn ($dep) => $dep !== null && ! in_array($dep->value, $managed, true),
         ));
     }
@@ -1769,14 +1776,20 @@ class ConfigData extends Data
         ], $envs);
 
         if ($environment === 'local') {
-            // Shared Mailpit in larakube-shared handles all local outbound mail.
-            $envs = array_merge($envs, [
-                'MAIL_MAILER' => 'smtp',
-                'MAIL_HOST' => 'mailpit.larakube-shared.svc.cluster.local',
-                'MAIL_PORT' => '1025',
-                'MAIL_USERNAME' => 'null',
-                'MAIL_ENCRYPTION' => 'null',
-            ]);
+            if ($this->framework?->usesDatabaseUrl()) {
+                // Laravel Go/Rust do not ship an SMTP transport; their scaffold
+                // defaults to the supported log mailer.
+                $envs['MAIL_MAILER'] = 'log';
+            } else {
+                // Shared Mailpit in larakube-shared handles local Laravel mail.
+                $envs = array_merge($envs, [
+                    'MAIL_MAILER' => 'smtp',
+                    'MAIL_HOST' => 'mailpit.larakube-shared.svc.cluster.local',
+                    'MAIL_PORT' => '1025',
+                    'MAIL_USERNAME' => 'null',
+                    'MAIL_ENCRYPTION' => 'null',
+                ]);
+            }
         }
 
         if ($environment === 'local' && $this->frontend?->requiresNodePod()) {
@@ -1790,6 +1803,14 @@ class ConfigData extends Data
                 }
                 $envs = array_merge($envs, $component->getPublicEnvironmentVariables($this, $environment));
             }
+        }
+
+        if ($this->framework?->usesDatabaseUrl()) {
+            // Go/Rust use DATABASE_URL for their default connection. DB_CONNECTION
+            // only selects an explicitly registered named connection; the database
+            // component's PHP-style driver value would make scaffolded apps fail boot.
+            $envs['DB_CONNECTION'] = '';
+            unset($envs['DB_HOST'], $envs['DB_PORT'], $envs['DB_DATABASE'], $envs['DB_USERNAME']);
         }
 
         // Bedrock refuses to boot without these, and reads none of Laravel's APP_* keys.
@@ -1829,7 +1850,7 @@ class ConfigData extends Data
 
         $envs = $this->serverVariation?->getSecretEnvironmentVariables($this, $environment) ?? [];
 
-        if ($environment === 'local') {
+        if ($environment === 'local' && ! $this->framework?->usesDatabaseUrl()) {
             $envs['MAIL_PASSWORD'] = 'null';
         }
 

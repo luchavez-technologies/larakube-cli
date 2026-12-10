@@ -18,6 +18,9 @@ resources:
   - database.yaml
   - database-volumes.yaml
 @endif
+@if($selfHostedRedis)
+  - redis.yaml
+@endif
   - service.yaml
   - ingress.yaml
   - secret.yaml

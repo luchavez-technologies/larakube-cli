@@ -1056,7 +1056,7 @@ trait GeneratesProjectInfrastructure
      * Manifests for a server-app framework (see AppFramework::isServerApp()).
      *
      * - local: the framework's own dev server with the source bind-mounted
-     *   (npm frameworks with a dev script share the static sites' Node dev pod).
+     *   (frameworks with a dev script), or the built local runtime image.
      * - local/preview: the production image on the local cluster, with a
      *   Secret built from the local .env (the local overlay is gitignored).
      * - cloud: Deployment + Service + Ingress per environment. No Secret is
@@ -1110,6 +1110,8 @@ trait GeneratesProjectInfrastructure
             && $database !== null
             && $database !== DatabaseDriver::SQLITE
             && ! in_array($database->value, $config->getExternallyHosted($environment), true);
+        $hasInClusterRedis = fn (string $environment): bool => $config->getCacheDriver() === CacheDriver::REDIS
+            && ! in_array(CacheDriver::REDIS->value, $config->getExternallyHosted($environment), true);
         $renderDatabase = function (string $directory, string $environment, ?string $secretName) use ($config, $database, $framework, $render): void {
             if ($database === null) {
                 return;
@@ -1145,6 +1147,14 @@ trait GeneratesProjectInfrastructure
                 'environment' => $environment,
             ]);
         };
+        $renderRedis = function (string $directory, bool $selfHosted) use ($config, $render): void {
+            if ($selfHosted) {
+                $render("$directory/redis.yaml", 'k8s.redis.deployment', [
+                    'config' => $config,
+                    'driver' => CacheDriver::REDIS,
+                ]);
+            }
+        };
 
         $previewData = [
             'config' => $config,
@@ -1160,11 +1170,14 @@ trait GeneratesProjectInfrastructure
             'schedulerName' => 'scheduler-preview',
             'webServiceName' => 'web-preview',
             'waitForDatabase' => $hasInClusterDatabase('local'),
+            'waitForRedis' => $hasInClusterRedis('local'),
             'selfHostedDatabase' => $hasInClusterDatabase('local'),
+            'selfHostedRedis' => $hasInClusterRedis('local'),
         ];
         $render('overlays/local/preview/kustomization.yaml', 'k8s.server.preview-kustomization', $previewData);
         $render('overlays/local/preview/deployment.yaml', 'k8s.server.deployment', $previewData);
         $renderDatabase('overlays/local/preview', 'local', $envSecret);
+        $renderRedis('overlays/local/preview', $hasInClusterRedis('local'));
         if ($workerCommand !== null) {
             $render('overlays/local/preview/worker-deployment.yaml', 'k8s.server.worker-deployment', $previewData);
         }
@@ -1181,6 +1194,41 @@ trait GeneratesProjectInfrastructure
             ),
         ]);
 
+        // `up` applies overlays/local and imports {name}:local. Frameworks
+        // without a local dev-server overlay need this runtime workload there;
+        // preview:up continues to use the separate {name}:preview overlay.
+        if ($framework->devServerScriptCandidates() === []) {
+            $localData = [
+                ...$previewData,
+                'resourceName' => $framework->workloadName((string) $config->getName()),
+                'hosts' => $config->getWebHosts('local'),
+                'workerName' => $config->getName().'-'.$framework->value.'-worker',
+                'schedulerName' => $config->getName().'-'.$framework->value.'-scheduler',
+                'webServiceName' => $framework->workloadName((string) $config->getName()),
+                'waitForRedis' => $hasInClusterRedis('local'),
+                'selfHostedRedis' => $hasInClusterRedis('local'),
+            ];
+            $render('overlays/local/kustomization.yaml', 'k8s.server.local-kustomization', $localData);
+            $render('overlays/local/deployment.yaml', 'k8s.server.deployment', $localData);
+            $renderDatabase('overlays/local', 'local', $envSecret);
+            $renderRedis('overlays/local', $hasInClusterRedis('local'));
+            if ($workerCommand !== null) {
+                $render('overlays/local/worker-deployment.yaml', 'k8s.server.worker-deployment', $localData);
+            }
+            if ($schedulerCommand !== null) {
+                $render('overlays/local/scheduler-cronjob.yaml', 'k8s.server.scheduler-cronjob', $localData);
+            }
+            $render('overlays/local/service.yaml', 'k8s.server.service', $localData);
+            $render('overlays/local/ingress.yaml', 'k8s.server.ingress', $localData);
+            $render('overlays/local/secret.yaml', 'k8s.server.secret', [
+                'envSecret' => $envSecret,
+                'secrets' => array_merge(
+                    $previewDatabaseEnvironment,
+                    array_filter($env, fn ($value): bool => $value !== ''),
+                ),
+            ]);
+        }
+
         foreach ($config->getCloudEnvironments() as $cloudEnv) {
             $cloudData = [
                 'config' => $config,
@@ -1196,12 +1244,15 @@ trait GeneratesProjectInfrastructure
                 'schedulerName' => $config->getName().'-'.$framework->value.'-scheduler',
                 'webServiceName' => $framework->workloadName((string) $config->getName()),
                 'waitForDatabase' => $hasInClusterDatabase($cloudEnv),
+                'waitForRedis' => $hasInClusterRedis($cloudEnv),
                 'selfHostedDatabase' => $hasInClusterDatabase($cloudEnv),
+                'selfHostedRedis' => $hasInClusterRedis($cloudEnv),
             ];
             $render("overlays/$cloudEnv/kustomization.yaml", 'k8s.server.cloud-kustomization', $cloudData);
             $render("overlays/$cloudEnv/namespace.yaml", 'k8s.overlays.production.namespace', $cloudData);
             $render("overlays/$cloudEnv/deployment.yaml", 'k8s.server.deployment', $cloudData);
             $renderDatabase("overlays/$cloudEnv", $cloudEnv, null);
+            $renderRedis("overlays/$cloudEnv", $hasInClusterRedis($cloudEnv));
             if ($workerCommand !== null) {
                 $render("overlays/$cloudEnv/worker-deployment.yaml", 'k8s.server.worker-deployment', $cloudData);
             }

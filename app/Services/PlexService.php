@@ -327,7 +327,7 @@ final class PlexService
      * @param  array<string, mixed>|null  $search
      * @return array<string, int|string>
      */
-    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null): array
+    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null, bool $useRedisUrl = false): array
     {
         $ns = self::NAMESPACE;
         $values = [];
@@ -349,10 +349,17 @@ final class PlexService
         }
 
         if (in_array('redis', $services, true)) {
-            $values['REDIS_HOST'] = "redis.{$ns}.svc.cluster.local";
-            $values['REDIS_PORT'] = 6379;
+            if ($useRedisUrl) {
+                $values['REDIS_URL'] = "redis://redis.{$ns}.svc.cluster.local:6379";
+            } else {
+                $values['REDIS_HOST'] = "redis.{$ns}.svc.cluster.local";
+                $values['REDIS_PORT'] = 6379;
+            }
             if ($redisIndex !== null) {
                 $values['REDIS_DB'] = $redisIndex;
+                if ($useRedisUrl) {
+                    $values['REDIS_CACHE_DB'] = $redisIndex;
+                }
             }
         }
 

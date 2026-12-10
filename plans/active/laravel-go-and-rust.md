@@ -176,6 +176,7 @@ Run everything in throwaway containers, never on the host. Record each answer un
 5. **`larakube new`:**
    - a language question (PHP, Go or Rust), with `--php`, `--go` and `--rust` flags;
    - Go and Rust run `laravel new <name> --go|--rust --no-interaction` in their builder image, then the usual LaraKube steps (blueprint, manifests, Plex join).
+   - Until database selection is exposed for Go/Rust creation, omit the database picker and default both frameworks to PostgreSQL. The normal Plex join should demand-bootstrap the `postgres` and `redis` Commons services on a fresh install (unless `--no-plex` is set).
    - Throw `MissingFlagException` when running without questions and no language flag is given (AGENTS.md). Never guess a default.
 6. **Production Dockerfile templates (use the runtime base image):**
    - **`docker/laravel-go.blade.php`:**
@@ -194,7 +195,7 @@ Run everything in throwaway containers, never on the host. Record each answer un
    - **`storage/`:** handled as for Laravel PHP, but mounted at the `/app`-based paths defined by the runtime contract.
    - **The database URL:**
      - `DATABASE_URL` is written whole into the app's Secret, built from the Commons or project database credentials, and read with `valueFrom` (ADR 0018). No literal env on the Deployment.
-     - Redis and the queue follow whatever Phase 0 found.
+     - Use the scaffold's built-in Redis integration for cache, sessions and queues. Set `REDIS_URL`, `REDIS_DB` and `REDIS_CACHE_DB` for the Commons tenant or self-hosted Valkey instance; never add a Laravel-specific Redis client.
    - **Local development on Kiri** follows the Phase 0 answer:
      - if `laravel dev` works in a pod (binds `0.0.0.0`, Vite controllable), the web pod runs it on the dev/runtime image;
      - otherwise, `go run .` or `cargo run` plus the usual Vite pod.

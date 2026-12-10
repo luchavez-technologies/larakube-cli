@@ -280,9 +280,9 @@ trait InteractsWithPlex
      * @param  array<int, string>  $services
      * @return array<string, int|string>
      */
-    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null): array
+    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null, bool $useRedisUrl = false): array
     {
-        return $this->plex()->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search);
+        return $this->plex()->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search, $useRedisUrl);
     }
 
     /**

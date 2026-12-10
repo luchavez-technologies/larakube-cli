@@ -32,7 +32,7 @@ RUN mkdir -p /out && go build -trimpath -ldflags="-s -w" -o /out/app .
 ############################################
 # Runtime
 ############################################
-FROM ghcr.io/luchavez-technologies/larakube-runtime/go:1.27-runtime AS deploy
+FROM ghcr.io/luchavez-technologies/larakube-runtime/go:1.27 AS deploy
 
 COPY --from=go-builder /out/app /app/app
 COPY --from=node-builder /src/public /app/public

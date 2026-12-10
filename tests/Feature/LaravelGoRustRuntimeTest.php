@@ -3,8 +3,10 @@
 use App\Commands\NewCommand;
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
+use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
+use App\Services\PlexService;
 use App\Traits\GeneratesProjectInfrastructure;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Yaml\Yaml;
@@ -34,6 +36,31 @@ test('Laravel Go and Rust database URLs are generated as secrets', function (App
     'Rust MySQL' => [AppFramework::LARAVEL_RUST, DatabaseDriver::MYSQL, 'mysql'],
 ]);
 
+test('Laravel Go and Rust environment defaults use their runtime configuration', function (AppFramework $framework): void {
+    $config = new ConfigData(
+        framework: $framework,
+        database: DatabaseDriver::POSTGRESQL,
+    );
+    $public = $config->getAllPublicEnvironmentVariables();
+    $secrets = $config->getAllSecretEnvironmentVariables();
+
+    expect($public)
+        ->toHaveKey('DB_CONNECTION', '')
+        ->not->toHaveKeys(['DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'REDIS_HOST', 'REDIS_PORT', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_ENCRYPTION'])
+        ->and($public['CACHE_STORE'])->toBe('redis')
+        ->and($public['SESSION_DRIVER'])->toBe('redis')
+        ->and($public['QUEUE_CONNECTION'])->toBe('redis')
+        ->and($public['REDIS_URL'])->toStartWith('redis://')
+        ->and($public['REDIS_DB'])->toBe('0')
+        ->and($public['REDIS_CACHE_DB'])->toBe('1')
+        ->and($public['MAIL_MAILER'])->toBe('log')
+        ->and($secrets)->toHaveKey('DATABASE_URL')
+        ->not->toHaveKeys(['MAIL_PASSWORD', 'REDIS_URL']);
+})->with([
+    'Laravel Go' => [AppFramework::LARAVEL_GO],
+    'Laravel Rust' => [AppFramework::LARAVEL_RUST],
+]);
+
 test('Laravel Go and Rust SQLite URLs use the runtime storage directory', function (AppFramework $framework): void {
     $config = new ConfigData(
         name: 'runtime-demo',
@@ -48,6 +75,18 @@ test('Laravel Go and Rust SQLite URLs use the runtime storage directory', functi
     'Rust' => [AppFramework::LARAVEL_RUST],
 ]);
 
+test('Go and Rust Dockerfiles use published runtime image tags', function (AppFramework $framework, string $view, string $image): void {
+    $dockerfile = view('docker.'.$view, [
+        'config' => new ConfigData(name: 'runtime-demo', framework: $framework),
+    ])->render();
+
+    expect($dockerfile)->toContain("FROM ghcr.io/luchavez-technologies/larakube-runtime/{$image} AS deploy")
+        ->not->toContain('-runtime AS deploy');
+})->with([
+    'Go' => [AppFramework::LARAVEL_GO, 'laravel-go', 'go:1.27'],
+    'Rust' => [AppFramework::LARAVEL_RUST, 'laravel-rust', 'rust:1.100'],
+]);
+
 test('new Go and Rust scaffolds select PostgreSQL unless a supported driver was selected', function (): void {
     $command = new class extends NewCommand
     {
@@ -60,7 +99,9 @@ test('new Go and Rust scaffolds select PostgreSQL unless a supported driver was 
     foreach ([AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST] as $framework) {
         $config = new ConfigData(framework: $framework);
         expect($command->configureDatabase($config))->toBeTrue()
-            ->and($config->getDatabase())->toBe(DatabaseDriver::POSTGRESQL);
+            ->and($config->getDatabase())->toBe(DatabaseDriver::POSTGRESQL)
+            ->and($config->getCacheDriver())->toBe(CacheDriver::REDIS)
+            ->and((new PlexService)->projectCommonsServices($config))->toBe(['postgres', 'redis']);
     }
 
     expect(AppFramework::LARAVEL_GO->supportedDatabaseDrivers())
@@ -124,9 +165,19 @@ test('Go and Rust runtime manifests include selected worker and scheduler worklo
     $generator->generate($config);
 
     $k8s = $dir.'/.infrastructure/k8s';
+    $local = $k8s.'/overlays/local';
     $deployment = Yaml::parseFile($k8s.'/overlays/production/deployment.yaml');
+    $localKustomization = Yaml::parseFile($local.'/kustomization.yaml');
+    $localDeployment = Yaml::parseFile($local.'/deployment.yaml');
+    $localDeploymentYaml = (string) file_get_contents($local.'/deployment.yaml');
+    $localSecretYaml = (string) file_get_contents($local.'/secret.yaml');
+    $localWorkerYaml = (string) file_get_contents($local.'/worker-deployment.yaml');
+    $localSchedulerYaml = (string) file_get_contents($local.'/scheduler-cronjob.yaml');
+    $localWorker = Yaml::parseFile($local.'/worker-deployment.yaml');
+    $localScheduler = Yaml::parseFile($local.'/scheduler-cronjob.yaml');
+    $localRedis = Yaml::parse((string) preg_split('/^---$/m', (string) file_get_contents($local.'/redis.yaml'), 2)[0]);
     $web = $deployment['spec']['template']['spec']['containers'][0];
-    $migrate = $deployment['spec']['template']['spec']['initContainers'][0];
+    $localWeb = $localDeployment['spec']['template']['spec']['containers'][0];
     $worker = Yaml::parseFile($k8s.'/overlays/production/worker-deployment.yaml');
     $scheduler = Yaml::parseFile($k8s.'/overlays/production/scheduler-cronjob.yaml');
     $workerPod = $worker['spec']['template']['spec'];
@@ -134,8 +185,35 @@ test('Go and Rust runtime manifests include selected worker and scheduler worklo
     $workerContainer = $worker['spec']['template']['spec']['containers'][0];
     $schedulerContainer = $scheduler['spec']['jobTemplate']['spec']['template']['spec']['containers'][0];
     $previewKustomization = Yaml::parseFile($k8s.'/overlays/local/preview/kustomization.yaml');
+    $productionKustomization = Yaml::parseFile($k8s.'/overlays/production/kustomization.yaml');
+    $migrate = array_values(array_filter(
+        $deployment['spec']['template']['spec']['initContainers'],
+        fn (array $container): bool => $container['name'] === 'migrate',
+    ))[0];
 
     expect($deployment['metadata']['name'])->toBe('runtime-demo-'.$framework->value)
+        ->and($localKustomization['namespace'])->toBe('runtime-demo-local')
+        ->and($localKustomization['resources'])->toContain('deployment.yaml', 'service.yaml', 'ingress.yaml', 'secret.yaml', 'worker-deployment.yaml', 'scheduler-cronjob.yaml', 'sqlite-pvc.yaml', 'redis.yaml')
+        ->and($localRedis['kind'])->toBe('Deployment')
+        ->and($productionKustomization['resources'])->toContain('redis.yaml')
+        ->and($localKustomization['images'][0]['newTag'])->toBe('local')
+        ->and($localDeployment['metadata']['name'])->toBe($framework->workloadName('runtime-demo'))
+        ->and($localWeb['image'])->toBe('runtime-demo:latest')
+        ->and($deployment['spec']['template']['spec']['initContainers'][0]['name'])->toBe('wait-for-redis')
+        ->and($deployment['spec']['template']['spec']['initContainers'][0]['command'][2])->toContain('nc -z -w 2 redis 6379')
+        ->and($localWorker['metadata']['name'])->toBe('runtime-demo-'.$framework->value.'-worker')
+        ->and($localWorker['spec']['template']['spec']['initContainers'][0]['command'][2])->toContain('http://runtime-demo-'.$framework->value.':8000/up')
+        ->and($localScheduler['metadata']['name'])->toBe('runtime-demo-'.$framework->value.'-scheduler')
+        ->and($localScheduler['spec']['jobTemplate']['spec']['template']['spec']['initContainers'][0]['command'][2])->toContain('http://runtime-demo-'.$framework->value.':8000/up')
+        ->and($localDeploymentYaml)->toContain('"./app migrate --force"')
+        ->and($localWorkerYaml)->toContain('"./app queue:work"')
+        ->and($localSchedulerYaml)->toContain('"./app schedule:run"')
+        ->and($localDeploymentYaml)->not->toContain('\\/')
+        ->and($localSecretYaml)->not->toContain('\\/')
+        ->and($localWorkerYaml)->not->toContain('\\/')
+        ->and($localSchedulerYaml)->not->toContain('\\/')
+        ->and(file_exists($local.'/worker-deployment.yaml'))->toBeTrue()
+        ->and(file_exists($local.'/scheduler-cronjob.yaml'))->toBeTrue()
         ->and($web['ports'][0]['containerPort'])->toBe(8000)
         ->and($web['readinessProbe']['httpGet']['path'])->toBe('/up')
         ->and($migrate['command'])->toBe(['sh', '-c', './app migrate --force'])
@@ -149,9 +227,43 @@ test('Go and Rust runtime manifests include selected worker and scheduler worklo
         ->and($schedulerContainer['volumeMounts'][0]['mountPath'])->toBe('/app/storage')
         ->and($schedulerPod['initContainers'][0]['name'])->toBe('wait-for-web')
         ->and($schedulerPod['initContainers'][0]['command'][2])->toContain('http://runtime-demo-'.$framework->value.':8000/up')
-        ->and($previewKustomization['resources'])->toContain('worker-deployment.yaml', 'scheduler-cronjob.yaml');
+        ->and($previewKustomization['resources'])->toContain('worker-deployment.yaml', 'scheduler-cronjob.yaml', 'redis.yaml');
 
     $directory->delete();
+})->with([
+    'Laravel Go' => [AppFramework::LARAVEL_GO],
+    'Laravel Rust' => [AppFramework::LARAVEL_RUST],
+]);
+
+test('Go and Rust server manifests do not deploy Redis when it is externally hosted', function (AppFramework $framework): void {
+    $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dir = $directory->path();
+
+    $config = new ConfigData(
+        name: 'runtime-demo',
+        path: $dir,
+        framework: $framework,
+        database: DatabaseDriver::POSTGRESQL,
+        environments: [
+            'local' => new App\Data\EnvironmentData(plex: ['redis']),
+            'production' => new App\Data\EnvironmentData(managed: ['redis']),
+        ],
+    );
+    $generator = new class
+    {
+        use GeneratesProjectInfrastructure;
+
+        public function generate(ConfigData $config): void
+        {
+            $this->generateServerAppManifests($config);
+        }
+    };
+
+    $generator->generate($config);
+
+    expect(file_exists($dir.'/.infrastructure/k8s/overlays/local/redis.yaml'))->toBeFalse()
+        ->and(file_exists($dir.'/.infrastructure/k8s/overlays/local/preview/redis.yaml'))->toBeFalse()
+        ->and(file_exists($dir.'/.infrastructure/k8s/overlays/production/redis.yaml'))->toBeFalse();
 })->with([
     'Laravel Go' => [AppFramework::LARAVEL_GO],
     'Laravel Rust' => [AppFramework::LARAVEL_RUST],
@@ -255,7 +367,7 @@ test('Go and Rust runtime manifests deploy self-hosted databases with environmen
         ])
         ->and($cloudInitContainers[0]['name'])->toBe('wait-for-database')
         ->and($cloudInitContainers[0]['command'][2])->toContain('nc -z -w 2 '.$database->getPodName().' '.$database->dbPort())
-        ->and($cloudInitContainers[1]['name'])->toBe('migrate');
+        ->and(array_column($cloudInitContainers, 'name'))->toBe(['wait-for-database', 'wait-for-redis', 'migrate']);
 
     $directory->delete();
 })->with([

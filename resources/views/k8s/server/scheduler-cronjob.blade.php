@@ -21,7 +21,7 @@ spec:
             - name: scheduler
               image: {{ $config->getName() }}:latest
               imagePullPolicy: IfNotPresent
-              command: ["sh", "-c", {!! json_encode($schedulerCommand) !!}]
+              command: ["sh", "-c", {!! json_encode($schedulerCommand, JSON_UNESCAPED_SLASHES) !!}]
               envFrom:
 @if($envSecret)
                 - secretRef:
