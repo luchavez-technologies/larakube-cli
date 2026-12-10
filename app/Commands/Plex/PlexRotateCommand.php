@@ -17,6 +17,7 @@ use App\Traits\ResolvesEnvironmentContext;
 use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
  * Roll Commons credentials — the ONLY place a tenant's credential is ever
@@ -354,7 +355,7 @@ class PlexRotateCommand extends Command
         if (! $result->ok) {
             $this->laraKubeError("Could not rotate '{$login->role}' ({$result->failedStep}): {$result->reason}");
             if ($result->fix !== null) {
-                $this->line("  <fg=gray>Fix:</> {$result->fix}");
+                $this->line("  <fg=gray>Fix:</> ".OutputFormatter::escape((string) $result->fix));
             }
 
             return false;

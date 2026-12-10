@@ -8,6 +8,7 @@ use App\Services\Databases\LoginOwner;
 use App\Services\Databases\LoginResult;
 use App\Services\Kubectl;
 use App\Services\PlexService;
+use Illuminate\Support\Sleep;
 
 /**
  * Per-app S3 keys on the Commons, so an app can reach its own bucket and no one else's
@@ -70,8 +71,13 @@ final class StorageLogins
                 return LoginResult::failed(LoginOwner::CLUSTER, 'grant', 'SeaweedFS did not come back after loading the new key: '.$this->lastLine($ready->error.$ready->output), $this->fix());
             }
 
-            if ($this->canReach($login, $keys)) {
-                return LoginResult::ok(LoginOwner::CLUSTER);
+            // Ready isn't answering: the S3 port opens a few seconds after the pod reports ready.
+            for ($attempt = 0; $attempt < 6; $attempt++) {
+                if ($this->canReach($login, $keys)) {
+                    return LoginResult::ok(LoginOwner::CLUSTER);
+                }
+
+                Sleep::sleep(5);
             }
         }
 

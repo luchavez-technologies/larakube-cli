@@ -67,6 +67,25 @@ test('SeaweedFS loads a new key with one restart when the check shows it is miss
     Process::assertRanTimes(fn ($p): bool => str_contains((string) $p->command, 'rollout') && str_contains((string) $p->command, 'restart'), 1);
 });
 
+test('the check waits for the S3 port to answer after SeaweedFS reports ready', function (): void {
+    // Found live: the pod is ready a few seconds before S3 answers, so one check right away failed.
+    Process::fake([
+        '*secret.secretName*' => Process::result(output: 'plex-s3-keys'),
+        '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
+        '*run s3-check-*' => Process::sequence()
+            ->push(Process::result(exitCode: 22))
+            ->push(Process::result(exitCode: 7))
+            ->push(Process::result(exitCode: 7))
+            ->push(Process::result()),
+        '*' => Process::result(),
+    ]);
+
+    expect(storageLoginsService()->ensure(storageLoginsSeaweed())->ok)->toBeTrue();
+
+    Process::assertRanTimes(fn ($p): bool => str_contains((string) $p->command, 'run s3-check-'), 4);
+    Process::assertRanTimes(fn ($p): bool => str_contains((string) $p->command, 'rollout') && str_contains((string) $p->command, 'restart'), 1);
+});
+
 test('SeaweedFS is not restarted when the key already works', function (): void {
     Process::fake([
         ...storageLoginWorksFakes(),
