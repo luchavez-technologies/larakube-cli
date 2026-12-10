@@ -107,7 +107,7 @@ test('--email takes a value and LaraKube-only flags are never forwarded to larav
     // value, so the cache flags and --email must stay on the LaraKube side.
     $source = (string) file_get_contents(base_path('app/Commands/NewCommand.php'));
 
-    expect($source)->toContain("'no-plex', 'email', 'php', 'go', 'rust']")
+    expect($source)->toContain("'no-plex', 'email', 'php', 'go', 'rust', 'cache', 'sessions']")
         ->and($source)->toContain("array_column(CacheDriver::getCommandOptionArrays(), 'name')")
         ->and($source)->toContain("strtok(ltrim(\$arg, '-'), '=')");
 });

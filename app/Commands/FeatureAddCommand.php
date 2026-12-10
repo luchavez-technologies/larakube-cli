@@ -5,6 +5,7 @@ namespace App\Commands;
 use App\Contracts\HasArtisanCommands;
 use App\Contracts\HasHiddenComponents;
 use App\Contracts\HasLifecycleHooks;
+use App\Data\ConfigData;
 use App\Enums\Blueprint;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
@@ -114,6 +115,12 @@ class FeatureAddCommand extends Command
         foreach (CacheDriver::cases() as $case) {
             if ($this->option($case->value)) {
                 $selectedItems[] = $case->value;
+            }
+        }
+
+        foreach (['cache', 'sessions'] as $name) {
+            if (is_string($this->option($name)) && $this->option($name) !== '') {
+                $selectedItems[] = "{$name}={$this->option($name)}";
             }
         }
 
@@ -343,18 +350,16 @@ class FeatureAddCommand extends Command
         foreach (array_unique($selectedItems) as $item) {
             $matched = false;
 
-            // queues=redis / scheduler=database: the feature plus its backend.
+            // cache=redis, sessions=redis, queues=redis, scheduler=database.
             if (str_contains($item, '=')) {
                 [$name, $value] = explode('=', $item, 2);
-                $feature = LaravelFeature::tryFrom($name);
                 $backend = CacheDriver::tryFrom($value);
 
-                if (in_array($feature, [LaravelFeature::QUEUES, LaravelFeature::TASK_SCHEDULING], true)
-                    && in_array($backend, [CacheDriver::DATABASE, CacheDriver::REDIS], true)) {
-                    $this->chooseFeatureBackend($feature, $backend, $config);
+                if (in_array($backend, ConfigData::BACKEND_CHOICES[$name] ?? [], true)) {
+                    $this->chooseBackendFor($name, $backend, $config);
                     $addedCount++;
                 } else {
-                    $this->laraKubeError("Unrecognized item: '{$item}'. Only queues and scheduler take a backend, and it must be database or redis.");
+                    $this->laraKubeError("Unrecognized item: '{$item}'. Only cache, sessions (database, redis, memcached), queues and scheduler (database, redis) take a backend.");
                 }
 
                 continue;

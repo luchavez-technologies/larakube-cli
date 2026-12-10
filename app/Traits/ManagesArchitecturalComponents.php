@@ -283,42 +283,48 @@ trait ManagesArchitecturalComponents
     }
 
     /**
-     * Add queues or the scheduler on a chosen backend (feature:add queues=redis),
-     * or switch the backend of one already added. Adds the Redis service when
-     * the project doesn't run one yet.
+     * Choose the backend for the cache, sessions, queues or the scheduler
+     * (feature:add queues=redis). Queues and the scheduler are added as
+     * features if missing. Adds any service the choice needs.
      */
-    protected function chooseFeatureBackend(LaravelFeature $feature, CacheDriver $backend, ConfigData $config): void
+    protected function chooseBackendFor(string $what, CacheDriver $backend, ConfigData $config): void
     {
-        $this->laraKubeInfo("Previewing: {$feature->value} on {$backend->getLabel()}");
+        $this->laraKubeInfo("Previewing: {$what} on {$backend->getLabel()}");
         if ($this->option('dry-run')) {
             return;
         }
 
-        $hadRedis = in_array(CacheDriver::REDIS, $config->getCacheDrivers(), true);
+        $before = $config->getCacheDrivers();
 
-        foreach ($config->chooseBackend($feature->value, $backend) as $note) {
+        foreach ($config->chooseBackend($what, $backend) as $note) {
             $this->laraKubeInfo($note);
-        }
-
-        if (! $hadRedis && in_array(CacheDriver::REDIS, $config->getCacheDrivers(), true)) {
-            $this->withSpin('Adding Redis...', fn () => CacheDriver::REDIS->updateK8s($config));
-            $this->saveProjectConfig($config->getPath(), $config);
-            $this->installComponent($config, CacheDriver::REDIS);
-
-            if ($config->getPlex('local') !== []) {
-                $this->laraKubeInfo('This project shares the Commons: run "larakube plex:join" to use its Redis instead of a project one.');
-            }
         }
 
         $this->saveProjectConfig($config->getPath(), $config);
 
-        if ($config->hasFeature($feature)) {
-            $this->syncEnvFile($config->getPath(), $config->getDriverSelectionVariables());
+        $added = array_filter($config->getCacheDrivers(), fn (CacheDriver $d) => ! in_array($d, $before, true));
+        foreach ($added as $driver) {
+            $this->withSpin("Adding {$driver->getLabel()}...", fn () => $driver->updateK8s($config));
+            $this->installComponent($config, $driver);
+        }
+
+        if ($added !== [] && $config->getPlex('local') !== []) {
+            $this->laraKubeInfo('This project shares the Commons: run "larakube plex:join" to use its services instead of project ones.');
+        }
+
+        $feature = match ($what) {
+            'queues' => LaravelFeature::QUEUES,
+            'scheduler' => LaravelFeature::TASK_SCHEDULING,
+            default => null,
+        };
+
+        if ($feature !== null && ! $config->hasFeature($feature)) {
+            $this->addFeature($feature, $config, true);
 
             return;
         }
 
-        $this->addFeature($feature, $config, true);
+        $this->syncEnvFile($config->getPath(), $config->getDriverSelectionVariables());
     }
 
     protected function updateCloudConfig(ConfigData $config): void

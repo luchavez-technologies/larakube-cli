@@ -91,6 +91,7 @@ test('Laravel Go and Rust put scheduler locks in the app cache', function (AppFr
     expect($config->getCacheDriver())->toBe(CacheDriver::REDIS)
         ->and($config->cacheDrivers)->not->toContain(CacheDriver::REDIS)
         ->and($env['CACHE_STORE'])->toBe('redis')
+        ->and($env['SESSION_DRIVER'])->toBe('database')
         ->and($env)->not->toHaveKey('SCHEDULE_CACHE_DRIVER');
 })->with([
     'Laravel Go' => [AppFramework::LARAVEL_GO],
@@ -131,9 +132,50 @@ test('the queue and scheduler choices survive a save and reload', function (): v
     $config = new ConfigData(framework: AppFramework::LARAVEL);
     $config->chooseBackend('queues', CacheDriver::REDIS);
     $config->chooseBackend('scheduler', CacheDriver::DATABASE);
+    $config->chooseBackend('sessions', CacheDriver::REDIS);
 
     $reloaded = ConfigData::from(json_decode(json_encode($config->toArray()), true));
 
     expect($reloaded->queueDriver)->toBe(CacheDriver::REDIS)
-        ->and($reloaded->schedulerDriver)->toBe(CacheDriver::DATABASE);
+        ->and($reloaded->schedulerDriver)->toBe(CacheDriver::DATABASE)
+        ->and($reloaded->sessionDriver)->toBe(CacheDriver::REDIS);
+});
+
+test('--cache=redis moves only the cache, and --sessions=redis only sessions', function (): void {
+    $cacheOnly = queueSchedulerConfigFromFlags(['--cache' => 'redis'])->getAllPublicEnvironmentVariables();
+    $sessionsOnly = queueSchedulerConfigFromFlags(['--sessions' => 'redis']);
+    $sessionsEnv = $sessionsOnly->getAllPublicEnvironmentVariables();
+
+    expect($cacheOnly['CACHE_STORE'])->toBe('redis')
+        ->and($cacheOnly['SESSION_DRIVER'])->toBe('database')
+        ->and($sessionsEnv['SESSION_DRIVER'])->toBe('redis')
+        ->and($sessionsEnv['CACHE_STORE'])->toBe('database')
+        ->and($sessionsEnv)->toHaveKey('REDIS_HOST')
+        ->and($sessionsOnly->getCacheDrivers())->toContain(CacheDriver::REDIS);
+});
+
+test('a backend flag overrides the --redis shortcut for its own use', function (): void {
+    $env = queueSchedulerConfigFromFlags(['--redis' => true, '--sessions' => 'database'])->getAllPublicEnvironmentVariables();
+
+    expect($env['CACHE_STORE'])->toBe('redis')
+        ->and($env['SESSION_DRIVER'])->toBe('database');
+});
+
+test('--memcached covers cache and sessions but leaves queues on the database', function (): void {
+    $config = queueSchedulerConfigFromFlags(['--memcached' => true, '--queues' => null]);
+    $env = $config->getAllPublicEnvironmentVariables();
+
+    expect($env['CACHE_STORE'])->toBe('memcached')
+        ->and($env['SESSION_DRIVER'])->toBe('memcached')
+        ->and($env['QUEUE_CONNECTION'])->toBe('database');
+});
+
+test('moving the cache off Redis keeps the Redis service while sessions still use it', function (): void {
+    $config = new ConfigData(framework: AppFramework::LARAVEL);
+    $config->useBackendEverywhere(CacheDriver::REDIS);
+    $config->chooseBackend('cache', CacheDriver::DATABASE);
+
+    expect($config->getCacheDriver())->toBe(CacheDriver::DATABASE)
+        ->and($config->getCacheDrivers())->toContain(CacheDriver::REDIS)
+        ->and($config->getAllPublicEnvironmentVariables()['SESSION_DRIVER'])->toBe('redis');
 });

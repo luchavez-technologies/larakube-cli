@@ -61,6 +61,14 @@ class ConfigData extends Data
         'limits' => ['cpu' => '1', 'memory' => '1Gi'],
     ];
 
+    /** What each backend choice can run on. */
+    public const BACKEND_CHOICES = [
+        'cache' => [CacheDriver::DATABASE, CacheDriver::REDIS, CacheDriver::MEMCACHED],
+        'sessions' => [CacheDriver::DATABASE, CacheDriver::REDIS, CacheDriver::MEMCACHED],
+        'queues' => [CacheDriver::DATABASE, CacheDriver::REDIS],
+        'scheduler' => [CacheDriver::DATABASE, CacheDriver::REDIS],
+    ];
+
     public function __construct(
         public string $id = '',
         public ?string $name = null,
@@ -103,6 +111,11 @@ class ConfigData extends Data
          * Null means database.
          */
         public ?CacheDriver $schedulerDriver = null,
+        /**
+         * Where sessions live: database, redis or memcached. Null means
+         * database. Kept apart from the cache so moving one never moves the other.
+         */
+        public ?CacheDriver $sessionDriver = null,
         public ?DatabaseDriver $database = null,
         /** @var array<DatabaseDriver> */
         public array $databases = [],
@@ -1231,16 +1244,47 @@ class ConfigData extends Data
         return $this;
     }
 
-    /**
-     * Whether any choice (cache, queues, scheduler) needs a Redis service.
-     */
-    public function needsRedis(): bool
+    public function getSessionDriver(): CacheDriver
     {
-        return $this->cacheDriver === CacheDriver::REDIS
-            || in_array(CacheDriver::REDIS, $this->cacheDrivers, true)
-            || $this->queueDriver === CacheDriver::REDIS
-            || $this->schedulerDriver === CacheDriver::REDIS
-            || $this->hasFeature(LaravelFeature::HORIZON);
+        return $this->sessionDriver ?? CacheDriver::DATABASE;
+    }
+
+    public function setSessionDriver(?CacheDriver $driver): self
+    {
+        $this->sessionDriver = $driver;
+
+        return $this;
+    }
+
+    /**
+     * Whether any choice (cache, sessions, queues, scheduler, Horizon) runs on
+     * this backend, so its service has to stay.
+     */
+    public function usesBackend(CacheDriver $driver): bool
+    {
+        return $this->cacheDriver === $driver
+            || $this->sessionDriver === $driver
+            || $this->queueDriver === $driver
+            || $this->schedulerDriver === $driver
+            || ($driver === CacheDriver::REDIS && $this->hasFeature(LaravelFeature::HORIZON));
+    }
+
+    /**
+     * Use one backend for everything it can serve: --redis, --memcached,
+     * --database. Queues and scheduler locks only run on database or Redis.
+     */
+    public function useBackendEverywhere(CacheDriver $driver): self
+    {
+        $this->cacheDriver = $driver;
+        $this->sessionDriver = $driver;
+        $this->cacheDrivers = array_values(array_filter($this->cacheDrivers, fn ($d) => $d !== $driver));
+
+        if ($driver !== CacheDriver::MEMCACHED) {
+            $this->queueDriver = $driver;
+            $this->schedulerDriver = $driver;
+        }
+
+        return $this;
     }
 
     /**
@@ -1259,6 +1303,7 @@ class ConfigData extends Data
         }
 
         $vars = $this->getCacheDriver()?->selectionVariables($this) ?? [];
+        $vars['SESSION_DRIVER'] = $this->getSessionDriver()->value;
 
         if ($this->hasFeature(LaravelFeature::QUEUES)
             || $this->hasFeature(LaravelFeature::HORIZON)
@@ -1277,38 +1322,40 @@ class ConfigData extends Data
     }
 
     /**
-     * Record the backend for 'queues' or 'scheduler', and add a Redis service
-     * when the choice needs one. Returns notes worth telling the user.
+     * Record the backend for 'cache', 'sessions', 'queues' or 'scheduler', and
+     * add the service it runs on when the project lacks it. Returns notes
+     * worth telling the user.
      *
      * @return array<int, string>
      */
     public function chooseBackend(string $what, CacheDriver $driver): array
     {
+        if (! in_array($driver, self::BACKEND_CHOICES[$what] ?? [], true)) {
+            $allowed = implode(' or ', array_map(fn (CacheDriver $d) => $d->value, self::BACKEND_CHOICES[$what] ?? []));
+
+            throw new InvalidArgumentException(isset(self::BACKEND_CHOICES[$what])
+                ? "The {$what} can run on {$allowed}, not {$driver->value}."
+                : "Unknown backend choice '{$what}'.");
+        }
+
         $notes = [];
 
+        // Laravel Go and Rust take scheduler locks from the default cache.
+        if ($what === 'scheduler' && $driver === CacheDriver::REDIS
+            && $this->framework?->usesDatabaseUrl() && $this->getCacheDriver() !== CacheDriver::REDIS) {
+            $notes[] = 'The '.$this->framework->getLabel().' scheduler keeps its locks in the app cache, so the cache moves to Redis too. Sessions stay where they are.';
+            $this->chooseBackend('cache', CacheDriver::REDIS);
+        }
+
         match ($what) {
+            'cache' => $this->moveCache($driver),
+            'sessions' => $this->setSessionDriver($driver),
             'queues' => $this->setQueueDriver($driver),
             'scheduler' => $this->setSchedulerDriver($driver),
-            default => throw new InvalidArgumentException("Unknown backend choice '{$what}'."),
         };
 
-        if ($driver !== CacheDriver::REDIS) {
-            return $notes;
-        }
-
-        if ($what === 'scheduler' && $this->framework?->usesDatabaseUrl()) {
-            // Laravel Go and Rust take scheduler locks from the default cache.
-            if ($this->cacheDriver !== CacheDriver::REDIS) {
-                $this->cacheDriver = CacheDriver::REDIS;
-                $this->cacheDrivers = array_values(array_filter($this->cacheDrivers, fn ($d) => $d !== CacheDriver::REDIS));
-                $notes[] = 'The '.$this->framework->getLabel().' scheduler keeps its locks in the app cache, so the cache moves to Redis too.';
-            }
-
-            return $notes;
-        }
-
-        if (! in_array(CacheDriver::REDIS, $this->getCacheDrivers(), true)) {
-            $this->cacheDrivers[] = CacheDriver::REDIS;
+        if ($driver !== CacheDriver::DATABASE && ! in_array($driver, $this->getCacheDrivers(), true)) {
+            $this->cacheDrivers[] = $driver;
         }
 
         return $notes;
@@ -2340,6 +2387,19 @@ class ConfigData extends Data
 
         $prefix = ($existing !== '' && ! str_ends_with($existing, "\n")) ? "\n" : '';
         file_put_contents($gitignore, $prefix.$pattern."\n", FILE_APPEND);
+    }
+
+    /** Make $driver the cache store, keeping the old one's service only if something still uses it. */
+    private function moveCache(CacheDriver $driver): void
+    {
+        $previous = $this->cacheDriver;
+        $this->cacheDriver = $driver;
+        $this->cacheDrivers = array_values(array_filter($this->cacheDrivers, fn ($d) => $d !== $driver));
+
+        if ($previous !== null && $previous !== $driver && $previous !== CacheDriver::DATABASE
+            && $this->usesBackend($previous) && ! in_array($previous, $this->cacheDrivers, true)) {
+            $this->cacheDrivers[] = $previous;
+        }
     }
 
     private static function assertQueueOrSchedulerDriver(?CacheDriver $driver, string $what): ?CacheDriver

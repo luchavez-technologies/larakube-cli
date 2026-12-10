@@ -183,7 +183,7 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
     }
 
     /**
-     * The keys that make this driver the app's cache and session store.
+     * The keys that make this driver the app's cache store.
      * Only ConfigData::getDriverSelectionVariables() should call this; the
      * connection keys stay in getPublicEnvironmentVariables().
      *
@@ -193,7 +193,6 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
     {
         $vars = [
             'CACHE_STORE' => $this->value,
-            'SESSION_DRIVER' => $this->value,
         ];
 
         if ($this === self::REDIS && ! $config?->framework?->usesDatabaseUrl()) {

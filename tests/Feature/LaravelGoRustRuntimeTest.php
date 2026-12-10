@@ -60,6 +60,7 @@ test('Laravel Go and Rust environment defaults use their runtime configuration',
         framework: $framework,
         cacheDriver: CacheDriver::REDIS,
         queueDriver: CacheDriver::REDIS,
+        sessionDriver: CacheDriver::REDIS,
         database: DatabaseDriver::POSTGRESQL,
     );
     $public = $config->getAllPublicEnvironmentVariables();

@@ -383,7 +383,7 @@ class NewCommand extends Command
 
         // Skip LaraKube-specific flags (Dynamic from Enums)
         $larakubeFlags = array_merge(
-            ['fast', 'force', 'no-interaction', 'no-plex', 'email', 'php', 'go', 'rust'],
+            ['fast', 'force', 'no-interaction', 'no-plex', 'email', 'php', 'go', 'rust', 'cache', 'sessions'],
             Blueprint::getCommandOptions(),
             array_column(CacheDriver::getCommandOptionArrays(), 'name'),
             DeploymentStrategy::getCommandOptions(),

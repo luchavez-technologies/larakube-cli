@@ -158,3 +158,19 @@ test('feature:add refuses a backend for features that have none', function (): v
             ->and($saved->hasFeature(App\Enums\LaravelFeature::QUEUES))->toBeFalse();
     });
 });
+
+test('feature:add sessions=redis moves sessions and leaves the cache alone', function (): void {
+    inTempLaraKubeProject(['database' => 'postgres', 'cacheDriver' => 'database'], function (string $dir): void {
+        file_put_contents($dir.'/.env', "APP_KEY=base64:test\nCACHE_STORE=database\nSESSION_DRIVER=database\n");
+
+        expect(Artisan::call('feature:add', ['items' => ['sessions=redis'], '--no-interaction' => true]))->toBe(0);
+
+        $saved = ConfigData::loadFromFile($dir);
+        $env = (string) file_get_contents($dir.'/.env');
+
+        expect($saved->sessionDriver)->toBe(CacheDriver::REDIS)
+            ->and($saved->getCacheDriver())->toBe(CacheDriver::DATABASE)
+            ->and($env)->toContain('SESSION_DRIVER=redis')
+            ->and($env)->toContain('CACHE_STORE=database');
+    });
+});

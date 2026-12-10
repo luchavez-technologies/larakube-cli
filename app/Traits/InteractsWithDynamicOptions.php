@@ -26,6 +26,12 @@ trait InteractsWithDynamicOptions
     /** Feature flags that also take a backend: --queues=redis, --scheduler=redis. */
     private const BACKEND_FEATURE_OPTIONS = ['queues', 'scheduler'];
 
+    /** Backend-only flags: --cache=redis, --sessions=redis. */
+    private const BACKEND_OPTIONS = [
+        'cache' => 'Where the cache lives: database, redis or memcached',
+        'sessions' => 'Where sessions live: database, redis or memcached',
+    ];
+
     /**
      * Define the dynamic architectural options for the command.
      */
@@ -65,6 +71,14 @@ trait InteractsWithDynamicOptions
                 // Option already exists, skip it
             }
         }
+
+        foreach (self::BACKEND_OPTIONS as $name => $description) {
+            try {
+                $this->addOption(name: $name, mode: InputOption::VALUE_REQUIRED, description: $description);
+            } catch (InvalidArgumentException $e) {
+                // Option already exists, skip it
+            }
+        }
     }
 
     /**
@@ -94,7 +108,7 @@ trait InteractsWithDynamicOptions
     }
 
     /**
-     * The backends named with --queues=<backend> / --scheduler=<backend>.
+     * The backends named with --cache, --sessions, --queues and --scheduler.
      *
      * @return array<string, CacheDriver>
      */
@@ -102,15 +116,18 @@ trait InteractsWithDynamicOptions
     {
         $choices = [];
 
-        foreach (self::BACKEND_FEATURE_OPTIONS as $name) {
+        foreach (array_keys(ConfigData::BACKEND_CHOICES) as $name) {
             $value = $this->hasOption($name) ? $this->option($name) : false;
             if (! is_string($value) || $value === '') {
                 continue;
             }
 
             $driver = CacheDriver::tryFrom($value);
-            if (! in_array($driver, [CacheDriver::DATABASE, CacheDriver::REDIS], true)) {
-                throw new InvalidArgumentException("--{$name} takes database or redis, not '{$value}'.");
+            $allowed = ConfigData::BACKEND_CHOICES[$name];
+            if (! in_array($driver, $allowed, true)) {
+                $names = implode(' or ', array_map(fn (CacheDriver $d) => $d->value, $allowed));
+
+                throw new InvalidArgumentException("--{$name} takes {$names}, not '{$value}'.");
             }
 
             $choices[$name] = $driver;
@@ -148,11 +165,6 @@ trait InteractsWithDynamicOptions
 
         if ($config->hasFeature(LaravelFeature::HORIZON)) {
             $config->setCacheDriver(CacheDriver::REDIS);
-        }
-
-        // --redis is the shortcut: cache, sessions, queues and scheduler locks.
-        if ($this->hasOption(CacheDriver::REDIS->value) && $this->option(CacheDriver::REDIS->value)) {
-            $config->setQueueDriver(CacheDriver::REDIS)->setSchedulerDriver(CacheDriver::REDIS);
         }
 
         // Server Variations
@@ -206,10 +218,11 @@ trait InteractsWithDynamicOptions
             }
         }
 
-        // Cache Drivers
+        // Cache Drivers. --redis / --memcached / --database are shortcuts: the
+        // backend for everything it can serve (cache, sessions, queues, scheduler).
         foreach (CacheDriver::cases() as $case) {
             if ($this->option($case->value)) {
-                $config->setCacheDriver($case);
+                $config->useBackendEverywhere($case);
                 break;
             }
         }
@@ -297,7 +310,7 @@ trait InteractsWithDynamicOptions
             }
 
             if (! $config->hasCacheDriver()) {
-                $config->setCacheDriver(CacheDriver::REDIS);
+                $config->useBackendEverywhere(CacheDriver::REDIS);
             }
 
             if (! $config->hasStrategy()) {

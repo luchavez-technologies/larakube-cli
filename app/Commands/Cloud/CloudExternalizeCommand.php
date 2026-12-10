@@ -172,7 +172,7 @@ class CloudExternalizeCommand extends Command
     public function externalizedEnvValues(CacheDriver $cache, bool $hasS3, ConfigData $config): array
     {
         $values = array_intersect_key(
-            $cache->selectionVariables($config),
+            ['SESSION_DRIVER' => $cache->value, ...$cache->selectionVariables($config)],
             array_flip(self::DRIVER_SELECTOR_KEYS),
         );
 
