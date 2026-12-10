@@ -50,7 +50,7 @@ final class RedisLogins
             $password = bin2hex(random_bytes(24));
         }
 
-        $values = ["{$login->username}.password" => $password, "{$login->username}.db" => (string) $login->index];
+        $values = ["{$login->username}.password" => $password, "{$login->username}.db" => (string) $login->index, "{$login->username}.namespace" => $login->namespace];
         if (! $kube->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, $values)->ok
             && ! $kube->putSecret(PlexService::NAMESPACE, self::OWNER_SECRET, $values, ['app.kubernetes.io/managed-by' => 'larakube'])->ok) {
             return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'Could not save the login in '.PlexService::NAMESPACE.'/'.self::OWNER_SECRET.'.');
@@ -79,20 +79,20 @@ final class RedisLogins
     public function revoke(string $username): void
     {
         $this->valkey("ACL DELUSER {$username}\n");
-        $this->kube()->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$username}.password" => null, "{$username}.db" => null]);
+        $this->kube()->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$username}.password" => null, "{$username}.db" => null, "{$username}.namespace" => null]);
         $this->syncDefault();
     }
 
     /**
-     * Switch the open default login off when every tenant with a Redis index has a login of its
-     * own and the admin login works, or back on otherwise. Applied live and recorded in the owner
-     * Secret for restarts.
+     * Switch the open default login off when no tenant still needs it and the admin login works,
+     * or back on otherwise. Applied live and recorded in the owner Secret for restarts. Safe to
+     * call at any time: an app whose pods don't use their login yet keeps the default open.
      *
-     * @return list<string> tenants that still connect without a login (the default stays on for them)
+     * @return list<string> tenants that still need the default login
      */
     public function syncDefault(): array
     {
-        $missing = $this->tenantsWithoutLogin();
+        $missing = $this->tenantsNeedingDefault();
         $admin = $this->adminPassword();
 
         if ($missing === [] && $admin !== null) {
@@ -123,23 +123,75 @@ final class RedisLogins
     }
 
     /**
-     * Tenants holding a Redis index without a login of their own.
+     * Tenants holding a Redis index that still connect without a password: no login of their own
+     * yet, or a login their pods don't run with yet (plex:join gives the login before `larakube up`
+     * rolls the pods out with it).
      *
      * @return list<string>
      */
-    public function tenantsWithoutLogin(): array
+    public function tenantsNeedingDefault(): array
     {
         $raw = $this->kube()->raw(['get', 'secret', self::OWNER_SECRET, '-n', PlexService::NAMESPACE, '--ignore-not-found', '-o', 'json'])->output;
-        $keys = array_keys((array) (json_decode($raw, true)['data'] ?? []));
+        $data = (array) (json_decode($raw, true)['data'] ?? []);
 
         $missing = [];
         foreach ($this->plex->registry()['tenants'] ?? [] as $tenant => $allocation) {
-            if (is_int($allocation['redis_index'] ?? null) && ! in_array("{$tenant}.password", $keys, true)) {
+            if (! is_int($allocation['redis_index'] ?? null)) {
+                continue;
+            }
+
+            $namespace = base64_decode((string) ($data["{$tenant}.namespace"] ?? ''), true);
+            if (! isset($data["{$tenant}.password"]) || ! is_string($namespace) || $namespace === '' || ! $this->podsUseLogin($namespace)) {
                 $missing[] = (string) $tenant;
             }
         }
 
         return $missing;
+    }
+
+    /**
+     * Whether every app workload in the namespace (one that loads the app's own `laravel-secrets`;
+     * a Vite pod doesn't) loads the delivered login and has finished rolling out with it, so no
+     * pod there still connects without a password.
+     */
+    private function podsUseLogin(string $namespace): bool
+    {
+        $result = $this->kube()->raw(['get', 'deployments,cronjobs', '-n', $namespace, '-o', 'json']);
+        if (! $result->ok) {
+            return false;
+        }
+
+        foreach ((array) (json_decode($result->output, true)['items'] ?? []) as $item) {
+            $spec = $item['kind'] === 'CronJob' ? ($item['spec']['jobTemplate']['spec'] ?? []) : ($item['spec'] ?? []);
+            $secrets = [];
+            foreach ($spec['template']['spec']['containers'] ?? [] as $container) {
+                foreach ($container['envFrom'] ?? [] as $source) {
+                    $secrets[] = $source['secretRef']['name'] ?? null;
+                }
+            }
+
+            if (! in_array('laravel-secrets', $secrets, true)) {
+                continue;
+            }
+
+            if (! in_array(RedisLogin::DELIVERY_SECRET, $secrets, true)) {
+                return false;
+            }
+
+            if ($item['kind'] === 'Deployment') {
+                $wanted = (int) ($item['spec']['replicas'] ?? 1);
+                $status = $item['status'] ?? [];
+                $rolledOut = ($status['observedGeneration'] ?? 0) >= ($item['metadata']['generation'] ?? 0)
+                    && (int) ($status['updatedReplicas'] ?? 0) === $wanted
+                    && (int) ($status['replicas'] ?? 0) === $wanted;
+
+                if (! $rolledOut) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /** Whether the running Valkey builds its ACL file from the owner Secret. */

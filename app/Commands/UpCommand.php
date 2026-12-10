@@ -23,6 +23,7 @@ use App\Traits\InteractsWithEnvironments;
 use App\Traits\InteractsWithGlobalConfig;
 use App\Traits\InteractsWithHosts;
 use App\Traits\InteractsWithKustomize;
+use App\Services\Redis\RedisLogins;
 use App\Traits\InteractsWithPlex;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithSslTrust;
@@ -607,6 +608,12 @@ class UpCommand extends Command
         $this->withSpin('Waiting for the app to be ready...', function () use ($namespace): bool {
             return Process::timeout(150)->run(Kubectl::current()->prefix().' rollout status deployment -l '.Kubectl::arg(\App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share')." -n $namespace --timeout=120s")->successful();
         });
+
+        // Its pods now run with the app's own Valkey login, so the open default login may be
+        // switched off. Safe either way: it stays open while any app still needs it.
+        if ($environment === 'local' && in_array('redis', $config->getPlex('local'), true) && $this->plexContextReachable()) {
+            (new RedisLogins($this->plex()))->syncDefault();
+        }
 
         // 6. Proactive HTTPS Trust Check
         if ($environment === 'local' && str_starts_with($config->getAppUrl(), 'https://') && ! $this->isSslTrusted()) {

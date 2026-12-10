@@ -20,6 +20,7 @@ use App\Services\Storage\StorageLogin;
 use App\Services\Storage\StorageLogins;
 use Illuminate\Process\FakeInvokedProcess;
 use Illuminate\Process\InvokedProcess;
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
 
@@ -466,9 +467,10 @@ trait InteractsWithPlex
         });
 
         if ($result->ok) {
-            $open = array_values(array_diff((new RedisLogins($plex))->tenantsWithoutLogin(), [$login->username]));
+            $open = (new RedisLogins($plex))->tenantsNeedingDefault();
             if ($open !== []) {
-                $this->laraKubeLine('  <fg=gray>Valkey keeps its open login for '.implode(', ', $open).', which have no login of their own yet.</>');
+                $this->laraKubeLine('  <fg=gray>Valkey keeps its open login until '.implode(', ', $open).' run with a login of their own'
+                    .(in_array($login->username, $open, true) ? ' (this app: after `larakube up` or its next deploy)' : '').'.</>');
             }
 
             return true;
@@ -849,6 +851,14 @@ trait InteractsWithPlex
 
             return $result->successful();
         });
+
+        // The spinner reports a thrown error (a timeout, say) itself, leaving no result.
+        if (! $result instanceof ProcessResult) {
+            $this->laraKubeError("Could not create the Commons S3 bucket '{$bucket}': {$driver->value} didn't answer.");
+            $this->laraKubeLine("  <fg=gray>Fix:</> check it runs (larakube plex:show), then run this command again.");
+
+            return false;
+        }
 
         if (! $result->successful()) {
             $this->laraKubeError("Could not create the Commons S3 bucket '{$bucket}'.");

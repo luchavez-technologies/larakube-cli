@@ -261,6 +261,22 @@ class PlexJoinCommand extends Command
             return 1;
         }
 
+        // A paused service (ADR 0030) has no pod to set this app up on: start it first, like
+        // `larakube up` does, before anything here changes.
+        foreach ($services as $service) {
+            if (! $this->ensurePlexServiceRunning($service, $plex->kubectl())) {
+                continue;
+            }
+
+            $started = $this->withSpin("Starting the paused Commons {$service}...", fn (): bool => Kubectl::fromPrefix($plex->kubectl())->rolloutStatus(PlexService::NAMESPACE, $service)->ok);
+            if (! $started) {
+                $this->laraKubeError("The Commons {$service} is paused and didn't start.");
+                $this->laraKubeLine("  <fg=gray>Fix:</> larakube plex:start {$env} --service={$service}, then run this command again.");
+
+                return 1;
+            }
+        }
+
         // 6. Allocate this tenant in the Commons ($registry, $tenant already
         //    resolved in step 3 above).
         $redisIndex = null;

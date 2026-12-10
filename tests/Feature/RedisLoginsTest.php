@@ -104,12 +104,33 @@ test('the Commons Valkey rebuilds each app login from the owner Secret on start'
         ->toContain('+@all -@admin db=${DB}');
 });
 
-/** @return array<string, mixed> */
-function redisDefaultFakes(string $admin = 'adminpw', string $execOutput = "OK\nOK\nOK\nOK\n", array $ownerKeys = ['shop_local.password', 'shop_local.db']): array
+/**
+ * One app workload in shop-local: loads its login (or not) and has rolled out (or not).
+ *
+ * @return array<string, mixed>
+ */
+function redisDefaultWorkload(string $name = 'web', array $secrets = ['laravel-secrets', 'redis-login'], bool $rolledOut = true): array
 {
     return [
+        'kind' => 'Deployment',
+        'metadata' => ['name' => $name, 'generation' => 2],
+        'spec' => ['replicas' => 1, 'template' => ['spec' => ['containers' => [['envFrom' => array_map(fn (string $secret): array => ['secretRef' => ['name' => $secret]], $secrets)]]]]],
+        'status' => ['observedGeneration' => 2, 'updatedReplicas' => 1, 'replicas' => $rolledOut ? 1 : 2],
+    ];
+}
+
+/** @return array<string, mixed> */
+function redisDefaultFakes(string $admin = 'adminpw', string $execOutput = "OK\nOK\nOK\nOK\n", array $ownerKeys = ['shop_local.password', 'shop_local.db', 'shop_local.namespace'], ?array $workloads = null): array
+{
+    $owner = array_fill_keys($ownerKeys, 'eA==');
+    if (isset($owner['shop_local.namespace'])) {
+        $owner['shop_local.namespace'] = base64_encode('shop-local');
+    }
+
+    return [
         '*get secret plex-admin*REDIS_ADMIN_PASSWORD*' => Process::result(output: $admin === '' ? '' : base64_encode($admin)),
-        '*get secret plex-redis-users*-o json*' => Process::result(output: (string) json_encode(['data' => array_fill_keys($ownerKeys, 'eA==')])),
+        '*get secret plex-redis-users*-o json*' => Process::result(output: (string) json_encode(['data' => $owner])),
+        '*get deployments,cronjobs -n shop-local*' => Process::result(output: (string) json_encode(['items' => $workloads ?? [redisDefaultWorkload(), redisDefaultWorkload('node', ['laravel-config-only'])]])),
         '*get configmap plex-registry*' => Process::result(output: '{"tenants":{"shop_local":{"redis_index":3},"cloud_local":{"db":"cloud_local"}}}'),
         '*exec -i*deploy/redis*' => Process::result(output: $execOutput),
         '*' => Process::result(),
@@ -125,6 +146,17 @@ test('the open default login goes off once every tenant with an index has its ow
     Process::assertRan(fn ($p): bool => (string) $p->input === "AUTH larakube adminpw\nACL SETUSER larakube reset on >adminpw ~* &* +@all\nAUTH larakube adminpw\nACL SETUSER default off\n");
     Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'patch secret plex-redis-users') && str_contains((string) $p->input, '"_default":"'.base64_encode('off').'"'));
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->input, 'default on'));
+});
+
+test('a login the app\'s pods do not run with yet keeps the default login open', function (): void {
+    // plex:join gives the login; until `larakube up` rolls the pods out with it, they still connect without one.
+    Process::fake(redisDefaultFakes(workloads: [redisDefaultWorkload(secrets: ['laravel-secrets'])]));
+    expect(redisLoginsService()->syncDefault())->toBe(['shop_local']);
+
+    Process::fake(redisDefaultFakes(workloads: [redisDefaultWorkload(rolledOut: false)]));
+    expect(redisLoginsService()->syncDefault())->toBe(['shop_local']);
+
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->input, 'default off'));
 });
 
 test('a tenant that connects without a login keeps the default login open', function (): void {
