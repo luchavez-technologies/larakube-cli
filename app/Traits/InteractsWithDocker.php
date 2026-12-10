@@ -5,6 +5,7 @@ namespace App\Traits;
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
 use App\Services\Kubectl;
+use App\Services\Scaffolding\BuilderImage;
 use Illuminate\Support\Facades\Process;
 
 trait InteractsWithDocker
@@ -108,7 +109,7 @@ trait InteractsWithDocker
         $imageExists = Process::run($this->imageQuietLookupCommand($localImage))->output();
         $image ??= $imageExists !== '' ? $localImage : ($this->getProjectConfig($path)?->getPhpImage(true) ?? 'docker.io/serversideup/php:8.4-fpm-nginx-alpine');
 
-        $baseEnvs = '-e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e COMPOSER_IGNORE_PLATFORM_REQS=1 -e SHOW_WELCOME_MESSAGE=false';
+        $baseEnvs = BuilderImage::cacheArguments().' -e COMPOSER_ALLOW_SUPERUSER=1 -e COMPOSER_IGNORE_PLATFORM_REQS=1 -e SHOW_WELCOME_MESSAGE=false';
 
         return $this->containerRuntime()." run --rm --init -v $path:/var/www/html -w /var/www/html --user root $baseEnvs $envs {$image} ";
     }

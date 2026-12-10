@@ -84,3 +84,14 @@ test('new passes the download cache to the builder container', function (): void
     expect($source)->toContain('BuilderImage::cacheArguments($language)')
         ->not->toContain('COMPOSER_CACHE_DIR=/dev/null');
 });
+
+test('the Statamic and WordPress scaffolders and project Composer runs share the download cache', function (string $file): void {
+    $source = (string) file_get_contents(base_path($file));
+
+    expect($source)->toContain('BuilderImage::cacheArguments()')
+        ->not->toContain('COMPOSER_CACHE_DIR=/dev/null');
+})->with([
+    'app/Commands/Statamic/StatamicNewCommand.php',
+    'app/Commands/Wordpress/WordpressNewCommand.php',
+    'app/Traits/InteractsWithDocker.php',
+]);

@@ -414,7 +414,7 @@ class StatamicNewCommand extends Command
         $interactive = stream_isatty(STDIN) && stream_isatty(STDOUT);
         $this->runInstaller(
             "$runtime run --rm ".($interactive ? '-it ' : '')."-v $baseDir:/var/www/html"
-            .' -e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false'
+            .' '.BuilderImage::cacheArguments().' -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false'
             ." --user root $image sh -c ".escapeshellarg($setup),
             $interactive,
         );
