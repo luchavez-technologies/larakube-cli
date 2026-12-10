@@ -144,7 +144,7 @@ test('new Go and Rust scaffolds keep one database and no extras', function (): v
     $picked = (new ConfigData(framework: AppFramework::LARAVEL_GO))->addDatabase(DatabaseDriver::MYSQL);
     expect($command->configureDatabase($picked))->toBeTrue()
         ->and($picked->getDatabase())->toBe(DatabaseDriver::MYSQL)
-        ->and($picked->databases)->toBe([])
+        ->and($picked->databases)->toBeEmpty()
         ->and($picked->getDatabases())->toBe([DatabaseDriver::MYSQL]);
 
     $two = (new ConfigData(framework: AppFramework::LARAVEL_GO))->addDatabase(DatabaseDriver::MYSQL, DatabaseDriver::POSTGRESQL);

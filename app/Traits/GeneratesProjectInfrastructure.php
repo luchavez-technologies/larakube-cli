@@ -7,6 +7,7 @@ use App\Contracts\RemovableWhenManaged;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Enums\AppFramework;
+use App\Services\Scaffolding\RustCrateFeatures;
 use App\Enums\Blueprint;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
@@ -1299,6 +1300,31 @@ trait GeneratesProjectInfrastructure
     }
 
     /**
+     * Turn on the Laravel Rust crate features the blueprint's drivers need.
+     */
+    protected function ensureRustCrateFeatures(ConfigData $config): void
+    {
+        $path = $config->getPath().'/Cargo.toml';
+        if (! is_file($path) || $config->isLocked('Cargo.toml')) {
+            return;
+        }
+
+        $current = (string) file_get_contents($path);
+        $features = RustCrateFeatures::required($config);
+        $updated = RustCrateFeatures::enable($current, $features);
+
+        if ($updated === null) {
+            $this->laraKubeWarn('Could not find the laravel-rust dependency in Cargo.toml. Enable these features on it by hand: '.implode(', ', $features).'.');
+
+            return;
+        }
+
+        if ($updated !== $current) {
+            file_put_contents($path, $updated);
+        }
+    }
+
+    /**
      * Generate Bedrock's salts once per env file. Only a salt that is absent, empty or
      * still Bedrock's placeholder is written, so a re-run never logs anyone out; a cloud
      * env file's salt copied from .env is replaced, so environments never share cookies.
@@ -2092,6 +2118,10 @@ trait GeneratesProjectInfrastructure
                 $this->ensureHttpsCompatibility($config);
                 $this->ensureTrustedProxies($config);
                 $this->hardenViteConfig($config);
+            }
+
+            if ($config->framework === AppFramework::LARAVEL_RUST) {
+                $this->ensureRustCrateFeatures($config);
             }
         }
 

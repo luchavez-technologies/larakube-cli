@@ -339,6 +339,11 @@ class FrameworkCatalog
             ),
             // Memcached isn't offered: Laravel Go and Rust ship no Memcached store.
             ...$this->backendFields(schedulerUsesCache: true, only: [CacheDriver::DATABASE, CacheDriver::REDIS]),
+            // Their S3 disk reads the same AWS_* keys as Laravel PHP's.
+            $this->select('storage', 'Object storage', [
+                ['value' => 'none', 'label' => 'None', 'flag' => null, 'recommended' => false],
+                ...$this->options(StorageDriver::cases()),
+            ], default: 'none'),
         ];
     }
 

@@ -64,8 +64,10 @@ test('Laravel Go and Rust expose only supported runtime and shared creation fiel
         $fields = collect($framework['fields'])->keyBy('key');
 
         expect($framework['beta'])->toBeTrue()
-            ->and($fields->keys()->all())->toBe(['name', 'email', 'features', 'cache', 'sessions', 'queueBackend', 'schedulerBackend', 'selfContained'])
+            ->and($fields->keys()->all())->toBe(['name', 'email', 'features', 'cache', 'sessions', 'queueBackend', 'schedulerBackend', 'storage', 'selfContained'])
             ->and(array_column($fields['features']['options'], 'value'))->toBe(['queues', 'scheduler'])
+            ->and(array_column($fields['storage']['options'], 'flag'))->toBe([null, '--seaweedfs', '--garage'])
+            ->and($fields['storage']['default'])->toBe('none')
             ->and(array_column($fields['cache']['options'], 'flag'))->toBe(['--cache=database', '--cache=redis'])
             ->and($fields['cache']['default'])->toBe('database')
             ->and($fields['cache']['forcedWhen'][1])->toMatchArray(['when' => ['schedulerBackend' => 'redis'], 'value' => 'redis', 'by' => 'scheduler locks'])

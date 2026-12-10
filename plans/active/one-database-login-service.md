@@ -128,6 +128,15 @@ The user runs it after `./build`.
 
    Apps lose the shared Commons S3 admin key and the shared Redis password.
 
+   **Found before starting phase 5:**
+   - **The Commons Valkey has no password at all.** Per-app users only isolate anything once the `default` user is switched off, and about 15 tools connect without a login today: CRM, ERPNext, errors, links, mail, notes, résumé, sheets, support, Yopass, design, git forge, Stalwart and others. So Redis goes in three steps:
+     1. per-app users exist next to the open `default` user;
+     2. every app and tool moves to its own user;
+     3. `default` is switched off.
+   - **SeaweedFS reads its identities from a file** that an init container builds from `plex-admin`, so adding an app's identity restarts the pod. Check whether `weed shell` `s3.configure` (identities kept in the filer, applied without a restart) fits better before building.
+   - **Garage** needs no restart: `garage key create` and `garage bucket allow` run against the live server.
+   - **Laravel Rust's S3 disk needs the crate's `s3` feature.** Done: scaffolding now turns on the `laravel-rust` features the blueprint needs (the database engine, `redis` and `s3`), adding but never removing any. The official skeleton (`laravel/rust`) ships `database-postgres`, `redis` and `sqs`.
+
 No one-time migration code (pre-release rule). Existing tools are adopted by step 1 of `ensure()` (the role exists, OpenBao already owns it) the next time their `*:init` runs.
 
 ## Progress
