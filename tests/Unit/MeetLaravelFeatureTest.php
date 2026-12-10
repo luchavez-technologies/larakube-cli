@@ -65,8 +65,7 @@ test('post-install guidance states both LiveKit isolation limits', function (): 
 
 test('other features are unaffected by the meet case', function (): void {
     expect(LaravelFeature::REVERB->getComposerDependencies())->toContain('laravel/reverb')
-        ->and(LaravelFeature::QUEUES->getPublicEnvironmentVariables())
-        ->toBe([]);
+        ->and(LaravelFeature::QUEUES->getPublicEnvironmentVariables())->toBeEmpty();
 });
 
 test('adding meet to a project does not fail when Meet is not installed', function (): void {
