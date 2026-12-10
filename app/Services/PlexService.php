@@ -979,7 +979,7 @@ final class PlexService
     {
         $drivers = array_filter([
             $config->getDatabase(),
-            $config->getCacheDriver(),
+            ...$config->getCacheDrivers(),
             $config->getScoutDriver(),
             $config->getObjectStorage(),
         ]);

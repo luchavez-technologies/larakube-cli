@@ -173,9 +173,6 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
                 'VITE_REVERB_PORT' => '443',
                 'VITE_REVERB_SCHEME' => 'https',
             ]),
-            self::QUEUES => [
-                'QUEUE_CONNECTION' => 'database',
-            ],
             // Any non-local env runs SSR (production by default; users can
             // opt staging/qa in via addFeatures on EnvironmentData).
             self::SSR => $environment !== 'local' ? [
@@ -367,7 +364,8 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
 
     public function onPostInstall(string $projectPath, ?ConfigData $context = null): void
     {
-        $values = $this->getEnvironmentVariables($context);
+        // Queues, Horizon and the scheduler change which backend keys apply.
+        $values = array_merge($this->getEnvironmentVariables($context), $context?->getDriverSelectionVariables() ?? []);
 
         if ($this === self::MEET) {
             $values = array_merge($values, $this->resolveMeetCredentials($context));

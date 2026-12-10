@@ -121,3 +121,40 @@ test('feature:add supports updating php version via positional argument and flag
         expect($saved->getPhpVersion()->value)->toBe('8.3');
     });
 });
+
+test('feature:add queues=redis adds queues on Redis and keeps the cache where it was', function (): void {
+    inTempLaraKubeProject(['database' => 'postgres', 'cacheDriver' => 'database'], function (string $dir): void {
+        file_put_contents($dir.'/.env', "APP_KEY=base64:test\nCACHE_STORE=database\n");
+
+        $code = Artisan::call('feature:add', [
+            'items' => ['queues=redis'],
+            '--no-interaction' => true,
+        ]);
+
+        expect($code)->toBe(0);
+
+        $saved = ConfigData::loadFromFile($dir);
+        $env = (string) file_get_contents($dir.'/.env');
+
+        expect($saved->hasFeature(App\Enums\LaravelFeature::QUEUES))->toBeTrue()
+            ->and($saved->queueDriver)->toBe(CacheDriver::REDIS)
+            ->and($saved->getCacheDriver())->toBe(CacheDriver::DATABASE)
+            ->and($saved->getCacheDrivers())->toContain(CacheDriver::REDIS)
+            ->and($env)->toContain('QUEUE_CONNECTION=redis')
+            ->and($env)->toContain('CACHE_STORE=database');
+    });
+});
+
+test('feature:add refuses a backend for features that have none', function (): void {
+    inTempLaraKubeProject(['database' => 'postgres'], function (string $dir): void {
+        Artisan::call('feature:add', [
+            'items' => ['queues=memcached'],
+            '--no-interaction' => true,
+        ]);
+
+        $saved = ConfigData::loadFromFile($dir);
+
+        expect($saved->queueDriver)->toBeNull()
+            ->and($saved->hasFeature(App\Enums\LaravelFeature::QUEUES))->toBeFalse();
+    });
+});

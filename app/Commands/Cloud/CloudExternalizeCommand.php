@@ -172,9 +172,14 @@ class CloudExternalizeCommand extends Command
     public function externalizedEnvValues(CacheDriver $cache, bool $hasS3, ConfigData $config): array
     {
         $values = array_intersect_key(
-            $cache->getPublicEnvironmentVariables($config),
+            $cache->selectionVariables($config),
             array_flip(self::DRIVER_SELECTOR_KEYS),
         );
+
+        // Database queues already work across nodes; only Redis moves them.
+        if ($cache === CacheDriver::REDIS) {
+            $values['QUEUE_CONNECTION'] = 'redis';
+        }
 
         if ($hasS3) {
             // The Laravel disk selector — sourced from the project's storage enum

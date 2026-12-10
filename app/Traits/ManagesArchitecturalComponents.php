@@ -120,7 +120,7 @@ trait ManagesArchitecturalComponents
 
         if ($isMain) {
             $config->setCacheDriver($driver);
-            $this->syncEnvFile($projectPath, $driver->getEnvironmentVariables($config));
+            $this->syncEnvFile($projectPath, array_merge($driver->getEnvironmentVariables($config), $config->getDriverSelectionVariables()));
         } else {
             $config->addCacheDriver($driver);
         }
@@ -282,6 +282,45 @@ trait ManagesArchitecturalComponents
         $this->installComponent($config, $feature);
     }
 
+    /**
+     * Add queues or the scheduler on a chosen backend (feature:add queues=redis),
+     * or switch the backend of one already added. Adds the Redis service when
+     * the project doesn't run one yet.
+     */
+    protected function chooseFeatureBackend(LaravelFeature $feature, CacheDriver $backend, ConfigData $config): void
+    {
+        $this->laraKubeInfo("Previewing: {$feature->value} on {$backend->getLabel()}");
+        if ($this->option('dry-run')) {
+            return;
+        }
+
+        $hadRedis = in_array(CacheDriver::REDIS, $config->getCacheDrivers(), true);
+
+        foreach ($config->chooseBackend($feature->value, $backend) as $note) {
+            $this->laraKubeInfo($note);
+        }
+
+        if (! $hadRedis && in_array(CacheDriver::REDIS, $config->getCacheDrivers(), true)) {
+            $this->withSpin('Adding Redis...', fn () => CacheDriver::REDIS->updateK8s($config));
+            $this->saveProjectConfig($config->getPath(), $config);
+            $this->installComponent($config, CacheDriver::REDIS);
+
+            if ($config->getPlex('local') !== []) {
+                $this->laraKubeInfo('This project shares the Commons: run "larakube plex:join" to use its Redis instead of a project one.');
+            }
+        }
+
+        $this->saveProjectConfig($config->getPath(), $config);
+
+        if ($config->hasFeature($feature)) {
+            $this->syncEnvFile($config->getPath(), $config->getDriverSelectionVariables());
+
+            return;
+        }
+
+        $this->addFeature($feature, $config, true);
+    }
+
     protected function updateCloudConfig(ConfigData $config): void
     {
         $cloudEnvs = $config->getCloudEnvironments();
@@ -405,7 +444,7 @@ trait ManagesArchitecturalComponents
             }
 
             $config->setCacheDriver($next);
-            $this->syncEnvFile($config->getPath(), $next->getEnvironmentVariables($config));
+            $this->syncEnvFile($config->getPath(), array_merge($next->getEnvironmentVariables($config), $config->getDriverSelectionVariables()));
         }
     }
 

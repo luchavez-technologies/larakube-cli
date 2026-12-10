@@ -1112,7 +1112,7 @@ trait GeneratesProjectInfrastructure
             && $database !== null
             && $database !== DatabaseDriver::SQLITE
             && ! in_array($database->value, $config->getExternallyHosted($environment), true);
-        $hasInClusterRedis = fn (string $environment): bool => $config->getCacheDriver() === CacheDriver::REDIS
+        $hasInClusterRedis = fn (string $environment): bool => in_array(CacheDriver::REDIS, $config->getCacheDrivers(), true)
             && ! in_array(CacheDriver::REDIS->value, $config->getExternallyHosted($environment), true);
         $renderDatabase = function (string $directory, string $environment, ?string $secretName) use ($config, $database, $framework, $render): void {
             if ($database === null) {

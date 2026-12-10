@@ -412,7 +412,7 @@ class PlexJoinCommand extends Command
         // the plex-ready set.
         $drivers = array_filter([
             $config->getDatabase(),
-            $config->getCacheDriver(),
+            ...$config->getCacheDrivers(),
             $config->getScoutDriver(),
             $config->getObjectStorage(),
         ]);

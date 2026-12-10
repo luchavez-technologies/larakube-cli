@@ -182,6 +182,28 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
         };
     }
 
+    /**
+     * The keys that make this driver the app's cache and session store.
+     * Only ConfigData::getDriverSelectionVariables() should call this; the
+     * connection keys stay in getPublicEnvironmentVariables().
+     *
+     * @return array<string, string>
+     */
+    public function selectionVariables(?ConfigData $config = null): array
+    {
+        $vars = [
+            'CACHE_STORE' => $this->value,
+            'SESSION_DRIVER' => $this->value,
+        ];
+
+        if ($this === self::REDIS && ! $config?->framework?->usesDatabaseUrl()) {
+            $vars['APP_MAINTENANCE_DRIVER'] = 'cache';
+            $vars['APP_MAINTENANCE_STORE'] = 'redis';
+        }
+
+        return $vars;
+    }
+
     public function getEnvironmentVariables(?ConfigData $config = null, string $environment = 'local'): array
     {
         return array_merge(
@@ -198,28 +220,14 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
                     'REDIS_URL' => 'redis://'.($config->getInternalFqdn($this, $environment)).':'.$this->dbPort(),
                     'REDIS_DB' => '0',
                     'REDIS_CACHE_DB' => '1',
-                    'CACHE_STORE' => 'redis',
-                    'SESSION_DRIVER' => 'redis',
-                    'QUEUE_CONNECTION' => 'redis',
                 ]
                 : [
                     'REDIS_HOST' => $config ? $config->getInternalFqdn($this, $environment) : 'redis',
                     'REDIS_PORT' => (string) $this->dbPort(),
-                    'CACHE_STORE' => 'redis',
-                    'SESSION_DRIVER' => 'redis',
-                    'QUEUE_CONNECTION' => 'redis',
-                    'APP_MAINTENANCE_DRIVER' => 'cache',
-                    'APP_MAINTENANCE_STORE' => 'redis',
                 ],
             self::MEMCACHED => [
                 'MEMCACHED_HOST' => $config ? $config->getInternalFqdn($this, $environment) : 'memcached',
                 'MEMCACHED_PORT' => (string) $this->dbPort(),
-                'CACHE_STORE' => 'memcached',
-                'SESSION_DRIVER' => 'memcached',
-            ],
-            self::DATABASE => [
-                'CACHE_STORE' => 'database',
-                'SESSION_DRIVER' => 'database',
             ],
             default => [],
         };
@@ -296,11 +304,9 @@ enum CacheDriver: string implements AsDependency, HasArtisanCommands, HasCommand
         // plex-backed components. Writing the project-namespace FQDN here
         // clobbers them, and the pod it names no longer exists (the overlay
         // delete-patches removed it), so the app dies on first connect.
-        if ($context?->isPlexBacked($this, 'local')) {
-            return;
-        }
+        $values = $context?->isPlexBacked($this, 'local') ? [] : $this->getEnvironmentVariables($context);
 
-        $this->syncEnvFile($projectPath, $this->getEnvironmentVariables($context));
+        $this->syncEnvFile($projectPath, array_merge($values, $context?->getDriverSelectionVariables() ?? []));
     }
 
     public function getPostInstallInstructions(?ConfigData $config = null): array

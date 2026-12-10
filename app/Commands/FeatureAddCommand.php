@@ -105,8 +105,9 @@ class FeatureAddCommand extends Command
                 continue;
             }
 
-            if ($this->option($case->value)) {
-                $selectedItems[] = $case->value;
+            if ($this->featureFlagGiven($case->value)) {
+                $backend = $this->backendFlagChoices()[$case->value] ?? null;
+                $selectedItems[] = $backend ? "{$case->value}={$backend->value}" : $case->value;
             }
         }
 
@@ -342,6 +343,23 @@ class FeatureAddCommand extends Command
         foreach (array_unique($selectedItems) as $item) {
             $matched = false;
 
+            // queues=redis / scheduler=database: the feature plus its backend.
+            if (str_contains($item, '=')) {
+                [$name, $value] = explode('=', $item, 2);
+                $feature = LaravelFeature::tryFrom($name);
+                $backend = CacheDriver::tryFrom($value);
+
+                if (in_array($feature, [LaravelFeature::QUEUES, LaravelFeature::TASK_SCHEDULING], true)
+                    && in_array($backend, [CacheDriver::DATABASE, CacheDriver::REDIS], true)) {
+                    $this->chooseFeatureBackend($feature, $backend, $config);
+                    $addedCount++;
+                } else {
+                    $this->laraKubeError("Unrecognized item: '{$item}'. Only queues and scheduler take a backend, and it must be database or redis.");
+                }
+
+                continue;
+            }
+
             $database = DatabaseDriver::tryFrom($item);
             if ($database) {
                 $this->addDatabase($database, $config);
@@ -425,6 +443,7 @@ class FeatureAddCommand extends Command
             // Collect instructions from all added components
             $allInstructions = [];
             foreach (array_unique($selectedItems) as $item) {
+                $item = strtok($item, '=');
                 $component = DatabaseDriver::tryFrom($item)
                     ?? CacheDriver::tryFrom($item)
                     ?? LaravelFeature::tryFrom($item)

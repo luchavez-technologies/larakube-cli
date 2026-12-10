@@ -36,9 +36,30 @@ test('Laravel Go and Rust database URLs are generated as secrets', function (App
     'Rust MySQL' => [AppFramework::LARAVEL_RUST, DatabaseDriver::MYSQL, 'mysql'],
 ]);
 
+test('Laravel Go and Rust default to the database for cache, sessions and queues', function (AppFramework $framework): void {
+    $config = new ConfigData(
+        framework: $framework,
+        database: DatabaseDriver::POSTGRESQL,
+        features: [LaravelFeature::QUEUES],
+    );
+    $public = $config->getAllPublicEnvironmentVariables();
+
+    expect($public)
+        ->not->toHaveKeys(['REDIS_URL', 'REDIS_DB', 'SCHEDULE_CACHE_DRIVER'])
+        ->and($public['CACHE_STORE'])->toBe('database')
+        ->and($public['SESSION_DRIVER'])->toBe('database')
+        ->and($public['QUEUE_CONNECTION'])->toBe('database')
+        ->and((new PlexService)->projectCommonsServices($config))->toBe(['postgres']);
+})->with([
+    'Laravel Go' => [AppFramework::LARAVEL_GO],
+    'Laravel Rust' => [AppFramework::LARAVEL_RUST],
+]);
+
 test('Laravel Go and Rust environment defaults use their runtime configuration', function (AppFramework $framework): void {
     $config = new ConfigData(
         framework: $framework,
+        cacheDriver: CacheDriver::REDIS,
+        queueDriver: CacheDriver::REDIS,
         database: DatabaseDriver::POSTGRESQL,
     );
     $public = $config->getAllPublicEnvironmentVariables();
@@ -46,7 +67,7 @@ test('Laravel Go and Rust environment defaults use their runtime configuration',
 
     expect($public)
         ->toHaveKey('DB_CONNECTION', '')
-        ->not->toHaveKeys(['DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'REDIS_HOST', 'REDIS_PORT', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_ENCRYPTION'])
+        ->not->toHaveKeys(['DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'REDIS_HOST', 'REDIS_PORT', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_ENCRYPTION', 'APP_MAINTENANCE_STORE'])
         ->and($public['CACHE_STORE'])->toBe('redis')
         ->and($public['SESSION_DRIVER'])->toBe('redis')
         ->and($public['QUEUE_CONNECTION'])->toBe('redis')
@@ -100,8 +121,8 @@ test('new Go and Rust scaffolds select PostgreSQL unless a supported driver was 
         $config = new ConfigData(framework: $framework);
         expect($command->configureDatabase($config))->toBeTrue()
             ->and($config->getDatabase())->toBe(DatabaseDriver::POSTGRESQL)
-            ->and($config->getCacheDriver())->toBe(CacheDriver::REDIS)
-            ->and((new PlexService)->projectCommonsServices($config))->toBe(['postgres', 'redis']);
+            ->and($config->getCacheDriver())->toBe(CacheDriver::DATABASE)
+            ->and((new PlexService)->projectCommonsServices($config))->toBe(['postgres']);
     }
 
     expect(AppFramework::LARAVEL_GO->supportedDatabaseDrivers())
@@ -145,6 +166,7 @@ test('Go and Rust runtime manifests include selected worker and scheduler worklo
         name: 'runtime-demo',
         path: $dir,
         framework: $framework,
+        cacheDriver: CacheDriver::REDIS,
         database: DatabaseDriver::SQLITE,
         features: [LaravelFeature::QUEUES, LaravelFeature::TASK_SCHEDULING],
         environments: [
@@ -243,6 +265,7 @@ test('Go and Rust server manifests do not deploy Redis when it is externally hos
         name: 'runtime-demo',
         path: $dir,
         framework: $framework,
+        cacheDriver: CacheDriver::REDIS,
         database: DatabaseDriver::POSTGRESQL,
         environments: [
             'local' => new App\Data\EnvironmentData(plex: ['redis']),
@@ -369,7 +392,7 @@ test('Go and Rust runtime manifests deploy self-hosted databases with environmen
         ])
         ->and($cloudInitContainers[0]['name'])->toBe('wait-for-database')
         ->and($cloudInitContainers[0]['command'][2])->toContain('nc -z -w 2 '.$database->getPodName().' '.$database->dbPort())
-        ->and(array_column($cloudInitContainers, 'name'))->toBe(['wait-for-database', 'wait-for-redis', 'migrate']);
+        ->and(array_column($cloudInitContainers, 'name'))->toBe(['wait-for-database', 'migrate']);
 
     $directory->delete();
 })->with([

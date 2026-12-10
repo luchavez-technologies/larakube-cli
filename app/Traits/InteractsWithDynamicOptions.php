@@ -23,6 +23,9 @@ use Symfony\Component\Console\Input\InputOption;
 
 trait InteractsWithDynamicOptions
 {
+    /** Feature flags that also take a backend: --queues=redis, --scheduler=redis. */
+    private const BACKEND_FEATURE_OPTIONS = ['queues', 'scheduler'];
+
     /**
      * Define the dynamic architectural options for the command.
      */
@@ -44,11 +47,19 @@ trait InteractsWithDynamicOptions
         ];
 
         foreach ($options as $option) {
+            $name = Arr::get($option, 'name');
+            $takesBackend = in_array($name, self::BACKEND_FEATURE_OPTIONS, true);
+
             try {
+                // --queues / --scheduler take an optional backend. The default
+                // is false so "absent" (false) differs from a bare flag (null).
                 $this->addOption(
-                    name: Arr::get($option, 'name'),
-                    mode: InputOption::VALUE_NONE,
-                    description: Arr::get($option, 'description'),
+                    name: $name,
+                    mode: $takesBackend ? InputOption::VALUE_OPTIONAL : InputOption::VALUE_NONE,
+                    description: $takesBackend
+                        ? Arr::get($option, 'description').' (database by default, or =redis)'
+                        : Arr::get($option, 'description'),
+                    default: $takesBackend ? false : null,
                 );
             } catch (InvalidArgumentException $e) {
                 // Option already exists, skip it
@@ -68,6 +79,44 @@ trait InteractsWithDynamicOptions
                 description: Arr::get($option, 'description'),
             );
         }
+    }
+
+    /** Whether a feature flag was passed, including --queues / --queues=redis. */
+    protected function featureFlagGiven(string $name): bool
+    {
+        if (! $this->hasOption($name)) {
+            return false;
+        }
+
+        $value = $this->option($name);
+
+        return in_array($name, self::BACKEND_FEATURE_OPTIONS, true) ? $value !== false : (bool) $value;
+    }
+
+    /**
+     * The backends named with --queues=<backend> / --scheduler=<backend>.
+     *
+     * @return array<string, CacheDriver>
+     */
+    protected function backendFlagChoices(): array
+    {
+        $choices = [];
+
+        foreach (self::BACKEND_FEATURE_OPTIONS as $name) {
+            $value = $this->hasOption($name) ? $this->option($name) : false;
+            if (! is_string($value) || $value === '') {
+                continue;
+            }
+
+            $driver = CacheDriver::tryFrom($value);
+            if (! in_array($driver, [CacheDriver::DATABASE, CacheDriver::REDIS], true)) {
+                throw new InvalidArgumentException("--{$name} takes database or redis, not '{$value}'.");
+            }
+
+            $choices[$name] = $driver;
+        }
+
+        return $choices;
     }
 
     /**
@@ -92,13 +141,18 @@ trait InteractsWithDynamicOptions
                 continue;
             }
 
-            if ($this->option($case->value) && ! $config->hasFeature($case)) {
+            if ($this->featureFlagGiven($case->value) && ! $config->hasFeature($case)) {
                 $config->addFeature($case);
             }
         }
 
         if ($config->hasFeature(LaravelFeature::HORIZON)) {
             $config->setCacheDriver(CacheDriver::REDIS);
+        }
+
+        // --redis is the shortcut: cache, sessions, queues and scheduler locks.
+        if ($this->hasOption(CacheDriver::REDIS->value) && $this->option(CacheDriver::REDIS->value)) {
+            $config->setQueueDriver(CacheDriver::REDIS)->setSchedulerDriver(CacheDriver::REDIS);
         }
 
         // Server Variations
@@ -252,6 +306,12 @@ trait InteractsWithDynamicOptions
 
             if (! $config->hasGithubActions()) {
                 $config->setGithubActions(true);
+            }
+        }
+
+        foreach ($this->backendFlagChoices() as $what => $driver) {
+            foreach ($config->chooseBackend($what, $driver) as $note) {
+                $this->laraKubeInfo($note);
             }
         }
 

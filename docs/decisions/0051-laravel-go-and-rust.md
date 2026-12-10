@@ -19,9 +19,13 @@ The CLI also had separate Gin and Axum scaffolders. Those produced unrelated Go 
    - run migrations with `./app migrate --force`;
    - create queue workers and scheduler CronJobs only when `--queues` and `--scheduler` are selected.
 4. Support PostgreSQL, MySQL, and SQLite. Go and Rust use `DATABASE_URL`; classify it as a secret through the existing environment-key classifier. SQLite's `file:./storage/database.sqlite` is backed by `/app/storage`. Generate an in-project database workload only when the environment does not use Plex Commons or a managed database.
-5. Use Laravel Go/Rust's built-in Redis support for cache, sessions, and queues by default. Configure `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` for the shared Plex Redis/Valkey service or a self-hosted Redis workload; use one tenant database index for both Go/Rust connections. Do not add a LaraKube-specific Redis client or custom driver.
+5. Cache, sessions, queues and scheduler locks use the database unless the project chooses Redis, the same default as the Laravel Go/Rust starters and Laravel PHP. `--redis` moves all four to Redis; `--queues=redis` and `--scheduler=redis` move one at a time. Laravel Go/Rust take scheduler locks from the default cache, so `--scheduler=redis` also moves their cache to Redis. ConfigData::getDriverSelectionVariables() is the only writer of `CACHE_STORE`, `SESSION_DRIVER`, `QUEUE_CONNECTION` and `SCHEDULE_CACHE_DRIVER`; driver enums write only how to reach a service. When Redis is chosen, use Laravel Go/Rust's built-in Redis support. Configure `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` for the shared Plex Redis/Valkey service or a self-hosted Redis workload; use one tenant database index for both Go/Rust connections. Do not add a LaraKube-specific Redis client or custom driver.
 6. Remove `gin:new`, `axum:new`, and their framework cases in the same CLI release that adds Laravel Go and Laravel Rust. Do not add compatibility migration for old Gin/Axum blueprints.
 7. Keep both new frameworks marked beta/unverified until the published images and a live local and cloud walkthrough have been verified.
+
+## Amendment: database is the default
+
+The first version of this ADR made Redis the default cache, session and queue backend for Go and Rust. That differed from both starters and from Laravel PHP, and two writers set `QUEUE_CONNECTION` with different values. Point 5 now makes the database the default, with Redis chosen per use, and a single writer for the backend keys.
 
 ## Consequences
 
