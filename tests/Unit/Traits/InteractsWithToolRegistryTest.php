@@ -85,15 +85,15 @@ test('findToolInstanceEntry does an exact match when an instance is given', func
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'wordpress', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
-                ['tool' => 'wordpress', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
+                ['tool' => 'windmill', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'windmill', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
                 ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
             ])),
         ),
     ]);
 
-    expect($trait->find('kubectl', ClusterTool::WORDPRESS, 'blog-example-com')['host'])->toBe('blog.example.com')
-        ->and($trait->find('kubectl', ClusterTool::WORDPRESS, 'data-example-com')['host'])->toBe('data.example.com')
+    expect($trait->find('kubectl', ClusterTool::WINDMILL, 'blog-example-com')['host'])->toBe('blog.example.com')
+        ->and($trait->find('kubectl', ClusterTool::WINDMILL, 'data-example-com')['host'])->toBe('data.example.com')
         ->and($trait->find('kubectl', ClusterTool::ZITADEL, 'blog-example-com'))->toBeNull();
 });
 
@@ -108,13 +108,13 @@ test('findToolInstanceEntry with no instance resolves the tool\'s sole entry reg
                 // no special stored value being recognized, just "there's
                 // exactly one entry for this tool."
                 ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'main'],
-                ['tool' => 'wordpress', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'windmill', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
             ])),
         ),
     ]);
 
     expect($trait->find('kubectl', ClusterTool::ZITADEL)['host'])->toBe('sso.example.com')
-        ->and($trait->find('kubectl', ClusterTool::WORDPRESS)['host'])->toBe('data.example.com');
+        ->and($trait->find('kubectl', ClusterTool::WINDMILL)['host'])->toBe('data.example.com');
 });
 
 test('findToolInstanceEntry with no instance refuses to guess when 2+ entries exist', function (): void {
@@ -215,7 +215,7 @@ test('unregisterTool removes only the matching tool entry and saves it', functio
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
                 ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
-                ['tool' => 'data', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'windmill', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
             ])),
         ),
         '*create namespace larakube-shared*' => Process::result(),
@@ -228,7 +228,7 @@ test('unregisterTool removes only the matching tool entry and saves it', functio
 
     expect($trait->unregister('kubectl', ClusterTool::ZITADEL))->toBeTrue()
         ->and($captured)->toHaveCount(1)
-        ->and($captured[0]['tool'])->toBe('data');
+        ->and($captured[0]['tool'])->toBe('windmill');
 });
 
 test('resolveInstanceForDomain derives a fresh slug instead of returning a stale empty-string registry entry', function (): void {
@@ -277,13 +277,13 @@ test('two different tools coexist in the same flat list without colliding', func
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'wordpress', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
-                ['tool' => 'wordpress', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
+                ['tool' => 'windmill', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'windmill', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
                 ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
             ])),
         ),
     ]);
 
-    expect($trait->all('kubectl', ClusterTool::WORDPRESS))->toBe(['data-example-com', 'blog-example-com'])
+    expect($trait->all('kubectl', ClusterTool::WINDMILL))->toBe(['data-example-com', 'blog-example-com'])
         ->and($trait->all('kubectl', ClusterTool::ZITADEL))->toBe(['sso-example-com']);
 });

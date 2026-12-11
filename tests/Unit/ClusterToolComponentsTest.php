@@ -53,7 +53,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // {category}-{component}-{instance} like every other tool.
     expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird')
         ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com')
-        ->and(ClusterTool::WORDPRESS->deploymentName())->toBe('wordpress');
+        ->and(ClusterTool::WINDMILL->deploymentName())->toBe('windmill');
 });
 
 test('GIT always requires a real instance — there is no bare/default deployment name', function (): void {

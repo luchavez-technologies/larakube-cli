@@ -10,8 +10,8 @@ function toolRegistryRows(): array
 {
     return [
         ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
-        ['tool' => 'wordpress', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
-        ['tool' => 'wordpress', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
+        ['tool' => 'outline', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
+        ['tool' => 'outline', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
     ];
 }
 
@@ -21,7 +21,7 @@ test('reads the registry Secret and parses its list', function (): void {
     $registry = ToolRegistry::on('kubectl');
 
     expect($registry->rows())->toHaveCount(3)
-        ->and($registry->hosts(ClusterTool::WORDPRESS))->toBe(['data.example.com', 'cms.example.com']);
+        ->and($registry->hosts(ClusterTool::OUTLINE))->toBe(['data.example.com', 'cms.example.com']);
     Process::assertRan(fn (PendingProcess $p) => $p->command === "kubectl get secret larakube-tools-registry -n larakube-shared -o jsonpath='{.data.registry\\.json}'");
 });
 
@@ -35,16 +35,16 @@ test('no instance given means the tool\'s sole row, never a guess between severa
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
     expect($registry->host(ClusterTool::WINDMILL))->toBe('jobs.example.com')
-        ->and($registry->entry(ClusterTool::WORDPRESS))->toBeNull()
-        ->and($registry->host(ClusterTool::WORDPRESS, 'cms-example-com'))->toBe('cms.example.com');
+        ->and($registry->entry(ClusterTool::OUTLINE))->toBeNull()
+        ->and($registry->host(ClusterTool::OUTLINE, 'cms-example-com'))->toBe('cms.example.com');
 });
 
 test('a host resolves to its registered instance, or derives one when unregistered', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    expect($registry->instanceForHost(ClusterTool::WORDPRESS, 'https://CMS.example.com/'))->toBe('cms-example-com')
-        ->and($registry->instanceForHost(ClusterTool::WORDPRESS, 'new.example.com'))->toBe('new-example-com')
-        ->and($registry->targetsForHost(ClusterTool::WORDPRESS, ''))->toBe(['data-example-com', 'cms-example-com'])
+    expect($registry->instanceForHost(ClusterTool::OUTLINE, 'https://CMS.example.com/'))->toBe('cms-example-com')
+        ->and($registry->instanceForHost(ClusterTool::OUTLINE, 'new.example.com'))->toBe('new-example-com')
+        ->and($registry->targetsForHost(ClusterTool::OUTLINE, ''))->toBe(['data-example-com', 'cms-example-com'])
         ->and($registry->targetsForHost(ClusterTool::DOCUMENSO, ''))->toBe(['']);
 });
 
@@ -64,10 +64,10 @@ test('aliases and unregistering change only the matched row', function (): void 
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
     $registry->addAlias(ClusterTool::WINDMILL, 'windmill.example.com');
-    $registry->unregister(ClusterTool::WORDPRESS, 'cms-example-com');
+    $registry->unregister(ClusterTool::OUTLINE, 'cms-example-com');
 
     expect($registry->aliases(ClusterTool::WINDMILL))->toBe(['windmill.example.com'])
-        ->and($registry->instanceSlugs(ClusterTool::WORDPRESS))->toBe(['data-example-com'])
+        ->and($registry->instanceSlugs(ClusterTool::OUTLINE))->toBe(['data-example-com'])
         ->and($registry->writes)->toHaveCount(2);
 });
 
@@ -75,7 +75,7 @@ test('register compares resourceVersion and retries when a concurrent write conf
     $initial = [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $concurrent = [
         ...$initial,
-        ['tool' => 'wordpress', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
+        ['tool' => 'windmill', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
     ];
 
     $writes = 0;
@@ -117,7 +117,7 @@ test('a write never saves rows read before another process changed the registry'
     $initial = [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $changed = [
         ...$initial,
-        ['tool' => 'wordpress', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
+        ['tool' => 'windmill', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
     ];
     $written = null;
 
@@ -141,7 +141,7 @@ test('a write never saves rows read before another process changed the registry'
 
     $registry->register(ClusterTool::OUTLINE, ['host' => 'docs.example.com'], 'docs-example-com');
 
-    expect(array_column($written, 'tool'))->toBe(['windmill', 'wordpress', 'outline']);
+    expect(array_column($written, 'tool'))->toBe(['windmill', 'windmill', 'outline']);
 });
 
 test('nothing is written when the registry cannot be read', function (): void {

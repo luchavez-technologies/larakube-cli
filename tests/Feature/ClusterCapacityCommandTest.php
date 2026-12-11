@@ -68,15 +68,15 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
 });
 
 test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits verdicts accurately', function (): void {
-    // 1. fits: WordPress (~128Mi) on 2Gi node with 600Mi used -> plenty of free RAM.
+    // 1. fits: Outline on a 2Gi node with 600Mi used -> plenty of free RAM.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '2Gi', nodeUsedMemory: '600Mi'));
-    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::WORDPRESS);
+    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OUTLINE);
     expect($fits['verdict'])->toBe('fits');
 
-    // 2. tight: 1Gi usable (~922Mi), 500Mi used (~422Mi free); WordPress plus the Commons it starts
-    // (~384Mi) leaves less than 15% of 922Mi (138Mi).
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '500Mi'));
-    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::WORDPRESS);
+    // 2. tight: 1Gi usable (~922Mi), 400Mi used (~522Mi free); Outline plus the Commons it starts
+    // fits but leaves less than 15% of 922Mi (138Mi).
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '400Mi'));
+    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OUTLINE);
     expect($tight['verdict'])->toBe('tight');
 
     // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Outline (~256Mi) vs running windmill (1400Mi) -> pausing windmill frees room!

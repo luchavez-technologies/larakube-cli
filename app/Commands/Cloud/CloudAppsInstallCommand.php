@@ -35,7 +35,6 @@ class CloudAppsInstallCommand extends Command
     public const APPS = [
         'plex',
         'openbao',
-        'wordpress',
         'erpnext',
         'outline',
         'teable',

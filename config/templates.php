@@ -24,7 +24,6 @@ return [
         'openbao',
         'external-dns',
         'plex',
-        'wordpress',
         'erpnext',
         'outline',
         'teable',

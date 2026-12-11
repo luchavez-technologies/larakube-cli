@@ -19,12 +19,6 @@ test('every tool declares standardized commons capabilities', function (): void 
 });
 
 test('specific tools report accurate commons capabilities', function (): void {
-    $wp = ClusterTool::WORDPRESS->commonsCapabilities();
-    expect($wp['databases'])->toContain('sqlite', 'mysql', 'mariadb')
-        ->and($wp['cache'])->toBe(['redis'])
-        ->and($wp['storage'])->toBe(['s3'])
-        ->and($wp['mail'])->toBe(['smtp']);
-
     $grafana = ClusterTool::GRAFANA->commonsCapabilities();
     expect($grafana['databases'])->toContain('postgresql', 'sqlite')
         ->and($grafana['cache'])->toBeEmpty()
@@ -58,7 +52,5 @@ test('plexDatabases excludes sqlite while supportsSqlite accurately reflects sta
         ->and(ClusterTool::GRAFANA->supportsSqlite())->toBeTrue()
         ->and(ClusterTool::GRAFANA->supportsNoPlex())->toBeTrue()
         ->and(ClusterTool::WINDMILL->plexDatabases())->toBe(['postgresql'])
-        ->and(ClusterTool::WINDMILL->supportsSqlite())->toBeFalse()
-        ->and(ClusterTool::WORDPRESS->plexDatabases())->toBe(['mysql', 'mariadb'])
-        ->and(ClusterTool::WORDPRESS->supportsSqlite())->toBeTrue();
+        ->and(ClusterTool::WINDMILL->supportsSqlite())->toBeFalse();
 });

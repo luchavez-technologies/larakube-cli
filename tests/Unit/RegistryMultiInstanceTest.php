@@ -22,7 +22,7 @@ test('registering several instances of one tool keeps every one of them', functi
         ['data-second-test', 'data-second.test'],
         ['data-third-test', 'data-third.test'],
     ] as [$instance, $host]) {
-        $holder->register(ClusterTool::WORDPRESS, ['host' => $host], $instance);
+        $holder->register(ClusterTool::WINDMILL, ['host' => $host], $instance);
     }
 
     expect($holder->stored)->toHaveCount(3)
@@ -45,11 +45,11 @@ test('a legacy sentinel row is still healed in place, not duplicated', function 
 
 test('re-registering the same instance updates in place', function (): void {
     $holder = registryHolder([
-        ['tool' => 'wordpress', 'instance' => 'data-test', 'host' => 'data.test'],
+        ['tool' => 'windmill', 'instance' => 'data-test', 'host' => 'data.test'],
     ]);
 
-    $holder->register(ClusterTool::WORDPRESS, ['host' => 'data.test', 'engine' => 'wordpress'], 'data-test');
+    $holder->register(ClusterTool::WINDMILL, ['host' => 'data.test', 'engine' => 'windmill'], 'data-test');
 
     expect($holder->stored)->toHaveCount(1)
-        ->and($holder->stored[0]['engine'])->toBe('wordpress');
+        ->and($holder->stored[0]['engine'])->toBe('windmill');
 });

@@ -454,6 +454,7 @@ These are kept as background:
 - [x] Supabase and Vaultwarden are packages in Cloud, and their built-in code is gone from `develop` (plan: `cloud/plans/active/supabase-as-data-app.md`). New engine pieces: signing secret kinds, `files:` folder sets, literal `${...}` in package files, StatefulSet volume cleanup.
 - [x] `app:install` refuses a host another app, instance or project already serves, so no package needs its own collision check.
 - [x] `pocketbase`, `directus`, `twenty` and `glitchtip` are packages in Cloud, and their built-in code is gone, with `data:wire`/`data:unwire` and the `pocketbase:backup`/`restore`/`shell` commands. Twenty's worker waits for the server; GlitchTip's migrations Job is named per release and removes itself. Directus ships without SSO wiring: since version 12 its SSO needs a paid licence key. `wiring.smtp` mode `email_url` now also writes the sender address.
+- [x] `wordpress` is a package in Cloud, with SQLite on its volume or MySQL/MariaDB on the Commons (`requires.database.engines`). Its SQLite plugin is pinned and checked against a SHA-256 instead of downloading "latest" on every start. `wordpress:init`/`show`/`remove`, `DataTool` and the shared `DATA` slot are gone; `wordpress:new` (projects) stays.
 - [ ] Phase 3: Zero-CLI-commit release proof (Kuma image bump from Cloud Admin).
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions

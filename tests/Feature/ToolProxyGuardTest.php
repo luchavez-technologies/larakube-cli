@@ -107,10 +107,10 @@ test('local installs are never checked or proxied', function (): void {
 
 test('a tool whose proxy is on by default falls back to DNS-only instead of failing', function (): void {
     proxyGuardCluster(dnsChallenge: false);
-    // No --proxied on the command line: Wordpress's default of 1 applies.
-    $command = proxyGuardCommand([], ClusterTool::WORDPRESS);
+    // No --proxied on the command line: Windmill's default of 1 applies.
+    $command = proxyGuardCommand([], ClusterTool::WINDMILL);
 
-    guardProxy($command, 'blog.example.com', ClusterTool::WORDPRESS);
+    guardProxy($command, 'blog.example.com', ClusterTool::WINDMILL);
 
     expect($command->resolveProxied(false))->toBeFalse();
 });

@@ -121,9 +121,9 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
 
 test('command name helpers spell the canonical tool:action shape', function (): void {
     ssoRegistered();
-    expect(ClusterTool::WORDPRESS->initInvocation())->toBe('tool:init --tool=wordpress')
-        ->and(ClusterTool::WORDPRESS->removeCommand())->toBe('wordpress:remove')
-        ->and(ClusterTool::WORDPRESS->showCommand())->toBe('wordpress:show');
+    expect(ClusterTool::WINDMILL->initInvocation())->toBe('tool:init --tool=windmill')
+        ->and(ClusterTool::WINDMILL->removeCommand())->toBe('windmill:remove')
+        ->and(ClusterTool::WINDMILL->showCommand())->toBe('windmill:show');
 });
 
 test('deploymentName() matches the actual Deployment name each tool\'s own manifest creates', function (): void {
@@ -178,7 +178,6 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     // command grew (or lost) real per-instance teardown — a deliberate
     // capability change, not drift.
     $expectedTrue = [
-        ClusterTool::WORDPRESS,
         ClusterTool::OUTLINE,
         ClusterTool::PENPOT,
         ClusterTool::DOCUMENSO,
@@ -198,8 +197,8 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
 
 test('instanceSlugFromHost() derives pure host-based slug for every host', function (): void {
     ssoRegistered();
-    expect(ClusterTool::WORDPRESS->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
-        ->and(ClusterTool::WORDPRESS->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
+    expect(ClusterTool::WINDMILL->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
+        ->and(ClusterTool::WINDMILL->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
 });
 
 test('instanceSlugFromHost() never collides on the leftmost label — the incident this method exists to prevent', function (): void {
@@ -208,8 +207,8 @@ test('instanceSlugFromHost() never collides on the leftmost label — the incide
     // ("blog.example.com" -> "blog"), so two different hosts sharing that
     // label collided on the same Kubernetes resource name. The generic
     // replacement must hash the FULL host instead.
-    $siteA = ClusterTool::WORDPRESS->instanceSlugFromHost('blog.example.com');
-    $siteB = ClusterTool::WORDPRESS->instanceSlugFromHost('blog.other.com');
+    $siteA = ClusterTool::WINDMILL->instanceSlugFromHost('blog.example.com');
+    $siteB = ClusterTool::WINDMILL->instanceSlugFromHost('blog.other.com');
 
     expect($siteA)->not->toBe($siteB)
         ->and($siteA)->not->toBe('blog')
@@ -220,8 +219,8 @@ test('instanceSlugFromHost() is deterministic and Kubernetes-resource-name-safe'
     ssoRegistered();
     $host = 'a-very-long-subdomain-that-goes-on-and-on.example.com';
 
-    $first = ClusterTool::WORDPRESS->instanceSlugFromHost($host);
-    $second = ClusterTool::WORDPRESS->instanceSlugFromHost($host);
+    $first = ClusterTool::WINDMILL->instanceSlugFromHost($host);
+    $second = ClusterTool::WINDMILL->instanceSlugFromHost($host);
 
     expect($first)->toBe($second)
         ->and(strlen($first))->toBeLessThanOrEqual(40)
@@ -261,7 +260,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::FORGEJO, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::WORDPRESS, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::FORGEJO, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -278,7 +277,6 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
         'outline' => ['outline-secrets-inst', 'outline-secrets-inst'],
         'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
         'documenso' => [null, 'documenso-secrets-inst'],
-        'wordpress' => [null, 'wordpress-secrets-inst'],
         'netbird' => ['netbird-secrets-inst', 'netbird-store-inst'],
     ]);
 });
@@ -366,7 +364,7 @@ test('a migrated tool never keeps its category on any resource name', function (
 
 test('remove and show commands name the tool, and the engine when there is more than one', function (): void {
     expect(ClusterTool::WINDMILL->removeCommand())->toBe('windmill:remove')
-        ->and(ClusterTool::WORDPRESS->removeCommand())->toBe('wordpress:remove')
+        ->and(ClusterTool::WINDMILL->removeCommand())->toBe('windmill:remove')
         ->and(ClusterTool::OUTLINE->showCommand())->toBe('outline:show');
 });
 

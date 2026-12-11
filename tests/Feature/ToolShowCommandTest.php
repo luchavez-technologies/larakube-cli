@@ -50,21 +50,21 @@ test('show exits non-zero and points at init when the tool is not installed', fu
 
 test('the tool:show --tool= proxy forwards --domain= to the underlying {tool}:show', function (): void {
     // Regression: the dispatcher's own signature never declared --domain, so
-    // `tool:show --tool=wordpress --domain=X` failed outright ("The
+    // `tool:show --tool=windmill --domain=X` failed outright ("The
     // --domain option does not exist") before this was fixed — silently
     // breaking any caller (e.g. the Desktop app) that targets one instance
-    // through the generic entry point instead of wordpress:show directly.
+    // through the generic entry point instead of windmill:show directly.
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: ''),
-        '*get deployment -n larakube-shared *' => Process::result(output: 'wordpress-peanut-example-com'),
+        '*get deployment -n larakube-shared *' => Process::result(output: 'windmill-peanut-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('tool:show local --tool=wordpress --domain=peanut.example.com --json --no-interaction');
+    $exit = Artisan::call('tool:show local --tool=windmill --domain=peanut.example.com --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['tool'])->toBe('wordpress')
+        ->and($payload['tool'])->toBe('windmill')
         ->and($payload['instance'])->toBe('peanut-example-com');
 });
 
@@ -78,14 +78,14 @@ test('show without --domain returns an array of full instance detail when more t
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'wordpress', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
-                ['tool' => 'wordpress', 'instance' => 'data-two-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'data-two.example.com'],
+                ['tool' => 'windmill', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
+                ['tool' => 'windmill', 'instance' => 'data-two-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'data-two.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('wordpress:show local --json --no-interaction');
+    $exit = Artisan::call('windmill:show local --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
@@ -103,13 +103,13 @@ test('show without --domain still resolves normally when only one instance is re
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'wordpress', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
+                ['tool' => 'windmill', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('wordpress:show local --json --no-interaction');
+    $exit = Artisan::call('windmill:show local --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)

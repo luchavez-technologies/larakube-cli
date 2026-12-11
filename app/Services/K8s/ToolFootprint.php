@@ -85,7 +85,6 @@ final class ToolFootprint
         $vars = $this->placeholderVars($tool, $options);
 
         $views = match ($tool) {
-            ClusterTool::WORDPRESS => [['name' => 'wordpress', 'view' => 'k8s.wordpress.wordpress', 'optional' => false]],
             ClusterTool::WINDMILL => [['name' => 'windmill', 'view' => 'k8s.windmill.shared', 'optional' => false]],
             ClusterTool::MATRIX => [
                 ['name' => 'synapse', 'view' => 'k8s.matrix.matrix', 'optional' => false],

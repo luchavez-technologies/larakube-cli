@@ -53,8 +53,8 @@ test('hosts, emails, storage choices and Commons services are checked before any
     Process::assertDidntRun(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, 'apply'));
 })->with([
     'bad host' => [['app' => 'openbao', '--domain' => 'not a host'], 'not a valid host'],
-    'bad email' => [['app' => 'wordpress', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
-    'unknown storage choice' => [['app' => 'wordpress', '--domain' => 'blog.example.com', '--db' => 'oracle'], 'storage choice'],
+    'bad email' => [['app' => 'outline', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
+    'unknown storage choice' => [['app' => 'ocis', '--domain' => 'blog.example.com', '--db' => 'oracle'], 'storage choice'],
     'no Commons services' => [['app' => 'plex'], 'Commons services'],
     'unknown Commons service' => [['app' => 'plex', '--plex-services' => 'postgres,mongodb'], 'Commons services'],
 ]);
@@ -132,7 +132,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
         public function handle(): int
         {
-            $this->line('Installed wordpress.');
+            $this->line('Installed windmill.');
 
             return 0;
         }
@@ -140,7 +140,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     app(Kernel::class)->registerCommand(new class($showCalls) extends Command
     {
-        protected $signature = 'wordpress:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'windmill:show {environment=local} {--context=} {--domain=} {--json}';
 
         /** @param  array<int, array<string, mixed>>  $calls */
         public function __construct(private array &$calls)
@@ -157,7 +157,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
             ];
 
             $this->line((string) json_encode([
-                'tool' => 'wordpress',
+                'tool' => 'windmill',
                 'instance' => 'pb2',
                 'environment' => 'production',
                 'installed' => true,
@@ -174,7 +174,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     $outerOutput = new BufferedOutput;
     $exit = Artisan::call('cloud:apps:install', [
-        'app' => 'wordpress',
+        'app' => 'windmill',
         '--domain' => 'pb2.example.com',
         '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
         '--json' => true,
@@ -209,7 +209,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
     $payload = [];
     app(Kernel::class)->registerCommand(new class($payload) extends Command
     {
-        protected $signature = 'wordpress:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'windmill:show {environment=local} {--context=} {--domain=} {--json}';
 
         public function __construct(private mixed &$payload)
         {
@@ -230,7 +230,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ]];
-    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::WORDPRESS, 'ctx', 'pb1.example.com'))->call($command);
+    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::WINDMILL, 'ctx', 'pb1.example.com'))->call($command);
 
     // Mismatched host must be rejected
     $payload = [
@@ -238,7 +238,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ];
-    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::WORDPRESS, 'ctx', 'pb2.example.com'))->call($command);
+    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::WINDMILL, 'ctx', 'pb2.example.com'))->call($command);
 
     expect($listResult)->toBeNull()
         ->and($mismatchResult)->toBeNull();
@@ -273,13 +273,13 @@ test('safe install options are forwarded per tool spec and unsupported options a
         ->and($ocisSqlite['--vpn-only'] ?? null)->toBeTrue()
         ->and($ocisSqlite['--proxied'] ?? null)->toBeTrue();
 
-    $wordpressOptOut = $buildArgs([
-        'app' => 'wordpress',
+    $windmillOptOut = $buildArgs([
+        'app' => 'windmill',
         '--domain' => 'blog.example.com',
         '--proxied' => '0',
     ]);
 
-    expect($wordpressOptOut['--proxied'] ?? null)->toBe('0')
+    expect($windmillOptOut)->not->toHaveKey('--proxied')
         ->and(fn (): array => $buildArgs([
             'app' => 'outline',
             '--domain' => 'docs.example.com',

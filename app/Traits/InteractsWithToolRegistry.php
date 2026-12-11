@@ -201,7 +201,6 @@ trait InteractsWithToolRegistry
         // where one installed tool makes a sibling tool appear installed too.
         $multiEngineTools = [
             ClusterTool::WINDMILL,
-            ClusterTool::WORDPRESS,
         ];
 
         if (! in_array($tool, $multiEngineTools, true)) {

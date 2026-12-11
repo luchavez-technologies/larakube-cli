@@ -24,8 +24,8 @@ test('the longest component name wins, so a WORKER is not mistaken for its prima
 });
 
 test('resolves an instance-suffixed Deployment to its base component', function (): void {
-    $match = ClusterTool::forDeployment('wordpress-blog-example-com');
-    expect($match['tool'])->toBe(ClusterTool::WORDPRESS)
+    $match = ClusterTool::forDeployment('windmill-blog-example-com');
+    expect($match['tool'])->toBe(ClusterTool::WINDMILL)
         ->and($match['component']->key)->toBe('app');
 });
 

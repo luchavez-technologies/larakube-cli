@@ -92,24 +92,20 @@ test('the form fields leave out the command mechanics and use the new:frameworks
         ->and(collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->firstWhere('key', 'noLogs')['role'])->toBe('option');
 });
 
-test('a proxied that defaults on is still a checkbox, not a bare text field', function (): void {
+test('proxied is a checkbox, not a bare text field', function (): void {
     $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE))->keyBy('key')['proxied'];
-    $wordpress = collect(ToolInitSpec::fields(ClusterTool::WORDPRESS))->keyBy('key')['proxied'];
 
     expect($outline['type'])->toBe('confirm')
         ->and($outline['flag'])->toBe('--proxied')
-        ->and($outline['default'])->toBeFalse()
-        ->and($wordpress['type'])->toBe('confirm')
-        ->and($wordpress['flag'])->toBe('--proxied=')
-        ->and($wordpress['default'])->toBe('1');
+        ->and($outline['default'])->toBeFalse();
 });
 
 test('proxied defaults to off for local clusters', function (): void {
     $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE, isLocal: true))->keyBy('key')['proxied'];
-    $wordpress = collect(ToolInitSpec::fields(ClusterTool::WORDPRESS, isLocal: true))->keyBy('key')['proxied'];
+    $windmill = collect(ToolInitSpec::fields(ClusterTool::WINDMILL, isLocal: true))->keyBy('key')['proxied'];
 
     expect($outline['default'])->toBeFalse()
-        ->and($wordpress['default'])->toBe('0');
+        ->and($windmill['default'])->toBeFalse();
 });
 
 test('an option builds the signature fragment the init commands use', function (): void {
@@ -118,23 +114,6 @@ test('an option builds the signature fragment the init commands use', function (
         ->and(InitOption::value('media-retention', 'Keep', '30d')->signature())->toBe('{--media-retention=30d : Keep}')
         ->and(InitOption::select('db', 'Storage', ['sqlite' => 'SQLite', 'mysql' => 'MySQL'], 'sqlite')->signature())->toBe('{--db=sqlite : Storage}')
         ->and(InitOption::list('alias', 'More')->signature())->toBe('{--alias=* : More}');
-});
-
-test('wordpress init spec provides select choices for db and visibleWhen condition for no-plex', function (): void {
-    $fields = collect(ToolInitSpec::fields(ClusterTool::WORDPRESS))->keyBy('key');
-
-    expect($fields->has('db'))->toBeTrue()
-        ->and($fields['db']['type'])->toBe('select')
-        ->and($fields['db']['label'])->toBe('Database Engine')
-        ->and($fields['db']['default'])->toBe('sqlite')
-        ->and($fields['db']['options'])->toBe([
-            ['value' => 'sqlite', 'label' => 'SQLite (Embedded, 0 RAM, Instant)'],
-            ['value' => 'mysql', 'label' => 'MySQL / MariaDB (Plex Commons)'],
-        ])
-        ->and($fields->has('noPlex'))->toBeTrue()
-        ->and($fields['noPlex']['type'])->toBe('confirm')
-        ->and($fields['noPlex']['label'])->toBe('No Plex Commons')
-        ->and($fields['noPlex']['visibleWhen'])->toBe(['db' => 'mysql']);
 });
 
 test('sqlite-capable tools expose a db select in fields() and hide duplicate no-plex from forms', function (string $toolName): void {

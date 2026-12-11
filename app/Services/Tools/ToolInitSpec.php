@@ -177,29 +177,6 @@ final class ToolInitSpec
                 InitOption::force(),
                 InitOption::proxied(),
             ],
-            ClusterTool::WORDPRESS => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for WordPress (example.com → prefix.example.com). Omit to target/update the default instance'),
-                InitOption::list('alias', 'Additional domain alias(es) to register on this instance\'s Ingress'),
-                InitOption::value('admin-email', 'Email for the primary admin account'),
-                InitOption::select(
-                    'db',
-                    'Choose storage backend for WordPress content and data',
-                    [
-                        'sqlite' => 'SQLite (Embedded, 0 RAM, Instant)',
-                        'mysql' => 'MySQL / MariaDB (Plex Commons)',
-                    ],
-                    default: 'sqlite',
-                    label: 'Database Engine',
-                ),
-                InitOption::flag('no-plex', 'Bypass Plex Commons and deploy dedicated database instead')
-                    ->visibleWhen(['db' => 'mysql']),
-                InitOption::list('custom-env', 'Custom KEY=VALUE environment variable to set on this instance (repeatable)'),
-                InitOption::list('custom-env-secret', 'Custom KEY=VALUE secret environment variable to set on this instance (repeatable)'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(defaultOn: true),
-            ],
             ClusterTool::SENDREC => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Sendrec (example.com → prefix.example.com)'),
@@ -300,7 +277,6 @@ final class ToolInitSpec
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
             ClusterTool::OUTLINE => 'Deploy the Outline wiki / knowledge base stack into larakube-shared',
             ClusterTool::PENPOT => 'Deploy the Penpot design & prototyping suite into larakube-shared',
-            ClusterTool::WORDPRESS => 'Deploy a WordPress companion app (SQLite or MySQL) into larakube-shared',
             ClusterTool::SENDREC => 'Deploy the Sendrec async video platform stack into larakube-shared',
             ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
             ClusterTool::TEABLE => 'Deploy Teable (spreadsheet database) into larakube-shared',

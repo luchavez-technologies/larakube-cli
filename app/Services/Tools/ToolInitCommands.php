@@ -21,7 +21,6 @@ use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Teable\TeableInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Windmill\WindmillInitCommand;
-use App\Commands\Wordpress\WordpressInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
 use App\Enums\ClusterTool;
 use LogicException;
@@ -39,7 +38,6 @@ final class ToolInitCommands
         return match ($base) {
             MatrixInitCommand::class => new class($tool) extends MatrixInitCommand {},
             HeadlampInitCommand::class => new class($tool) extends HeadlampInitCommand {},
-            WordpressInitCommand::class => new class($tool) extends WordpressInitCommand {},
             PenpotInitCommand::class => new class($tool) extends PenpotInitCommand {},
             ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
             DocumensoInitCommand::class => new class($tool) extends DocumensoInitCommand {},
@@ -86,7 +84,6 @@ final class ToolInitCommands
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
             ClusterTool::OUTLINE => OutlineInitCommand::class,
             ClusterTool::PENPOT => PenpotInitCommand::class,
-            ClusterTool::WORDPRESS => WordpressInitCommand::class,
             ClusterTool::SENDREC => SendrecInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
             ClusterTool::TEABLE => TeableInitCommand::class,

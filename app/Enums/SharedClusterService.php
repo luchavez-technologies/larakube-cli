@@ -45,7 +45,6 @@ enum SharedClusterService: string
             self::DRIVE => 'k8s.ocis.ingress',
 
             self::SIGN => 'k8s.documenso.ingress',
-            self::DATA => 'k8s.wordpress.ingress',
             self::RECORD => 'k8s.sendrec.ingress',
             self::DASHBOARD => 'k8s.headlamp.ingress',
             self::MEET => 'k8s.livekit.ingress',
@@ -129,7 +128,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::DATA, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -162,7 +161,6 @@ enum SharedClusterService: string
             self::NOTES => 'Outline',
 
             self::SIGN => 'Documenso',
-            self::DATA => 'WordPress',
             self::RECORD => 'Sendrec',
             self::DASHBOARD => 'Headlamp Dashboard',
             self::MEET => 'LiveKit (Meet)',
@@ -212,7 +210,6 @@ enum SharedClusterService: string
             self::NOTES => 'deployment notes-outline -n larakube-shared',
 
             self::SIGN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::DOCUMENSO).' -n larakube-shared',
-            self::DATA => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::WORDPRESS).' -n larakube-shared',
             self::RECORD => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::SENDREC).' -n larakube-shared',
             self::DASHBOARD => 'deployment dashboard-headlamp -n larakube-shared',
             // LiveKit's Deployment is named per instance, so a probe on a bare
@@ -321,7 +318,6 @@ enum SharedClusterService: string
             self::NOTES => 'Refreshing Outline (Wiki) ingress...',
 
             self::SIGN => 'Refreshing Documenso (Sign) ingress...',
-            self::DATA => 'Refreshing WordPress ingress...',
             self::RECORD => 'Refreshing Sendrec (Screen Recording) ingress...',
             self::DASHBOARD => 'Refreshing Headlamp (Dashboard) ingress...',
             self::MEET => 'Refreshing LiveKit (Meet) ingress...',
@@ -355,7 +351,6 @@ enum SharedClusterService: string
     case DRIVE = 'drive';
 
     case SIGN = 'sign';
-    case DATA = 'data';
     case RECORD = 'record';
     case DASHBOARD = 'dashboard';
     case MEET = 'meet';

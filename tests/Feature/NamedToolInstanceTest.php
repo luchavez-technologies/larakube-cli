@@ -20,9 +20,9 @@ test('ClusterTool deploymentName, commonsDatabases, and dbSecretRef support name
     ssoRegistered();
     expect(ClusterTool::OUTLINE->deploymentName('sister'))->toBe('outline-sister')
         ->and(ClusterTool::OUTLINE->commonsDatabases('sister'))->toBe(['outline_sister'])
-        ->and(ClusterTool::WORDPRESS->dbSecretRef('sister'))->toBe([
+        ->and(ClusterTool::OUTLINE->dbSecretRef('sister'))->toBe([
             'namespace' => 'larakube-shared',
-            'secret' => 'wordpress-secrets-sister',
+            'secret' => 'outline-secrets-sister',
             'key' => 'db-password',
         ]);
 });
