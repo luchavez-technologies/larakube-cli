@@ -21,7 +21,6 @@ use App\Commands\Penpot\PenpotInitCommand;
 use App\Commands\PocketBase\PocketBaseInitCommand;
 use App\Commands\Sendrec\SendrecInitCommand;
 use App\Commands\Stalwart\StalwartInitCommand;
-use App\Commands\Supabase\SupabaseInitCommand;
 use App\Commands\Teable\TeableInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Twenty\TwentyInitCommand;
@@ -62,7 +61,6 @@ final class ToolInitCommands
             WindmillInitCommand::class => new class($tool) extends WindmillInitCommand {},
             ForgejoInitCommand::class => new class($tool) extends ForgejoInitCommand {},
             StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
-            SupabaseInitCommand::class => new class($tool) extends SupabaseInitCommand {},
             LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
             GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
             OutlineInitCommand::class => new class($tool) extends OutlineInitCommand {},
@@ -104,7 +102,6 @@ final class ToolInitCommands
             ClusterTool::WORDPRESS => WordpressInitCommand::class,
             ClusterTool::SENDREC => SendrecInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
-            ClusterTool::SUPABASE => SupabaseInitCommand::class,
             ClusterTool::TEABLE => TeableInitCommand::class,
             ClusterTool::ERPNEXT => ErpnextInitCommand::class,
             ClusterTool::TWENTY => TwentyInitCommand::class,

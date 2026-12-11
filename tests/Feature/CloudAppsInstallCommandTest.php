@@ -281,25 +281,16 @@ test('safe install options are forwarded per tool spec and unsupported options a
 
     expect($wordpressOptOut['--proxied'] ?? null)->toBe('0');
 
-    $supabaseLight = $buildArgs([
-        'app' => 'supabase',
-        '--domain' => 'supa.example.com',
-        '--no-realtime' => true,
-        '--no-functions' => true,
-    ]);
-
-    expect($supabaseLight['--no-realtime'] ?? null)->toBeTrue()
-        ->and($supabaseLight['--no-functions'] ?? null)->toBeTrue()
-        ->and(fn (): array => $buildArgs([
-            'app' => 'pocketbase',
-            '--domain' => 'pb.example.com',
-            '--db' => 'sqlite',
-        ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
+    expect(fn (): array => $buildArgs([
+        'app' => 'pocketbase',
+        '--domain' => 'pb.example.com',
+        '--db' => 'sqlite',
+    ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
         ->and(fn (): array => $buildArgs([
             'app' => 'windmill',
             '--domain' => 'jobs.example.com',
-            '--no-realtime' => true,
-        ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-realtime');
+            '--no-logs' => true,
+        ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-logs');
 });
 
 test('a release, path or inputs file installs a built-in tool from Cloud\'s data release, and no flags keep tool:init', function (): void {

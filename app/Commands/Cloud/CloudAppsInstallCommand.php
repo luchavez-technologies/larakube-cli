@@ -42,7 +42,6 @@ class CloudAppsInstallCommand extends Command
         'outline',
         'teable',
         'documenso',
-        'supabase',
         'directus',
         'windmill',
         'twenty',
@@ -71,10 +70,6 @@ class CloudAppsInstallCommand extends Command
         {--no-plex : Bypass Plex Commons for apps that support standalone storage}
         {--vpn-only : Restrict access via NetBird VPN IP whitelisting}
         {--proxied= : Route through Cloudflare Proxy (1 or 0)}
-        {--no-realtime : Skip Supabase Realtime}
-        {--no-functions : Skip Supabase Edge Functions}
-        {--no-imgproxy : Skip Supabase imgproxy}
-        {--no-pooler : Skip Supabase connection pooler}
         {--no-logs : Skip Grafana Loki/Promtail}
         {--no-traces : Skip Grafana Tempo}
         {--with-exporter : Include Penpot Exporter}
@@ -248,7 +243,7 @@ class CloudAppsInstallCommand extends Command
             throw new InvalidArgumentException("{$app} does not accept --db.");
         }
 
-        foreach (['no-plex', 'vpn-only', 'no-realtime', 'no-functions', 'no-imgproxy', 'no-pooler', 'no-logs', 'no-traces', 'with-exporter', 'allow-registration'] as $flag) {
+        foreach (['no-plex', 'vpn-only', 'no-logs', 'no-traces', 'with-exporter', 'allow-registration'] as $flag) {
             if ((bool) $this->option($flag)) {
                 if (! in_array($flag, $accepted, true)) {
                     throw new InvalidArgumentException("{$app} does not accept --{$flag}.");

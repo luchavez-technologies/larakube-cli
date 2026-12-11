@@ -29,22 +29,6 @@ test('tool:release-manifest describes openbao release manifest as json', functio
     expect($requirementKinds)->toEqualCanonicalizing(['oidc', 'vpn']);
 });
 
-test('tool:release-manifest describes supabase with 11 services and 11 images', function (): void {
-    Process::fake();
-
-    $exit = Artisan::call('tool:release-manifest', ['tool' => 'supabase', '--json' => true]);
-    expect($exit)->toBe(0);
-
-    $payload = json_decode(Artisan::output(), true);
-    expect($payload)->toBeArray()
-        ->and($payload['tool'])->toBe('supabase')
-        ->and($payload['services'])->toHaveCount(11)
-        ->and($payload['images'])->toHaveCount(11);
-
-    $filePaths = array_column($payload['files'], 'path');
-    expect($filePaths)->toContain('partials/wait-for-db.blade.php');
-});
-
 test('tool:release-manifest fails non-zero for an unknown tool or unknown engine', function (): void {
     Process::fake();
 

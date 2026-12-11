@@ -153,13 +153,8 @@ test('sqlite-capable tools expose a db select in fields() and hide duplicate no-
 })->with(['netbird', 'ocis']);
 
 test('ram-saving flags carry savesMemoryMb estimates for capacity checks', function (): void {
-    $supabase = collect(ToolInitSpec::fields(ClusterTool::SUPABASE))->keyBy('key');
     $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key');
 
-    expect($supabase->get('noRealtime')['savesMemoryMb'] ?? null)->toBe(256)
-        ->and($supabase->get('noFunctions')['savesMemoryMb'] ?? null)->toBe(256)
-        ->and($supabase->get('noImgproxy')['savesMemoryMb'] ?? null)->toBe(128)
-        ->and($supabase->get('noPooler')['savesMemoryMb'] ?? null)->toBe(256)
-        ->and($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
+    expect($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
         ->and($grafana->get('noTraces')['savesMemoryMb'] ?? null)->toBe(450);
 });

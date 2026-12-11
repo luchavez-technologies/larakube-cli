@@ -43,7 +43,7 @@ test('Cluster Tool release manifests emit cpu_request and memory_request matchin
     expect($services)->not->toBeEmpty()
         ->and($sumCpu)->toBe($measured['cpu_millicores'])
         ->and($sumMemMi)->toBe((int) ceil($measured['memory_bytes'] / 1_048_576));
-})->with(['pocketbase', 'windmill', 'supabase']);
+})->with(['pocketbase', 'windmill']);
 
 test('Cluster Tool release manifests include Cloud-safe install options schema', function (): void {
     $digests = Mockery::mock(ImageDigestResolver::class);
@@ -55,10 +55,6 @@ test('Cluster Tool release manifests include Cloud-safe install options schema',
     $ocisKeys = array_column($ocis, 'key');
     expect($ocisKeys)->toContain('db', 'proxied', 'vpnOnly')
         ->and($ocisKeys)->not->toContain('noPlex');
-
-    $supabase = collect($builder->build(TemplateApp::find('supabase'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [])->keyBy('key');
-    expect($supabase->get('noRealtime')['savesMemoryMb'] ?? null)->toBe(256)
-        ->and($supabase->has('siteUrl'))->toBeFalse();
 
     $grafana = collect($builder->build(TemplateApp::find('grafana'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [])->keyBy('key');
     expect($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)

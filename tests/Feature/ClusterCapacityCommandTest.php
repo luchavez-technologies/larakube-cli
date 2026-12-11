@@ -137,9 +137,9 @@ test('an app with buckets on a cluster with no Commons object store also counts 
         ...capacityFakes(nodeCpu: '4', nodeMemory: '8Gi', nodeUsedMemory: '1Gi'),
     ]);
 
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::SUPABASE, $options);
+    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OUTLINE, $options);
     $commonsParts = array_filter($assessment['demand']['components'], fn (array $c): bool => str_starts_with($c['name'], 'Plex Commons '));
-    $app = (new App\Services\K8s\ToolFootprint)->measure(ClusterTool::SUPABASE, $options);
+    $app = (new App\Services\K8s\ToolFootprint)->measure(ClusterTool::OUTLINE, $options);
 
     expect($commonsParts !== [])->toBe($counted)
         ->and($assessment['demand']['memory_bytes'])->toBe($app['memory_bytes'] + ($counted ? 256 * 1024 * 1024 : 0));

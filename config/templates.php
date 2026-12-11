@@ -31,7 +31,6 @@ return [
         'outline',
         'teable',
         'documenso',
-        'supabase',
         'directus',
         'windmill',
         'twenty',

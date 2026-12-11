@@ -86,12 +86,6 @@ final class ToolFootprint
 
         $views = match ($tool) {
             ClusterTool::POCKETBASE => [['name' => 'pocketbase', 'view' => 'k8s.pocketbase.pocketbase', 'optional' => false]],
-            ClusterTool::SUPABASE => [
-                ['name' => 'db', 'view' => 'k8s.supabase.db', 'optional' => false],
-                ['name' => 'core', 'view' => 'k8s.supabase.core', 'optional' => false],
-                ['name' => 'optional', 'view' => 'k8s.supabase.optional', 'optional' => true],
-                ['name' => 'gateway', 'view' => 'k8s.supabase.gateway', 'optional' => false],
-            ],
             ClusterTool::DIRECTUS => [['name' => 'directus', 'view' => 'k8s.directus.directus', 'optional' => false]],
             ClusterTool::WORDPRESS => [['name' => 'wordpress', 'view' => 'k8s.wordpress.wordpress', 'optional' => false]],
             ClusterTool::WINDMILL => [['name' => 'windmill', 'view' => 'k8s.windmill.shared', 'optional' => false]],

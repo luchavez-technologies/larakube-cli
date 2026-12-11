@@ -28,7 +28,6 @@ use App\Data\ToolSetting;
 use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
-use App\Tools\Supabase;
 use App\Tools\Windmill;
 use App\Vendors\CrmTool;
 use App\Vendors\DashboardTool;
@@ -79,7 +78,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
         return match ($this) {
             self::POCKETBASE => DataTool::POCKETBASE,
-            self::SUPABASE => new Supabase,
             self::DIRECTUS => DataTool::DIRECTUS,
             self::WORDPRESS => DataTool::WORDPRESS,
             self::WINDMILL => new Windmill,
@@ -112,7 +110,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::POCKETBASE => 'PocketBase (Embedded SQLite)',
-            self::SUPABASE => 'Supabase (Postgres, Auth, Storage & Realtime)',
             self::DIRECTUS => 'Directus (Headless CMS)',
             self::WORDPRESS => 'WordPress (CMS & Website Platform)',
             self::WINDMILL => 'Windmill (Developer Workflow Platform)',
@@ -154,7 +151,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::POCKETBASE => '🗄️',
-            self::SUPABASE => '🟢',
             self::DIRECTUS => '🐰',
             self::WORDPRESS => '🌐',
             self::WINDMILL => '💨',
@@ -192,7 +188,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::POCKETBASE => 'PocketBase',
-            self::SUPABASE => 'Supabase',
             self::DIRECTUS => 'Directus',
             self::WORDPRESS => 'WordPress',
             self::WINDMILL => 'Windmill',
@@ -248,7 +243,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function service(): ?SharedClusterService
     {
         return match ($this) {
-            self::POCKETBASE, self::SUPABASE, self::DIRECTUS, self::WORDPRESS => SharedClusterService::DATA,
+            self::POCKETBASE, self::DIRECTUS, self::WORDPRESS => SharedClusterService::DATA,
             self::WINDMILL => SharedClusterService::WINDMILL,
             self::FORGEJO => SharedClusterService::FORGEJO,
             self::MATRIX => SharedClusterService::CHAT,
@@ -634,7 +629,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::POCKETBASE, self::DIRECTUS, self::WORDPRESS => 'data',
-            self::SUPABASE, self::WINDMILL => null,
+            self::WINDMILL => null,
             self::FORGEJO => 'git',
             self::MATRIX => 'chat',
             self::TWENTY => 'crm',
@@ -679,7 +674,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::POCKETBASE => 'Embedded SQLite & Backend API',
-            self::SUPABASE => 'Open-source Postgres, Auth, Storage & Realtime',
             self::DIRECTUS => 'Headless CMS & Data Platform',
             self::WORDPRESS => 'Publishing & Content Management System',
             self::WINDMILL => 'Developer Workflow Engine',
@@ -739,7 +733,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::POCKETBASE => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH, ToolCategory::STORAGE],
-            self::SUPABASE => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH, ToolCategory::STORAGE],
             self::DIRECTUS => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH],
             self::WORDPRESS => [ToolCategory::BACKEND, ToolCategory::DATABASE, ToolCategory::STORAGE],
             self::WINDMILL => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND],
@@ -791,13 +784,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'cache' => [],
                 'storage' => ['s3'],
                 'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::SUPABASE => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => [],
                 'mail' => ['smtp'],
             ],
             self::DIRECTUS => [
@@ -1001,7 +987,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function alternatives(): array
     {
         return match ($this) {
-            self::SUPABASE, self::DIRECTUS, self::TEABLE => [self::POCKETBASE],
+            self::DIRECTUS, self::TEABLE => [self::POCKETBASE],
             default => [],
         };
     }
@@ -1039,23 +1025,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             'footprint' => (new ToolFootprint)->measure($this),
             'alternatives' => array_map(fn (self $alt): string => $alt->value, $this->alternatives()),
             'initFields' => ToolInitSpec::fields($this, $engine, $isLocal),
-            'panels' => $this->panels(),
         ];
-    }
-
-    /**
-     * Extra panels a GUI shows on this tool's page, by id, so the GUI draws what it is sent instead of
-     * checking tool names. `edge-functions`: list, deploy and delete the instance's Edge Functions
-     * (supabase:functions:*). `mcp`: open the instance's MCP server on this machine (supabase:mcp).
-     *
-     * @return list<string>
-     */
-    public function panels(): array
-    {
-        return match ($this) {
-            self::SUPABASE => ['edge-functions', 'mcp'],
-            default => [],
-        };
     }
 
     /**
@@ -1432,7 +1402,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool($engine)) {
             self::POCKETBASE,
-            self::SUPABASE,
             self::DIRECTUS,
             self::WORDPRESS,
             self::ZITADEL,
@@ -1469,7 +1438,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function hasInstanceAwareRemoval(): bool
     {
         return match ($this) {
-            self::POCKETBASE, self::SUPABASE, self::DIRECTUS, self::WORDPRESS, self::OUTLINE, self::TWENTY,
+            self::POCKETBASE, self::DIRECTUS, self::WORDPRESS, self::OUTLINE, self::TWENTY,
             self::PENPOT, self::DOCUMENSO,
             self::WINDMILL,
             self::TEABLE,
@@ -1791,7 +1760,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA, self::FORGEJO, self::OUTLINE,
-            self::WINDMILL, self::DOCUMENSO, self::POCKETBASE, self::SUPABASE,
+            self::WINDMILL, self::DOCUMENSO, self::POCKETBASE,
             self::DIRECTUS, self::WORDPRESS,
             self::TEABLE, self::HEADLAMP,
             self::ERPNEXT,
@@ -2021,7 +1990,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
     // Canonical Individual Tool Cases
     case POCKETBASE = 'pocketbase';
-    case SUPABASE = 'supabase';
     case DIRECTUS = 'directus';
     case WORDPRESS = 'wordpress';
     case WINDMILL = 'windmill';

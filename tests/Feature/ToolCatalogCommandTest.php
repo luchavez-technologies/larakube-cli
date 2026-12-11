@@ -100,14 +100,3 @@ test('tool:catalog merges cached community marketplace submissions and supports 
         File::deleteDirectory($tempHome);
     }
 });
-
-test('tool:catalog tells a GUI which extra panels a tool has, by id', function (): void {
-    Artisan::call('tool:catalog --q=supabase --json');
-    $supabase = collect(json_decode(Artisan::output(), true)['data'])->firstWhere('tool', 'supabase');
-
-    Artisan::call('tool:catalog --q=grafana --json');
-    $grafana = collect(json_decode(Artisan::output(), true)['data'])->firstWhere('tool', 'grafana');
-
-    expect($supabase['panels'])->toBe(['edge-functions', 'mcp'])
-        ->and($grafana['panels'])->toBe([]);
-});
