@@ -1,6 +1,6 @@
 # `app.yaml` Release Schema (`schema: 1`)
 
-This document defines the release format stored in `larakube-apps` (`apps/<slug>/app.yaml` + `apps/<slug>/manifests/*.yaml`), validated by `larakube app:validate <path>`, signed and published to LaraKube Cloud, and executed by `larakube app:install` / `app:update`.
+This document defines the release format for official apps, kept in LaraKube Cloud (`cloud/database/data/apps/<slug>/app.yaml` + `manifests/*.yaml`, or authored in Cloud Admin), validated by `larakube app:validate <path>`, signed and published to LaraKube Cloud, and executed by `larakube app:install` / `app:update`.
 
 ---
 

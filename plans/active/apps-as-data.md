@@ -1,9 +1,9 @@
 # Apps are data: take the apps out of the LaraKube CLI and install them from LaraKube Cloud
 
-**Status:** Approved for building. Not started. Rewritten on 2026-12-07 for Antigravity, after checking the code. This is the one plan for moving apps out of the LaraKube CLI. The older plans listed under "Supersedes" are background only.
-**Spans:** mostly the LaraKube CLI, then LaraKube Cloud, the runner and a new `larakube-apps` repo. A pointer lives in `cloud/plans/active/apps-as-data.md`.
+**Status:** Building. Phases 0 to 2 are done and live on staging and production (2026-12-11); next is the Commons allocation gap, then batch 1. Rewritten on 2026-12-07 for Antigravity, after checking the code. This is the one plan for moving apps out of the LaraKube CLI. The older plans listed under "Supersedes" are background only.
+**Spans:** mostly the LaraKube CLI, then LaraKube Cloud and the runner. Official app packages live in LaraKube Cloud (`cloud/database/data/apps/`, then Cloud Admin); the `larakube-apps` repo was dropped (decision 9). A pointer lives in `cloud/plans/active/apps-as-data.md`.
 
-**Done means:** adding an official app is a release in `larakube-apps` plus a Cloud catalog entry. No LaraKube CLI code, no CLI release, no runner rebuild. The acceptance test is Hermes, the next app, built only this way.
+**Done means:** adding an official app is a folder in `cloud/database/data/apps/` (published by the next Cloud deploy) or a release authored in Cloud Admin. No LaraKube CLI code, no CLI release, no runner rebuild. The acceptance test is Hermes, the next app, built only this way.
 
 **Read first:**
 - `AGENTS.md` at the workspace root, especially:
@@ -83,11 +83,11 @@ This is why the earlier plans stalled. Moving only the templates can never make 
    - Commons tenant.
    - Running `app:install` over an install made by the old code must change nothing that matters (see "Adopting live installs").
    - This replaces any migration code, which the "no one-time migration code" rule forbids anyway.
-9. **App sources live in a new repo, `larakube-apps` (private, GitHub, branch `main`).**
-   - Layout: one folder per app, `apps/<slug>/app.yaml` plus `apps/<slug>/manifests/*.yaml`.
-   - Its CI validates and signs releases, then uploads them to Cloud. This replaces the CLI's `templates.yml` for moved apps.
-   - The CLI repo keeps no app sources, so its Conventional Commits never cut a CLI release for an app change.
-   - **The owner creates the repo** and its secrets (`LARAKUBE_TEMPLATE_SIGNING_KEY`, `LARAKUBE_RELEASE_UPLOAD_TOKEN`, and the `LARAKUBE_TEMPLATE_SIGNING_KEY_ID` variable). They then add it to the mother repo's `repos.json`. Antigravity doesn't create repos or secrets.
+9. **App sources live in LaraKube Cloud, not a separate repo.** (Changed from the original `larakube-apps` repo idea.)
+   - Official apps start as `cloud/database/data/apps/<slug>/app.yaml` plus `manifests/*.yaml`.
+   - `DatabaseSeeder` runs `OfficialPilotReleasesSeeder` with `publish: true` on every Cloud deploy: it validates, signs with the active OpenBao key and publishes each package that isn't published yet.
+   - After that, new versions and brand-new apps are authored in Cloud Admin (`AppReleaseResource`).
+   - The LaraKube CLI repo keeps no app sources, so an app change never cuts a CLI release or a runner rebuild.
 10. **Record decisions 1 to 9 as ADR 0048, "Apps are data".**
     - Put it in `cli/docs/decisions/` and add it to the README index.
     - The number 0047 is taken by the guest-isolation plan.
@@ -447,8 +447,57 @@ These are kept as background:
   - [x] Phase 1A (`2026-12-08`): `AppSpec`, `AppSchema`, `ExpressionEvaluator`, `ManifestRenderer`, `AppSpecStore`, `InstalledApp`, slug-aware `ToolRegistry`, `app:validate`, `app:render`, `tool:logs`, and `kuma` Golden Adoption Diff tests (`08821fc3`).
   - [x] Phase 1B (`2026-12-08`): `AppLifecycleManager`, `AppSecretGenerator`, `OidcDiscovery`, `InputsParser`, `app:install`/`update`/`remove`/`wire`/`export`, `InstalledApp` support in `tool:*` commands, frozen JSON contracts, and 5-pilot Golden Adoption Diff tests (`4cae1a0d`).
   - [x] Phase 1C (`2026-12-08`): `tool:show`/`tool:rebind`/`tool:catalog` data-app support, self-contained `AppSpecStore` manifest storage, `cloud:apps:install` data-release delegation, real `larakube-apps` repository (`kuma`, `umami`, `kutt`, `yopass`, `n8n` + `validate.yml`), and real-package Golden Adoption Diff tests; legacy pilot PHP/Blade classes stay intact until Phase 2 lands Cloud's `app.yaml` `ReleaseImporter` and staging publish.
-- [x] Phase 2 (`2026-12-08`): Cloud installs from the catalog — `cloud`'s `ReleaseImporter`, `AppReleaseController` (`GET /api/v1/apps/{app}/releases/{version}`), `AppInstallSchema`, `InstallableApps`, `AppFootprintResolver`, `InstallServerAppRequest`, and `OperationLauncher` (`--release=<version> --inputs-file=/secrets/inputs.json`) now ingest and install `app.yaml` packages natively while keeping built-in flags intact; `cli` adds `AppReleaseStore` signed downloads, `InputsParser` remote resolution, conditional `AppSecretGenerator`, and `access:` credential capture in `CloudAppsInstallCommand` (awaiting owner staging publish & `cloud.test` dev-runner test before retiring the 5 pilot PHP/Blade classes).
-  - Official app definitions live inside `cloud/database/data/apps/` (`OfficialPilotReleasesSeeder` + `catalog:seed-pilots`) and are authored, cloned/bumped, and signed directly from Cloud Admin (Filament) using OpenBao Ed25519 keys, retiring the separate local `larakube-apps` repo.
-- [ ] Phase 3: Zero-CLI-commit release proof & next simple wave (`planka`, `pocketbase`)
+- [x] Phase 2 (`2026-12-08`): Cloud installs from the catalog (`4135100` in `cloud/`, `923c4821` & `04aa42f2` in `cli/`) plus Cloud Admin Filament release authoring, OpenBao signing (`0e41590`), sidebar/dashboard/tabbed authoring UX (`700701b`, `b1f3c6a`, `355de38`), OpenBao `platform/*` policy fix (`cc65995`), and Horizon `256` MB master `memory_limit` fix (`ba3bc0a`). Official app packages now live in `cloud/database/data/apps/` (`OfficialPilotReleasesSeeder` + `catalog:seed-pilots`), retiring the separate local `larakube-apps` repo. First live `kuma` install (`01m9ah8fnzr9aqze1b078fwdzn`) & remove (`01m9azn7h1mzy9m5ed1t5f41z1`) succeeded on `hello-cloud` (`cloud-local`).
+- [x] Rollout (`2026-12-11`): signed pilots live on staging and production, runner trust labels, sodium-free verification (LaraKube CLI v0.37.1), Kuma installed from a signed release on production. Details in the handoff below.
+- [ ] Commons allocation in `app:install` (gap found 2026-12-11; blocks every Postgres/Redis/S3 app, see the handoff).
+- [ ] Batch 1: `planka`, `metabase`, `chatwoot`, `resume`.
+- [ ] Phase 3: Zero-CLI-commit release proof (Kuma image bump from Cloud Admin); `pocketbase` once `DataTool` collision and `data:wire` metadata exist.
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions
+
+---
+
+## Handoff: Current State & Remaining Steps (2026-12-11)
+
+### Live state
+
+- **Staging and production run the signed-release path.** The five pilots are published on both, signed with `staging-2026-12-11` / `production-2026-12-11`; the `-2026-11` keys are revoked.
+- **LaraKube CLI v0.37.1** is the stable runner on production. It trusts `production-2026-11` and `production-2026-12-11`, and verifies signatures without the sodium extension.
+- **Kuma** installed twice from a signed release on production (`demo-server`). It is the only pilot installed live through `app:install`.
+- The "Untrusted signing key" handoff is resolved: see [`apps-as-data-untrusted-key-handoff.md`](apps-as-data-untrusted-key-handoff.md).
+
+### Gap found: `app:install` never allocates Commons resources (blocks every app that needs Postgres, Redis or S3)
+
+- `requires.postgres|redis|s3` with `source: commons` only feeds placeholders (`${requires.postgres.database}` and so on). Nothing creates the Commons database and login, the Redis index, or the bucket.
+- `AppInstallCommand` takes bindings only from `--inputs-file`, and Cloud sends none. The built-in commands allocate through `InteractsWithPlex::allocateDatabase()` / `PlexService::allocateRedisIndex()`.
+- So Umami, Kutt, Yopass and n8n would install from a signed release and then fail to connect. Their parity tests pass because they compare manifests only.
+- **Fix, before batch 1:**
+  1. In `AppLifecycleManager` (install and update), for each `requires.*` with `source: commons`: ensure the Commons service is running, then allocate idempotently, reusing an existing database password (from the app's credentials Secret or OpenBao) before generating one, as `*:init` commands do.
+  2. **Names must match the built-in commands** (`ToolInstance::database()`, e.g. `tasks_planka`, and the built-in Redis tenant), so adopting a live install made by the old code finds its data. Today the renderer defaults to `<slug>_<instance>`. Decide one rule and record it in ADR 0048: the package declares its database and tenant names (for example `requires.postgres.databases: [tasks_planka]`), and the renderer uses them.
+  3. Write the resulting bindings into the install record (`meta.bindings`), so `app:update` and `app:remove` (which drops Commons tenants) use the same names.
+  4. Tests: allocation is idempotent, keeps an existing password, uses the declared names, and every pilot's binding matches its built-in names.
+  5. Owner live check: install Umami from Cloud on a test server, log in, remove it.
+
+### Batch 1 (after the gap is fixed)
+
+`planka`, `metabase`, `chatwoot`, `resume`: they need Postgres, Redis or S3 and SMTP/OIDC/VPN wiring, all of which the engine already expresses. For each:
+1. Add `cloud/database/data/apps/<slug>/` (app.yaml with pinned digests, manifests with placeholders), keeping the built-in image version.
+2. Add it to the CLI parity test (`PilotGoldenAdoptionDiffTest`, the real-package dataset).
+3. Deploy Cloud; the seeder publishes it.
+4. Owner live check on production: install, open, remove.
+
+Notes for this batch:
+- Planka has SMTP wiring and **no OIDC**: Planka moved SSO to its paid edition in v2.2.0 (see `TaskTool`).
+- Vaultwarden waits for an engine capability: its admin token must be stored argon2id-hashed (`secrets.kind: argon2id`).
+- Pocketbase (the plan's Phase 3 partner) waits for `DataTool` collision checks and `data:wire` metadata.
+
+### Still open from Phases 1 and 2
+
+- Retire the five pilots' legacy PHP and Blade code (step 3 of the earlier list): only after the Commons gap is fixed and each pilot has been installed live through `app:install`.
+- Phase 3's zero-CLI-commit proof: publish a Kuma image bump from Cloud Admin with no CLI commit or runner rebuild.
+
+### Operational reminders
+
+- **Never run `./build`** in `cli/` (the owner builds); never `--no-verify` unless the owner asks; never ad-hoc `kubectl` changes on live clusters.
+- **Full suites before done:** `composer test` in `cli/`, `php artisan test` (with Pint and PHPStan through the hook) in `cloud/`.
+- Pushing the CLI's `main` cuts a stable release, and pushing the runner's `main` republishes the `stable` runner: ask the owner first. The owner pushes Cloud.
