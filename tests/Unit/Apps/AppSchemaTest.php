@@ -379,3 +379,31 @@ YAML,
     expect($result->isValid())->toBeFalse()
         ->and(implode("\n", $result->errors))->toContain('redirect_path');
 });
+
+test('requires.database.engines lists known engines only, and only under database', function (string $requires, ?string $error): void {
+    $dir = writeTempApp(minimalValidAppYaml(['extra' => "requires:\n{$requires}\n"]), ['manifests/shared.yaml' => minimalValidManifest()]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+
+    if ($error === null) {
+        expect(array_filter($result->errors, fn (string $e): bool => str_contains($e, 'engines')))->toBeEmpty();
+
+        return;
+    }
+
+    expect(implode("\n", $result->errors))->toContain($error);
+})->with([
+    'known engines' => ["  database:\n    engines: [postgres, mysql, sqlite]", null],
+    'unknown engine' => ["  database:\n    engines: [postgres, oracle]", 'requires.database.engines must list one or more of: postgres, mysql, mariadb, sqlite.'],
+    'empty list' => ["  database:\n    engines: []", 'requires.database.engines must list one or more of'],
+    'not under database' => ["  postgres:\n    engines: [postgres]", 'requires.postgres.engines is only for requires.database.'],
+]);
+
+test('a when guard can read what the Commons gave the app', function (): void {
+    $yaml = minimalValidAppYaml(['extra' => "requires:\n  database:\n    engines: [postgres, mysql]\n"]);
+    $yaml = str_replace("manifests:\n  - file: manifests/shared.yaml", "manifests:\n  - file: manifests/shared.yaml\n  - file: manifests/mysql.yaml\n    patch: true\n    when: requires.database.engine == 'mysql'", $yaml);
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => minimalValidManifest(), 'manifests/mysql.yaml' => minimalValidManifest()]);
+
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+
+    expect(array_filter($result->errors, fn (string $e): bool => str_contains($e, 'when condition')))->toBeEmpty();
+});

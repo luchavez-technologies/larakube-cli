@@ -120,6 +120,14 @@ class AppUpdateCommand extends Command
         $newBindings = is_array($filePayload['bindings'] ?? null) ? $filePayload['bindings'] : [];
 
         $mergedInputs = array_merge($spec->defaultInputs(), $savedInputs, $fileInputs, $cliInputs);
+        // A service moved to another source (Commons to an external provider, say) starts from the
+        // new binding alone: the old one's names and Secrets belong to the old source.
+        foreach ($newBindings as $service => $binding) {
+            if (is_array($binding) && isset($binding['source'], $savedBindings[$service]) && ($savedBindings[$service]['source'] ?? 'commons') !== $binding['source']) {
+                unset($savedBindings[$service]);
+            }
+        }
+
         /** @var array<string, array<string, mixed>> $mergedBindings */
         $mergedBindings = array_replace_recursive($savedBindings, $newBindings);
 

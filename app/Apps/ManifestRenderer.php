@@ -2,6 +2,8 @@
 
 namespace App\Apps;
 
+use App\Enums\DatabaseDriver;
+use App\Enums\StorageDriver;
 use App\Support\Labels;
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
@@ -28,12 +30,13 @@ final class ManifestRenderer
         $labels = $this->defaultLabels($spec, $context->instance);
         $annotations = $this->ingressAnnotations($spec, $context);
         $placeholders = $this->buildPlaceholderMap($spec, $context, $namespace, $stem, $effectiveInputs);
+        [$requires, $cluster] = $this->requiresFacts($spec, $context, $placeholders);
 
         $documents = [];
         $baseReal = realpath($spec->directory) ?: $spec->directory;
 
         foreach ($spec->manifestFiles() as $entry) {
-            if ($entry['when'] !== null && ! $this->evaluator->evaluate($entry['when'], $effectiveInputs, $context->cluster)) {
+            if ($entry['when'] !== null && ! $this->evaluator->evaluate($entry['when'], $effectiveInputs, $cluster, $requires)) {
                 continue;
             }
 
@@ -68,6 +71,35 @@ final class ManifestRenderer
         );
 
         return new RenderedManifests($documents, implode("\n---\n", $yamlParts).($yamlParts !== [] ? "\n" : ''));
+    }
+
+    /**
+     * What the Commons (or an external provider) gave the app, for `when:` guards:
+     * `requires.<key>.enabled`, `.engine` and `.source`. An optional service the Commons doesn't
+     * offer has no binding, so it isn't enabled. `cluster.has_<key>` says the same for packages
+     * written before `requires.*` guards existed.
+     *
+     * @param  array<string, string>  $placeholders
+     * @return array{0: array<string, array{enabled: bool, engine: string, source: string}>, 1: array<string, mixed>}
+     */
+    private function requiresFacts(AppSpec $spec, RenderContext $context, array $placeholders): array
+    {
+        $requires = [];
+        $cluster = $context->cluster;
+
+        foreach (array_keys($spec->requires) as $key) {
+            $binding = $context->bindings[$key] ?? null;
+            $enabled = is_array($binding);
+
+            $requires[$key] = [
+                'enabled' => $enabled,
+                'engine' => $enabled ? ($placeholders["requires.{$key}.engine"] ?? '') : '',
+                'source' => $enabled ? (string) ($binding['source'] ?? 'commons') : '',
+            ];
+            $cluster['has_'.$key] ??= $enabled;
+        }
+
+        return [$requires, $cluster];
     }
 
     /**
@@ -279,66 +311,95 @@ final class ManifestRenderer
                 'bucket' => (string) ($binding['bucket'] ?? $spec->commonsBucket($context->instance)),
                 'db_index' => (string) ($binding['db_index'] ?? '0'),
                 'region' => (string) ($binding['region'] ?? 'us-east-1'),
+                'engine' => (string) ($binding['engine'] ?? $service),
+                'index_prefix' => (string) ($binding['index_prefix'] ?? $safeDb.'_'),
                 'credentials_secret' => (string) ($binding['credentials_secret'] ?? $spec->tokenName("external-{$service}", $context->instance)),
                 'access_key_key' => (string) ($binding['access_key_key'] ?? 'AWS_ACCESS_KEY_ID'),
                 'secret_key_key' => (string) ($binding['secret_key_key'] ?? 'AWS_SECRET_ACCESS_KEY'),
             ];
         }
 
-        $commonsHost = match ($service) {
-            'postgres' => "postgres.{$context->plexNamespace}.svc.cluster.local",
-            'mysql' => "mariadb.{$context->plexNamespace}.svc.cluster.local",
-            'redis' => "redis.{$context->plexNamespace}.svc.cluster.local",
-            's3' => "seaweedfs.{$context->plexNamespace}.svc.cluster.local",
-            'headless_chrome' => "browserless.{$context->plexNamespace}.svc.cluster.local",
+        $kind = CommonsAllocator::KINDS[$service] ?? $service;
+        $requirement = $spec->requires[$service] ?? [];
+        $firstEngine = (array) ($requirement['engines'] ?? ['postgres']);
+        $engine = (string) ($binding['engine'] ?? match ($kind) {
+            'database' => $service === 'database' ? (string) ($firstEngine[0] ?? 'postgres') : $service,
+            's3' => StorageDriver::SEAWEEDFS->value,
+            'search' => 'meilisearch',
+            default => $service,
+        });
+        $ns = $context->plexNamespace;
+
+        $commonsHost = match (true) {
+            $engine === 'sqlite' => '',
+            // Published packages that say `requires.mysql` were written against the Commons MariaDB.
+            $service === 'mysql' => "mariadb.{$ns}.svc.cluster.local",
+            $kind === 'database', $kind === 's3' => "{$engine}.{$ns}.svc.cluster.local",
+            $kind === 'redis' => "redis.{$ns}.svc.cluster.local",
+            $kind === 'search' => "meilisearch.{$ns}.svc.cluster.local",
+            $service === 'headless_chrome' => "browserless.{$ns}.svc.cluster.local",
             default => '',
         };
-        $commonsPort = match ($service) {
-            'postgres' => '5432',
-            'mysql' => '3306',
-            'redis' => '6379',
-            's3' => '8333',
-            'headless_chrome' => '3000',
+        $commonsPort = match (true) {
+            $engine === 'sqlite' => '',
+            $kind === 'database' => (string) (DatabaseDriver::tryFrom($engine)?->dbPort() ?? ''),
+            $kind === 'redis' => '6379',
+            $kind === 's3' => (string) (StorageDriver::tryFrom($engine)?->port() ?? ''),
+            $kind === 'search' => '7700',
+            $service === 'headless_chrome' => '3000',
             default => '',
         };
+        $ownSecret = match ($kind) {
+            'database' => $service === 'database' ? 'database' : 'credentials',
+            'redis' => 'redis',
+            's3' => 'storage',
+            'search' => 'search',
+            default => 'credentials',
+        };
+
         $host = (string) ($binding['host'] ?? $commonsHost);
         $port = (string) ($binding['port'] ?? $commonsPort);
         $database = (string) ($binding['database'] ?? $safeDb);
         $user = (string) ($binding['user'] ?? $database);
-        $secretName = (string) ($binding['password_secret_name'] ?? $spec->tokenName('credentials', $context->instance));
-        $secretKey = (string) ($binding['password_secret_key'] ?? 'db-password');
+        $credentialsSecret = (string) ($binding['credentials_secret'] ?? $spec->tokenName($ownSecret, $context->instance));
+        $secretName = (string) ($binding['password_secret_name'] ?? ($service === 'database' ? $credentialsSecret : $spec->tokenName('credentials', $context->instance)));
+        $secretKey = (string) ($binding['password_secret_key'] ?? ($service === 'database' ? 'DB_PASSWORD' : 'db-password'));
         $sslMode = (string) ($binding['ssl_mode'] ?? 'disable');
         $sslEnabled = array_key_exists('ssl_enabled', $binding) ? ((bool) $binding['ssl_enabled'] ? 'true' : 'false') : 'false';
-        $internalUrl = (string) ($binding['internal_url'] ?? ($service === 's3' ? "http://{$host}:{$port}" : ''));
+        $internalUrl = (string) ($binding['internal_url'] ?? ($kind === 's3' ? "http://{$host}:{$port}" : ''));
         $publicUrl = (string) ($binding['public_url'] ?? $internalUrl);
         $bucket = (string) ($binding['bucket'] ?? $spec->commonsBucket($context->instance));
         $dbIndex = (string) ($binding['db_index'] ?? '0');
         $region = (string) ($binding['region'] ?? 'us-east-1');
-        $defaultUrl = match ($service) {
-            'postgres' => "postgres://{$user}@{$host}:{$port}/{$database}?sslmode={$sslMode}",
-            'mysql' => "mysql://{$user}@{$host}:{$port}/{$database}",
-            'redis' => "redis://{$host}:{$port}/{$dbIndex}",
-            's3' => $internalUrl,
+        $defaultUrl = match (true) {
+            $engine === 'sqlite' => '',
+            $kind === 'database' && $engine === 'postgres' => "postgres://{$user}@{$host}:{$port}/{$database}?sslmode={$sslMode}",
+            $kind === 'database' => "mysql://{$user}@{$host}:{$port}/{$database}",
+            $kind === 'redis' => "redis://{$host}:{$port}/{$dbIndex}",
+            $kind === 's3' => $internalUrl,
+            $kind === 'search' => "http://{$host}:{$port}",
             default => '',
         };
 
         return [
             'host' => $host,
             'port' => $port,
+            'engine' => $engine,
             'database' => $database,
             'user' => $user,
             'password_secret_name' => $secretName,
             'password_secret_key' => $secretKey,
             'ssl_mode' => $sslMode,
             'ssl_enabled' => $sslEnabled,
+            // Never holds a password: the app's own login is in credentials_secret.
             'url' => (string) ($binding['url'] ?? $defaultUrl),
             'internal_url' => $internalUrl,
             'public_url' => $publicUrl,
             'bucket' => $bucket,
             'db_index' => $dbIndex,
             'region' => $region,
-            // The app's own S3 key, written by StorageLogins (never the Commons admin key).
-            'credentials_secret' => (string) ($binding['credentials_secret'] ?? $spec->tokenName('storage', $context->instance)),
+            'index_prefix' => (string) ($binding['index_prefix'] ?? $safeDb.'_'),
+            'credentials_secret' => $credentialsSecret,
             'access_key_key' => 'AWS_ACCESS_KEY_ID',
             'secret_key_key' => 'AWS_SECRET_ACCESS_KEY',
         ];

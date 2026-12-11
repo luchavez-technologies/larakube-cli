@@ -1,5 +1,8 @@
 <?php
 
+use App\Apps\Commons\DatabaseHandler;
+use App\Apps\Commons\RedisHandler;
+use App\Apps\Commons\StorageHandler;
 use App\Apps\CommonsAllocator;
 use App\Data\ResourceRef;
 use App\Exceptions\MissingFlagException;
@@ -184,14 +187,19 @@ YAML;
     return $base;
 }
 
-/** A Commons that offers Postgres and Redis, and a database login service that always succeeds. */
+/** A Commons that offers Postgres and Redis, and login services that always succeed. */
 function lifecycleCommonsFake(): void
 {
     Process::fake([
         '*get configmap plex-commons*' => Process::result(output: (string) json_encode(['services' => ['postgres' => ['enabled' => true], 'redis' => ['enabled' => true]]])),
         '*' => Process::result(),
     ]);
-    app()->instance(CommonsAllocator::class, new CommonsAllocator(ensureLogin: fn (): LoginResult => LoginResult::ok(LoginOwner::CLUSTER)));
+    $ok = fn (): LoginResult => LoginResult::ok(LoginOwner::CLUSTER);
+    app()->instance(CommonsAllocator::class, new CommonsAllocator(handlers: [
+        'database' => new DatabaseHandler($ok),
+        'redis' => new RedisHandler($ok),
+        's3' => new StorageHandler($ok),
+    ]));
 }
 
 test('app:install deploys idempotently, strips secret inputs from spec ConfigMap, and fails on missing required input', function (): void {

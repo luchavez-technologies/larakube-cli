@@ -208,3 +208,141 @@ YAML;
     expect($guest->documents[1]['metadata']['namespace'])->toBe(GuestSpace::namespace('acme99'))
         ->and(Yaml::parse(explode("\n---\n", $guest->yaml)[3])['metadata']['annotations'])->not->toHaveKey('traefik.ingress.kubernetes.io/router.tls.certresolver');
 });
+
+/** A package that supports two database engines and optional S3, in the generalized format. */
+function rendererEnginesApp(): AppSpec
+{
+    $digest = 'sha256:'.str_repeat('c', 64);
+    $appYaml = <<<YAML
+schema: 1
+name: Metrics
+slug: metrics
+version: 1.0.0
+category: analytics
+description: Engine choice demo
+images:
+  app:
+    repository: example/metrics
+    tag: 1.0.0
+    digest: {$digest}
+requires:
+  database:
+    engines: [postgres, mysql]
+  s3:
+    source: commons
+    optional: true
+components:
+  - name: metrics
+manifests:
+  - file: manifests/shared.yaml
+  - file: manifests/mysql.yaml
+    patch: true
+    when: requires.database.engine == 'mysql'
+  - file: manifests/s3.yaml
+    patch: true
+    when: cluster.has_s3
+YAML;
+
+    $shared = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: metrics
+          image: ${image:app}
+          env:
+            - name: DB_HOST
+              value: ${requires.database.host}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${requires.database.credentials_secret}
+                  key: DB_PASSWORD
+YAML;
+
+    $mysql = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  template:
+    spec:
+      containers:
+        - name: metrics
+          env:
+            - name: DB_TYPE
+              value: ${requires.database.engine}
+YAML;
+
+    $s3 = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  template:
+    spec:
+      containers:
+        - name: metrics
+          env:
+            - name: S3_BUCKET
+              value: ${requires.s3.bucket}
+YAML;
+
+    return makeRendererTestApp($appYaml, ['manifests/shared.yaml' => $shared, 'manifests/mysql.yaml' => $mysql, 'manifests/s3.yaml' => $s3]);
+}
+
+/** @return array<string, mixed> name => value or valueFrom of the Deployment's env */
+function rendererEnginesEnv(AppSpec $spec, array $bindings): array
+{
+    $rendered = (new ManifestRenderer)->render($spec, new RenderContext(host: 'bi.example.com', instance: 'bi-example-com', environment: 'production', bindings: $bindings));
+    $deployment = [];
+    foreach (array_map(fn (string $doc) => Yaml::parse($doc), explode("\n---\n", $rendered->yaml)) as $doc) {
+        if (($doc['kind'] ?? '') === 'Deployment') {
+            $deployment = $doc;
+        }
+    }
+
+    $env = [];
+    foreach ($deployment['spec']['template']['spec']['containers'][0]['env'] ?? [] as $variable) {
+        $env[$variable['name']] = $variable['value'] ?? $variable['valueFrom'];
+    }
+
+    return $env;
+}
+
+test('a package picks its manifest variant from the engine the Commons gave it, and reads its own login Secret', function (): void {
+    $spec = rendererEnginesApp();
+
+    $mysql = rendererEnginesEnv($spec, ['database' => ['source' => 'commons', 'engine' => 'mysql', 'host' => 'mysql.larakube-plex.svc.cluster.local', 'credentials_secret' => 'metrics-database-bi-example-com']]);
+    expect($mysql['DB_TYPE'])->toBe('mysql')
+        ->and($mysql['DB_HOST'])->toBe('mysql.larakube-plex.svc.cluster.local')
+        ->and($mysql['DB_PASSWORD']['secretKeyRef'])->toBe(['name' => 'metrics-database-bi-example-com', 'key' => 'DB_PASSWORD']);
+
+    $postgres = rendererEnginesEnv($spec, ['database' => ['source' => 'commons', 'engine' => 'postgres']]);
+    expect($postgres)->not->toHaveKey('DB_TYPE')
+        ->and($postgres['DB_HOST'])->toBe('postgres.larakube-plex.svc.cluster.local')
+        ->and($postgres['DB_PASSWORD']['secretKeyRef']['name'])->toBe('metrics-database-bi-example-com');
+});
+
+test('an optional service is applied only when the Commons gave it to the app', function (): void {
+    $spec = rendererEnginesApp();
+    $database = ['source' => 'commons', 'engine' => 'postgres'];
+
+    expect(rendererEnginesEnv($spec, ['database' => $database]))->not->toHaveKey('S3_BUCKET')
+        ->and(rendererEnginesEnv($spec, ['database' => $database, 's3' => ['source' => 'commons', 'bucket' => 'metrics-storage-bi-example-com']])['S3_BUCKET'])->toBe('metrics-storage-bi-example-com');
+});

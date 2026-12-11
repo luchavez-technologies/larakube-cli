@@ -43,12 +43,20 @@ Moving only Blade files to Cloud could never eliminate CLI releases or runner re
 
 ## Amendment: Commons resources for data apps
 
-`app:install` and `app:update` create what `requires.*` with `source: commons` declares, through `App\Apps\CommonsAllocator`. Rendering placeholders alone created nothing.
+`app:install` and `app:update` create what `requires.*` with `source: commons` declares. Rendering placeholders alone created nothing.
 
-1. **One naming rule, no per-app overrides.** The database, its login and the Redis tenant are `<slug>_<instance>` (`AppSpec::commonsTenant()`). The bucket is `<slug>-storage-<instance>` (`AppSpec::commonsBucket()`). The database rule is the one the built-in commands use, so a data install adopts a built-in install's database.
-2. **Database logins go through `DatabaseLogins` (ADR 0052).** The password is delivered to the app's credentials Secret as `db-password`. A login that fails its check stops the install with the step and its fix.
-3. **Redis is a numbered index on the shared Valkey login,** as built-in apps use today. Per-app Valkey logins need manifests that pass a username and password.
-4. **S3 is the app's own bucket and its own key, through `StorageLogins`,** the service `plex:join` uses for projects. Data apps never get the Commons admin key. The key goes to its own Secret, because `StorageLogins` writes the whole Secret.
-5. **Bindings the caller passes win,** so Cloud can point an install at existing data or an external provider.
-6. **Remove keeps the data** (ADR 0024).
+1. **Every data app gets its own resource and its own login for each Commons service,** never a shared or admin credential.
+   - The database, its login, the Redis login and tenant: `<slug>_<instance>` (`AppSpec::commonsTenant()`).
+   - The bucket: `<slug>-storage-<instance>` (`AppSpec::commonsBucket()`).
+   - The database rule is the one the built-in commands use, so a data install adopts a built-in install's database.
+2. **One handler per kind of Commons service** (`App\Apps\Commons\CommonsHandler`): database (`DatabaseLogins`, ADR 0052), Redis (`RedisLogins`) and S3 (`StorageLogins`). Each one:
+   - creates the resource and the login;
+   - delivers the login to the app's own `<name>-<kind>` Secret;
+   - proves it works, or stops the install with the failed step and its fix.
 
+   `CommonsAllocator` only picks the Commons service and calls the handler. A new kind is one handler.
+3. **Apps list the database engines they support** (`requires.database.engines`); install takes the caller's pick, else the first engine the Commons offers. SQLite needs no Commons.
+4. **Older keys keep working.** Signed releases can't change, so `requires.postgres` / `mysql` / `mariadb` still deliver `db-password` into the credentials Secret, and `cluster.has_<key>` still guards optional services. New packages read `${requires.<key>.credentials_secret}`.
+5. **A data app's Redis login names its pods by label,** because data apps share `larakube-shared`. Valkey's shared login goes off only when those pods read their login, so an older package that still connects without one keeps working.
+6. **Bindings the caller passes win,** so Cloud can point an install at existing data or an external provider. A service whose `source` changes on `app:update` starts from the new binding alone.
+7. **Remove keeps the data** (ADR 0024).

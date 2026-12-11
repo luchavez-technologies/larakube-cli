@@ -7,13 +7,14 @@ use InvalidArgumentException;
 /**
  * Restricted conditional evaluator for `app.yaml` `when:` guards.
  *
- * Accepts ONLY conjunctive expressions (`&&`) of `inputs.<key>` or
- * `cluster.<key>` operands, optional `!` negation, and `==` / `!=` comparisons
+ * Accepts ONLY conjunctive expressions (`&&`) of `inputs.<key>`, `cluster.<key>` or
+ * `requires.<key>.<field>` operands (what the Commons gave the app, e.g.
+ * `requires.database.engine == 'mysql'`), optional `!` negation, and `==` / `!=` comparisons
  * against scalar literals (quoted string, boolean, null, or number).
  */
 final class ExpressionEvaluator
 {
-    private const string OPERAND_PATTERN = '/^(inputs|cluster)\.([A-Za-z0-9_.-]+)$/';
+    private const string OPERAND_PATTERN = '/^(inputs|cluster|requires)\.([A-Za-z0-9_.-]+)$/';
 
     public function validate(string $expression): void
     {
@@ -23,13 +24,14 @@ final class ExpressionEvaluator
     /**
      * @param  array<string, mixed>  $inputs
      * @param  array<string, mixed>  $cluster
+     * @param  array<string, mixed>  $requires
      */
-    public function evaluate(string $expression, array $inputs = [], array $cluster = []): bool
+    public function evaluate(string $expression, array $inputs = [], array $cluster = [], array $requires = []): bool
     {
         $clauses = $this->parseClauses($expression);
 
         foreach ($clauses as $clause) {
-            if (! $this->evaluateClause($clause, $inputs, $cluster)) {
+            if (! $this->evaluateClause($clause, $inputs, $cluster, $requires)) {
                 return false;
             }
         }
@@ -38,7 +40,7 @@ final class ExpressionEvaluator
     }
 
     /**
-     * @return list<array{type: 'unary'|'compare', root: 'inputs'|'cluster', path: string, negate?: bool, operator?: '=='|'!=', literal?: string|int|float|bool|null}>
+     * @return list<array{type: 'unary'|'compare', root: 'inputs'|'cluster'|'requires', path: string, negate?: bool, operator?: '=='|'!=', literal?: string|int|float|bool|null}>
      */
     private function parseClauses(string $expression): array
     {
@@ -120,7 +122,7 @@ final class ExpressionEvaluator
     }
 
     /**
-     * @return array{type: 'unary'|'compare', root: 'inputs'|'cluster', path: string, negate?: bool, operator?: '=='|'!=', literal?: string|int|float|bool|null}
+     * @return array{type: 'unary'|'compare', root: 'inputs'|'cluster'|'requires', path: string, negate?: bool, operator?: '=='|'!=', literal?: string|int|float|bool|null}
      */
     private function parseClause(string $clause): array
     {
@@ -128,8 +130,8 @@ final class ExpressionEvaluator
             throw new InvalidArgumentException("Parentheses and calls are not allowed in condition '{$clause}'.");
         }
 
-        if (preg_match('/^(inputs|cluster)\.([A-Za-z0-9_.-]+)\s*(==|!=)\s*(.+)$/', $clause, $m) === 1) {
-            /** @var 'inputs'|'cluster' $root */
+        if (preg_match('/^(inputs|cluster|requires)\.([A-Za-z0-9_.-]+)\s*(==|!=)\s*(.+)$/', $clause, $m) === 1) {
+            /** @var 'inputs'|'cluster'|'requires' $root */
             $root = $m[1];
             /** @var '=='|'!=' $operator */
             $operator = $m[3];
@@ -147,10 +149,10 @@ final class ExpressionEvaluator
         $operand = ltrim($clause, "! \t");
 
         if (preg_match(self::OPERAND_PATTERN, $operand, $m) !== 1) {
-            throw new InvalidArgumentException("Unsupported condition clause '{$clause}'. Expected inputs.<key> or cluster.<key> comparison.");
+            throw new InvalidArgumentException("Unsupported condition clause '{$clause}'. Expected inputs.<key>, cluster.<key> or requires.<key>.<field> comparison.");
         }
 
-        /** @var 'inputs'|'cluster' $root */
+        /** @var 'inputs'|'cluster'|'requires' $root */
         $root = $m[1];
 
         return [
@@ -182,13 +184,18 @@ final class ExpressionEvaluator
     }
 
     /**
-     * @param  array{type: 'unary'|'compare', root: 'inputs'|'cluster', path: string, negate?: bool, operator?: '=='|'!=', literal?: string|int|float|bool|null}  $clause
+     * @param  array{type: 'unary'|'compare', root: 'inputs'|'cluster'|'requires', path: string, negate?: bool, operator?: '=='|'!=', literal?: string|int|float|bool|null}  $clause
      * @param  array<string, mixed>  $inputs
      * @param  array<string, mixed>  $cluster
+     * @param  array<string, mixed>  $requires
      */
-    private function evaluateClause(array $clause, array $inputs, array $cluster): bool
+    private function evaluateClause(array $clause, array $inputs, array $cluster, array $requires): bool
     {
-        $source = $clause['root'] === 'inputs' ? $inputs : $cluster;
+        $source = match ($clause['root']) {
+            'inputs' => $inputs,
+            'cluster' => $cluster,
+            'requires' => $requires,
+        };
         $actual = $this->resolvePath($source, $clause['path']);
 
         if ($clause['type'] === 'unary') {

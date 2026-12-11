@@ -107,15 +107,23 @@ Cluster backing services provisioned before applying manifests:
   - `optional`: boolean (provision only if Commons provides the capability, e.g. `yopass` S3).
   - `db_secret_template`: optional Go template string for OpenBao static role rotation (`secrets:wire`).
 
-What `app:install` and `app:update` create on the Plex Commons for `source: commons` (skipped when the caller's bindings already name a `database`, `db_index` or `bucket`):
+What `app:install` and `app:update` create on the Plex Commons for `source: commons`: **each app gets its own resource and its own login for every service**, never a shared or admin credential. One handler per kind (`App\Apps\Commons\*Handler`) does it, and it is skipped when the caller's bindings already name a `database`, `db_index`, `bucket` or `index_prefix`.
 
-| Service | Created | Named | The app reads it from |
-|---|---|---|---|
-| `postgres`, `mysql` | A database and its own login (`DatabaseLogins`, ADR 0052) | `<slug>_<instance>`, dashes as underscores | `${credentials_secret}`, key `db-password` |
-| `redis` | A numbered index on the shared Valkey login | Registered as `<slug>_<instance>` | `${requires.redis.db_index}` / `url` |
-| `s3` | A bucket and an S3 key allowed on that bucket only (`StorageLogins`), never the Commons admin key | `<slug>-storage-<instance>` | `${requires.s3.credentials_secret}`, keys `${requires.s3.access_key_key}` / `${requires.s3.secret_key_key}` |
+| `requires` key | Created | Named | Login delivered to | Keys in that Secret |
+|---|---|---|---|---|
+| `database` (with `engines`) | A database and its own login (`DatabaseLogins`, ADR 0052) | `<slug>_<instance>` | `${requires.database.credentials_secret}` (`<name>-database`) | `DB_PASSWORD`, `DATABASE_URL` |
+| `postgres`, `mysql`, `mariadb` (one engine, older packages) | The same | `<slug>_<instance>` | `${credentials_secret}` | `db-password` |
+| `redis` | An index of its own and a login allowed on it only (`RedisLogins`, applied live) | `<slug>_<instance>` | `${requires.redis.credentials_secret}` (`<name>-redis`) | `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_URL` (index included) |
+| `s3` | A bucket and a key allowed on it only (`StorageLogins`), never the Commons admin key | `<slug>-storage-<instance>` | `${requires.s3.credentials_secret}` (`<name>-storage`) | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+| `search` | Not yet: a required one stops the install, an optional one is skipped | `<slug>_<instance>_` index prefix | | |
 
-A required service the Commons doesn't offer stops the install with what to add; an optional one is skipped. On SeaweedFS, an app's **first** install restarts SeaweedFS once to load its new key (a few seconds without S3 for every app on that Commons); Garage grants keys live. `app:remove` keeps all of it (ADR 0024).
+**Choosing a database engine.** `requires.database.engines` lists what the app supports, best first: one or more of `postgres`, `mysql`, `mariadb`, `sqlite`. Install uses the engine the caller binds (`bindings.database.engine`), else the first one the Commons offers. `sqlite` needs no Commons, so the app gets no database login and should keep its data on a volume. Manifests pick their variant with `when: requires.database.engine == 'mysql'`.
+
+**`when:` guards** can read `requires.<key>.enabled`, `.engine` and `.source`. `cluster.has_<key>` says the same as `.enabled`, for older packages.
+
+**Never put a password in a placeholder.** `${requires.<key>.url}` holds no password. An app that takes its address as an argument reads the Secret into an env var and uses `$(REDIS_URL)` in `args:`; Kubernetes expands it.
+
+A required service the Commons doesn't offer stops the install with what to add; an optional one is skipped. On SeaweedFS, an app's **first** install restarts SeaweedFS once to load its new key (a few seconds without S3 for every app on that Commons); Garage grants keys live. Valkey's shared login stays on while any tenant still connects without its own. `app:remove` keeps all of it (ADR 0024).
 
 External backing-service safety rules when `bindings.<service>.source == external`:
 - `app:remove` **never** drops an external database, Redis, or S3 bucket (Commons tenants are only dropped when `source == commons`).
@@ -209,7 +217,7 @@ Only these placeholders are recognized by `ManifestRenderer`; any unknown placeh
 - Inputs & Defaults: `${input:<key>}`, `${defaults_configmap}`, `${custom_env_configmap}`, `${custom_env_secret}`
 - Secrets: `${secret:<key>.name}` (or Secret resource name `${credentials_secret}` + key reference; secret *values* are NEVER interpolated into plain YAML Deployments or ConfigMaps)
 - Labels & Storage: `${labels_yaml}`, `${volume:<key>.name}`, `${volume:<key>.size}`
-- Requires: `${requires.<service>.host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket|db_index|region|credentials_secret|access_key_key|secret_key_key}` (the last three are for `s3`: the Secret holding the app's S3 key and the key names inside it)
+- Requires: `${requires.<service>.host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket|db_index|region|credentials_secret|access_key_key|secret_key_key|engine|index_prefix}` (`credentials_secret` is the app's own login Secret for that service; `access_key_key` / `secret_key_key` name the S3 keys inside it)
 - Wiring & Middleware: `${wiring.vpn.middleware}`, `${wiring.forward_auth.middleware}`, `${ingress.annotations_yaml}`
 - Components: `${components.<name>.memory}`, `${components.<name>.cpu}`
 

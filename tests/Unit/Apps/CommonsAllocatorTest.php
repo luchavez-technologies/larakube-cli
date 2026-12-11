@@ -1,6 +1,9 @@
 <?php
 
 use App\Apps\AppSpec;
+use App\Apps\Commons\DatabaseHandler;
+use App\Apps\Commons\RedisHandler;
+use App\Apps\Commons\StorageHandler;
 use App\Apps\CommonsAllocator;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
@@ -10,7 +13,9 @@ use App\Services\Databases\DatabaseLogin;
 use App\Services\Databases\LoginOwner;
 use App\Services\Databases\LoginResult;
 use App\Services\Kubectl;
+use App\Services\Redis\RedisLogin;
 use App\Services\Storage\StorageLogin;
+use App\Support\Labels;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -58,11 +63,17 @@ function commonsAllocatorFakeCommons(?array $services): void
  */
 function commonsAllocatorWith(array &$logins, ?LoginResult $result = null): CommonsAllocator
 {
-    return new CommonsAllocator(ensureLogin: function ($plex, DatabaseLogin $login) use (&$logins, $result): LoginResult {
-        $logins[] = $login;
+    $ok = fn (): LoginResult => LoginResult::ok(LoginOwner::CLUSTER);
 
-        return $result ?? LoginResult::ok(LoginOwner::CLUSTER);
-    });
+    return new CommonsAllocator(handlers: [
+        'database' => new DatabaseHandler(function ($plex, DatabaseLogin $login) use (&$logins, $result): LoginResult {
+            $logins[] = $login;
+
+            return $result ?? LoginResult::ok(LoginOwner::CLUSTER);
+        }),
+        'redis' => new RedisHandler($ok),
+        's3' => new StorageHandler($ok),
+    ]);
 }
 
 test('a required Postgres gets a login named <slug>_<instance>, delivered to the app credentials Secret', function (): void {
@@ -116,14 +127,17 @@ test('a Commons that lacks a required service names it, and a missing optional o
  */
 function commonsAllocatorWithStorage(array &$storageLogins, ?LoginResult $result = null): CommonsAllocator
 {
-    return new CommonsAllocator(
-        ensureLogin: fn (): LoginResult => LoginResult::ok(LoginOwner::CLUSTER),
-        ensureStorageLogin: function ($plex, StorageLogin $login) use (&$storageLogins, $result): LoginResult {
+    $ok = fn (): LoginResult => LoginResult::ok(LoginOwner::CLUSTER);
+
+    return new CommonsAllocator(handlers: [
+        'database' => new DatabaseHandler($ok),
+        'redis' => new RedisHandler($ok),
+        's3' => new StorageHandler(function ($plex, StorageLogin $login) use (&$storageLogins, $result): LoginResult {
             $storageLogins[] = $login;
 
             return $result ?? LoginResult::ok(LoginOwner::CLUSTER);
-        },
-    );
+        }),
+    ]);
 }
 
 test('S3 gets the app its own bucket and its own key, delivered to its own Secret', function (string $service, StorageDriver $driver): void {
@@ -232,6 +246,102 @@ test('a login that fails stops the install with the failed step and its fix', fu
 
     expect(fn () => $allocator->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  postgres:\n    source: commons"), 'larakube-shared', 'x', [], false))
         ->toThrow(RuntimeException::class, "isn't working (deliver): OpenBao is sealed Fix: larakube openbao:unseal production");
+});
+
+/**
+ * @param  list<RedisLogin>  $redisLogins
+ * @param  list<DatabaseLogin>  $databaseLogins
+ */
+function commonsAllocatorRecording(array &$redisLogins, array &$databaseLogins): CommonsAllocator
+{
+    $ok = fn (): LoginResult => LoginResult::ok(LoginOwner::CLUSTER);
+
+    return new CommonsAllocator(handlers: [
+        'database' => new DatabaseHandler(function ($plex, DatabaseLogin $login) use (&$databaseLogins): LoginResult {
+            $databaseLogins[] = $login;
+
+            return LoginResult::ok(LoginOwner::CLUSTER);
+        }),
+        'redis' => new RedisHandler(function ($plex, RedisLogin $login) use (&$redisLogins): LoginResult {
+            $redisLogins[] = $login;
+
+            return LoginResult::ok(LoginOwner::CLUSTER);
+        }),
+        's3' => new StorageHandler($ok),
+    ]);
+}
+
+test('Redis gets the app its own login on its own index, delivered to its own Secret, with its pods named', function (): void {
+    commonsAllocatorFakeCommons(['redis']);
+    $redisLogins = $databaseLogins = [];
+
+    $bindings = commonsAllocatorRecording($redisLogins, $databaseLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  redis:\n    source: commons", 'chatwoot'), 'larakube-shared', 'support-example-com', [], false);
+
+    expect($redisLogins)->toHaveCount(1)
+        ->and($redisLogins[0]->username)->toBe('chatwoot_support_example_com')
+        ->and($redisLogins[0]->namespace)->toBe('larakube-shared')
+        ->and($redisLogins[0]->secret)->toBe('chatwoot-redis-support-example-com')
+        ->and($redisLogins[0]->redisUrl)->toBeTrue()
+        ->and($redisLogins[0]->podSelector)->toBe(Labels::TOOL.'=chatwoot,'.Labels::INSTANCE.'=support-example-com')
+        ->and($bindings['redis'])->toMatchArray([
+            'source' => 'commons',
+            'db_index' => $redisLogins[0]->index,
+            'user' => 'chatwoot_support_example_com',
+            'credentials_secret' => 'chatwoot-redis-support-example-com',
+        ]);
+});
+
+test('requires.database takes the first listed engine the Commons offers, and its login goes to its own Secret', function (): void {
+    commonsAllocatorFakeCommons(['mysql', 'redis']);
+    $redisLogins = $databaseLogins = [];
+
+    $bindings = commonsAllocatorRecording($redisLogins, $databaseLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  database:\n    engines: [postgres, mysql, sqlite]", 'metabase'), 'larakube-shared', 'bi-example-com', [], false);
+
+    expect($databaseLogins)->toHaveCount(1)
+        ->and($databaseLogins[0]->driver)->toBe(DatabaseDriver::MYSQL)
+        ->and($databaseLogins[0]->deliveries[0]->secret)->toBe('metabase-database-bi-example-com')
+        ->and($databaseLogins[0]->deliveries[0]->passwordKey)->toBe('DB_PASSWORD')
+        ->and($databaseLogins[0]->deliveries[0]->databaseUrl)->toBeTrue()
+        ->and($bindings['database'])->toMatchArray([
+            'engine' => 'mysql',
+            'database' => 'metabase_bi_example_com',
+            'host' => 'mysql.larakube-plex.svc.cluster.local',
+            'port' => '3306',
+            'credentials_secret' => 'metabase-database-bi-example-com',
+        ]);
+});
+
+test('the caller can pick the engine, and SQLite needs no Commons at all', function (): void {
+    commonsAllocatorFakeCommons(['postgres', 'mysql']);
+    $redisLogins = $databaseLogins = [];
+    $spec = commonsAllocatorSpec("  database:\n    engines: [postgres, mysql, sqlite]", 'metabase');
+    $allocator = commonsAllocatorRecording($redisLogins, $databaseLogins);
+
+    $picked = $allocator->allocate(Kubectl::forContext('larakube-test'), $spec, 'larakube-shared', 'x', ['database' => ['engine' => 'mysql']], false);
+    expect($picked['database']['engine'])->toBe('mysql')->and($databaseLogins[0]->driver)->toBe(DatabaseDriver::MYSQL);
+
+    commonsAllocatorFakeCommons(null);
+    $databaseLogins = [];
+    $fallback = $allocator->allocate(Kubectl::forContext('larakube-test'), $spec, 'larakube-shared', 'x', [], false);
+    expect($fallback['database'])->toBe(['source' => 'sqlite', 'engine' => 'sqlite'])->and($databaseLogins)->toBeEmpty();
+});
+
+test('a database with no engine the Commons offers names every engine it could use', function (): void {
+    commonsAllocatorFakeCommons(['redis']);
+    $redisLogins = $databaseLogins = [];
+
+    expect(fn () => commonsAllocatorRecording($redisLogins, $databaseLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  database:\n    engines: [postgres, mariadb]"), 'larakube-shared', 'x', [], false))
+        ->toThrow(RuntimeException::class, "needs postgres or mariadb on the Plex Commons, which doesn't offer it yet");
+});
+
+test('a kind of Commons service this CLI cannot give yet stops a required install and skips an optional one', function (): void {
+    commonsAllocatorFakeCommons(['meilisearch']);
+    $redisLogins = $databaseLogins = [];
+    $allocator = commonsAllocatorRecording($redisLogins, $databaseLogins);
+
+    expect(fn () => $allocator->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  search:\n    source: commons"), 'larakube-shared', 'x', [], false))
+        ->toThrow(RuntimeException::class, "needs search from the Plex Commons, which this LaraKube CLI can't give apps yet")
+        ->and($allocator->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  search:\n    source: commons\n    optional: true"), 'larakube-shared', 'x', [], false))->toBeEmpty();
 });
 
 test('a data install names its Commons tenant exactly as the built-in command does', function (string $slug, string $host): void {

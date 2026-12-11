@@ -205,3 +205,60 @@ test('the Commons Valkey loads the admin login and keeps the default off across 
         ->toContain('echo "user default off"')
         ->toContain('key: '.RedisLogins::ADMIN_PASSWORD_KEY);
 });
+
+/**
+ * A data app in larakube-shared: its login names its pods by label, since other apps share the namespace.
+ *
+ * @param  list<array<string, mixed>>  $pods
+ * @return array<string, mixed>
+ */
+function redisDataAppFakes(array $pods): array
+{
+    return [
+        '*get secret plex-admin*REDIS_ADMIN_PASSWORD*' => Process::result(output: base64_encode('adminpw')),
+        '*get secret plex-redis-users*-o json*' => Process::result(output: (string) json_encode(['data' => [
+            'chatwoot_support_example_com.password' => 'eA==',
+            'chatwoot_support_example_com.db' => base64_encode('5'),
+            'chatwoot_support_example_com.namespace' => base64_encode('larakube-shared'),
+            'chatwoot_support_example_com.secret' => base64_encode('chatwoot-redis-support-example-com'),
+            'chatwoot_support_example_com.selector' => base64_encode('larakube.app/tool=chatwoot,larakube.app/instance=support-example-com'),
+        ]])),
+        '*get secret chatwoot-redis-support-example-com -n larakube-shared*creationTimestamp*' => Process::result(output: '2026-12-11T00:00:00Z'),
+        '*get pods,cronjobs -n larakube-shared -l larakube.app/tool=chatwoot,larakube.app/instance=support-example-com*' => Process::result(output: (string) json_encode(['items' => $pods])),
+        '*get configmap plex-registry*' => Process::result(output: '{"tenants":{"chatwoot_support_example_com":{"redis_index":5}}}'),
+        '*exec -i*deploy/redis*' => Process::result(output: "OK\nOK\nOK\nOK\n"),
+        '*' => Process::result(),
+    ];
+}
+
+/** @return array<string, mixed> */
+function redisDataAppPod(bool $usesLogin): array
+{
+    return [
+        'kind' => 'Pod',
+        'metadata' => ['name' => 'chatwoot-web', 'creationTimestamp' => '2026-12-11T00:05:00Z'],
+        'spec' => ['containers' => [['env' => [['name' => 'REDIS_PASSWORD', 'valueFrom' => ['secretKeyRef' => ['name' => $usesLogin ? 'chatwoot-redis-support-example-com' : 'chatwoot-credentials-support-example-com', 'key' => 'x']]]]]]],
+        'status' => ['phase' => 'Running'],
+    ];
+}
+
+test('a data app login names its pods by label, and its pods reading the login by env count', function (): void {
+    Process::fake(redisDataAppFakes([redisDataAppPod(usesLogin: true)]));
+    expect(redisLoginsService()->syncDefault())->toBeEmpty();
+
+    // Its pods don't read the login yet (an older package): the default login stays open.
+    Process::fake(redisDataAppFakes([redisDataAppPod(usesLogin: false)]));
+    expect(redisLoginsService()->syncDefault())->toBe(['chatwoot_support_example_com']);
+});
+
+test('a data app login records its Secret and pods, and its REDIS_URL carries its index', function (): void {
+    Process::fake(redisLoginsFakes(ownerPassword: 'pw'));
+
+    redisLoginsService()->ensure(new RedisLogin('shop_local', 3, 'larakube-shared', redisUrl: true, secret: 'shop-redis', podSelector: 'larakube.app/tool=shop'));
+
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'patch secret plex-redis-users')
+        && str_contains((string) $p->input, '"shop_local.secret":"'.base64_encode('shop-redis').'"')
+        && str_contains((string) $p->input, '"shop_local.selector":"'.base64_encode('larakube.app/tool=shop').'"'));
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->input, '"name":"shop-redis"')
+        && str_contains((string) $p->input, '"REDIS_URL":"'.base64_encode('redis://shop_local:pw@redis.larakube-plex.svc.cluster.local:6379/3').'"'));
+});

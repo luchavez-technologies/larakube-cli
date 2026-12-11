@@ -1,6 +1,6 @@
 # Data apps get their own Commons resources and logins, then batch 1 (Planka, Metabase, Chatwoot, Resume)
 
-**Status:** Approved 2026-12-11. Step 1 is committed to CLI `develop` (`30e8ab30`, not pushed). Steps 2 and 3 (generalized handlers, engine choice) were approved the same day, after the first version, and are next.
+**Status:** Approved 2026-12-11. Steps 1 to 3 are on CLI `develop` (not pushed): first allocator `30e8ab30`, then handlers, per-app Valkey logins and engine choice. The Yopass `14.8.1` fix is in the Cloud working tree. Next: step 5 (Cloud), then the release in step 6.
 **Parent plan:** [`apps-as-data.md`](apps-as-data.md) (the "Gap found" and "Batch 1" sections).
 **Spans:** the LaraKube CLI (engine), the runner (release only), LaraKube Cloud (requirement kinds and app packages). A pointer lives in `cloud/plans/active/data-app-commons-allocation.md`.
 
@@ -93,17 +93,19 @@
   - full suite passing.
 - The Yopass package fix (own S3 key, package `14.8.1`) is in the Cloud working tree, not committed.
 
-### 2. Generalize into handlers, with per-app Valkey logins (LaraKube CLI)
+### 2. Generalize into handlers, with per-app Valkey logins (LaraKube CLI): done
 
 - Add the `CommonsHandler` contract and the `DatabaseHandler`, `RedisHandler` and `StorageHandler` classes. They move step 1's code into the handlers.
-- `RedisHandler` adds a `RedisLogins` login (decision 2).
+- `RedisHandler` adds a `RedisLogins` login (decision 2). `RedisLogin` gained `podSelector`: data apps share `larakube-shared`, so `RedisLogins` finds a data app's pods by its tool and instance labels (not by the namespace's `laravel-secrets`) before it turns the shared login off. A data app's Secret holds `REDIS_USERNAME`, `REDIS_PASSWORD` and `REDIS_URL` (index included).
+- Found on the way: `app:update` deep-merged a saved Commons binding into a new external one, so a rebind to RDS kept the Commons Secret name. A service whose `source` changes now starts from the new binding alone.
+- Found on the way: `app:install` never set cluster facts, so Yopass's `when: cluster.has_s3` was always false. The renderer now sets `cluster.has_<key>` and `requires.<key>.enabled|engine|source` from the bindings.
 - The renderer reads the binding a handler returns, and keeps the old aliases (decision 5).
 - `AppSchema` accepts `database`, `search` and `engines`.
 - Tests:
   - each handler: create, reuse on reinstall, failed check with its fix, caller bindings untouched;
   - the old keys still render the same manifests (the five pilots' parity test stays green with no package change).
 
-### 3. Database engine choice (LaraKube CLI)
+### 3. Database engine choice (LaraKube CLI): done
 
 - `requires.database.engines`, picked as in decision 4.
 - SQLite gets a volume.

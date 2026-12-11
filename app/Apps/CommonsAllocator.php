@@ -2,50 +2,57 @@
 
 namespace App\Apps;
 
-use App\Enums\DatabaseDriver;
+use App\Apps\Commons\CommonsHandler;
+use App\Apps\Commons\CommonsRequest;
+use App\Apps\Commons\DatabaseHandler;
+use App\Apps\Commons\RedisHandler;
+use App\Apps\Commons\StorageHandler;
 use App\Enums\StorageDriver;
-use App\Services\Databases\DatabaseLogin;
-use App\Services\Databases\DatabaseLogins;
-use App\Services\Databases\LoginDelivery;
-use App\Services\Databases\LoginResult;
 use App\Services\Kubectl;
 use App\Services\PlexService;
-use App\Services\Storage\StorageLogin;
-use App\Services\Storage\StorageLogins;
 use Closure;
 use RuntimeException;
 
 /**
- * Creates what a data app declares under `requires` on the Plex Commons: a database login
- * (through DatabaseLogins, ADR 0052), a Redis index, and a bucket with its own S3 key
- * (through StorageLogins, never the Commons admin key). Databases and Redis are named
- * AppSpec::commonsTenant(), the same `<slug>_<instance>` the built-in commands use, so
- * installing over a live install finds its data. Safe to run any number of times.
+ * Gives a data app what it declares under `requires` on the Plex Commons: for each service its
+ * own resource and its own login (ADR 0048 amendment). This class only picks the Commons service
+ * for each requirement and hands it to that kind's CommonsHandler. Safe to run any number of times.
  */
 final class CommonsAllocator
 {
-    /** The Commons services a data app can be given, and the database engine behind each. */
-    private const DATABASES = ['postgres' => DatabaseDriver::POSTGRESQL, 'mysql' => DatabaseDriver::MYSQL];
+    /** Each `requires` key and the kind of Commons service it asks for. */
+    public const KINDS = [
+        'database' => 'database',
+        'postgres' => 'database',
+        'mysql' => 'database',
+        'mariadb' => 'database',
+        'redis' => 'redis',
+        's3' => 's3',
+        'search' => 'search',
+        'meilisearch' => 'search',
+    ];
+
+    /** The engines `requires.database.engines` may list. SQLite is a file, not a Commons service. */
+    public const DATABASE_ENGINES = ['postgres', 'mysql', 'mariadb', 'sqlite'];
 
     /** @var Closure(Kubectl): PlexService */
     private readonly Closure $plexFor;
 
-    /** @var Closure(PlexService, DatabaseLogin, bool): LoginResult */
-    private readonly Closure $ensureLogin;
-
-    /** @var Closure(PlexService, StorageLogin): LoginResult */
-    private readonly Closure $ensureStorageLogin;
+    /** @var array<string, CommonsHandler> */
+    private readonly array $handlers;
 
     /**
      * @param  (Closure(Kubectl): PlexService)|null  $plexFor
-     * @param  (Closure(PlexService, DatabaseLogin, bool): LoginResult)|null  $ensureLogin
-     * @param  (Closure(PlexService, StorageLogin): LoginResult)|null  $ensureStorageLogin
+     * @param  array<string, CommonsHandler>  $handlers  Per kind, to replace a default (tests).
      */
-    public function __construct(?Closure $plexFor = null, ?Closure $ensureLogin = null, ?Closure $ensureStorageLogin = null)
+    public function __construct(?Closure $plexFor = null, array $handlers = [])
     {
         $this->plexFor = $plexFor ?? static fn (Kubectl $kubectl): PlexService => new PlexService($kubectl->context);
-        $this->ensureLogin = $ensureLogin ?? static fn (PlexService $plex, DatabaseLogin $login, bool $local): LoginResult => (new DatabaseLogins($plex, $local))->ensure($login);
-        $this->ensureStorageLogin = $ensureStorageLogin ?? static fn (PlexService $plex, StorageLogin $login): LoginResult => (new StorageLogins($plex))->ensure($login);
+        $this->handlers = $handlers + [
+            'database' => new DatabaseHandler,
+            'redis' => new RedisHandler,
+            's3' => new StorageHandler,
+        ];
     }
 
     /**
@@ -57,7 +64,7 @@ final class CommonsAllocator
      */
     public function allocate(Kubectl $kubectl, AppSpec $spec, string $namespace, string $instance, array $bindings, bool $localCluster): array
     {
-        $wanted = $this->commonsServices($spec, $bindings);
+        $wanted = $this->wanted($spec, $bindings);
         if ($wanted === []) {
             return $bindings;
         }
@@ -65,149 +72,106 @@ final class CommonsAllocator
         $plex = ($this->plexFor)($kubectl);
         $commons = $plex->commonsSpec();
         $offered = $commons === null ? [] : $plex->enabledCommonsServices($commons);
-        $tenant = $spec->commonsTenant($instance);
 
-        foreach ($wanted as $service => $optional) {
-            $storage = $service === 's3' ? $this->storageDriver($offered) : null;
+        foreach ($wanted as $key => [$kind, $candidates, $optional]) {
+            $service = $this->firstOffered($candidates, $offered);
 
-            if ($service === 's3' ? $storage === null : ! in_array($service, $offered, true)) {
+            if ($service === null) {
                 if ($optional) {
                     continue;
                 }
 
+                $what = $kind === 'database' ? implode(' or ', $candidates) : $key;
+
                 throw new RuntimeException($commons === null
-                    ? "{$spec->name} needs the Plex Commons ({$service}). Install Plex Commons on this server first."
-                    : "{$spec->name} needs {$service} on the Plex Commons, which doesn't offer it yet. Add it on the Plex Commons page first.");
+                    ? "{$spec->name} needs the Plex Commons ({$what}). Install Plex Commons on this server first."
+                    : "{$spec->name} needs {$what} on the Plex Commons, which doesn't offer it yet. Add it on the Plex Commons page first.");
             }
 
-            $bindings[$service] = match ($service) {
-                'postgres', 'mysql' => $this->databaseLogin($plex, $spec, self::DATABASES[$service], $namespace, $instance, $tenant, $localCluster),
-                'redis' => $this->redisIndex($plex, $tenant),
-                's3' => $this->storageLogin($plex, $spec, $storage, $namespace, $instance),
-            } + ($bindings[$service] ?? []);
+            if ($service === 'sqlite') {
+                $bindings[$key] = ['source' => 'sqlite', 'engine' => 'sqlite'] + ($bindings[$key] ?? []);
+
+                continue;
+            }
+
+            $handler = $this->handlers[$kind] ?? null;
+            if ($handler === null) {
+                if ($optional) {
+                    continue;
+                }
+
+                throw new RuntimeException("{$spec->name} needs {$key} from the Plex Commons, which this LaraKube CLI can't give apps yet.");
+            }
+
+            $bindings[$key] = $handler->allocate(new CommonsRequest($plex, $spec, $key, $service, $namespace, $instance, $localCluster)) + ($bindings[$key] ?? []);
         }
 
         return $bindings;
     }
 
     /**
-     * The Commons services this app needs allocated, mapped to whether each is optional.
+     * The requirements to allocate, as key => [kind, Commons services in order of preference, optional].
      *
      * @param  array<string, array<string, mixed>>  $bindings
-     * @return array<string, bool>
+     * @return array<string, array{0: string, 1: list<string>, 2: bool}>
      */
-    private function commonsServices(AppSpec $spec, array $bindings): array
+    private function wanted(AppSpec $spec, array $bindings): array
     {
         $wanted = [];
 
-        foreach ($spec->requires as $service => $requirement) {
-            $source = (string) ($bindings[$service]['source'] ?? $requirement['source'] ?? 'commons');
-            if ($source !== 'commons') {
+        foreach ($spec->requires as $key => $requirement) {
+            $kind = self::KINDS[$key] ?? null;
+            $binding = $bindings[$key] ?? [];
+            $source = (string) ($binding['source'] ?? $requirement['source'] ?? 'commons');
+
+            if ($kind === null || $source !== 'commons') {
                 continue;
             }
-
-            $optional = (bool) ($requirement['optional'] ?? false);
 
             // The caller already chose where this lives (for example Cloud adopting a live install).
-            if (isset($bindings[$service]['database']) || isset($bindings[$service]['db_index']) || isset($bindings[$service]['bucket'])) {
+            if (isset($binding['database']) || isset($binding['db_index']) || isset($binding['bucket']) || isset($binding['index_prefix'])) {
                 continue;
             }
 
-            if (isset(self::DATABASES[$service]) || $service === 'redis' || $service === 's3') {
-                $wanted[$service] = $optional;
-            }
+            $wanted[$key] = [$kind, $this->candidates($key, $kind, $requirement, $binding), (bool) ($requirement['optional'] ?? false)];
         }
 
         return $wanted;
     }
 
-    /** @return array<string, mixed> */
-    private function databaseLogin(PlexService $plex, AppSpec $spec, DatabaseDriver $driver, string $namespace, string $instance, string $tenant, bool $localCluster): array
-    {
-        $login = new DatabaseLogin(
-            driver: $driver,
-            database: $tenant,
-            role: $tenant,
-            deliveries: [new LoginDelivery(
-                namespace: $namespace,
-                secret: $spec->tokenName('credentials', $instance),
-                passwordKey: 'db-password',
-            )],
-        );
-
-        $result = ($this->ensureLogin)($plex, $login, $localCluster);
-        if (! $result->ok) {
-            $fix = $result->fix !== null ? " Fix: {$result->fix}" : '';
-
-            throw new RuntimeException("The {$driver->getLabel()} login for '{$tenant}' isn't working ({$result->failedStep}): {$result->reason}{$fix}");
-        }
-
-        $plex->registerTenantDatabase($tenant, $driver);
-
-        return ['source' => 'commons', 'database' => $tenant, 'user' => $tenant];
-    }
-
-    /** @return array<string, mixed> */
-    private function redisIndex(PlexService $plex, string $tenant): array
-    {
-        $index = $plex->allocateRedisIndex($tenant);
-        if ($index === null) {
-            throw new RuntimeException("The Plex Commons has no free Redis index left for '{$tenant}'.");
-        }
-
-        return ['source' => 'commons', 'db_index' => $index];
-    }
-
     /**
-     * The app's own bucket and an S3 key allowed on it alone, delivered to its own Secret.
+     * The Commons services that can meet a requirement, best first. A database lists its engines
+     * (the caller's `engine` wins); object storage takes whichever backend the Commons runs.
      *
-     * @return array<string, mixed>
+     * @param  array<string, mixed>  $requirement
+     * @param  array<string, mixed>  $binding
+     * @return list<string>
      */
-    private function storageLogin(PlexService $plex, AppSpec $spec, StorageDriver $driver, string $namespace, string $instance): array
+    private function candidates(string $key, string $kind, array $requirement, array $binding): array
     {
-        $bucket = $spec->commonsBucket($instance);
-
-        $created = $plex->createBucket($driver, $bucket);
-        if (! $created->successful()) {
-            $output = trim($created->errorOutput().$created->output());
-            $lines = explode("\n", $output);
-
-            throw new RuntimeException("Could not create the storage bucket '{$bucket}' on the Plex Commons: ".end($lines));
+        if (isset($binding['engine']) && is_string($binding['engine']) && $binding['engine'] !== '') {
+            return [$binding['engine']];
         }
 
-        $plex->registerTenantStorage($bucket, $driver);
-
-        $secret = $spec->tokenName('storage', $instance);
-        $result = ($this->ensureStorageLogin)($plex, new StorageLogin($driver, $bucket, $namespace, $secret));
-        if (! $result->ok) {
-            $fix = $result->fix !== null ? " Fix: {$result->fix}" : '';
-
-            throw new RuntimeException("The storage key for '{$bucket}' isn't working ({$result->failedStep}): {$result->reason}{$fix}");
-        }
-
-        $endpoints = $plex->s3Endpoints($driver);
-
-        return [
-            'source' => 'commons',
-            'bucket' => $bucket,
-            'host' => $driver->value.'.'.PlexService::NAMESPACE.'.svc.cluster.local',
-            'port' => (string) $driver->port(),
-            'internal_url' => $endpoints['internal'],
-            'public_url' => $endpoints['public'],
-            'credentials_secret' => $secret,
-        ];
+        return match ($kind) {
+            'database' => $key === 'database'
+                ? array_values(array_map(strval(...), (array) ($requirement['engines'] ?? ['postgres'])))
+                : [$key],
+            's3' => array_map(static fn (StorageDriver $driver): string => $driver->value, StorageDriver::cases()),
+            'search' => ['meilisearch'],
+            default => [$key],
+        };
     }
 
     /**
-     * The Commons storage backend a data app's bucket goes on: the first one the Commons runs.
-     *
+     * @param  list<string>  $candidates
      * @param  list<string>  $offered
      */
-    private function storageDriver(array $offered): ?StorageDriver
+    private function firstOffered(array $candidates, array $offered): ?string
     {
-        foreach (StorageDriver::cases() as $driver) {
-            if (in_array($driver->commonsServiceName(), $offered, true)) {
-                return $driver;
+        foreach ($candidates as $candidate) {
+            if ($candidate === 'sqlite' || in_array($candidate, $offered, true)) {
+                return $candidate;
             }
         }
 

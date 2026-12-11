@@ -174,6 +174,19 @@ final class AppSchema
             return;
         }
 
+        foreach ($spec->requires as $key => $requirement) {
+            if (! array_key_exists('engines', $requirement)) {
+                continue;
+            }
+
+            $engines = $requirement['engines'];
+            if ($key !== 'database') {
+                $errors[] = "requires.{$key}.engines is only for requires.database.";
+            } elseif (! is_array($engines) || $engines === [] || array_diff($engines, CommonsAllocator::DATABASE_ENGINES) !== []) {
+                $errors[] = 'requires.database.engines must list one or more of: '.implode(', ', CommonsAllocator::DATABASE_ENGINES).'.';
+            }
+        }
+
         $defaultEnvKeys = $spec->declaredDefaultEnvKeys();
 
         foreach ($spec->manifestFiles() as $entry) {
@@ -253,7 +266,7 @@ final class AppSchema
             || preg_match('/^input:[A-Za-z0-9_.-]+$/', $token) === 1
             || preg_match('/^secret:[A-Za-z0-9_.-]+\.name$/', $token) === 1
             || preg_match('/^volume:[A-Za-z0-9_.-]+\.(?:name|size)$/', $token) === 1
-            || preg_match('/^requires\.[a-z0-9_]+\.(?:host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket|db_index|region|credentials_secret|access_key_key|secret_key_key)$/', $token) === 1
+            || preg_match('/^requires\.[a-z0-9_]+\.(?:host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket|db_index|region|credentials_secret|access_key_key|secret_key_key|engine|index_prefix)$/', $token) === 1
             || preg_match('/^wiring\.(?:vpn|forward_auth)\.middleware$/', $token) === 1
             || preg_match('/^components\.[A-Za-z0-9_.-]+\.(?:memory|cpu)$/', $token) === 1;
     }
