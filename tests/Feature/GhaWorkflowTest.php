@@ -112,6 +112,22 @@ test('a WordPress workflow installs composer but never sets up Node or audits np
         ->toContain('npm audit');
 });
 
+test('an npm workflow audits the lock file without installing packages, and other package managers still install', function (): void {
+    $npm = new ConfigData(name: 'test-app');
+    $npm->setPackageManager(PackageManager::NPM);
+    $pnpm = new ConfigData(name: 'test-app');
+    $pnpm->setPackageManager(PackageManager::PNPM);
+
+    $npmWorkflow = view('k8s.cloud-pilot-deploy', ghaViewData(['config' => $npm]))->render();
+    $pnpmWorkflow = view('k8s.cloud-pilot-deploy', ghaViewData(['config' => $pnpm]))->render();
+
+    expect($npmWorkflow)->toContain('npm audit')
+        ->not->toContain('Install Node dependencies')
+        ->not->toContain("cache: 'npm'")
+        ->and($pnpmWorkflow)->toContain('Install Node dependencies')
+        ->toContain("cache: 'pnpm'");
+});
+
 test('GHA workflow generation uses correct literal injection syntax', function (): void {
     $workflowContent = view('k8s.cloud-pilot-deploy', ghaViewData())->render();
 
@@ -354,5 +370,6 @@ test('the CI test step makes a throwaway APP_KEY, so no key is committed and a p
     $parsed = Symfony\Component\Yaml\Yaml::parse(view('k8s.cloud-pilot-deploy', ghaViewData(['audit' => ['withTests' => true]]))->render());
     $step = collect($parsed['jobs']['build']['steps'])->firstWhere('name', '🧪 Application tests');
 
-    expect($step['run'])->toContain('APP_KEY="base64:$(php -r \'echo base64_encode(random_bytes(32));\')" php artisan test');
+    expect($step['run'])->toContain('APP_KEY="base64:$(php -r \'echo base64_encode(random_bytes(32));\')" php artisan test')
+        ->toContain('$([ -d vendor/brianium/paratest ] && echo --parallel)');
 });

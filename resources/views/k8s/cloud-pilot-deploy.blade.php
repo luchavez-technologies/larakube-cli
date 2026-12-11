@@ -80,15 +80,21 @@ jobs:
       - name: 📦 Install Composer dependencies
         run: composer install --optimize-autoloader --no-interaction --no-progress --ignore-platform-reqs
 @if($config->framework !== \App\Enums\AppFramework::WORDPRESS)
+@php($npm = $config->getPackageManager() === \App\Enums\PackageManager::NPM)
 
       - name: 🟢 Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '24'
+@unless($npm)
           cache: '{{ $config->getPackageManager()->value }}'
+@endunless
+@unless($npm)
+      {{-- npm audit reads package-lock.json alone, so npm projects skip the install; the image builds its own. --}}
 
       - name: 🛠 Install Node dependencies
         run: {!! $config->getPackageManager()->installCommand() !!}
+@endunless
 @endif
 @if($audit['dependencyAudit'])
 
@@ -142,7 +148,8 @@ jobs:
       - name: 🧪 Application tests
         # The .env above holds public values only, and a stock phpunit.xml sets no APP_KEY. A throwaway
         # key made for this run lets the suite encrypt, with nothing committed for a secret scanner to flag.
-        run: APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')" php artisan test
+        # Parallel when the app has paratest, which `php artisan test --parallel` needs.
+        run: APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')" php artisan test $([ -d vendor/brianium/paratest ] && echo --parallel)
 @endif
 @if($config->usesWayfinder())
 

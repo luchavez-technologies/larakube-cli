@@ -428,7 +428,9 @@ test('mail status strips adminPassword and mail create-account masks password fr
     $logText = implode("\n", $lines);
     $createResult = (array) json_decode($jsonLine, true);
 
-    expect($createExit)->toBe(0)
+    // A failure names the command's own error and output, instead of an undefined 'credentials' key.
+    expect($createResult)->toHaveKey('credentials', message: 'cloud:suite:run output: '.$rawCreateOutput)
+        ->and($createExit)->toBe(0)
         ->and($createResult['credentials']['kind'])->toBe('mailbox_created')
         ->and($createResult['credentials']['email'])->toBe('bob@example.com')
         ->and(strlen((string) $createResult['credentials']['password']))->toBeGreaterThanOrEqual(20)
