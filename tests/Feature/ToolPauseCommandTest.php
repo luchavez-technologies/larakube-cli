@@ -41,7 +41,7 @@ function toolPauseCluster(?array &$calls, int $liveReplicas, ?int $pausedAnnotat
 function toolPauseRegistry(): FakeToolRegistry
 {
     return FakeToolRegistry::install([[
-        'tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n',
+        'tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'engine' => 'windmill',
     ]]);
 }
 
@@ -49,19 +49,19 @@ test('tool:pause records the live replica count and scales to zero', function ()
     toolPauseCluster($calls, liveReplicas: 3);
     toolPauseRegistry();
 
-    $this->artisan('tool:pause production --domain=flow.example.com --context=ctx')->assertExitCode(0);
+    $this->artisan('tool:pause production --domain=jobs.example.com --context=ctx')->assertExitCode(0);
 
     expect($calls)->toHaveCount(2)
-        ->and($calls[0])->toContain('annotate deployment n8n-flow-example-com -n larakube-shared larakube.app/paused-replicas=')
+        ->and($calls[0])->toContain('annotate deployment windmill-jobs-example-com -n larakube-shared larakube.app/paused-replicas=')
         ->and($calls[0])->toContain('--overwrite')
-        ->and($calls[1])->toContain('scale deployment/n8n-flow-example-com -n larakube-shared --replicas=0');
+        ->and($calls[1])->toContain('scale deployment/windmill-jobs-example-com -n larakube-shared --replicas=0');
 });
 
 test('tool:pause on an already-paused tool is a no-op', function (): void {
     toolPauseCluster($calls, liveReplicas: 0);
     toolPauseRegistry();
 
-    $this->artisan('tool:pause production --domain=flow.example.com --context=ctx')->assertExitCode(0);
+    $this->artisan('tool:pause production --domain=jobs.example.com --context=ctx')->assertExitCode(0);
 
     expect($calls)->toBe([]);
 });
@@ -70,27 +70,27 @@ test('tool:resume restores the remembered replica count and clears the marker', 
     toolPauseCluster($calls, liveReplicas: 0, pausedAnnotation: 3);
     toolPauseRegistry();
 
-    $this->artisan('tool:resume production --domain=flow.example.com --context=ctx')->assertExitCode(0);
+    $this->artisan('tool:resume production --domain=jobs.example.com --context=ctx')->assertExitCode(0);
 
     expect($calls)->toHaveCount(2)
-        ->and($calls[0])->toContain('scale deployment/n8n-flow-example-com -n larakube-shared --replicas=3')
-        ->and($calls[1])->toContain('annotate deployment n8n-flow-example-com -n larakube-shared larakube.app/paused-replicas-');
+        ->and($calls[0])->toContain('scale deployment/windmill-jobs-example-com -n larakube-shared --replicas=3')
+        ->and($calls[1])->toContain('annotate deployment windmill-jobs-example-com -n larakube-shared larakube.app/paused-replicas-');
 });
 
 test('tool:resume with no remembered count defaults to 1', function (): void {
     toolPauseCluster($calls, liveReplicas: 0, pausedAnnotation: null);
     toolPauseRegistry();
 
-    $this->artisan('tool:resume production --domain=flow.example.com --context=ctx')->assertExitCode(0);
+    $this->artisan('tool:resume production --domain=jobs.example.com --context=ctx')->assertExitCode(0);
 
-    expect($calls[0])->toContain('scale deployment/n8n-flow-example-com -n larakube-shared --replicas=1');
+    expect($calls[0])->toContain('scale deployment/windmill-jobs-example-com -n larakube-shared --replicas=1');
 });
 
 test('tool:resume on an already-running tool is a no-op', function (): void {
     toolPauseCluster($calls, liveReplicas: 2);
     toolPauseRegistry();
 
-    $this->artisan('tool:resume production --domain=flow.example.com --context=ctx')->assertExitCode(0);
+    $this->artisan('tool:resume production --domain=jobs.example.com --context=ctx')->assertExitCode(0);
 
     expect($calls)->toBe([]);
 });

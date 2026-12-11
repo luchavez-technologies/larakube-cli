@@ -34,14 +34,12 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // is excluded for the OPPOSITE reason — see its own dedicated test:
     // chat-synapse never gains an instance suffix, even when one is given.
     $expected = [
-        'umami' => 'umami', 'twenty' => 'twenty',
+        'twenty' => 'twenty',
         'ocis' => 'ocis', 'glitchtip' => 'glitchtip',
-        'n8n' => 'n8n', 'metabase' => 'metabase',
-        'kutt' => 'kutt', 'stalwart' => 'stalwart', 'grafana' => 'grafana',
+        'stalwart' => 'stalwart', 'grafana' => 'grafana',
         'outline' => 'outline', 'vaultwarden' => 'vaultwarden', 'sendrec' => 'sendrec',
         'openbao' => 'openbao', 'teable' => 'teable', 'documenso' => 'documenso',
-        'zitadel' => 'zitadel', 'chatwoot' => 'chatwoot', 'planka' => 'planka',
-        'kuma' => 'kuma', 'bulwark' => 'bulwark',
+        'zitadel' => 'zitadel', 'bulwark' => 'bulwark',
         'external-dns' => 'external-dns', 'headlamp' => 'headlamp', 'livekit' => 'livekit',
         'penpot' => 'penpot-backend',
     ];

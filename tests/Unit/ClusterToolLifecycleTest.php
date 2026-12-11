@@ -103,7 +103,7 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
     );
 
     expect($noPlex)->toEqualCanonicalizing([
-        'matrix', 'ocis', 'glitchtip', 'n8n', 'windmill', 'forgejo', 'metabase', 'zitadel',
+        'matrix', 'ocis', 'glitchtip', 'windmill', 'forgejo', 'zitadel',
         'grafana', 'netbird',
     ]);
 
@@ -143,24 +143,6 @@ test('deploymentName() matches the actual Deployment name each tool\'s own manif
         ->and(ClusterTool::NETBIRD->deploymentName())->toBe('netbird');
 });
 
-test('tasks (Planka) does not claim OIDC wiring — it was removed from the OSS edition', function (): void {
-    ssoRegistered();
-    // Regression guard, inverted from the original: TaskTool used to claim
-    // HasOidcWiring with a working '/oidc-callback' redirect path, correct
-    // for the version pinned at the time (v2.1.1). Confirmed live 2026-08-16
-    // against the real v2.1.1 vs v2.2.1 docker-compose.yml/server source
-    // (not just docs.planka.cloud, which is run by PLANKA Software GmbH and
-    // still documents OIDC as if current): OIDC/SSO was deliberately removed
-    // from PLANKA Community in v2.2.0 and moved to PLANKA Pro (paid). We
-    // upgraded to v2.2.1 for its 2FA feature and a real path-traversal CVE
-    // fix (CWE-22, local file storage — which is what we use), so the OIDC
-    // wiring was dropped rather than left as dead config nothing reads.
-    // If TaskTool ever re-implements HasOidcWiring, it means either Planka
-    // brought OIDC back to Community, or PLANKA Pro is intentionally in use
-    // — verify against the real pinned version's source before trusting it.
-    expect(ClusterTool::PLANKA->vendor())->not->toBeInstanceOf(App\Contracts\HasOidcWiring::class);
-});
-
 test('directus SSO carries a license caveat, pocketbase does not', function (): void {
     ssoRegistered();
     // Directus v12 moved SSO/OIDC out of its free Core tier (MSCL license,
@@ -176,7 +158,7 @@ test('only DIRECTUS carries an SSO license caveat', function (): void {
     ssoRegistered();
     // Confirms the full 2026-08 SSO audit's conclusion: every other tool's
     // oidcEnv() is either free (Grafana, Vaultwarden, Outline, Documenso,
-    // Kutt, Teable, oCIS, Forgejo) or has no license-gated integration at
+    // Teable, oCIS, Forgejo) or has no license-gated integration at
     // all (Sendrec is ForwardAuth-gated, not a caveat case). A new caveat
     // showing up here unexpectedly means this test needs updating alongside
     // whatever tool just grew a paywalled SSO tier.
@@ -217,8 +199,8 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     ssoRegistered();
     // Deliberately narrower than supportsMultipleInstances() above: that
     // method's `true` default means "no known architectural blocker", not
-    // "already built". Only the Data and Flow engines, NOTES, CRM, PENPOT,
-    // YOPASS and SIGN actually resolve --domain to a specific registered
+    // "already built". Only the Data and Flow engines, NOTES, CRM, PENPOT
+    // and SIGN actually resolve --domain to a specific registered
     // instance before tearing it down today — every other tool's teardown()
     // hardcodes fixed resource names and would silently ignore --domain,
     // deleting the one real installation regardless of what host was
@@ -230,19 +212,11 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
         ClusterTool::OUTLINE,
         ClusterTool::TWENTY,
         ClusterTool::PENPOT,
-        ClusterTool::YOPASS,
         ClusterTool::DOCUMENSO,
-        ClusterTool::N8N, ClusterTool::WINDMILL,
-        ClusterTool::KUTT,
-        ClusterTool::UMAMI,
+        ClusterTool::WINDMILL,
         ClusterTool::TEABLE,
-        ClusterTool::PLANKA,
-        ClusterTool::KUMA,
-        ClusterTool::METABASE,
         ClusterTool::GLITCHTIP,
-        ClusterTool::CHATWOOT,
         ClusterTool::SENDREC,
-        ClusterTool::RESUME,
         ClusterTool::OCIS,
         ClusterTool::ERPNEXT,
     ];
@@ -424,7 +398,7 @@ test('a migrated tool never keeps its category on any resource name', function (
 });
 
 test('remove and show commands name the tool, and the engine when there is more than one', function (): void {
-    expect(ClusterTool::YOPASS->removeCommand())->toBe('yopass:remove')
+    expect(ClusterTool::WINDMILL->removeCommand())->toBe('windmill:remove')
         ->and(ClusterTool::DIRECTUS->removeCommand())->toBe('directus:remove')
         ->and(ClusterTool::POCKETBASE->removeCommand())->toBe('pocketbase:remove')
         ->and(ClusterTool::OUTLINE->showCommand())->toBe('outline:show');
@@ -439,5 +413,5 @@ test('every tool describes itself for its card', function (): void {
     }
 
     expect(ClusterTool::MATRIX->stack())->toContain('Synapse')
-        ->and(ClusterTool::YOPASS->stack())->toBeEmpty();
+        ->and(ClusterTool::HEADLAMP->stack())->toBeEmpty();
 });

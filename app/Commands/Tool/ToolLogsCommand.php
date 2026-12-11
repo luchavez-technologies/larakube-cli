@@ -31,7 +31,7 @@ class ToolLogsCommand extends Command
 
     protected $signature = 'tool:logs
         {environment=local : Environment to tail logs from}
-        {--tool= : App or tool slug to tail logs for (e.g. kuma, n8n)}
+        {--tool= : App or tool slug to tail logs for (e.g. grafana, windmill)}
         {--context= : Target a specific kube-context}
         {--domain= : Target a specific registered instance by domain/host}
         {--tail=100 : Number of lines to show from the end of the logs}
@@ -58,7 +58,7 @@ class ToolLogsCommand extends Command
                 'tool',
                 fn () => text(label: 'Which tool or app should tail logs for?', required: true),
                 'the tool or app to tail logs for',
-                '--tool=kuma',
+                '--tool=grafana',
             );
         } catch (MissingFlagException $e) {
             if ($json) {

@@ -10,7 +10,7 @@ test('Plex Commons and every Cluster Tool resolve to a template app, by slug and
     expect(TemplateApp::find('plex')?->folder)->toBe('plex')
         ->and(TemplateApp::find('plex')?->tool)->toBeNull()
         ->and(TemplateApp::forFolder('plex')?->slug)->toBe('plex')
-        ->and(TemplateApp::find('n8n')?->tool)->toBe(ClusterTool::N8N)
+        ->and(TemplateApp::find('windmill')?->tool)->toBe(ClusterTool::WINDMILL)
         ->and(TemplateApp::forFolder('wordpress')?->slug)->toBe('wordpress')
         ->and(TemplateApp::find('nope'))->toBeNull();
 });
@@ -43,7 +43,7 @@ test('Cluster Tool release manifests emit cpu_request and memory_request matchin
     expect($services)->not->toBeEmpty()
         ->and($sumCpu)->toBe($measured['cpu_millicores'])
         ->and($sumMemMi)->toBe((int) ceil($measured['memory_bytes'] / 1_048_576));
-})->with(['pocketbase', 'n8n', 'supabase']);
+})->with(['pocketbase', 'windmill', 'supabase']);
 
 test('Cluster Tool release manifests include Cloud-safe install options schema', function (): void {
     $digests = Mockery::mock(ImageDigestResolver::class);
@@ -51,10 +51,10 @@ test('Cluster Tool release manifests include Cloud-safe install options schema',
 
     $builder = app(ReleaseManifestBuilder::class);
 
-    $n8n = $builder->build(TemplateApp::find('n8n'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
-    $n8nKeys = array_column($n8n, 'key');
-    expect($n8nKeys)->toContain('db', 'proxied', 'vpnOnly')
-        ->and($n8nKeys)->not->toContain('noPlex');
+    $ocis = $builder->build(TemplateApp::find('ocis'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
+    $ocisKeys = array_column($ocis, 'key');
+    expect($ocisKeys)->toContain('db', 'proxied', 'vpnOnly')
+        ->and($ocisKeys)->not->toContain('noPlex');
 
     $supabase = collect($builder->build(TemplateApp::find('supabase'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [])->keyBy('key');
     expect($supabase->get('noRealtime')['savesMemoryMb'] ?? null)->toBe(256)

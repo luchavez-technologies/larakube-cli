@@ -355,36 +355,40 @@ test('app:wire configures external Okta OIDC via discovery and displays Redirect
         ->toBe('smtp.example.com');
 });
 
-test('app:export scaffolds starter app.yaml for built-in pilot tools', function (): void {
-    $out = TemporaryDirectory::make()->deleteWhenDestroyed()->path().'/exported';
-
-    $this->artisan("app:export n8n --output={$out}")->assertExitCode(0);
-
-    expect("{$out}/app.yaml")->toBeFile()
-        ->and("{$out}/manifests/shared.yaml")->toBeFile()
-        ->and(file_get_contents("{$out}/app.yaml"))->toContain('slug: n8n')
-        ->and(file_get_contents("{$out}/app.yaml"))->toContain('N8N_UNVERIFIED_PACKAGES_ENABLED');
-});
-
-test('SMTP static values are written whether a package puts them beside vars or, as published n8n and Kutt do, inside it', function (string $slug, array $static): void {
+test('SMTP static values are written whether a package puts them beside vars or inside it', function (string $smtpYaml): void {
     FakeKubectl::install();
-    $appsRoot = dirname(base_path()).'/cloud/database/data/apps';
-    if (! is_dir("{$appsRoot}/{$slug}")) {
-        $this->markTestSkipped('Cloud app packages directory not present.');
-    }
+    $spec = AppSpec::fromYaml(<<<YAML
+schema: 1
+name: Photon
+slug: photon
+version: 1.4.0
+category: media
+description: Photo gallery
+namespace: larakube-shared
+images:
+  photon:
+    repository: example/photon
+    tag: 1.4.0
+components:
+  - name: photon
+manifests:
+  - file: manifests/shared.yaml
+wiring:
+  smtp:
+{$smtpYaml}
+YAML);
 
     $wired = app(AppLifecycleManager::class)->wireSmtp(
         Kubectl::forContext('larakube-test'),
-        AppSpec::fromDirectory("{$appsRoot}/{$slug}"),
+        $spec,
         'mail-example-com',
         'larakube-shared',
         ['host' => 'smtp.example.com', 'port' => '465', 'user' => 'mailer', 'password' => 'pw'],
         restart: false,
     );
 
-    expect($wired['data'])->toMatchArray($static);
+    expect($wired['data'])->toMatchArray(['PHOTON_MAIL_SECURE' => 'true', 'SMTP_HOST' => 'smtp.example.com']);
 })->with([
-    'inside vars (n8n 2.47.7)' => ['n8n', ['N8N_EMAIL_MODE' => 'smtp', 'N8N_SMTP_SSL' => 'true', 'N8N_SMTP_STARTTLS' => 'false']],
-    'inside vars (Kutt 3.2.6)' => ['kutt', ['MAIL_SECURE' => 'true']],
-    'beside vars (Planka)' => ['planka', ['SMTP_SECURE' => 'true']],
+    'beside vars' => ["    static:\n      PHOTON_MAIL_SECURE: \"true\"\n    vars:\n      host: SMTP_HOST"],
+    'inside vars' => ["    vars:\n      host: SMTP_HOST\n      static:\n        PHOTON_MAIL_SECURE: \"true\""],
 ]);

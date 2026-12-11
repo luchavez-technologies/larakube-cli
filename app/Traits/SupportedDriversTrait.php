@@ -54,11 +54,10 @@ trait SupportedDriversTrait
         return match ($subject) {
             ClusterTool::ERPNEXT => [DatabaseDriver::MARIADB, DatabaseDriver::MYSQL],
             ClusterTool::MATRIX => [DatabaseDriver::POSTGRESQL],
-            ClusterTool::PLANKA, ClusterTool::OUTLINE,
-            ClusterTool::TWENTY, ClusterTool::DOCUMENSO, ClusterTool::CHATWOOT,
-            ClusterTool::KUTT, ClusterTool::UMAMI,
-            ClusterTool::N8N, ClusterTool::WINDMILL, ClusterTool::TEABLE, ClusterTool::GLITCHTIP,
-            ClusterTool::FORGEJO, ClusterTool::METABASE, ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
+            ClusterTool::OUTLINE,
+            ClusterTool::TWENTY, ClusterTool::DOCUMENSO,
+            ClusterTool::WINDMILL, ClusterTool::TEABLE, ClusterTool::GLITCHTIP,
+            ClusterTool::FORGEJO, ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
             default => DatabaseDriver::cases(),
         };
     }
@@ -83,8 +82,8 @@ trait SupportedDriversTrait
         }
 
         return match ($subject) {
-            ClusterTool::PLANKA, ClusterTool::OUTLINE,
-            ClusterTool::CHATWOOT, ClusterTool::KUTT, ClusterTool::N8N, ClusterTool::WINDMILL,
+            ClusterTool::OUTLINE,
+            ClusterTool::WINDMILL,
             ClusterTool::FORGEJO => [CacheDriver::REDIS],
             default => CacheDriver::cases(),
         };

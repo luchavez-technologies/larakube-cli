@@ -330,8 +330,7 @@ final class AppLifecycleManager
         $secretName = $spec->tokenName('smtp', $instance);
         $data = [];
 
-        // `static` sits beside `vars`. Kutt 3.2.6 and n8n 2.47.7 were signed with it inside `vars`,
-        // and a signed release can't change, so both places are read.
+        // `static` sits beside `vars` or, in a signed release, inside it, so both places are read.
         $static = (array) ($smtpConfig['static'] ?? []) + (array) ($smtpConfig['vars']['static'] ?? []);
         foreach ($static as $k => $v) {
             $data[(string) $k] = (string) $v;

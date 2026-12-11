@@ -22,7 +22,7 @@ apps/<slug>/
 | Field | Type | Required | Description |
 |:--|:--|:--|:--|
 | `schema` | `integer` | Yes | Format version. Must be `1`. |
-| `name` | `string` | Yes | Human display name (e.g. `n8n`). |
+| `name` | `string` | Yes | Human display name (e.g. `Photon`). |
 | `slug` | `string` | Yes | Lowercase URL/registry key (`[a-z0-9-]+`), matching directory name. |
 | `version` | `string` | Yes | SemVer release version (ADR 0046, e.g. `1.0.0`). |
 | `category` | `string` | Yes | Store/catalog category (`automation`, `data`, `analytics`, `security`, etc.). |
@@ -30,7 +30,7 @@ apps/<slug>/
 | `description` | `string` | Yes | Plain-language summary shown in Cloud and `tool:catalog`. |
 | `multi_instance_group` | `string\|null` | No | Optional collision group (e.g. `data` so `pocketbase`, `directus`, `wordpress` do not collide on host/instance). |
 | `breaking` | `boolean` | No | Marks major/breaking upgrades (default `false`) so Cloud/CLI prompts for or runs a pre-upgrade backup. |
-| `upgrade_notes` | `string\|null` | No | Operator warning shown before applying an upgrade (e.g. n8n 2.x → 3.0 setting changes). |
+| `upgrade_notes` | `string\|null` | No | Operator warning shown before applying an upgrade (e.g. a major release that changes a setting's default). |
 
 ---
 
@@ -41,9 +41,9 @@ Map of logical image keys to digest-pinned container references:
 
 ```yaml
 images:
-  n8n:
-    repository: n8nio/n8n
-    tag: 2.47.7
+  photon:
+    repository: example/photon
+    tag: 1.4.0
     digest: sha256:... # mandatory in published releases
 ```
 
@@ -67,9 +67,9 @@ Runtime configuration keys stored in a ConfigMap (`${name}-defaults`) that opera
 
 ```yaml
 settings:
-  - key: N8N_UNVERIFIED_PACKAGES_ENABLED
-    label: Allow unverified community nodes
-    help: Lets n8n install and load community nodes n8n has not reviewed.
+  - key: PHOTON_ALLOW_UPLOADS
+    label: Allow uploads
+    help: Lets signed-in users upload new photos.
     type: boolean # boolean | number | string
     default: "true"
     unit: null
@@ -104,7 +104,7 @@ Cluster backing services provisioned before applying manifests:
   - `sqlite_alternative`: boolean when `--db=sqlite` / `--no-plex` bypasses Commons DB.
   - `roles`: optional post-create PostgreSQL roles/grants (for `windmill`).
   - `buckets`: single string or map `{ public: ..., private: ... }` for S3 multi-bucket apps.
-  - `optional`: boolean (provision only if Commons provides the capability, e.g. `yopass` S3).
+  - `optional`: boolean (provision only if Commons provides the capability, e.g. an S3 bucket that only enables thumbnails).
   - `db_secret_template`: optional Go template string for OpenBao static role rotation (`secrets:wire`).
 
 What `app:install` and `app:update` create on the Plex Commons for `source: commons`: **each app gets its own resource and its own login for every service**, never a shared or admin credential. One handler per kind (`App\Apps\Commons\*Handler`) does it, and it is skipped when the caller's bindings already name a `database`, `db_index`, `bucket` or `index_prefix`.
@@ -133,7 +133,7 @@ External backing-service safety rules when `bindings.<service>.source == externa
 ### `components`
 Workloads owned by the app (used by `tool:pause`, `tool:resume`, `tool:list`, capacity checks, and logs):
 
-- `name`: Deployment base stem (e.g. `n8n` → `${name}`).
+- `name`: Deployment base stem (e.g. `photon` → `${name}`).
 - `hidden`: boolean (default `false`).
 - `auto_used`: boolean (default `false`).
 - `resources`: `{ requests: { cpu, memory }, limits?: { cpu, memory } }`.
@@ -141,7 +141,7 @@ Workloads owned by the app (used by `tool:pause`, `tool:resume`, `tool:list`, ca
 ### `hosts`
 Engine-generated Ingress definitions (supporting `--vpn-only`, `--proxied`, `--alias`, and `forward_auth`):
 
-- `prefix`: default subdomain prefix (e.g. `n8n`).
+- `prefix`: default subdomain prefix (e.g. `Photon`).
 - `port`: Service port (e.g. `5678`).
 - `paths`: list of HTTP paths (default `[/]`).
 - `websocket`: boolean (default `false`).
@@ -252,47 +252,36 @@ During local development before publishing or signing to Cloud, test releases di
 
 ---
 
-## 7. Complete Example: `n8n`
+## 7. Complete Example: `photon`
 
-Rendered names, labels, ConfigMaps, Secrets, PVCs, probes, resources, ports, and env vars below match `App\Tools\N8n` and `resources/views/k8s/n8n/*.blade.php` verbatim for zero-drift live adoption.
+`photon` is a fictional photo-gallery app, used here only to show every section working together. Names, labels, ConfigMaps, Secrets, PVCs, probes, resources, ports, and env vars follow the contract in sections 3 to 5.
 
-### `apps/n8n/app.yaml`
+### `apps/photon/app.yaml`
 
 ```yaml
 schema: 1
-name: n8n
-slug: n8n
+name: Photon
+slug: photon
 version: 1.0.0
-category: automation
-icon: "\u26A1"
-description: Workflow Automation
+category: media
+description: Photo gallery
 
 images:
-  n8n:
-    repository: n8nio/n8n
-    tag: 2.47.7
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # resolved at publish
-  runners:
-    repository: docker.io/n8nio/runners
-    tag: 2.47.7
+  photon:
+    repository: example/photon
+    tag: 1.4.0
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # resolved at publish
 
 inputs:
   - key: db
     label: Database Engine
-    description: Choose storage backend for n8n workflows and executions
+    description: Choose storage backend for the gallery index
     type: select
     required: true
     default: postgres
     options:
       postgres: PostgreSQL (Plex Commons)
       sqlite: SQLite (Embedded, lightweight, 0 extra DB RAM)
-  - key: no_plex
-    label: Bypass Plex Commons and use local SQLite storage
-    type: toggle
-    default: false
-    saves_memory_mb: 256
-    hidden: true
   - key: vpn_only
     label: Restrict ingress to NetBird VPN
     type: toggle
@@ -303,59 +292,49 @@ inputs:
     default: false
 
 settings:
-  - key: N8N_UNVERIFIED_PACKAGES_ENABLED
-    label: Allow unverified community nodes
-    help: Lets n8n install and load community nodes n8n has not reviewed. n8n 3.0 turns this off by default; nodes already installed stop loading when it is off.
+  - key: PHOTON_ALLOW_UPLOADS
+    label: Allow uploads
+    help: Lets signed-in users upload new photos.
     type: boolean
     default: "true"
-  - key: N8N_RUNNERS_TASK_TIMEOUT
-    label: Code node time limit
-    help: How long one Code node may run before n8n stops it. n8n 3.0 lowers the default to 60 seconds.
+  - key: PHOTON_THUMBNAIL_TIMEOUT
+    label: Thumbnail time limit
+    help: How long one thumbnail may take before Photon gives up on it.
     type: number
-    default: "300"
+    default: "30"
     unit: seconds
 
 env:
-  N8N_UNVERIFIED_PACKAGES_ENABLED: "true"
-  N8N_RUNNERS_TASK_TIMEOUT: "300"
-  N8N_COMPRESSION_NODE_MAX_DECOMPRESSED_SIZE_BYTES: "268435456"
-  N8N_COMPRESSION_NODE_MAX_ZIP_ENTRIES: "1000"
+  PHOTON_ALLOW_UPLOADS: "true"
+  PHOTON_THUMBNAIL_TIMEOUT: "30"
 
 secrets:
-  - name: encryption-key
+  - name: session-key
     kind: random_string
     length: 32
-    reuse_existing: true
-  - name: db-password
-    kind: password
-    length: 24
-    reuse_existing: true
-  - name: runners-auth-token
-    kind: random_string
-    length: 48
     reuse_existing: true
 
 requires:
   postgres:
     source: commons
-    when: "inputs.db == 'postgres' && !inputs.no_plex"
+    when: "inputs.db == 'postgres'"
     sqlite_alternative: true
     databases:
-      - n8n
+      - photon
 
 components:
-  - name: n8n
+  - name: photon
     resources:
       requests:
         cpu: 100m
-        memory: 512Mi
+        memory: 256Mi
       limits:
-        cpu: 1000m
-        memory: 1Gi
+        cpu: 500m
+        memory: 512Mi
 
 hosts:
-  - prefix: n8n
-    port: 5678
+  - prefix: photon
+    port: 8080
     paths: ["/"]
     promptable: true
 
@@ -365,15 +344,13 @@ wiring:
     deployment: "${name}"
     secret: "${name}-smtp"
     static:
-      N8N_EMAIL_MODE: smtp
-      N8N_SMTP_SSL: "true"
-      N8N_SMTP_STARTTLS: "false"
+      PHOTON_MAIL_SECURE: "true"
     vars:
-      host: N8N_SMTP_HOST
-      port: N8N_SMTP_PORT
-      user: N8N_SMTP_USER
-      password: N8N_SMTP_PASS
-      from: N8N_SMTP_SENDER
+      host: PHOTON_SMTP_HOST
+      port: PHOTON_SMTP_PORT
+      user: PHOTON_SMTP_USER
+      password: PHOTON_SMTP_PASS
+      from: PHOTON_SMTP_SENDER
   vpn:
     middleware_name: "${name}-vpn-only"
 
@@ -385,26 +362,25 @@ health:
     - "${name}"
   probe:
     type: tcp
-    port: 5678
+    port: 8080
 
 backup:
   volumes:
-    - component: n8n
+    - component: photon
       claim: "${volume:storage.name}"
-      paths: ["/home/node/.n8n"]
+      paths: ["/var/lib/photon"]
   databases:
-    - n8n
+    - photon
 
 access:
   url: "https://${host}"
-  notes: "Create the owner account on first visit — n8n has no seeded admin."
+  notes: "Create the owner account on first visit."
 
 manifests:
   - file: manifests/shared.yaml
-  - file: manifests/ingress.yaml
 ```
 
-### `apps/n8n/manifests/shared.yaml`
+### `apps/photon/manifests/shared.yaml`
 
 ```yaml
 apiVersion: v1
@@ -415,10 +391,8 @@ metadata:
   labels:
     ${labels_yaml}
 data:
-  N8N_UNVERIFIED_PACKAGES_ENABLED: "${env.N8N_UNVERIFIED_PACKAGES_ENABLED}"
-  N8N_RUNNERS_TASK_TIMEOUT: "${env.N8N_RUNNERS_TASK_TIMEOUT}"
-  N8N_COMPRESSION_NODE_MAX_DECOMPRESSED_SIZE_BYTES: "${env.N8N_COMPRESSION_NODE_MAX_DECOMPRESSED_SIZE_BYTES}"
-  N8N_COMPRESSION_NODE_MAX_ZIP_ENTRIES: "${env.N8N_COMPRESSION_NODE_MAX_ZIP_ENTRIES}"
+  PHOTON_ALLOW_UPLOADS: "${env.PHOTON_ALLOW_UPLOADS}"
+  PHOTON_THUMBNAIL_TIMEOUT: "${env.PHOTON_THUMBNAIL_TIMEOUT}"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -442,7 +416,6 @@ metadata:
   labels:
     app: ${name}
     ${labels_yaml}
-    ${deployment_storage_label_yaml}
 spec:
   replicas: 1
   strategy:
@@ -456,11 +429,9 @@ spec:
         app: ${name}
         ${labels_yaml}
     spec:
-      securityContext:
-        fsGroup: 1000
       containers:
-        - name: n8n
-          image: ${image:n8n}
+        - name: photon
+          image: ${image:photon}
           envFrom:
             - configMapRef:
                 name: ${defaults_configmap}
@@ -469,73 +440,36 @@ spec:
             - secretRef:
                 name: ${custom_env_secret}
           env:
-            - name: N8N_ENCRYPTION_KEY
+            - name: PHOTON_SESSION_KEY
               valueFrom:
                 secretKeyRef:
                   name: ${credentials_secret}
-                  key: encryption-key
-            - name: N8N_HOST
+                  key: session-key
+            - name: PHOTON_HOST
               value: ${host}
-            - name: N8N_PROTOCOL
-              value: https
-            - name: N8N_WEBHOOK_URL
-              value: https://${host}/
-            - name: N8N_EDITOR_BASE_URL
-              value: https://${host}/
-            - name: N8N_RUNNERS_MODE
-              value: external
-            - name: N8N_RUNNERS_AUTH_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: ${credentials_secret}
-                  key: runners-auth-token
-            ${db_env_yaml}
           ports:
-            - containerPort: 5678
+            - containerPort: 8080
               name: http
           resources:
             requests:
               cpu: 100m
-              memory: 512Mi
+              memory: 256Mi
             limits:
-              cpu: 1000m
-              memory: 1Gi
-          startupProbe:
-            tcpSocket:
-              port: 5678
-            periodSeconds: 10
-            timeoutSeconds: 5
-            failureThreshold: 30
+              cpu: 500m
+              memory: 512Mi
           readinessProbe:
             tcpSocket:
-              port: 5678
-            initialDelaySeconds: 10
+              port: 8080
+            initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:
             tcpSocket:
-              port: 5678
+              port: 8080
             initialDelaySeconds: 15
             periodSeconds: 10
           volumeMounts:
             - name: storage
-              mountPath: /home/node/.n8n
-        - name: runners
-          image: ${image:runners}
-          env:
-            - name: N8N_RUNNERS_TASK_BROKER_URI
-              value: http://127.0.0.1:5679
-            - name: N8N_RUNNERS_AUTH_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: ${credentials_secret}
-                  key: runners-auth-token
-          resources:
-            requests:
-              cpu: 50m
-              memory: 128Mi
-            limits:
-              cpu: 1000m
-              memory: 1Gi
+              mountPath: /var/lib/photon
       volumes:
         - name: storage
           persistentVolumeClaim:
@@ -553,36 +487,9 @@ spec:
     app: ${name}
   ports:
     - protocol: TCP
-      port: 5678
-      targetPort: 5678
+      port: 8080
+      targetPort: 8080
   type: ClusterIP
 ```
 
-### `apps/n8n/manifests/ingress.yaml`
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: ${name}
-  namespace: ${namespace}
-  labels:
-    ${labels_yaml}
-  annotations:
-    ${ingress.annotations_yaml}
-spec:
-  rules:
-    - host: ${host}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: ${name}
-                port:
-                  number: 5678
-  tls:
-    - hosts:
-        - ${host}
-```
+The engine generates the `Ingress` from `hosts:`, so this app ships no `manifests/ingress.yaml`.

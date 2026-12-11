@@ -43,9 +43,24 @@ class CloudAppsRemoveCommand extends Command
         $result = ['success' => false, 'app' => $app, 'host' => null, 'error' => null];
 
         try {
+            $app !== 'plex' || throw new InvalidArgumentException('LaraKube Cloud cannot remove plex.');
+            $tool = ClusterTool::tryFrom($app);
+            if ($tool === null) {
+                $this->removeDataApp($app, $result);
+
+                $result['success']
+                    ? $this->laraKubeInfo("✅ Removed {$app}.")
+                    : $this->laraKubeError((string) $result['error']);
+
+                if ($json) {
+                    $this->jsonOutput($result);
+                }
+
+                return $result['success'] ? 0 : 1;
+            }
+
             ($app !== 'plex' && in_array($app, CloudAppsInstallCommand::APPS, true))
                 || throw new InvalidArgumentException("LaraKube Cloud cannot remove {$app}.");
-            $tool = ClusterTool::from($app);
             $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
 
             $arguments = ['environment' => 'production', '--context' => $context, '--force' => true, '--no-interaction' => true];
@@ -85,5 +100,38 @@ class CloudAppsRemoveCommand extends Command
         }
 
         return $result['success'] ? 0 : 1;
+    }
+
+    /**
+     * A slug that is not a built-in tool is a declarative data app: remove it with app:remove, which
+     * finds the install in the cluster's registry.
+     *
+     * @param  array<string, mixed>  $result
+     */
+    private function removeDataApp(string $app, array &$result): void
+    {
+        if (preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/', $app) !== 1) {
+            throw new InvalidArgumentException("{$app} is not a valid app slug.");
+        }
+
+        $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
+        $arguments = ['environment' => 'production', '--app' => $app, '--context' => $context, '--force' => true, '--no-interaction' => true];
+
+        $domain = strtolower(trim((string) $this->option('domain')));
+        if ($domain !== '') {
+            if (preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain) !== 1) {
+                throw new InvalidArgumentException("{$domain} is not a valid host.");
+            }
+            $arguments['--domain'] = $domain;
+            $result['host'] = $domain;
+        }
+        if (! $this->option('purge')) {
+            $arguments['--keep-data'] = true;
+        }
+
+        $output = new MaskedLogOutput($this->output);
+        $exit = Artisan::call('app:remove', $arguments, $output);
+        $result['success'] = $exit === 0;
+        $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch(), 'The removal did not finish.');
     }
 }

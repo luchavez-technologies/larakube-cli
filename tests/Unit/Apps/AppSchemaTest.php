@@ -90,17 +90,17 @@ YAML;
 
 test('validates a well-formed app definition with OIDC and settings', function (): void {
     $yaml = minimalValidAppYaml([
-        'slug' => 'n8n',
+        'slug' => 'photon',
         'extra' => <<<'YAML'
 settings:
-  - key: N8N_RUNNERS_TASK_TIMEOUT
+  - key: PHOTON_TASK_TIMEOUT
     label: Task Timeout
     help: Seconds per task
     type: number
     default: "300"
 wiring:
   oidc:
-    redirect_path: /rest/oauth2-credential/callback
+    redirect_path: /auth/callback
 YAML,
     ]);
 
@@ -117,7 +117,7 @@ spec:
   template:
     spec:
       containers:
-        - name: n8n
+        - name: photon
           image: ${image:app}
           envFrom:
             - configMapRef:
@@ -127,7 +127,7 @@ spec:
             - secretRef:
                 name: ${custom_env_secret}
           env:
-            - name: N8N_HOST
+            - name: PHOTON_HOST
               value: ${host}
 YAML;
 

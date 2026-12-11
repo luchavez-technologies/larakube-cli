@@ -26,13 +26,13 @@ use Symfony\Component\Process\Exception\ProcessTimedOutException;
  * the env/context boilerplate was hand-copied into every command instead of
  * shared:
  *
- *   - tool:init --tool=grafana, tool:init --tool=openbao, tool:init --tool=glitchtip, tool:init --tool=kuma, and tool:init --tool=forgejo built
+ *   - tool:init --tool=grafana, tool:init --tool=openbao, tool:init --tool=glitchtip, and tool:init --tool=forgejo built
  *     their kubectl from the raw --context option ONLY, on both deploy and
  *     remove — never resolving it from the {environment} argument at all. So
  *     `tool:init --tool=grafana production` (no explicit --context) silently applied
  *     manifests to whatever the ambient current kube-context happened to be,
  *     not production's actual saved cluster target.
- *   - tool:init --tool=metabase got deploy right but skipped context
+ *   - tool:init --tool=windmill got deploy right but skipped context
  *     resolution entirely on --remove, same bug, narrower blast radius.
  *   - Every tool's remove path ran its steps via `withSpin(..., fn () =>
  *     Process::run(...))` with no return, so a failed step correctly painted
@@ -60,7 +60,7 @@ trait DeploysClusterTool
      * target (environments.{env}.cloud, read from .larakube.local.json) —
      * falling back to the ambient context only when no target was ever
      * captured for that environment, same as the tools that already got this
-     * right (tool:init --tool=stalwart, tool:init --tool=n8n, tool:init --tool=teable, tool:init --tool=vaultwarden).
+     * right (tool:init --tool=stalwart, tool:init --tool=windmill, tool:init --tool=teable, tool:init --tool=vaultwarden).
      */
     protected function resolveToolContext(string $env, ?string $explicitContext = null): ?string
     {

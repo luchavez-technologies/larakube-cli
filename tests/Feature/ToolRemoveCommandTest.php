@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Process;
 
 /**
  * `{tool}:remove {environment}` replaces `{tool}:init --remove`. These cover
- * the behaviour the shared base owns for all 24 tools, plus the per-tool
+ * the behaviour the shared base owns for all 23 tools, plus the per-tool
  * teardown details that were previously only exercised through the init
  * command's --remove branch.
  */
@@ -35,14 +35,14 @@ test('every tool has a remove command and none of them still accept --remove on 
 });
 
 /**
- * A registered n8n instance at flow.example.com, as the live cluster reports
+ * A registered windmill instance at jobs.example.com, as the live cluster reports
  * it to App\Services\Kubectl (quoted arguments).
  */
 function flowRemoveFakes(array $extra = [], bool $bundled = false): array
 {
-    $deployment = 'n8n-flow-example-com';
+    $deployment = 'windmill-jobs-example-com';
 
-    return [...registeredToolRemoveFakes('n8n:remove', 'flow-example-com', 'flow.example.com'),
+    return [...registeredToolRemoveFakes('windmill:remove', 'jobs-example-com', 'jobs.example.com'),
         "*get deployment/{$deployment} *-o json*" => Process::result(output: json_encode([
             'kind' => 'Deployment',
             'metadata' => ['name' => $deployment, 'labels' => $bundled ? ['luchtech.dev/storage' => 'bundled'] : []],
@@ -54,44 +54,35 @@ function flowRemoveFakes(array $extra = [], bool $bundled = false): array
     ];
 }
 
-test('n8n:remove keeps the database, the encryption key and the data volume by default', function (): void {
+test('windmill:remove keeps the database, the encryption key and the data volume by default', function (): void {
     Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')]));
 
-    $this->artisan('n8n:remove local --force')
+    $this->artisan('windmill:remove local --force')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database')
-        ->expectsOutputToContain('Removing n8n resources...')
+        ->expectsOutputToContain('Removing Windmill resources...')
         ->expectsOutputToContain('Its data (database, files and volumes) was kept.');
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'delete deployment/n8n-flow-example-com service/n8n-flow-example-com ingress/n8n-flow-example-com secret/n8n-smtp-flow-example-com')
-        && str_contains($p->command, 'middleware/n8n-vpn-only-flow-example-com'));
-    Process::assertNotRan(fn ($p) => str_contains($p->command, 'secret/n8n-secrets-')
+    Process::assertRan(fn ($p) => str_contains($p->command, 'delete deployment/windmill-jobs-example-com service/windmill-jobs-example-com ingress/windmill-jobs-example-com secret/windmill-smtp-jobs-example-com')
+        && str_contains($p->command, 'middleware/windmill-vpn-only-jobs-example-com'));
+    Process::assertNotRan(fn ($p) => str_contains($p->command, 'secret/windmill-secrets-')
         || str_contains($p->command, 'persistentvolumeclaim/'));
 });
 
-test('n8n:remove also deletes the custom env overlay', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')]));
-
-    $this->artisan('n8n:remove local --force')->assertExitCode(0);
-
-    Process::assertRan(fn ($p) => str_contains($p->command, 'configmap/n8n-custom-flow-example-com')
-        && str_contains($p->command, 'secret/n8n-custom-flow-example-com'));
-});
-
-test('n8n:remove --purge drops only the engine it ran, and its key and volume', function (): void {
+test('windmill:remove --purge drops only the engine it ran, and its key and volume', function (): void {
     Process::fake(flowRemoveFakes([
         '*exec *' => Process::result(output: 'dropped'),
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('n8n:remove local --force --purge')
+    $this->artisan('windmill:remove local --force --purge')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Dropping database 'n8n_flow_example_com' from Plex Commons")
-        ->doesntExpectOutputToContain("Dropping database 'windmill")
-        ->expectsOutputToContain('Removing n8n data volume and keys...');
+        ->expectsOutputToContain("Dropping database 'windmill_jobs_example_com' from Plex Commons")
+        ->doesntExpectOutputToContain("Dropping database 'other")
+        ->expectsOutputToContain('Removing Windmill data volumes and keys...');
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'persistentvolumeclaim/n8n-storage-flow-example-com')
-        && str_contains($p->command, 'secret/n8n-secrets-flow-example-com'));
+    Process::assertRan(fn ($p) => str_contains($p->command, 'persistentvolumeclaim/windmill-db-storage-jobs-example-com')
+        && str_contains($p->command, 'secret/windmill-secrets-jobs-example-com'));
 });
 
 test('an unreachable Postgres is reported as unreachable, not as a missing database', function (): void {
@@ -101,8 +92,8 @@ test('an unreachable Postgres is reported as unreachable, not as a missing datab
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('n8n:remove local --force --purge')
-        ->expectsOutputToContain("Could not check whether Commons database 'n8n_flow_example_com' exists")
+    $this->artisan('windmill:remove local --force --purge')
+        ->expectsOutputToContain("Could not check whether Commons database 'windmill_jobs_example_com' exists")
         ->doesntExpectOutputToContain('nothing to drop');
 });
 
@@ -113,28 +104,28 @@ test('a database the probe confirms is absent is reported as nothing to drop', f
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('n8n:remove local --force --purge')
-        ->expectsOutputToContain("No Commons database named 'n8n_flow_example_com' — nothing to drop.")
+    $this->artisan('windmill:remove local --force --purge')
+        ->expectsOutputToContain("No Commons database named 'windmill_jobs_example_com' — nothing to drop.")
         ->doesntExpectOutputToContain('Could not check whether');
 });
 
-test('n8n:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
+test('windmill:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
     Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], bundled: true));
 
-    $this->artisan('n8n:remove local --force --purge')
+    $this->artisan('windmill:remove local --force --purge')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database');
 });
 
-test('n8n:remove --domain removes only that host\'s instance', function (): void {
+test('windmill:remove --domain removes only that host\'s instance', function (): void {
     Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')]));
 
-    $this->artisan('n8n:remove local --force --domain=flow.example.com')->assertExitCode(0);
+    $this->artisan('windmill:remove local --force --domain=jobs.example.com')->assertExitCode(0);
 
-    // Every name a delete touches belongs to flow.example.com's instance.
+    // Every name a delete touches belongs to jobs.example.com's instance.
     Process::assertNotRan(fn ($p) => str_contains($p->command, ' delete ')
         && preg_match_all('#\b(?:deployment|service|ingress|secret|persistentvolumeclaim|middleware)/([a-z0-9-]+)#', $p->command, $m) > 0
-        && collect($m[1])->contains(fn (string $name) => ! str_ends_with($name, '-flow-example-com')));
+        && collect($m[1])->contains(fn (string $name) => ! str_ends_with($name, '-jobs-example-com')));
 });
 
 test('a failed database drop does not delete the OpenBao static role for a still-live tenant', function (): void {
@@ -144,7 +135,7 @@ test('a failed database drop does not delete the OpenBao static role for a still
     // to drop a database with active connections and the tenant being
     // --purge'd is normally still live at that moment. That orphaned
     // OpenBao's rotation for a tenant that kept running fine. Confirmed live
-    // 2026-08-23 on 4 tools (stalwart, record_sendrec, resume_reactive,
+    // 2026-08-23 on 3 tools (stalwart, record_sendrec,
     // sheet's role) — see plans/completed/openbao-static-role-coverage.md.
     Process::fake(flowRemoveFakes([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
@@ -154,7 +145,7 @@ test('a failed database drop does not delete the OpenBao static role for a still
         '*' => Process::result(output: ''),
     ]));
 
-    $this->artisan('n8n:remove local --force --purge');
+    $this->artisan('windmill:remove local --force --purge');
 
     // deleteStaticRole() only ever reaches OpenBao via a port-forward — none
     // should have been attempted for either database once their drops failed.
@@ -228,7 +219,7 @@ test('a failed delete exits non-zero instead of reporting success', function ():
         '* delete *' => Process::result(output: '', errorOutput: 'forbidden', exitCode: 1),
     ]));
 
-    $this->artisan('n8n:remove local --force')
+    $this->artisan('windmill:remove local --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('failed to remove');
 });

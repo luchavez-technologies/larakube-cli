@@ -135,7 +135,7 @@ test('tool:show renders JSON and human details for an installed data app', funct
 test('tool:rebind moves a data app to a new host without changing its instance stem and blocks host collisions', function (): void {
     $fake = FakeKubectl::install();
     FakeToolRegistry::install([
-        ['tool' => 'kuma', 'instance' => 'kuma-example-com', 'host' => 'taken.example.com'],
+        ['tool' => 'outline', 'instance' => 'outline-example-com', 'host' => 'taken.example.com'],
     ]);
 
     $appDir = makePhase1cDataApp();

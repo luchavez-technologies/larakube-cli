@@ -120,7 +120,7 @@ test('crm does not claim OIDC wiring — Twenty paywalls SSO behind its paid Org
     // dynamic identity-provider id: /auth/oidc/login/:identityProviderId,
     // not a fixed path) for a feature self-hosted Twenty can't actually use
     // without a paid license, CrmTool drops HasOidcWiring entirely — same
-    // pattern as Planka/Tasks (see ClusterToolLifecycleTest). sso:wire now
+    // pattern as any tool without a licence-free OIDC tier. sso:wire now
     // refuses cleanly via hasSsoWire() instead of registering a Zitadel
     // client Twenty could never honor.
     expect(ClusterTool::TWENTY->vendor())->not->toBeInstanceOf(App\Contracts\HasOidcWiring::class)

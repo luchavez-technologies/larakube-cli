@@ -148,7 +148,7 @@ Cloud must never offer an install the runner can't finish:
 
 **What stays the same on staging and production:**
 - **Kuma on `demo-server`** has no requirements, so an update only re-renders it.
-- **Built-in installs** are untouched: the new code runs only for `app:install` and `app:update`.
+- **Built-in installs** are untouched by steps 1 to 7. Step 8 then removes the built-in code for every packaged app.
 - **Releases already published** stay valid (decision 5).
 
 ### 7. Batch 1 packages (LaraKube Cloud)
@@ -169,13 +169,50 @@ For **Planka, Metabase, Chatwoot and Resume**, in `cloud/database/data/apps/<slu
 - The translation is mechanical, so a cheaper model (Sonnet) drafts it. Claude reviews the diff and runs the parity test.
 - Owner check on production: install each on `demo-server`, open it, remove it.
 
-### 8. Follow-ups, each its own small plan
+### 8. Extract, leave nothing in the LaraKube CLI
+
+An app that ships as a Cloud package has no other copy. Owner's rule: no backup copy in the CLI, no fallback.
+
+- **Cloud never falls back.** A data release the runner doesn't trust stops the install with `ReleaseNotInstallable`; the failed operation shows that reason. Done in Cloud.
+- **Delete the nine apps' built-in code** (Kuma, Umami, Kutt, Yopass, n8n, Planka, Metabase, Chatwoot, Resume), in one commit:
+  - `app/Commands/<Name>/*` (`init`, `logs`, `remove`, `show`);
+  - `resources/views/k8s/<slug>/*`;
+  - their vendor classes, `ClusterTool` cases and every match arm on them, traits used only by them, and their entries in `SharedClusterService`, `ToolFootprint` and `ToolInitCommands`;
+  - their runner allow-list and smoke entries, and anything in Desktop that calls their verbs;
+  - their built-in tests. `PilotGoldenAdoptionDiffTest` goes: it only compared against the Blade. Each package keeps a render test of its own output instead.
+- **Every other app follows in batches:** package it and delete its CLI code in the same commit, never one without the other.
+- **Until the local cache exists,** a CLI-only or Desktop-only user can't install these apps. Installed apps keep running.
+- **Order:** lands after the runner adopted in step 6, since staging and production use the built-in path until then.
+
+### 9. Infrastructure leaves too
+
+"Everything" includes infrastructure: OpenBao, Zitadel, NetBird, Plex Commons, monitoring, Traefik and the rest.
+- **To Cloud:** every manifest, image pin and piece of install logic.
+- **Stays in the LaraKube CLI:** only generic engine code that reveals no template, such as the OpenBao API client behind `pushClusterSecret()` / `secrets:wire`, the Zitadel API calls `sso:wire` makes, and the VPN middleware it applies.
+- **Same rule as apps:** package and delete in one commit, in batches, after the apps.
+- **Cost, accepted:** building a cluster's base then needs Cloud's packages too, until the local cache exists.
+
+### 10. One set of wire commands for every app
+
+`mail:wire`, `sso:wire` and `vpn:wire` are the only wiring verbs, for built-in and data apps alike. `app:wire` goes.
+- **The command does the provider side:**
+  - `sso:wire` creates the Zitadel OIDC client;
+  - `mail:wire` gets the sender's login;
+  - `vpn:wire` creates the VPN middleware.
+- **The package's `wiring:` section says the app side:** env names, the OIDC redirect path, the middleware name, which Deployments to restart. `AppLifecycleManager::wireSmtp()` / `wireOidc()` apply it, and a new `wireVpn()` joins them.
+- **Data apps are found** by their spec ConfigMap (`<slug>-app-spec-<instance>`), with `--domain` picking the instance like everywhere else.
+- **Also:** restart every Deployment of the app, not only the primary (the Chatwoot worker misses SMTP today), and make `app:install` with `vpn_only` and a later `vpn:wire` produce the same middleware.
+
+### 11. VPN-only paths on a project
+
+`vpn:wire` restricts a whole tool. LaraKube Cloud's `/admin` needs one path of a project restricted while the rest stays public: a second Ingress for that path carrying the VPN middleware, set through a command and saved in the environment's config, never by hand-editing `.larakube.json`.
+
+### 12. Follow-ups, each its own small plan
 
 - **Built-in tools onto per-app logins.** Move them off the Commons admin S3 key and the shared Valkey login, as data apps already are.
 - **Purge for data apps:** `app:remove --purge` drops the database, frees the Redis index and login, deletes the bucket and key.
 - **Data install over a live built-in install** of the same app reuses its database. Before Cloud offers that, check what `DatabaseLogins` does to the built-in's password.
 - **Engine picker in Cloud's install form.** Cloud sends no engine yet, so the LaraKube CLI takes the first engine the server's Commons offers. A picker sends `bindings.database.engine`, and could default to SQLite on small servers.
-- **Retire the five pilots' built-in PHP and Blade,** once each has installed live through `app:install`.
 - **Vaultwarden** needs an `argon2id` secret kind.
 - **Pocketbase** needs `DataTool` collision checks and `data:wire` metadata.
 

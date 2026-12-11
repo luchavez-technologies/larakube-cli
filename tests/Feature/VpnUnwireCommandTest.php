@@ -146,8 +146,8 @@ test('a VPN-only ingress behind a per-instance Middleware is found through its t
         ],
         [
             // Public: labelled, but no VPN-only Middleware.
-            'metadata' => ['labels' => [App\Support\Labels::TOOL => 'n8n'], 'annotations' => []],
-            'spec' => ['rules' => [['host' => 'flow.example.com']]],
+            'metadata' => ['labels' => [App\Support\Labels::TOOL => 'windmill'], 'annotations' => []],
+            'spec' => ['rules' => [['host' => 'jobs.example.com']]],
         ],
     ]]));
 

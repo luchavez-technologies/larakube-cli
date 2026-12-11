@@ -9,7 +9,7 @@ use Tests\Support\FakeToolRegistry;
 function toolRegistryRows(): array
 {
     return [
-        ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'aliases' => []],
+        ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
         ['tool' => 'directus', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
         ['tool' => 'directus', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
     ];
@@ -34,7 +34,7 @@ test('a missing Secret reads as an empty registry', function (): void {
 test('no instance given means the tool\'s sole row, never a guess between several', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    expect($registry->host(ClusterTool::N8N))->toBe('flow.example.com')
+    expect($registry->host(ClusterTool::WINDMILL))->toBe('jobs.example.com')
         ->and($registry->entry(ClusterTool::DIRECTUS))->toBeNull()
         ->and($registry->host(ClusterTool::DIRECTUS, 'cms-example-com'))->toBe('cms.example.com');
 });
@@ -63,16 +63,16 @@ test('register heals a legacy row but never overwrites a different instance', fu
 test('aliases and unregistering change only the matched row', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    $registry->addAlias(ClusterTool::N8N, 'n8n.example.com');
+    $registry->addAlias(ClusterTool::WINDMILL, 'windmill.example.com');
     $registry->unregister(ClusterTool::DIRECTUS, 'cms-example-com');
 
-    expect($registry->aliases(ClusterTool::N8N))->toBe(['n8n.example.com'])
+    expect($registry->aliases(ClusterTool::WINDMILL))->toBe(['windmill.example.com'])
         ->and($registry->instanceSlugs(ClusterTool::DIRECTUS))->toBe(['data-example-com'])
         ->and($registry->writes)->toHaveCount(2);
 });
 
 test('register compares resourceVersion and retries when a concurrent write conflicts', function (): void {
-    $initial = [['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'aliases' => []]];
+    $initial = [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $concurrent = [
         ...$initial,
         ['tool' => 'directus', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
@@ -102,7 +102,7 @@ test('register compares resourceVersion and retries when a concurrent write conf
         },
     ]);
 
-    $ok = ToolRegistry::on('kubectl')->register(ClusterTool::YOPASS, ['host' => 'share.example.com'], 'share-example-com');
+    $ok = ToolRegistry::on('kubectl')->register(ClusterTool::OUTLINE, ['host' => 'docs.example.com'], 'docs-example-com');
 
     expect($ok)->toBeTrue()
         ->and($writes)->toBe(2);
@@ -114,7 +114,7 @@ test('register compares resourceVersion and retries when a concurrent write conf
 });
 
 test('a write never saves rows read before another process changed the registry', function (): void {
-    $initial = [['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'aliases' => []]];
+    $initial = [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $changed = [
         ...$initial,
         ['tool' => 'directus', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
@@ -139,9 +139,9 @@ test('a write never saves rows read before another process changed the registry'
     $registry = ToolRegistry::on('kubectl');
     expect($registry->rows())->toHaveCount(1);
 
-    $registry->register(ClusterTool::YOPASS, ['host' => 'share.example.com'], 'share-example-com');
+    $registry->register(ClusterTool::OUTLINE, ['host' => 'docs.example.com'], 'docs-example-com');
 
-    expect(array_column($written, 'tool'))->toBe(['n8n', 'directus', 'yopass']);
+    expect(array_column($written, 'tool'))->toBe(['windmill', 'directus', 'outline']);
 });
 
 test('nothing is written when the registry cannot be read', function (): void {
@@ -150,6 +150,6 @@ test('nothing is written when the registry cannot be read', function (): void {
         '*' => Process::result(),
     ]);
 
-    expect(ToolRegistry::on('kubectl')->register(ClusterTool::YOPASS, ['host' => 'share.example.com'], 'share-example-com'))->toBeFalse();
+    expect(ToolRegistry::on('kubectl')->register(ClusterTool::OUTLINE, ['host' => 'docs.example.com'], 'docs-example-com'))->toBeFalse();
     Process::assertNotRan(fn (PendingProcess $p): bool => str_contains((string) $p->command, 'create secret generic'));
 });

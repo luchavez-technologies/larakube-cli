@@ -125,122 +125,6 @@ test('secrets:wire --tool=documenso registers a static role, wires the ExternalS
     Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/documenso-sign-kube'));
 });
 
-test('secrets:wire --tool=kutt registers a static role for kutt and restarts kutt', function (): void {
-    // fakeSyncedExternalSecret()'s patterns must come BEFORE the catch-all
-    // '*' below — Process::fake() matches in array declaration order, and a
-    // '*' listed first would swallow the more specific refreshTime/status/
-    // reason patterns before they ever get a chance to match.
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret kutt-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment kutt*' => Process::result(output: 'kutt-link-kube'),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            openBaoRegistryRow(),
-            ['tool' => 'kutt', 'instance' => 'link-kube', 'host' => 'link.kube'],
-        ]))),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        // databaseEngineMounted()
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // kubernetesAuthEnabled()
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        // registerStaticRole() -> POST /v1/database/static-roles/kutt_link_kube
-        MockResponse::make([]),
-        // rotateStaticRole() -> POST /v1/database/rotate-role/kutt_link_kube
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=kutt --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Kutt (Link Shortener & Management)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/kutt_link_kube')
-        && ($request->body()->get('username') ?? null) === 'kutt_link_kube'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/kutt_link_kube'));
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret kutt-secrets-link-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/kutt-link-kube'));
-});
-
-test('secrets:wire --tool=chatwoot registers a static role for chatwoot and restarts chatwoot', function (): void {
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret chatwoot-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment chatwoot*' => Process::result(output: 'chatwoot-support-kube'),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            openBaoRegistryRow(),
-            ['tool' => 'chatwoot', 'instance' => 'support-kube', 'host' => 'support.kube'],
-        ]))),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        MockResponse::make([]),
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=chatwoot --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Chatwoot (Customer Support)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/chatwoot_support_kube')
-        && ($request->body()->get('username') ?? null) === 'chatwoot_support_kube'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret chatwoot-secrets-support-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/chatwoot-support-kube'));
-});
-
-test('secrets:wire --tool=planka registers a static role for planka and restarts planka', function (): void {
-    openBaoRegistered();
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret planka-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment planka*' => Process::result(output: 'planka'),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        MockResponse::make([]),
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=planka --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Planka (Kanban Project Management)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/planka')
-        && ($request->body()->get('username') ?? null) === 'planka'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret planka-secrets-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/planka'));
-});
-
 test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND a fresh refreshTime', function (): void {
     openBaoRegistered();
     $command = new class extends SecretsWireCommand
@@ -282,13 +166,13 @@ test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND
 
 test('secrets:wire rejects a tool with no wireable Commons database password', function (): void {
     openBaoRegistered();
-    // Insights (Metabase) has a Commons database (HasCommonsDatabases) but no
+    // Windmill has a Commons database (HasCommonsDatabases) but no
     // simple single-key password to hand OpenBao (no HasDbSecretRef) — the
     // other reason a tool can be rejected here, distinct from Drive's "no
     // Commons DB at all" case covered separately below.
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment insights-metabase*' => Process::result(output: 'insights-metabase'),
+        '*get deployment windmill*' => Process::result(output: 'windmill'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -298,7 +182,7 @@ test('secrets:wire rejects a tool with no wireable Commons database password', f
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=insights --force')
+    $this->artisan('secrets:wire local --tool=windmill --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('does not have a Commons database password OpenBao can rotate');
 });

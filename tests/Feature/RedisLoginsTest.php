@@ -217,15 +217,15 @@ function redisDataAppFakes(array $pods): array
     return [
         '*get secret plex-admin*REDIS_ADMIN_PASSWORD*' => Process::result(output: base64_encode('adminpw')),
         '*get secret plex-redis-users*-o json*' => Process::result(output: (string) json_encode(['data' => [
-            'chatwoot_support_example_com.password' => 'eA==',
-            'chatwoot_support_example_com.db' => base64_encode('5'),
-            'chatwoot_support_example_com.namespace' => base64_encode('larakube-shared'),
-            'chatwoot_support_example_com.secret' => base64_encode('chatwoot-redis-support-example-com'),
-            'chatwoot_support_example_com.selector' => base64_encode('larakube.app/tool=chatwoot,larakube.app/instance=support-example-com'),
+            'photon_gallery_example_com.password' => 'eA==',
+            'photon_gallery_example_com.db' => base64_encode('5'),
+            'photon_gallery_example_com.namespace' => base64_encode('larakube-shared'),
+            'photon_gallery_example_com.secret' => base64_encode('photon-redis-gallery-example-com'),
+            'photon_gallery_example_com.selector' => base64_encode('larakube.app/tool=photon,larakube.app/instance=gallery-example-com'),
         ]])),
-        '*get secret chatwoot-redis-support-example-com -n larakube-shared*creationTimestamp*' => Process::result(output: '2026-12-11T00:00:00Z'),
-        '*get pods,cronjobs -n larakube-shared -l larakube.app/tool=chatwoot,larakube.app/instance=support-example-com*' => Process::result(output: (string) json_encode(['items' => $pods])),
-        '*get configmap plex-registry*' => Process::result(output: '{"tenants":{"chatwoot_support_example_com":{"redis_index":5}}}'),
+        '*get secret photon-redis-gallery-example-com -n larakube-shared*creationTimestamp*' => Process::result(output: '2026-12-11T00:00:00Z'),
+        '*get pods,cronjobs -n larakube-shared -l larakube.app/tool=photon,larakube.app/instance=gallery-example-com*' => Process::result(output: (string) json_encode(['items' => $pods])),
+        '*get configmap plex-registry*' => Process::result(output: '{"tenants":{"photon_gallery_example_com":{"redis_index":5}}}'),
         '*exec -i*deploy/redis*' => Process::result(output: "OK\nOK\nOK\nOK\n"),
         '*' => Process::result(),
     ];
@@ -236,8 +236,8 @@ function redisDataAppPod(bool $usesLogin): array
 {
     return [
         'kind' => 'Pod',
-        'metadata' => ['name' => 'chatwoot-web', 'creationTimestamp' => '2026-12-11T00:05:00Z'],
-        'spec' => ['containers' => [['env' => [['name' => 'REDIS_PASSWORD', 'valueFrom' => ['secretKeyRef' => ['name' => $usesLogin ? 'chatwoot-redis-support-example-com' : 'chatwoot-credentials-support-example-com', 'key' => 'x']]]]]]],
+        'metadata' => ['name' => 'photon-web', 'creationTimestamp' => '2026-12-11T00:05:00Z'],
+        'spec' => ['containers' => [['env' => [['name' => 'REDIS_PASSWORD', 'valueFrom' => ['secretKeyRef' => ['name' => $usesLogin ? 'photon-redis-gallery-example-com' : 'photon-credentials-gallery-example-com', 'key' => 'x']]]]]]],
         'status' => ['phase' => 'Running'],
     ];
 }
@@ -248,7 +248,7 @@ test('a data app login names its pods by label, and its pods reading the login b
 
     // Its pods don't read the login yet (an older package): the default login stays open.
     Process::fake(redisDataAppFakes([redisDataAppPod(usesLogin: false)]));
-    expect(redisLoginsService()->syncDefault())->toBe(['chatwoot_support_example_com']);
+    expect(redisLoginsService()->syncDefault())->toBe(['photon_gallery_example_com']);
 });
 
 test('a data app login records its Secret and pods, and its REDIS_URL carries its index', function (): void {

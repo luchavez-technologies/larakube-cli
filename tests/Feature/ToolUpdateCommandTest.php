@@ -47,17 +47,17 @@ test('tool:update needs exactly one of --tool or --all', function (string $argum
     $this->artisan("tool:update --context=test {$arguments}")
         ->assertExitCode(1)
         ->expectsOutputToContain('Pass either --tool=NAME or --all.');
-})->with(['neither' => [''], 'both' => ['--all --tool=n8n']]);
+})->with(['neither' => [''], 'both' => ['--all --tool=windmill']]);
 
 test('--all re-runs every instance that is behind with the options it was installed with, and skips current ones', function (): void {
     Process::fake(toolUpdateFakes(
         [
             ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
-            ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com'],
+            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
         [
             toolUpdateWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
-            toolUpdateWorkload('n8n', 'flow-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::N8N)]),
+            toolUpdateWorkload('windmill', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::WINDMILL)]),
         ],
     ));
 
@@ -98,31 +98,31 @@ test('a public untracked install is not made VPN-only', function (): void {
 
 test('--tool re-applies even an up-to-date instance, to repair drift', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com']],
-        [toolUpdateWorkload('n8n', 'flow-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::N8N)])],
+        [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('windmill', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::WINDMILL)])],
     ));
 
-    $results = toolUpdateDryRun($this, '--tool=n8n');
+    $results = toolUpdateDryRun($this, '--tool=windmill');
 
     expect($results[0]['was'])->toBe('current')
-        ->and($results[0]['command'])->toContain('--tool=n8n --domain=flow.example.com');
+        ->and($results[0]['command'])->toContain('--tool=windmill --domain=jobs.example.com');
 });
 
 test('--tool refuses to guess between instances', function (): void {
     Process::fake(toolUpdateFakes([
-        ['tool' => 'n8n', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
-        ['tool' => 'n8n', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
+        ['tool' => 'windmill', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
+        ['tool' => 'windmill', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
     ]));
 
-    $this->artisan('tool:update --context=test --tool=n8n')
+    $this->artisan('tool:update --context=test --tool=windmill')
         ->assertExitCode(1)
         ->expectsOutputToContain('Pick one with --domain=');
 });
 
 test('--all with nothing behind says so and runs nothing', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com']],
-        [toolUpdateWorkload('n8n', 'flow-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::N8N)])],
+        [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('windmill', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::WINDMILL)])],
     ));
 
     $this->artisan('tool:update --context=test --all')

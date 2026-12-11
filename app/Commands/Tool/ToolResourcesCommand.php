@@ -26,7 +26,7 @@ class ToolResourcesCommand extends Command
 
     protected $signature = 'tool:resources
         {environment=local : Environment the tool is deployed in}
-        {--tool= : The tool to read (e.g. n8n, matrix)}
+        {--tool= : The tool to read (e.g. windmill, matrix)}
         {--domain= : The host identifying which registered instance to target. Omit for the tool\'s sole instance}
         {--context= : Target a specific kube-context}
         {--json : Emit machine-readable JSON output}';

@@ -175,21 +175,20 @@ test('mail:wire --domain targets that host\'s instance, even pasted as a URL', f
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
             ssoRegistryRow(),
-            ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n'],
+            ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ]))),
         '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@example.com')),
-        '*get deployment n8n-flow-example-com*' => Process::result(output: 'n8n-flow-example-com   1/1   1   1   1d'),
-        '*get deployment windmill-*' => Process::result(output: '', exitCode: 1),
+        '*get deployment outline-notes-example-com*' => Process::result(output: 'outline-notes-example-com   1/1   1   1   1d'),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('mail:wire local --tool=n8n --domain=https://Flow.Example.com/')
+    $this->artisan('mail:wire local --tool=outline --domain=https://Notes.Example.com/')
         ->expectsOutputToContain('Wired to Stalwart');
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/n8n-flow-example-com')
-        && str_contains($process->command, 'secret/n8n-smtp-flow-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/outline-notes-example-com')
+        && str_contains($process->command, 'secret/outline-smtp-notes-example-com'));
 });
 
 function mailWireRegistryFakes(array $rows): array
@@ -199,24 +198,24 @@ function mailWireRegistryFakes(array $rows): array
         '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@example.com')),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
-        '*get deployment flow-*' => Process::result(output: '', exitCode: 1),
+        '*get deployment notes-*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(output: ''),
     ];
 }
 
 test('mail:wire --domain for a host with no instance names the hosts that have one', function (): void {
     Process::fake(mailWireRegistryFakes([
-        ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n'],
+        ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
     ]));
 
-    $this->artisan('mail:wire production --tool=n8n --domain=typo.example.com')
+    $this->artisan('mail:wire production --tool=outline --domain=typo.example.com')
         ->expectsOutputToContain('has no instance at typo.example.com')
-        ->expectsOutputToContain('flow.example.com');
+        ->expectsOutputToContain('notes.example.com');
 });
 
 test('mail:wire for a tool with no instance at all says how to install it', function (): void {
     Process::fake(mailWireRegistryFakes([]));
 
-    $this->artisan('mail:wire production --tool=n8n --domain=flow.example.com')
-        ->expectsOutputToContain('is not installed. Run `larakube tool:init production --tool=n8n` first.');
+    $this->artisan('mail:wire production --tool=outline --domain=notes.example.com')
+        ->expectsOutputToContain('is not installed. Run `larakube tool:init production --tool=outline` first.');
 });

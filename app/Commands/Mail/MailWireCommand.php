@@ -43,7 +43,7 @@ class MailWireCommand extends Command
         {--forget       : Delete the cached sender credentials and exit}
         {--force        : Skip confirmation prompt}';
 
-    protected $description = 'Point a tool (n8n, …) at the Stalwart mail server for outbound email';
+    protected $description = 'Point a tool (Windmill, …) at the Stalwart mail server for outbound email';
 
     /** Host of the instance the picker resolved, when no --instance/--domain was given. */
     protected ?string $pickedHost = null;

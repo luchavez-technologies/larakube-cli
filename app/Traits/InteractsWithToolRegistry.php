@@ -197,11 +197,11 @@ trait InteractsWithToolRegistry
             );
         }
 
-        // Multi-engine tools (e.g. N8N vs WINDMILL, POCKETBASE vs DIRECTUS)
+        // Multi-engine tools (e.g. POCKETBASE vs DIRECTUS)
         // must never probe a shared/generic presence check because that causes false positives
         // where one installed tool makes a sibling tool appear installed too.
         $multiEngineTools = [
-            ClusterTool::N8N, ClusterTool::WINDMILL,
+            ClusterTool::WINDMILL,
             ClusterTool::POCKETBASE, ClusterTool::DIRECTUS, ClusterTool::WORDPRESS,
         ];
 

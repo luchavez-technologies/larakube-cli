@@ -18,7 +18,7 @@ test('every ClusterTool has a non-empty brandName', function (): void {
 
 test('icon() covers every case without falling through to a default', function (): void {
     // All cases covered means no two tools share an icon by accident (unless
-    // intentional — MATRIX and CHATWOOT both use 💬, which is deliberate).
+    // two tools share an icon deliberately).
     $icons = array_map(fn ($t) => $t->icon(), ClusterTool::cases());
 
     expect($icons)->each->toBeString()->not->toBe('');

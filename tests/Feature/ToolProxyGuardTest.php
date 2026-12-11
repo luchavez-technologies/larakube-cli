@@ -14,9 +14,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
 /**
  * `{tool}:init --proxied` gets cloud:proxy's checks before anything deploys,
  * and tools that can't sit behind Cloudflare refuse it. Exercised through
- * tool:init --tool=n8n, which has both --proxied and --vpn-only like most tools.
+ * tool:init --tool=windmill, which has both --proxied and --vpn-only like most tools.
  */
-function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::N8N): object
+function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::WINDMILL): object
 {
     $command = App\Services\Tools\ToolInitCommands::for($tool);
     $input = new ArrayInput($options, $command->getDefinition());
@@ -46,7 +46,7 @@ function proxyGuardCluster(bool $dnsChallenge = true, string $sslMode = 'strict'
     ]);
 }
 
-function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::N8N): void
+function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::WINDMILL): void
 {
     (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, $tool, 'production', 'kubectl', $host);
 }
@@ -107,10 +107,10 @@ test('local installs are never checked or proxied', function (): void {
 
 test('a tool whose proxy is on by default falls back to DNS-only instead of failing', function (): void {
     proxyGuardCluster(dnsChallenge: false);
-    // No --proxied on the command line: Link's default of 1 applies.
-    $command = proxyGuardCommand([], ClusterTool::KUTT);
+    // No --proxied on the command line: Wordpress's default of 1 applies.
+    $command = proxyGuardCommand([], ClusterTool::WORDPRESS);
 
-    guardProxy($command, 'link.example.com', ClusterTool::KUTT);
+    guardProxy($command, 'blog.example.com', ClusterTool::WORDPRESS);
 
     expect($command->resolveProxied(false))->toBeFalse();
 });

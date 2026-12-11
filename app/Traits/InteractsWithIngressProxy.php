@@ -23,13 +23,6 @@ trait InteractsWithIngressProxy
     public const PROXIED_FLAG = '{--proxied : Route the host through Cloudflare Proxy (orange cloud) instead of DNS-only}';
 
     /**
-     * `--proxied` signature fragment for tools that default to proxied
-     * (currently only Link/Kutt — re-running its init must not silently
-     * un-proxy the host). Pass --proxied=0 to opt back out to DNS-only.
-     */
-    public const PROXIED_FLAG_DEFAULT_ON = '{--proxied=1 : Route the host through Cloudflare Proxy (orange cloud); pass --proxied=0 for DNS-only}';
-
-    /**
      * Resolve the --proxied flag for view rendering. Local/dev deploys are
      * never proxied — external-dns does not run against local clusters and
      * proxying a *.test host would be meaningless.

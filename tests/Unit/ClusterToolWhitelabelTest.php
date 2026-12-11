@@ -2,14 +2,11 @@
 
 use App\Enums\ClusterTool;
 
-test('whiteLabel() returns non-null schemas for the 7 supported whitelabel tools', function (): void {
+test('whiteLabel() returns non-null schemas for the 4 supported whitelabel tools', function (): void {
     $whitelabeledTools = [
         ClusterTool::MATRIX,
         ClusterTool::FORGEJO,
-        ClusterTool::CHATWOOT,
         ClusterTool::GLITCHTIP,
-        ClusterTool::KUTT,
-        ClusterTool::METABASE,
         ClusterTool::GRAFANA,
     ];
 
@@ -24,7 +21,6 @@ test('whiteLabel() returns null for unsupported tools like DNS, NetBird, OpenBao
         ClusterTool::NETBIRD,
         ClusterTool::OPENBAO,
         ClusterTool::VAULTWARDEN,
-        ClusterTool::KUMA,
     ];
 
     foreach ($unsupportedTools as $tool) {

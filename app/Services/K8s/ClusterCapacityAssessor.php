@@ -317,7 +317,7 @@ final class ClusterCapacityAssessor
      * `--no-plex` creates nothing there.
      *
      * Databases and Redis are left out: whether an app uses the Commons
-     * engine depends on its own choices (n8n can run on SQLite), and an
+     * engine depends on its own choices (Grafana can run on SQLite), and an
      * over-count blocks a launch outright.
      *
      * @param  array<string, mixed>  $options

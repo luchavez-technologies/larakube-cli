@@ -303,7 +303,7 @@ abstract class AbstractToolRemoveCommand extends Command
      * The bucket step used to be missing — `--purge` dropped the database but
      * silently left every tool's S3 bucket (and its contents) behind, so
      * "purge" under-delivered on its own promise for every tool that stores
-     * files in the Commons (Design, Sheet, CRM, Resume, Record, Chat, Mail,
+     * files in the Commons (Design, Sheet, CRM, Record, Chat, Mail,
      * GitForge, Sign — plus Drive, which has NO Commons database at all, so
      * the old `$databases === []` early return skipped its bucket drop
      * unconditionally, no matter what).

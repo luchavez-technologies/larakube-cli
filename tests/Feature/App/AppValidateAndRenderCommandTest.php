@@ -1,11 +1,9 @@
 <?php
 
-use App\Data\ToolInstance;
-use App\Enums\ClusterTool;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Yaml\Yaml;
 
-function createKumaFixtureApp(): string
+function createPhotonFixtureApp(): string
 {
     $dir = TemporaryDirectory::make()->deleteWhenDestroyed();
     $base = $dir->path();
@@ -13,18 +11,18 @@ function createKumaFixtureApp(): string
 
     $appYaml = <<<'YAML'
 schema: 1
-name: Uptime Kuma
-slug: kuma
-version: 2.5.12
-category: uptime
-description: Status Pages & Uptime Monitoring
+name: Photon
+slug: photon
+version: 1.4.0
+category: media
+description: Photo gallery
 namespace: larakube-shared
 images:
-  kuma:
-    repository: louislam/uptime-kuma
-    tag: 2.5.12
+  photon:
+    repository: example/photon
+    tag: 1.4.0
 components:
-  - name: kuma
+  - name: photon
     resources:
       requests:
         cpu: 50m
@@ -33,13 +31,13 @@ components:
         cpu: 250m
         memory: 256Mi
 hosts:
-  - prefix: kuma
+  - prefix: photon
     port: 3001
     paths: ["/"]
     promptable: true
 wiring:
   vpn:
-    middleware_name: kuma-vpn-only-${instance}
+    middleware_name: photon-vpn-only-${instance}
 manifests:
   - file: manifests/shared.yaml
 YAML;
@@ -78,21 +76,21 @@ spec:
         app: ${name}
     spec:
       containers:
-        - name: uptime-kuma
-          image: ${image:kuma}
+        - name: photon
+          image: ${image:photon}
           envFrom:
             - configMapRef:
                 name: ${custom_env_configmap}
             - secretRef:
                 name: ${custom_env_secret}
           env:
-            - name: UPTIME_KUMA_DB_TYPE
+            - name: PHOTON_DB_TYPE
               value: sqlite
           ports:
             - containerPort: 3001
               name: ui
           volumeMounts:
-            - name: uptime-kuma-volume
+            - name: photon-volume
               mountPath: /app/data
           startupProbe:
             httpGet:
@@ -121,7 +119,7 @@ spec:
               cpu: 250m
               memory: 256Mi
       volumes:
-        - name: uptime-kuma-volume
+        - name: photon-volume
           persistentVolumeClaim:
             claimName: ${volume:storage.name}
 ---
@@ -168,7 +166,7 @@ function parseYamlDocs(string $yaml): array
 }
 
 test('app:validate validates a well-formed local app directory and fails cleanly on violations', function (): void {
-    $appDir = createKumaFixtureApp();
+    $appDir = createPhotonFixtureApp();
 
     $this->artisan("app:validate {$appDir} --allow-undigested --json")
         ->assertExitCode(0)
@@ -180,8 +178,8 @@ test('app:validate validates a well-formed local app directory and fails cleanly
         ->expectsOutputToContain('"valid":false');
 });
 
-test('Golden Adoption Diff: Kuma app.yaml renders matching resources, immutable selectors, PVCs, Services, and Ingress vs Blade', function (string $host, string $env, bool $vpnOnly, bool $proxied): void {
-    $appDir = createKumaFixtureApp();
+test('app:render writes the app\'s resources, and adds the VPN middleware and proxy annotations only when asked', function (string $host, string $env, bool $vpnOnly, bool $proxied): void {
+    $appDir = createPhotonFixtureApp();
     $outDir = TemporaryDirectory::make()->deleteWhenDestroyed();
 
     $flags = "--domain={$host} --environment={$env} --allow-undigested --output={$outDir->path()}"
@@ -190,45 +188,17 @@ test('Golden Adoption Diff: Kuma app.yaml renders matching resources, immutable 
 
     $this->artisan("app:render {$appDir} {$flags}")->assertExitCode(0);
 
-    $renderedYaml = file_get_contents($outDir->path().'/kuma.yaml');
+    $renderedYaml = file_get_contents($outDir->path().'/photon.yaml');
     expect($renderedYaml)->toBeString();
 
-    $names = ToolInstance::forHost(ClusterTool::KUMA, $host);
-    $bladeYaml = view('k8s.kuma.shared', [
-        'volumeSize' => fn (string $vol, string $default): string => $default,
-        'host' => $host,
-        'instance' => $names->instance,
-        'isLocal' => $env === 'local',
-        'proxied' => $proxied,
-        'vpnOnly' => $vpnOnly,
-    ])->render();
+    $docs = parseYamlDocs($renderedYaml);
 
-    $dataDocs = parseYamlDocs($renderedYaml);
-    $bladeDocs = parseYamlDocs($bladeYaml);
-
-    expect(array_keys($dataDocs))->toBe(array_keys($bladeDocs));
-
-    foreach ($bladeDocs as $kind => $expected) {
-        $actual = $dataDocs[$kind];
-        expect($actual['metadata']['name'])->toBe($expected['metadata']['name'])
-            ->and($actual['metadata']['namespace'])->toBe($expected['metadata']['namespace'])
-            ->and($actual['metadata']['labels'])->toBe($expected['metadata']['labels']);
-    }
-
-    // Immutable & critical adoption assertions
-    expect($dataDocs['PersistentVolumeClaim']['spec'])->toBe($bladeDocs['PersistentVolumeClaim']['spec'])
-        ->and($dataDocs['Deployment']['spec']['selector'])->toBe($bladeDocs['Deployment']['spec']['selector'])
-        ->and($dataDocs['Deployment']['spec']['strategy'])->toBe($bladeDocs['Deployment']['spec']['strategy'])
-        ->and($dataDocs['Deployment']['spec']['template']['spec']['containers'][0]['image'])
-        ->toBe($bladeDocs['Deployment']['spec']['template']['spec']['containers'][0]['image'])
-        ->and($dataDocs['Deployment']['spec']['template']['spec']['containers'][0]['ports'])
-        ->toBe($bladeDocs['Deployment']['spec']['template']['spec']['containers'][0]['ports'])
-        ->and($dataDocs['Deployment']['spec']['template']['spec']['volumes'])
-        ->toBe($bladeDocs['Deployment']['spec']['template']['spec']['volumes'])
-        ->and($dataDocs['Service']['spec'])->toBe($bladeDocs['Service']['spec'])
-        ->and($dataDocs['Ingress']['spec'])->toBe($bladeDocs['Ingress']['spec'])
-        ->and($dataDocs['Ingress']['metadata']['annotations'])->toBe($bladeDocs['Ingress']['metadata']['annotations']);
+    expect(array_keys($docs))->toContain('PersistentVolumeClaim', 'Deployment', 'Service', 'Ingress')
+        ->and($docs['Deployment']['spec']['strategy']['type'])->toBe('Recreate')
+        ->and($docs['Deployment']['spec']['template']['spec']['containers'][0]['ports'][0]['containerPort'])->toBe(3001)
+        ->and($docs['Ingress']['spec']['rules'][0]['host'])->toBe($host)
+        ->and(str_contains((string) $renderedYaml, 'photon-vpn-only'))->toBe($vpnOnly);
 })->with([
-    'local default' => ['kuma.dev.test', 'local', false, false],
-    'production custom domain with vpn+proxied' => ['status.example.com', 'production', true, true],
+    'local default' => ['photon.dev.test', 'local', false, false],
+    'production custom domain with vpn+proxied' => ['gallery.example.com', 'production', true, true],
 ]);

@@ -19,7 +19,7 @@ class WindmillShowCommand extends AbstractToolShowCommand
         }
 
         $this->newLine();
-        $this->line('  <fg=gray>First run:</> create the owner account on first visit — n8n has no');
-        $this->line('  <fg=gray>          </> seeded admin, so whoever loads the URL first claims it.');
+        $this->line('  <fg=gray>First run:</> sign in as admin@windmill.dev with password changeme, then');
+        $this->line('  <fg=gray>          </> change that password right away: anyone who reaches the URL can use it.');
     }
 }

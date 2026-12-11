@@ -11,7 +11,7 @@ server is already in a bad state, often with other tools' pods evicted collatera
 
 Resource declarations in tool manifests were also ad hoc rather than audited. Forgejo's main
 server container, the entire 6-component monitoring stack (Prometheus/Loki/Tempo/Promtail/
-kube-state-metrics/Grafana), and n8n declared no `resources:` block at all — exactly the shapes
+kube-state-metrics/Grafana), and one more tool declared no `resources:` block at all — exactly the shapes
 the user cited as the motivating examples ("how Forgejo and Grafana stack has resource-intensive
 components").
 
@@ -37,7 +37,7 @@ container runs to completion before the steady-state containers start, so it nev
 them for a node's capacity concurrently — including it would overstate demand for no real benefit.
 
 **3. An undeclared container counts at a conservative floor, never zero.** A manifest nobody has
-sized yet (the pre-Phase-0 state of Forgejo/monitoring/n8n) must not look like it needs nothing —
+sized yet (the pre-Phase-0 state of Forgejo/monitoring) must not look like it needs nothing —
 that would make the guard actively misleading for exactly the tools most likely to need it.
 
 **4. A DaemonSet's replica count is the live node count, not a manifest field.** `DaemonSet` has no
@@ -73,7 +73,7 @@ manifest before any tool exists to check demand against.
 ## Consequences
 
 - **27 of ~35 tool installs are guarded** as of this ADR: the 24 standard single-apply
-  `*InitCommand` classes through the extended trait method, plus `FlowInitCommand` (n8n/Windmill),
+  `*InitCommand` classes through the extended trait method, plus `FlowInitCommand` (Windmill),
   `MonitorInitCommand` (the Prometheus/Loki/Grafana stack), and `ChatInitCommand` (Matrix's main
   Synapse+Element bundle only) wired by hand ahead of their custom multi-step applies.
 - **Six installs remain unguarded, by documented decision, not oversight** — tracked in
@@ -86,7 +86,7 @@ manifest before any tool exists to check demand against.
 - **Three installs are exempt by design**: `backup:init` (a CronJob, not a standing workload),
   `snapshot:init` (CRDs + a CSI controller, cluster plumbing rather than a user-picked tool), and
   `tls:init` (patches an existing Traefik config, creates no new workload).
-- **Only three tool manifests needed a Phase 0 retrofit** (Forgejo, the monitoring stack, n8n) —
+- **Only three tool manifests needed a Phase 0 retrofit** (Forgejo, the monitoring stack, one more) —
   every other Cluster Tool manifest already declared `resources:`, confirmed before this guard was
   designed rather than assumed.
 - **No `--json` output exists yet.** No `*InitCommand` has a `--json` flag today, and designing one
@@ -97,5 +97,5 @@ manifest before any tool exists to check demand against.
   treats `app()->runningUnitTests()` as always non-interactive, so only the `--force` path and the
   non-interactive-refusal path are reachable from a test — the same limitation `SsoPruneCommandTest`
   already lives with for an unrelated confirm prompt. Coverage instead proves the actual wiring
-  end-to-end (a tiny-cluster fixture against real Forgejo/n8n manifests refuses without `--force`
+  end-to-end (a tiny-cluster fixture against real Forgejo manifests refuses without `--force`
   and proceeds with it) rather than the interactive-prompt UX itself.

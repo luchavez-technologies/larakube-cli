@@ -24,18 +24,18 @@ test('tool:catalog paginates official cluster tools with metadata and compatibil
 });
 
 test('tool:catalog filters by query and category', function (): void {
-    $exit = Artisan::call('tool:catalog --q=n8n --json');
+    $exit = Artisan::call('tool:catalog --q=grafana --json');
     expect($exit)->toBe(0);
 
     $payload = json_decode(Artisan::output(), true);
     $slugs = array_column($payload['data'], 'tool');
 
-    expect($slugs)->toContain('n8n');
+    expect($slugs)->toContain('grafana');
 
-    $n8n = collect($payload['data'])->firstWhere('tool', 'n8n');
-    expect($n8n['supportsNoPlex'])->toBeTrue()
-        ->and($n8n['commonsCapabilities']['plexDatabases'])->toBe(['postgresql'])
-        ->and($n8n['commonsCapabilities']['supportsSqlite'])->toBeTrue();
+    $grafana = collect($payload['data'])->firstWhere('tool', 'grafana');
+    expect($grafana['supportsNoPlex'])->toBeTrue()
+        ->and($grafana['commonsCapabilities']['plexDatabases'])->toBe(['postgresql', 'mysql'])
+        ->and($grafana['commonsCapabilities']['supportsSqlite'])->toBeTrue();
 
     $catExit = Artisan::call('tool:catalog --category=database --json');
     expect($catExit)->toBe(0);
@@ -105,9 +105,9 @@ test('tool:catalog tells a GUI which extra panels a tool has, by id', function (
     Artisan::call('tool:catalog --q=supabase --json');
     $supabase = collect(json_decode(Artisan::output(), true)['data'])->firstWhere('tool', 'supabase');
 
-    Artisan::call('tool:catalog --q=n8n --json');
-    $n8n = collect(json_decode(Artisan::output(), true)['data'])->firstWhere('tool', 'n8n');
+    Artisan::call('tool:catalog --q=grafana --json');
+    $grafana = collect(json_decode(Artisan::output(), true)['data'])->firstWhere('tool', 'grafana');
 
     expect($supabase['panels'])->toBe(['edge-functions', 'mcp'])
-        ->and($n8n['panels'])->toBe([]);
+        ->and($grafana['panels'])->toBe([]);
 });

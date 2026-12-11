@@ -215,8 +215,8 @@ class PlexShowCommand extends Command
                 // for a catalog listing — brandName()/tagline() (same pair tool:list
                 // --json already sends) are what a compact UI needs. canonicalTool()
                 // resolves a legacy category case (GIT, NOTES, ...) to its real
-                // product (FORGEJO, OUTLINE, ...); N8N and WINDMILL are each their
-                // own case now, so no engine hint is needed for them either.
+                // product (FORGEJO, OUTLINE, ...); WINDMILL is its own case, so no
+                // engine hint is needed for it either.
                 'clusterTool' => $tool !== null ? [
                     'tool' => $tool->value,
                     'name' => $tool->canonicalTool()->brandName(),

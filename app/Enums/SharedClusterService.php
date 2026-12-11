@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Process;
  * The cluster-wide, TLD-carrying shared services that live OUTSIDE any project's
  * namespace and are reconciled together on every local `up`. Each case owns
  * everything the generic reconciler needs (template, presence guard, namespace),
- * so adding a new shared global — Uptime Kuma, a status page, etc. — is a single
+ * so adding a new shared global is a single
  * case here with no bespoke patching logic anywhere else.
  *
  * The recurring problem this solves: `config:tld` only rewrites local config, so
@@ -32,36 +32,27 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'k8s.traefik-dashboard',
             self::CONSOLE => 'k8s.console-ingress',
             self::GRAFANA => 'k8s.grafana.ingress',
-            self::UPTIME_KUMA => 'k8s.kuma.ingress',
             self::VAULT => 'k8s.vaultwarden.ingress',
             self::VPN => 'k8s.netbird.ingress',
             self::ERRORS => 'k8s.glitchtip.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
             self::FORGEJO => 'k8s.forgejo.ingress',
-            self::N8N => 'k8s.n8n.ingress',
             self::WINDMILL => 'k8s.windmill.ingress',
             self::SHEET => 'k8s.teable.ingress',
-            self::INSIGHTS => 'k8s.metabase.ingress',
             self::MAIL => 'k8s.stalwart.ingress',
             self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
             self::WEBMAIL => 'k8s.bulwark.ingress',
             self::NOTES => 'k8s.outline.ingress',
             self::DRIVE => 'k8s.ocis.ingress',
-            self::ANALYTICS => 'k8s.umami.ingress',
-            self::TASKS => 'k8s.planka.ingress',
 
             self::SIGN => 'k8s.documenso.ingress',
-            self::SUPPORT => 'k8s.chatwoot.ingress',
-            self::LINK => 'k8s.kutt.ingress',
             self::CRM => 'k8s.twenty.ingress',
             self::DATA => 'k8s.directus.ingress',
             self::RECORD => 'k8s.sendrec.ingress',
             self::DASHBOARD => 'k8s.headlamp.ingress',
             self::MEET => 'k8s.livekit.ingress',
             self::DESIGN => 'k8s.penpot.ingress',
-            self::RESUME => 'k8s.resume.ingress',
-            self::PASTE => 'k8s.yopass.ingress',
             self::ERPNEXT => 'k8s.erpnext.ingress',
         };
     }
@@ -80,9 +71,6 @@ enum SharedClusterService: string
                 // but the identity label every manifest carries holds.
                 'jwtWired' => trim(Process::timeout(10)->run(Kubectl::current()->prefix().' get deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT, 'lk-jwt').' -n larakube-shared --ignore-not-found')->output()) !== '',
             ],
-            self::TASKS => [
-                'engine' => 'planka',
-            ],
             default => [],
         };
     }
@@ -98,11 +86,9 @@ enum SharedClusterService: string
     {
         return match ($this) {
             self::TRAEFIK_DASHBOARD => 'traefik',
-            self::UPTIME_KUMA => 'status',
             self::FORGEJO => 'git',
             self::SHEET => 'sheet',
             self::DRIVE => 'drive',
-            self::INSIGHTS => 'insights',
             self::MAIL => 'send',
             self::VAULT => 'vault',
             default => $this->value,
@@ -141,13 +127,13 @@ enum SharedClusterService: string
      * belongs on cloud clusters (tool:init --tool=grafana runs everywhere).
      *
      * Declared per case rather than `$this !== GRAFANA` so swapping the metrics
-     * UI, or adding a new cloud-eligible global (Uptime Kuma, a status page), is
+     * UI, or adding a new cloud-eligible global, is
      * a local edit to that case's arm — the capability travels with the case.
      */
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::UPTIME_KUMA, self::VAULT, self::VPN, self::ERRORS, self::SECRETS, self::FORGEJO, self::N8N, self::WINDMILL, self::SHEET, self::DRIVE, self::INSIGHTS, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::ANALYTICS, self::TASKS, self::SIGN, self::SUPPORT, self::LINK, self::CRM, self::DATA, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::RESUME, self::PASTE, self::ERPNEXT => false,
+            self::GRAFANA, self::VAULT, self::VPN, self::ERRORS, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::CRM, self::DATA, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -166,37 +152,28 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'Traefik dashboard',
             self::CONSOLE => 'LaraKube Console',
             self::GRAFANA => 'Grafana',
-            self::UPTIME_KUMA => 'Uptime Kuma',
             self::VAULT => 'Vaultwarden',
             self::VPN => 'NetBird VPN',
             self::ERRORS => 'GlitchTip',
             self::SECRETS => 'OpenBao',
             self::FORGEJO => 'Forgejo',
-            self::N8N => 'n8n',
             self::WINDMILL => 'Windmill',
             self::SHEET => 'Sheet',
             self::ERPNEXT => 'ERPNext',
             self::DRIVE => 'Drive',
-            self::INSIGHTS => 'Metabase',
             self::MAIL => 'Stalwart',
             self::CHAT => 'Team Chat (Matrix)',
             self::SSO => 'Zitadel',
             self::WEBMAIL => 'Bulwark',
             self::NOTES => 'Outline',
-            self::ANALYTICS => 'Umami',
-            self::TASKS => 'Planka',
 
             self::SIGN => 'Documenso',
-            self::SUPPORT => 'Chatwoot',
-            self::LINK => 'Kutt',
             self::CRM => 'Twenty',
             self::DATA => 'Directus',
             self::RECORD => 'Sendrec',
             self::DASHBOARD => 'Headlamp Dashboard',
             self::MEET => 'LiveKit (Meet)',
             self::DESIGN => 'Penpot (Design)',
-            self::RESUME => 'Reactive Resume',
-            self::PASTE => 'Yopass',
         };
     }
 
@@ -219,7 +196,6 @@ enum SharedClusterService: string
             // (prometheus-{instance}), and `prometheus` alone would also match
             // an unrelated Prometheus someone installed.
             self::GRAFANA => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::GRAFANA).' -n larakube-shared',
-            self::UPTIME_KUMA => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::KUMA).' -n larakube-shared',
             // Vaultwarden's Deployment is named per instance, so a probe on a
             // bare name never matches; select on the identity label instead.
             self::VAULT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::VAULTWARDEN).' -n larakube-vault',
@@ -230,14 +206,10 @@ enum SharedClusterService: string
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
             self::FORGEJO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::FORGEJO).' -n larakube-shared',
-            // Windmill and n8n each carry their own canonical tool label
-            // value (not a shared "flow" category label + engine sub-label).
-            self::N8N => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::N8N).' -n larakube-shared',
             self::WINDMILL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::WINDMILL).' -n larakube-shared',
             self::SHEET => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::TEABLE).' -n larakube-shared',
             self::ERPNEXT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ERPNEXT).' -n larakube-shared',
             self::DRIVE => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OCIS).' -n larakube-shared',
-            self::INSIGHTS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::METABASE).' -n larakube-shared',
             // By label: Stalwart's Deployment is named per instance.
             self::MAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::STALWART).' -n larakube-shared',
             // Synapse is named per instance, so a probe on a bare name never
@@ -249,12 +221,8 @@ enum SharedClusterService: string
             // name never matches — select on the identity label instead.
             self::WEBMAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::BULWARK).' -n larakube-shared',
             self::NOTES => 'deployment notes-outline -n larakube-shared',
-            self::ANALYTICS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::UMAMI).' -n larakube-shared',
-            self::TASKS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::PLANKA).' -n larakube-shared',
 
             self::SIGN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::DOCUMENSO).' -n larakube-shared',
-            self::SUPPORT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::CHATWOOT, 'chatwoot').' -n larakube-shared',
-            self::LINK => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::KUTT).' -n larakube-shared',
             // CRM's Deployments are named per instance, so a probe on a bare
             // name never matches; select on the identity label instead.
             self::CRM => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::TWENTY).' -n larakube-shared',
@@ -265,8 +233,6 @@ enum SharedClusterService: string
             // name never matches — select on the identity label instead.
             self::MEET => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT).' -n larakube-shared',
             self::DESIGN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::PENPOT).' -n larakube-shared',
-            self::RESUME => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::RESUME).' -n larakube-shared',
-            self::PASTE => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::YOPASS).' -n larakube-shared',
         };
     }
 
@@ -355,37 +321,28 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'Refreshing Traefik dashboard ingress...',
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
             self::GRAFANA => 'Refreshing Grafana ingress...',
-            self::UPTIME_KUMA => 'Refreshing Uptime Kuma ingress...',
             self::VAULT => 'Refreshing Vaultwarden ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::ERRORS => 'Refreshing GlitchTip ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
             self::FORGEJO => 'Refreshing Forgejo ingress...',
-            self::N8N => 'Refreshing n8n ingress...',
             self::WINDMILL => 'Refreshing Windmill ingress...',
             self::SHEET => 'Refreshing Sheet ingress...',
             self::ERPNEXT => 'Refreshing ERPNext ingress...',
             self::DRIVE => 'Refreshing Drive ingress...',
-            self::INSIGHTS => 'Refreshing Insights (Metabase) ingress...',
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
             self::CHAT => 'Refreshing Matrix (Chat) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
             self::WEBMAIL => 'Refreshing Bulwark (Webmail) ingress...',
             self::NOTES => 'Refreshing Outline (Wiki) ingress...',
-            self::ANALYTICS => 'Refreshing Umami (Analytics) ingress...',
-            self::TASKS => 'Refreshing Planka (Tasks) ingress...',
 
             self::SIGN => 'Refreshing Documenso (Sign) ingress...',
-            self::SUPPORT => 'Refreshing Chatwoot (Support) ingress...',
-            self::LINK => 'Refreshing Kutt (Link) ingress...',
             self::CRM => 'Refreshing Twenty (CRM) ingress...',
             self::DATA => 'Refreshing Directus (Data) ingress...',
             self::RECORD => 'Refreshing Sendrec (Screen Recording) ingress...',
             self::DASHBOARD => 'Refreshing Headlamp (Dashboard) ingress...',
             self::MEET => 'Refreshing LiveKit (Meet) ingress...',
             self::DESIGN => 'Refreshing Penpot (Design) ingress...',
-            self::RESUME => 'Refreshing Reactive Resume ingress...',
-            self::PASTE => 'Refreshing Yopass (Paste) ingress...',
         };
     }
 
@@ -401,35 +358,26 @@ enum SharedClusterService: string
     case TRAEFIK_DASHBOARD = 'traefik-dashboard';
     case CONSOLE = 'console';
     case GRAFANA = 'grafana';
-    case UPTIME_KUMA = 'uptime';
     case VAULT = 'vault';
     case VPN = 'vpn';
     case ERRORS = 'errors';
     case SECRETS = 'secrets';
     case FORGEJO = 'forgejo';
-    case N8N = 'n8n';
     case WINDMILL = 'windmill';
     case SHEET = 'sheet';
     case ERPNEXT = 'erpnext';
-    case INSIGHTS = 'insights';
     case MAIL = 'mail';
     case CHAT = 'chat';
     case SSO = 'sso';
     case WEBMAIL = 'webmail';
     case NOTES = 'notes';
     case DRIVE = 'drive';
-    case ANALYTICS = 'analytics';
-    case TASKS = 'tasks';
 
     case SIGN = 'sign';
-    case SUPPORT = 'support';
-    case LINK = 'link';
     case CRM = 'crm';
     case DATA = 'data';
     case RECORD = 'record';
     case DASHBOARD = 'dashboard';
     case MEET = 'meet';
     case DESIGN = 'design';
-    case RESUME = 'resume';
-    case PASTE = 'paste';
 }

@@ -19,7 +19,7 @@ use App\Support\Labels;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
-function commonsAllocatorSpec(string $requires, string $slug = 'planka'): AppSpec
+function commonsAllocatorSpec(string $requires, string $slug = 'photon'): AppSpec
 {
     $dir = TemporaryDirectory::make()->deleteWhenDestroyed();
     file_put_contents($dir->path('manifests/shared.yaml'), "apiVersion: v1\nkind: Service\nmetadata:\n  name: \${name}\n");
@@ -91,12 +91,12 @@ test('a required Postgres gets a login named <slug>_<instance>, delivered to the
 
     expect($logins)->toHaveCount(1)
         ->and($logins[0]->driver)->toBe(DatabaseDriver::POSTGRESQL)
-        ->and($logins[0]->database)->toBe('planka_tasks_example_com')
-        ->and($logins[0]->role)->toBe('planka_tasks_example_com')
+        ->and($logins[0]->database)->toBe('photon_tasks_example_com')
+        ->and($logins[0]->role)->toBe('photon_tasks_example_com')
         ->and($logins[0]->deliveries[0]->namespace)->toBe('larakube-shared')
-        ->and($logins[0]->deliveries[0]->secret)->toBe('planka-credentials-tasks-example-com')
+        ->and($logins[0]->deliveries[0]->secret)->toBe('photon-credentials-tasks-example-com')
         ->and($logins[0]->deliveries[0]->passwordKey)->toBe('db-password')
-        ->and($bindings['postgres'])->toMatchArray(['source' => 'commons', 'database' => 'planka_tasks_example_com', 'user' => 'planka_tasks_example_com'])
+        ->and($bindings['postgres'])->toMatchArray(['source' => 'commons', 'database' => 'photon_tasks_example_com', 'user' => 'photon_tasks_example_com'])
         ->and($bindings['redis']['db_index'])->toBeInt();
 
     Process::assertRan(fn ($process): bool => str_contains((string) $process->command, 'plex-registry') && str_contains((string) $process->command, 'apply'));
@@ -146,7 +146,7 @@ test('S3 gets the app its own bucket and its own key, delivered to its own Secre
 
     $bindings = commonsAllocatorWithStorage($storageLogins)->allocate(
         Kubectl::forContext('larakube-test'),
-        commonsAllocatorSpec("  s3:\n    source: commons", 'resume'),
+        commonsAllocatorSpec("  s3:\n    source: commons", 'photon'),
         'larakube-shared',
         'cv-example-com',
         [],
@@ -155,19 +155,19 @@ test('S3 gets the app its own bucket and its own key, delivered to its own Secre
 
     expect($storageLogins)->toHaveCount(1)
         ->and($storageLogins[0]->driver)->toBe($driver)
-        ->and($storageLogins[0]->bucket)->toBe('resume-storage-cv-example-com')
+        ->and($storageLogins[0]->bucket)->toBe('photon-storage-cv-example-com')
         ->and($storageLogins[0]->namespace)->toBe('larakube-shared')
-        ->and($storageLogins[0]->secret)->toBe('resume-storage-cv-example-com')
+        ->and($storageLogins[0]->secret)->toBe('photon-storage-cv-example-com')
         ->and($bindings['s3'])->toMatchArray([
             'source' => 'commons',
-            'bucket' => 'resume-storage-cv-example-com',
+            'bucket' => 'photon-storage-cv-example-com',
             'host' => "{$service}.larakube-plex.svc.cluster.local",
             'port' => (string) $driver->port(),
             'internal_url' => "http://{$service}.larakube-plex.svc.cluster.local:{$driver->port()}",
-            'credentials_secret' => 'resume-storage-cv-example-com',
+            'credentials_secret' => 'photon-storage-cv-example-com',
         ]);
 
-    Process::assertRan(fn ($process): bool => str_contains(implode(' ', (array) $process->command), 'resume-storage-cv-example-com') && str_contains(implode(' ', (array) $process->command), 'exec'));
+    Process::assertRan(fn ($process): bool => str_contains(implode(' ', (array) $process->command), 'photon-storage-cv-example-com') && str_contains(implode(' ', (array) $process->command), 'exec'));
 })->with([
     ['seaweedfs', StorageDriver::SEAWEEDFS],
     ['garage', StorageDriver::GARAGE],
@@ -177,7 +177,7 @@ test('a reinstall asks for the same bucket and key, so nothing new is created', 
     commonsAllocatorFakeCommons(['seaweedfs']);
     $storageLogins = [];
     $allocator = commonsAllocatorWithStorage($storageLogins);
-    $spec = commonsAllocatorSpec("  s3:\n    source: commons", 'resume');
+    $spec = commonsAllocatorSpec("  s3:\n    source: commons", 'photon');
 
     $first = $allocator->allocate(Kubectl::forContext('larakube-test'), $spec, 'larakube-shared', 'cv-example-com', [], false);
     $second = $allocator->allocate(Kubectl::forContext('larakube-test'), $spec, 'larakube-shared', 'cv-example-com', [], false);
@@ -201,8 +201,8 @@ test('a storage key that fails stops the install with the failed step and its fi
     $storageLogins = [];
     $allocator = commonsAllocatorWithStorage($storageLogins, LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'This Commons SeaweedFS predates per-app keys.', 'larakube plex:init (it keeps existing data), then run this command again.'));
 
-    expect(fn () => $allocator->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  s3:\n    source: commons", 'resume'), 'larakube-shared', 'x', [], false))
-        ->toThrow(RuntimeException::class, "The storage key for 'resume-storage-x' isn't working (owner): This Commons SeaweedFS predates per-app keys. Fix: larakube plex:init");
+    expect(fn () => $allocator->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  s3:\n    source: commons", 'photon'), 'larakube-shared', 'x', [], false))
+        ->toThrow(RuntimeException::class, "The storage key for 'photon-storage-x' isn't working (owner): This Commons SeaweedFS predates per-app keys. Fix: larakube plex:init");
 });
 
 test('a bucket the Commons cannot create stops the install before any key is made', function (): void {
@@ -213,8 +213,8 @@ test('a bucket the Commons cannot create stops the install before any key is mad
     ]);
     $storageLogins = [];
 
-    expect(fn () => commonsAllocatorWithStorage($storageLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  s3:\n    source: commons", 'resume'), 'larakube-shared', 'x', [], false))
-        ->toThrow(RuntimeException::class, "Could not create the storage bucket 'resume-storage-x' on the Plex Commons: weed: connection refused")
+    expect(fn () => commonsAllocatorWithStorage($storageLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  s3:\n    source: commons", 'photon'), 'larakube-shared', 'x', [], false))
+        ->toThrow(RuntimeException::class, "Could not create the storage bucket 'photon-storage-x' on the Plex Commons: weed: connection refused")
         ->and($storageLogins)->toBeEmpty();
 });
 
@@ -275,19 +275,19 @@ test('Redis gets the app its own login on its own index, delivered to its own Se
     commonsAllocatorFakeCommons(['redis']);
     $redisLogins = $databaseLogins = [];
 
-    $bindings = commonsAllocatorRecording($redisLogins, $databaseLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  redis:\n    source: commons", 'chatwoot'), 'larakube-shared', 'support-example-com', [], false);
+    $bindings = commonsAllocatorRecording($redisLogins, $databaseLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  redis:\n    source: commons", 'photon'), 'larakube-shared', 'support-example-com', [], false);
 
     expect($redisLogins)->toHaveCount(1)
-        ->and($redisLogins[0]->username)->toBe('chatwoot_support_example_com')
+        ->and($redisLogins[0]->username)->toBe('photon_support_example_com')
         ->and($redisLogins[0]->namespace)->toBe('larakube-shared')
-        ->and($redisLogins[0]->secret)->toBe('chatwoot-redis-support-example-com')
+        ->and($redisLogins[0]->secret)->toBe('photon-redis-support-example-com')
         ->and($redisLogins[0]->redisUrl)->toBeTrue()
-        ->and($redisLogins[0]->podSelector)->toBe(Labels::TOOL.'=chatwoot,'.Labels::INSTANCE.'=support-example-com')
+        ->and($redisLogins[0]->podSelector)->toBe(Labels::TOOL.'=photon,'.Labels::INSTANCE.'=support-example-com')
         ->and($bindings['redis'])->toMatchArray([
             'source' => 'commons',
             'db_index' => $redisLogins[0]->index,
-            'user' => 'chatwoot_support_example_com',
-            'credentials_secret' => 'chatwoot-redis-support-example-com',
+            'user' => 'photon_support_example_com',
+            'credentials_secret' => 'photon-redis-support-example-com',
         ]);
 });
 
@@ -295,26 +295,26 @@ test('requires.database takes the first listed engine the Commons offers, and it
     commonsAllocatorFakeCommons(['mysql', 'redis']);
     $redisLogins = $databaseLogins = [];
 
-    $bindings = commonsAllocatorRecording($redisLogins, $databaseLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  database:\n    engines: [postgres, mysql, sqlite]", 'metabase'), 'larakube-shared', 'bi-example-com', [], false);
+    $bindings = commonsAllocatorRecording($redisLogins, $databaseLogins)->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  database:\n    engines: [postgres, mysql, sqlite]", 'photon'), 'larakube-shared', 'bi-example-com', [], false);
 
     expect($databaseLogins)->toHaveCount(1)
         ->and($databaseLogins[0]->driver)->toBe(DatabaseDriver::MYSQL)
-        ->and($databaseLogins[0]->deliveries[0]->secret)->toBe('metabase-database-bi-example-com')
+        ->and($databaseLogins[0]->deliveries[0]->secret)->toBe('photon-database-bi-example-com')
         ->and($databaseLogins[0]->deliveries[0]->passwordKey)->toBe('DB_PASSWORD')
         ->and($databaseLogins[0]->deliveries[0]->databaseUrl)->toBeTrue()
         ->and($bindings['database'])->toMatchArray([
             'engine' => 'mysql',
-            'database' => 'metabase_bi_example_com',
+            'database' => 'photon_bi_example_com',
             'host' => 'mysql.larakube-plex.svc.cluster.local',
             'port' => '3306',
-            'credentials_secret' => 'metabase-database-bi-example-com',
+            'credentials_secret' => 'photon-database-bi-example-com',
         ]);
 });
 
 test('the caller can pick the engine, and SQLite needs no Commons at all', function (): void {
     commonsAllocatorFakeCommons(['postgres', 'mysql']);
     $redisLogins = $databaseLogins = [];
-    $spec = commonsAllocatorSpec("  database:\n    engines: [postgres, mysql, sqlite]", 'metabase');
+    $spec = commonsAllocatorSpec("  database:\n    engines: [postgres, mysql, sqlite]", 'photon');
     $allocator = commonsAllocatorRecording($redisLogins, $databaseLogins);
 
     $picked = $allocator->allocate(Kubectl::forContext('larakube-test'), $spec, 'larakube-shared', 'x', ['database' => ['engine' => 'mysql']], false);
@@ -351,10 +351,9 @@ test('a data install names its Commons tenant exactly as the built-in command do
 
     expect($names->commonsDatabases())->toBe([$tenant]);
 })->with([
-    ['planka', 'tasks.example.com'],
-    ['metabase', 'bi.example.com'],
-    ['chatwoot', 'support.example.com'],
-    ['umami', 'analytics.example.com'],
-    ['kutt', 'go.example.com'],
-    ['n8n', 'flow.example.com'],
+    ['outline', 'docs.example.com'],
+    ['twenty', 'crm.example.com'],
+    ['forgejo', 'git.example.com'],
+    ['glitchtip', 'errors.example.com'],
+    ['windmill', 'jobs.example.com'],
 ]);

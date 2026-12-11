@@ -720,7 +720,7 @@ class ToolListCommand extends Command
                     continue;
                 }
             } else {
-                // 3b. For multi-instance tools (e.g. pocketbase, directus, n8n), prune ghost entries
+                // 3b. For multi-instance tools (e.g. pocketbase, directus), prune ghost entries
                 // that have no host and no named instance, or no live deployment on the cluster.
                 $hasHost = ! empty($entry['host']);
                 $hasInstance = ! in_array($instance, ['', 'main'], true);
@@ -732,7 +732,7 @@ class ToolListCommand extends Command
             }
 
             // 4. Duplicate host collision: if multiple different tools share the same host
-            // (e.g. n8n and windmill both claiming flow.luchtech.dev, or legacy 'secrets' vs canonical 'openbao')
+            // (e.g. two tools both claiming jobs.example.com, or legacy 'secrets' vs canonical 'openbao')
             if ($host !== null && $host !== '') {
                 $rawSlugsOnHost = array_unique(array_map(fn ($e) => (string) ($e['tool'] ?? ''), $seenHosts[$host] ?? []));
                 $canonicalToolsOnHost = array_unique(array_filter(array_map(
@@ -749,7 +749,7 @@ class ToolListCommand extends Command
                     continue;
                 }
 
-                // 4b. Multiple distinct canonical tools claiming the same host (e.g. n8n vs windmill)
+                // 4b. Multiple distinct canonical tools claiming the same host (e.g. two tools on one host)
                 if (count($canonicalToolsOnHost) > 1) {
                     if (! $this->isToolPresentOnCluster($kubectl, $tool, $instance)) {
                         $dirty = true;

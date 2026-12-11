@@ -106,16 +106,16 @@ test('GuestSpace::ensure is idempotent and applies PSA/guest labels out-of-band 
 test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shared namespaces without mutating owner scope', function (): void {
     expect(ClusterTool::POCKETBASE->namespace())->toBe('larakube-shared')
         ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-vault')
-        ->and(ClusterTool::PLANKA->removesNamespace())->toBeFalse()
+        ->and(ClusterTool::OUTLINE->removesNamespace())->toBeFalse()
         ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeTrue();
 
     GuestSpace::runAs('team99aa', function (): void {
         expect(GuestSpace::activeToken())->toBe('team99aa')
             ->and(ClusterTool::POCKETBASE->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::KUMA->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::PLANKA->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::N8N->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::OUTLINE->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::WINDMILL->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeFalse();
     });
 
@@ -163,8 +163,6 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
 })->with([
     'vaultwarden shared' => ['vaultwarden', 'k8s.vaultwarden.shared'],
     'vaultwarden ingress' => ['vaultwarden', 'k8s.vaultwarden.ingress'],
-    'kuma shared' => ['kuma', 'k8s.kuma.shared'],
-    'kuma ingress' => ['kuma', 'k8s.kuma.ingress'],
 ]);
 
 test('ToolRegistry tracks guest metadata and unregisters all entries for a departed guest', function (): void {
@@ -185,16 +183,16 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
             'installed_at' => '2026-12-02T00:00:00Z',
         ],
         [
-            'tool' => 'kuma',
-            'host' => 'kuma-guest.example.com',
+            'tool' => 'outline',
+            'host' => 'outline-guest.example.com',
             'namespace' => 'larakube-guest-guest01',
             'guest' => 'guest01',
             'storage' => 'sqlite',
             'installed_at' => '2026-12-02T00:00:00Z',
         ],
         [
-            'tool' => 'n8n',
-            'host' => 'n8n-other.example.com',
+            'tool' => 'windmill',
+            'host' => 'windmill-other.example.com',
             'namespace' => 'larakube-guest-guest02',
             'guest' => 'guest02',
             'storage' => 'postgres',
@@ -202,10 +200,10 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
         ],
     ]);
 
-    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['pocketbase', 'kuma'])
+    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['pocketbase', 'outline'])
         ->and($registry->unregisterGuest('guest01'))->toBeTrue()
         ->and($registry->entriesForGuest('guest01'))->toBeEmpty()
-        ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'n8n-other.example.com']);
+        ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'windmill-other.example.com']);
 });
 
 test('CloudAppsInstallCommand forwards guest and quota flags and rejects platform tools in guest mode', function (string $platformTool): void {
@@ -236,7 +234,7 @@ test('CloudAppsInstallCommand maps guest and quota flags onto delegated tool ini
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
     $command->setInput(new ArrayInput([
-        'app' => 'n8n',
+        'app' => 'windmill',
         '--guest' => 'team0001',
         '--guest-memory' => '1536Mi',
         '--guest-cpu' => '1200m',
@@ -244,10 +242,10 @@ test('CloudAppsInstallCommand maps guest and quota flags onto delegated tool ini
         '--guest-pods' => '15',
     ], $command->getDefinition()));
 
-    $arguments = (fn (): array => $this->initArguments('n8n', 'larakube-cloud-installer', 'team0001'))->call($command);
+    $arguments = (fn (): array => $this->initArguments('windmill', 'larakube-cloud-installer', 'team0001'))->call($command);
 
     expect($arguments)->toMatchArray([
-        '--tool' => 'n8n',
+        '--tool' => 'windmill',
         '--guest' => 'team0001',
         '--guest-memory' => '1536Mi',
         '--guest-cpu' => '1200m',

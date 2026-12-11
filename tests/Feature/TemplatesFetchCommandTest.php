@@ -74,8 +74,8 @@ test('templates:fetch rejects an unknown app', function (): void {
 
 test('templates:fetch asks for the engine an install would use when none is named', function (): void {
     templatesFetchWithTempHome(['message' => 'No such app.'], function (): void {
-        Artisan::call('templates:fetch', ['apps' => ['planka'], '--json' => true]);
+        Artisan::call('templates:fetch', ['apps' => ['matrix'], '--json' => true]);
 
-        MockClient::global()->assertSent(fn ($request): bool => $request instanceof LatestRelease && $request->engine === 'planka');
+        MockClient::global()->assertSent(fn ($request): bool => $request instanceof LatestRelease && $request->engine === 'matrix');
     });
 });

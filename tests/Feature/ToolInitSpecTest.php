@@ -150,7 +150,7 @@ test('sqlite-capable tools expose a db select in fields() and hide duplicate no-
 
     $specOptions = collect(ToolInitSpec::for($tool))->keyBy('name');
     expect($specOptions->get('no-plex')?->hiddenFromForm)->toBeTrue();
-})->with(['n8n', 'netbird', 'ocis']);
+})->with(['netbird', 'ocis']);
 
 test('ram-saving flags carry savesMemoryMb estimates for capacity checks', function (): void {
     $supabase = collect(ToolInitSpec::fields(ClusterTool::SUPABASE))->keyBy('key');

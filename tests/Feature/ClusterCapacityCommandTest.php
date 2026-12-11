@@ -78,24 +78,24 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
     $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::POCKETBASE);
     expect($tight['verdict'])->toBe('tight');
 
-    // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Directus (~256Mi+) vs running n8n (1400Mi) -> pausing n8n frees room!
+    // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Directus (~256Mi+) vs running windmill (1400Mi) -> pausing windmill frees room!
     Process::fake(capacityFakes(
         nodeCpu: '4',
         nodeMemory: '2Gi',
         nodeUsedMemory: '1600Mi',
         pods: [
-            fakePod('larakube-shared', 'n8n-flow', '500m', '1400Mi', [
-                Labels::TOOL => 'n8n',
-                Labels::INSTANCE => 'flow-example-com',
+            fakePod('larakube-shared', 'windmill-jobs', '500m', '1400Mi', [
+                Labels::TOOL => 'windmill',
+                Labels::INSTANCE => 'jobs-example-com',
             ]),
         ],
         podMetrics: [
-            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'n8n-flow'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
+            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'windmill-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
     $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::DIRECTUS);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
-        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('n8n')
+        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('windmill')
         ->and($wontFitNow['alternatives_that_fit'][0]['tool'])->toBe('pocketbase');
 
     // 4. never_fits: Grafana (~1.1Gi) on a 1Gi node.

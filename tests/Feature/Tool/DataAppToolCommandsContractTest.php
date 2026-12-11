@@ -84,7 +84,7 @@ YAML);
 test('tool:list --registry-only --json and live mode include data apps alongside built-in tools with frozen JSON contract', function (): void {
     FakeKubectl::install();
     FakeToolRegistry::install([
-        ['tool' => 'kuma', 'instance' => 'kuma-example-com', 'host' => 'kuma.example.com'],
+        ['tool' => 'outline', 'instance' => 'outline-example-com', 'host' => 'docs.example.com'],
     ]);
 
     $appDir = makeContractDataApp();
@@ -95,9 +95,9 @@ test('tool:list --registry-only --json and live mode include data apps alongside
     Artisan::call('tool:list', ['environment' => 'local', '--registry-only' => true, '--installed' => true, '--json' => true]);
     $rows = json_decode(Artisan::output(), true);
     $widget = collect($rows)->firstWhere('tool', 'widget');
-    $kuma = collect($rows)->firstWhere('tool', 'kuma');
+    $outline = collect($rows)->firstWhere('tool', 'outline');
 
-    expect($kuma)->toBeArray()
+    expect($outline)->toBeArray()
         ->and($widget)->toBeArray()
         ->and($widget)->toHaveKeys([
             'tool', 'label', 'category', 'instance', 'brand', 'installed',

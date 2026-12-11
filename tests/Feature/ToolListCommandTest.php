@@ -525,12 +525,12 @@ test('tool:list prunes ghost engine entries sharing the same host when its deplo
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'n8n', 'instance' => 'flow-luchtech-dev', 'host' => 'flow.luchtech.dev'],
-                ['tool' => 'windmill', 'instance' => '', 'host' => 'flow.luchtech.dev'],
+                ['tool' => 'windmill', 'instance' => 'jobs-luchtech-dev', 'host' => 'jobs.luchtech.dev'],
+                ['tool' => 'forgejo', 'instance' => '', 'host' => 'jobs.luchtech.dev'],
             ])),
         ),
-        // Only n8n is deployed
-        '*get deployment -n larakube-shared*' => Process::result(output: 'n8n-flow-luchtech-dev'),
+        // Only windmill is deployed
+        '*get deployment -n larakube-shared*' => Process::result(output: 'windmill-jobs-luchtech-dev'),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -540,12 +540,12 @@ test('tool:list prunes ghost engine entries sharing the same host when its deplo
 
     expect($exit)->toBe(0);
 
-    $n8nRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'n8n' && $r['installed']));
-    expect($n8nRows)->toHaveCount(1)
-        ->and($n8nRows[0]['host'])->toBe('flow.luchtech.dev');
-
     $windmillRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'windmill' && $r['installed']));
-    expect($windmillRows)->toBeEmpty();
+    expect($windmillRows)->toHaveCount(1)
+        ->and($windmillRows[0]['host'])->toBe('jobs.luchtech.dev');
+
+    $forgejoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'forgejo' && $r['installed']));
+    expect($forgejoRows)->toBeEmpty();
 });
 
 test('tool:list prunes ghost multi-instance entries that lack both host and named instance when valid instances exist', function (): void {
@@ -620,13 +620,13 @@ test('an installed tool row names what the instance holds on the Commons', funct
 test('a --no-plex instance never reports a Commons tenant, even though the tool itself can join one', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'n8n', 'instance' => 'n8n-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'n8n-lite.larakube.app', 'noPlex' => true],
+            ['tool' => 'windmill', 'instance' => 'windmill-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'windmill-lite.larakube.app', 'noPlex' => true],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'n8n');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'windmill');
 
     expect($row['commons'])->toBe(['databases' => [], 'redis' => [], 'buckets' => []]);
 });
@@ -668,12 +668,12 @@ test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (
 test('tool:list reports a row paused when its Deployment is scaled to zero with the pause-replicas annotation', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
             ['tool' => 'pocketbase', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'n8n-flow-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
+                ['metadata' => ['name' => 'windmill-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
                 ['metadata' => ['name' => 'pocketbase-data-example-com'], 'spec' => ['replicas' => 1]],
             ],
         ])),
@@ -684,10 +684,10 @@ test('tool:list reports a row paused when its Deployment is scaled to zero with 
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $n8nRow = collect($output)->firstWhere('tool', 'n8n');
+    $windmillRow = collect($output)->firstWhere('tool', 'windmill');
     $pocketRow = collect($output)->firstWhere('tool', 'pocketbase');
 
-    expect($n8nRow['paused'])->toBeTrue()
+    expect($windmillRow['paused'])->toBeTrue()
         ->and($pocketRow['paused'])->toBeFalse();
 });
 
@@ -695,11 +695,11 @@ test('tool:list does not report a running Deployment paused just because a stale
     // Paused means scaled to zero; a marker on a running Deployment doesn't make it paused.
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'n8n-flow-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'windmill-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -707,13 +707,13 @@ test('tool:list does not report a running Deployment paused just because a stale
 
     Artisan::call('tool:list local --json');
 
-    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'n8n')['paused'])->toBeFalse();
+    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'windmill')['paused'])->toBeFalse();
 });
 
 test('tool:list --registry-only never reports paused (unverified)', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
@@ -722,7 +722,7 @@ test('tool:list --registry-only never reports paused (unverified)', function ():
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and(collect($output)->firstWhere('tool', 'n8n')['paused'])->toBeFalse();
+        ->and(collect($output)->firstWhere('tool', 'windmill')['paused'])->toBeFalse();
 });
 
 test('tool:list lists each kind of wiring resource once per namespace, not once per app and feature', function (): void {

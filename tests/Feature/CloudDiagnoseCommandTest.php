@@ -90,7 +90,7 @@ test('a pod stuck Pending for insufficient resources is explained, not just "Cou
     Process::fake(diagnoseFakes(
         nodes: [diagnoseHealthyNode()],
         pods: [[
-            'metadata' => ['name' => 'n8n-main', 'namespace' => 'apps'],
+            'metadata' => ['name' => 'web-main', 'namespace' => 'apps'],
             'status' => [
                 'phase' => 'Pending',
                 'conditions' => [[
@@ -103,7 +103,7 @@ test('a pod stuck Pending for insufficient resources is explained, not just "Cou
     ));
 
     $this->artisan('cloud:diagnose production --context=ctx')
-        ->expectsOutputToContain("n8n-main can't start")
+        ->expectsOutputToContain("web-main can't start")
         ->assertExitCode(0);
 
     Artisan::call('cloud:diagnose', ['environment' => 'production', '--context' => 'ctx', '--json' => true]);

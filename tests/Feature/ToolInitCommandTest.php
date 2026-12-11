@@ -140,7 +140,7 @@ test('tool:add refuses --admin-email for a tool that does not take one, same as 
 
     toolInitFakes();
 
-    $this->artisan('tool:add local --tool=n8n --admin-email=admin@example.com --force --no-interaction')
+    $this->artisan('tool:add local --tool=windmill --admin-email=admin@example.com --force --no-interaction')
         ->assertExitCode(1)
         ->expectsOutputToContain('has no --admin-email option');
 
