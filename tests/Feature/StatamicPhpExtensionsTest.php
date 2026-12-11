@@ -74,7 +74,7 @@ test('Horizon forces Redis instead of offering a cache that cannot run it', func
     $source = (string) file_get_contents(base_path('app/Commands/Statamic/StatamicNewCommand.php'));
 
     expect($source)->toContain('$config->hasFeature(LaravelFeature::HORIZON)')
-        ->and($source)->toContain('Horizon detected: Auto-selecting Redis')
+        ->and($source)->toContain('Horizon detected: Auto-selecting Valkey')
         ->and($source)->toContain('$cacheDriver = CacheDriver::REDIS;');
 });
 
@@ -102,7 +102,6 @@ test('non-Laravel scaffolders correctly do NOT offer Laravel features', function
     // is meaningless there, so the missing prompt is right, not a gap.
     foreach ([
         'app/Commands/Wordpress/WordpressNewCommand.php',
-        'app/Commands/Gin/GinNewCommand.php',
         'app/Commands/Django/DjangoNewCommand.php',
     ] as $file) {
         expect((string) file_get_contents(base_path($file)))->not->toContain('LaravelFeature::getSelectOptions');

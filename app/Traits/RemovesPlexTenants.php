@@ -7,6 +7,8 @@ use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Services\Redis\RedisLogins;
+use App\Services\Storage\StorageLogins;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -114,23 +116,21 @@ trait RemovesPlexTenants
             return;
         }
 
-        $this->withSpin("Flushing Redis db {$redisIndex}...", fn () => Process::run(
-            $this->plexKubectl().' exec -n '.escapeshellarg($ns)." deploy/redis -- redis-cli -n {$redisIndex} FLUSHDB",
-        ));
+        $this->withSpin("Flushing Redis db {$redisIndex}...", fn () => (new RedisLogins($this->plex()))->run("SELECT {$redisIndex}\nFLUSHDB\n"));
     }
 
     /** Keys currently in a logical DB, or -1 when Redis could not be asked. */
     protected function redisKeyCount(string $ns, int $redisIndex): int
     {
-        $result = Process::run(
-            $this->plexKubectl().' exec -n '.escapeshellarg($ns)." deploy/redis -c redis -- redis-cli -n {$redisIndex} DBSIZE",
-        );
+        $result = (new RedisLogins($this->plex()))->run("SELECT {$redisIndex}\nDBSIZE\n");
 
-        if (! $result->successful()) {
+        if (! $result->ok) {
             return -1;
         }
 
-        $output = trim($result->output());
+        // Not a bare array_filter(): it would drop a reply of "0", an empty index.
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $result->output)), fn (string $line): bool => $line !== ''));
+        $output = (string) end($lines);
 
         return is_numeric($output) ? (int) $output : -1;
     }
@@ -156,6 +156,9 @@ trait RemovesPlexTenants
 
             return $last?->ok ?? true;
         });
+
+        // The app's own key opened only this bucket, so it goes with it.
+        (new StorageLogins($this->plex()))->revoke($driver, $bucket);
     }
 
     /**
@@ -210,7 +213,7 @@ trait RemovesPlexTenants
                 : "{$dbDriver->getLabel()} database \"{$entry['db']}\" and login \"{$tenant}\" (all data)";
         }
         if (($entry['redis_index'] ?? null) !== null) {
-            $lines[] = "Redis logical DB {$entry['redis_index']} (flushed, then freed for reuse)";
+            $lines[] = "Valkey logical DB {$entry['redis_index']} (flushed, then freed for reuse)";
         }
         if (! empty($entry['s3_bucket'])) {
             $lines[] = "Object-storage bucket \"{$entry['s3_bucket']}\" (all objects)";

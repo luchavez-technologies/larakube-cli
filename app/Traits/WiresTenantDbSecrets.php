@@ -25,6 +25,7 @@ trait WiresTenantDbSecrets
         string $roleName,
         string $secretName = 'laravel-secrets',
         string $passwordKey = 'DB_PASSWORD',
+        ?string $databaseUrlTemplate = null,
     ): bool {
         $kube = Kubectl::fromPrefix($kubectl);
 
@@ -36,7 +37,7 @@ trait WiresTenantDbSecrets
             return false;
         }
 
-        $refreshTimeBefore = $this->externalSecretRefreshTime($kubectl, $namespace, 'laravel-secrets-db');
+        $refreshTimeBefore = $this->externalSecretRefreshTime($kubectl, $namespace, $secretName.'-db');
 
         $manifest = view('k8s.openbao.eso-db-static', [
             'namespace' => $namespace,
@@ -44,6 +45,7 @@ trait WiresTenantDbSecrets
             'secretName' => $secretName,
             'roleName' => $roleName,
             'passwordKey' => $passwordKey,
+            'databaseUrlTemplate' => $databaseUrlTemplate,
         ])->render();
 
         $temporaryDirectory = TemporaryDirectory::make();
@@ -56,9 +58,9 @@ trait WiresTenantDbSecrets
             return false;
         }
 
-        $this->forceExternalSecretReconcile($kubectl, $namespace, 'laravel-secrets-db');
+        $this->forceExternalSecretReconcile($kubectl, $namespace, $secretName.'-db');
 
-        if (! $this->waitForExternalSecretSynced($kubectl, $namespace, 'laravel-secrets-db', $refreshTimeBefore)) {
+        if (! $this->waitForExternalSecretSynced($kubectl, $namespace, $secretName.'-db', $refreshTimeBefore)) {
             return false;
         }
 

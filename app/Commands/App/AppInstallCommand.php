@@ -1,0 +1,200 @@
+<?php
+
+namespace App\Commands\App;
+
+use App\Apps\AppLifecycleManager;
+use App\Apps\AppSpec;
+use App\Apps\InputsParser;
+use App\Apps\RenderContext;
+use App\Exceptions\MissingFlagException;
+use App\Services\Kubectl;
+use App\Traits\DeploysClusterTool;
+use App\Traits\EmitsJsonOutput;
+use App\Traits\InteractsWithClusterContext;
+use App\Traits\LaraKubeOutput;
+use App\Traits\RequiresFlagsWhenNonInteractive;
+use App\Traits\SyncsClusterSecrets;
+use InvalidArgumentException;
+
+use function Laravel\Prompts\select;
+use function Laravel\Prompts\text;
+
+use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
+
+/**
+ * Installs a declarative `app.yaml` release from `--path=` or local cache.
+ */
+class AppInstallCommand extends Command
+{
+    use DeploysClusterTool, EmitsJsonOutput, InteractsWithClusterContext, LaraKubeOutput, RequiresFlagsWhenNonInteractive, SyncsClusterSecrets;
+
+    protected $signature = 'app:install
+        {environment=local : Target environment ("local" or cloud environment)}
+        {--app= : App slug to install}
+        {--path= : Local app directory containing app.yaml}
+        {--release= : Release version to install}
+        {--domain= : Hostname to expose the app under}
+        {--instance= : Explicit instance slug (defaults to host-derived slug)}
+        {--input=* : KEY=VALUE input overrides}
+        {--inputs-file= : Path to JSON or YAML inputs/bindings/oidc file}
+        {--custom-env=* : Plain custom KEY=VALUE environment variables}
+        {--custom-env-secret=* : Secret custom KEY=VALUE environment variables}
+        {--vpn-only : Attach VPN-only Traefik middleware}
+        {--proxied : Add Cloudflare proxied DNS annotation on non-local environments}
+        {--guest= : Isolated ADR 0047 guest token}
+        {--context= : Target a specific kube-context}
+        {--allow-undigested : Allow container images without @sha256 digest during local authoring}
+        {--json : Emit machine-readable JSON output}';
+
+    protected $description = 'Install a declarative app.yaml release onto the cluster';
+
+    public function handle(AppLifecycleManager $manager): int
+    {
+        $json = (bool) $this->option('json');
+        if ($json) {
+            $this->enableJsonMode();
+        } else {
+            $this->renderHeader();
+        }
+
+        $env = (string) $this->argument('environment');
+        $contextName = $this->resolveToolContext($env, (string) ($this->option('context') ?: '') ?: null);
+        $cluster = Kubectl::forContext($contextName);
+        $kubectlPrefix = $cluster->prefix();
+
+        try {
+            $spec = InputsParser::resolveSpec(
+                path: (string) ($this->option('path') ?? ''),
+                slug: (string) ($this->option('app') ?? ''),
+                release: ((string) ($this->option('release') ?? '')) ?: null,
+            );
+            $filePayload = InputsParser::parseFile((string) ($this->option('inputs-file') ?? ''));
+            $cliInputs = InputsParser::parseKeyValuePairs(array_map('strval', (array) $this->option('input')), castScalars: true);
+            /** @var array<string, string> $customEnv */
+            $customEnv = InputsParser::parseKeyValuePairs(array_map('strval', (array) $this->option('custom-env')));
+            /** @var array<string, string> $customEnvSecrets */
+            $customEnvSecrets = InputsParser::parseKeyValuePairs(array_map('strval', (array) $this->option('custom-env-secret')));
+        } catch (InvalidArgumentException $e) {
+            return $this->failOut($json, $e->getMessage());
+        }
+
+        $fileInputs = is_array($filePayload['inputs'] ?? null) ? $filePayload['inputs'] : $filePayload;
+        $inputs = array_merge($spec->defaultInputs(), $fileInputs, $cliInputs);
+        $inputs = $this->resolveRequiredInputs($spec, $inputs);
+
+        $host = trim((string) ($this->option('domain') ?: ($inputs['host'] ?? '')));
+        if ($host === '') {
+            $prefix = (string) ($spec->hosts[0]['prefix'] ?? $spec->slug);
+            $host = $env === 'local' ? "{$prefix}.dev.test" : $this->promptOrFailHost($prefix);
+        }
+
+        $instanceOption = trim((string) ($this->option('instance') ?? ''));
+        $instance = $instanceOption !== '' ? $instanceOption : AppSpec::instanceSlugFromHost($host);
+
+        /** @var array<string, array<string, mixed>> $bindings */
+        $bindings = is_array($filePayload['bindings'] ?? null) ? $filePayload['bindings'] : [];
+        /** @var array<string, mixed> $oidcCredentials */
+        $oidcCredentials = is_array($filePayload['oidc'] ?? null) ? $filePayload['oidc'] : [];
+
+        $context = new RenderContext(
+            host: $host,
+            instance: $instance,
+            environment: $env,
+            inputs: $inputs,
+            bindings: $bindings,
+            vpnOnly: (bool) $this->option('vpn-only') || (bool) ($inputs['vpn_only'] ?? false),
+            proxied: (bool) $this->option('proxied') || (bool) ($inputs['proxied'] ?? false),
+            guestToken: ((string) ($this->option('guest') ?? '')) ?: null,
+            includeDigests: ! (bool) $this->option('allow-undigested'),
+        );
+
+        try {
+            $summary = $manager->install(
+                kubectl: $cluster,
+                spec: $spec,
+                context: $context,
+                customEnv: $customEnv,
+                customEnvSecrets: $customEnvSecrets,
+                oidcCredentials: $oidcCredentials,
+                requireDigests: ! (bool) $this->option('allow-undigested'),
+            );
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return $this->failOut($json, $e->getMessage());
+        }
+
+        if ($customEnvSecrets !== [] && $this->secretsBackendAvailable($kubectlPrefix)) {
+            foreach ($customEnvSecrets as $key => $value) {
+                $this->pushClusterSecret($kubectlPrefix, "CUSTOM_{$instance}_{$key}", $value, $env);
+            }
+        }
+
+        if ($json) {
+            $this->jsonOutput(['success' => true, 'slug' => $spec->slug] + $summary);
+
+            return 0;
+        }
+
+        $this->laraKubeInfo("Installed {$spec->name} v{$spec->version} at https://{$host} ({$summary['namespace']}).");
+
+        return 0;
+    }
+
+    /**
+     * @param  array<string, mixed>  $inputs
+     * @return array<string, mixed>
+     */
+    private function resolveRequiredInputs(AppSpec $spec, array $inputs): array
+    {
+        foreach ($spec->inputs as $def) {
+            $key = (string) ($def['key'] ?? '');
+            $required = (bool) ($def['required'] ?? false);
+            if ($key === '' || ! $required) {
+                continue;
+            }
+
+            $present = array_key_exists($key, $inputs) && $inputs[$key] !== null && $inputs[$key] !== '';
+            if ($present) {
+                continue;
+            }
+
+            if ($this->cannotPrompt()) {
+                throw new MissingFlagException(
+                    flag: 'input',
+                    purpose: "required input '{$key}' for {$spec->slug}",
+                    example: "--input={$key}=...",
+                );
+            }
+
+            $label = (string) ($def['label'] ?? $key);
+            if (($def['type'] ?? 'text') === 'select' && is_array($def['options'] ?? null) && $def['options'] !== []) {
+                $inputs[$key] = select(label: $label, options: $def['options']);
+            } else {
+                $inputs[$key] = text(label: $label, required: true);
+            }
+        }
+
+        return $inputs;
+    }
+
+    private function promptOrFailHost(string $prefix): string
+    {
+        return $this->flagOrPrompt(
+            'domain',
+            fn () => text(label: "Hostname for {$prefix}", required: true),
+            'the domain to serve this app under',
+            "--domain={$prefix}.example.com",
+        );
+    }
+
+    private function failOut(bool $json, string $message): int
+    {
+        if ($json) {
+            $this->jsonOutput(['success' => false, 'error' => $message]);
+        } else {
+            $this->laraKubeError($message);
+        }
+
+        return 1;
+    }
+}

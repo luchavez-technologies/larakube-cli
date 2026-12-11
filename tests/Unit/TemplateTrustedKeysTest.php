@@ -59,8 +59,10 @@ test('stable release trusts production keys only and never staging or dev keys i
 
         expect($keys)->toBe([
             'production-2026-11' => 'g7nQmcMiT3Gas/+VWnJR2PU6nrU5gtPYGJUUm5VG4JE=',
+            'production-2026-12-11' => 'hyZUuTs0Q7YzdwMckl7X+ITiPQvLX01B0gYACDY3jaI=',
         ])
             ->and($keys)->not->toHaveKey('staging-2026-11')
+            ->and($keys)->not->toHaveKey('staging-2026-12-11')
             ->and($keys)->not->toHaveKey('dev-local');
     });
 });
@@ -74,7 +76,9 @@ test('non-stable release trusts both production and staging keys', function (): 
 
         expect($keys)->toBe([
             'production-2026-11' => 'g7nQmcMiT3Gas/+VWnJR2PU6nrU5gtPYGJUUm5VG4JE=',
+            'production-2026-12-11' => 'hyZUuTs0Q7YzdwMckl7X+ITiPQvLX01B0gYACDY3jaI=',
             'staging-2026-11' => 'KWbj/BrMS5Uk3heeUeZxpRsk5O5dc6xRkKtOYmk382g=',
+            'staging-2026-12-11' => 'ROxS4JObkF5taRrr0PGwOPkR1X4Sg+6HcOSvAW98kXI=',
         ]);
     });
 });

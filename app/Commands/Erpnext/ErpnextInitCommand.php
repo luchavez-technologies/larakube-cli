@@ -64,7 +64,7 @@ abstract class ErpnextInitCommand extends AbstractToolInitCommand
 
         $redisIndex = $this->allocateCommonsRedisIndex($names->redisTenant());
         if ($redisIndex === null) {
-            $this->laraKubeError('The Commons Redis has no free logical DB index (all 16 in use).');
+            $this->laraKubeError('The Commons Valkey has no free logical DB index (all 16 in use).');
 
             return 1;
         }

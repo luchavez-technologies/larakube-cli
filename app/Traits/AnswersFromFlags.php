@@ -36,10 +36,9 @@ trait AnswersFromFlags
 
         foreach ($enums as $enum) {
             foreach ($enum::cases() as $case) {
-                try {
+                // Already registered by an earlier enum, or as a backend option.
+                if (! $this->getDefinition()->hasOption((string) $case->value)) {
                     $this->addOption((string) $case->value, null, InputOption::VALUE_NONE, method_exists($case, 'getLabel') ? (string) $case->getLabel() : (string) $case->value);
-                } catch (InvalidArgumentException) {
-                    // Already registered by an earlier enum.
                 }
             }
         }
@@ -73,7 +72,10 @@ trait AnswersFromFlags
         $given = [];
 
         foreach ($allowed ?? $enum::cases() as $case) {
-            if ($this->input->hasOption((string) $case->value) && $this->input->getOption((string) $case->value) === true) {
+            $value = $this->input->hasOption((string) $case->value) ? $this->input->getOption((string) $case->value) : false;
+
+            // --queues and --scheduler may carry a backend (--queues=redis).
+            if ($value === true || (in_array($case->value, ['queues', 'scheduler'], true) && $value !== false)) {
                 $given[] = $case;
             }
         }

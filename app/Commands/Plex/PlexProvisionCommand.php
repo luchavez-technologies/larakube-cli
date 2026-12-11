@@ -157,7 +157,7 @@ class PlexProvisionCommand extends Command
             $redisIndex = $existing['redis_index'] ?? $this->allocateRedisDbIndex($this->registryUsedRedisIndexes($registry));
 
             if ($redisIndex === null) {
-                $this->laraKubeWarn('The Commons Redis is full (16 logical DBs) — skipping Redis for this tenant.');
+                $this->laraKubeWarn('The Commons Valkey is full (16 logical DBs) — skipping Valkey for this tenant.');
             } else {
                 $credentials['redis'] = ['index' => $redisIndex];
             }
@@ -284,7 +284,7 @@ class PlexProvisionCommand extends Command
         }
 
         if (isset($credentials['redis'])) {
-            $this->line('  <fg=green>Redis</>:');
+            $this->line('  <fg=green>Valkey</>:');
             $this->line("    <fg=gray>logical DB index:</> {$credentials['redis']['index']}");
         }
 

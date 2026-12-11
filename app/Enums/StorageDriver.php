@@ -448,7 +448,9 @@ enum StorageDriver: string implements AsDependency, HasCommandOptions, HasCompos
     public function commonsBucketCreateCommand(string $bucket): string
     {
         return match ($this) {
-            self::SEAWEEDFS => "echo 's3.bucket.create -name {$bucket}' | weed shell",
+            // A re-run finds the bucket already there, which counts as success.
+            self::SEAWEEDFS => "OUT=\$(echo 's3.bucket.create -name {$bucket}' | weed shell 2>&1); RC=\$?; echo \"\$OUT\"; "
+                .'case "$OUT" in *"already exists"*) exit 0;; esac; exit $RC',
             self::GARAGE => "/garage bucket create {$bucket}; ".
                 "/garage bucket allow --read --write {$bucket} --key commons-admin",
         };

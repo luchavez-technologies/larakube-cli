@@ -4,8 +4,8 @@ namespace App\Commands\Plex;
 
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
-use App\Enums\LaravelFeature;
 use App\Enums\StorageDriver;
+use App\Services\Databases\DatabaseLogins;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use App\Traits\InteractsWithPlex;
@@ -108,7 +108,7 @@ class PlexJoinCommand extends Command
         }
 
         if (empty($services)) {
-            $this->laraKubeError('No Commons-eligible services found. Plex shares a database (Postgres/MySQL/MariaDB), Redis, Meilisearch or S3;');
+            $this->laraKubeError('No Commons-eligible services found. Plex shares a database (Postgres/MySQL/MariaDB), Valkey, Meilisearch or S3;');
             $this->laraKubeLine('  this app declares none that are shareable (SQLite / Memcached / database-cache are not shared).');
 
             return 1;
@@ -259,6 +259,22 @@ class PlexJoinCommand extends Command
             return 1;
         }
 
+        // A paused service (ADR 0030) has no pod to set this app up on: start it first, like
+        // `larakube up` does, before anything here changes.
+        foreach ($services as $service) {
+            if (! $this->ensurePlexServiceRunning($service, $plex->kubectl())) {
+                continue;
+            }
+
+            $started = $this->withSpin("Starting the paused Commons {$service}...", fn (): bool => Kubectl::fromPrefix($plex->kubectl())->rolloutStatus(PlexService::NAMESPACE, $service)->ok);
+            if (! $started) {
+                $this->laraKubeError("The Commons {$service} is paused and didn't start.");
+                $this->laraKubeLine("  <fg=gray>Fix:</> larakube plex:start {$env} --service={$service}, then run this command again.");
+
+                return 1;
+            }
+        }
+
         // 6. Allocate this tenant in the Commons ($registry, $tenant already
         //    resolved in step 3 above).
         $redisIndex = null;
@@ -269,67 +285,58 @@ class PlexJoinCommand extends Command
             if ($redisIndex === null) {
                 // Drop only Redis: .env, the managed/plex markers and heal's
                 // delete-patches all read $services, so Redis keeps its own pod.
-                $this->laraKubeWarn('The Commons Redis is full (16 logical DBs) — this app keeps its own Redis pod.');
+                $this->laraKubeWarn('The Commons Valkey is full (16 logical DBs) — this app keeps its own Valkey pod.');
                 $this->laraKubeLine('  <fg=gray>Free a slot with</> <fg=cyan>larakube plex:evict '.$env.' --tenant=…</><fg=gray>, then re-run</> <fg=cyan>larakube plex:join '.$env.'</><fg=gray>.</>');
                 $this->laraKubeNewLine();
 
                 $services = array_values(array_diff($services, ['redis']));
 
                 if ($services === []) {
-                    $this->laraKubeError('Redis was the only service to join — nothing left to do.');
+                    $this->laraKubeError('Valkey was the only service to join — nothing left to do.');
 
                     return 1;
                 }
             }
         }
 
-        $password = bin2hex(random_bytes(16));
+        // Redis: a login of the app's own, allowed on its index only, delivered to its
+        // redis-login Secret and checked by logging in (ADR 0052).
+        if ($redisIndex !== null) {
+            $redisLogin = $this->projectRedisLogin($config, $env, $plex, $services, (int) $redisIndex);
 
-        // Database: the tenant's declared engine (Postgres/MySQL/MariaDB) maps to
-        // its own Commons service — allocate the per-tenant DB + login there.
-        $dbDriver = $config->getDatabase();
-        $dbService = $dbDriver?->commonsServiceName();
-        if ($dbDriver !== null && $dbService !== null && in_array($dbService, $services, true)) {
-            // Once OpenBao's database secrets engine already owns this
-            // tenant's static role ('tenant-{$tenant}'), defer to ITS
-            // current password instead of clobbering Postgres with a fresh
-            // random one on every join/re-join — that's exactly the "should
-            // never reset a credential as a side effect" behavior the
-            // registerStaticRole() call further down already documents as
-            // the intent, but couldn't actually deliver on its own: its
-            // idempotent no-op only protects OpenBao's OWN bookkeeping, not
-            // Postgres, which allocateDatabase() below unconditionally
-            // ALTERs regardless. See resolveManagedDbPassword()'s docblock.
-            $password = $this->resolveManagedDbPassword($plex->kubectl(), "tenant-{$tenant}", $password);
-
-            if (! $this->allocateDatabase($dbDriver, $tenant, $password, $plex, withVector: $config->hasFeature(LaravelFeature::AI))) {
+            if ($redisLogin === null || ! $this->ensureRedisLogin($redisLogin, $plex)) {
                 return 1;
             }
         }
 
-        // Object storage: a per-tenant bucket on the shared Commons S3, using the
-        // shared Commons credentials (bucket-per-tenant isolation).
-        // Object storage: details come from the tenant's OWN StorageDriver (its
-        // commonsServiceName + port), so this works for whichever S3 backend the
-        // app declared — no hardcoded service.
-        $s3 = null;
-        $storage = $config->getObjectStorage();
-        if ($storage !== null && in_array($storage->commonsServiceName(), $services, true)) {
-            $creds = $plex->s3Credentials();
+        // Database: the tenant's declared engine (Postgres/MySQL/MariaDB) maps to its own Commons
+        // service. DatabaseLogins creates the login, has its owner (OpenBao, or a cluster Secret
+        // without it) set the password, delivers it to the app's database-login Secret and logs in
+        // with it (ADR 0052). The password never goes into .env.
+        $dbDriver = $config->getDatabase();
+        $dbService = $dbDriver?->commonsServiceName();
+        $databaseJoined = $dbDriver !== null && $dbService !== null && in_array($dbService, $services, true);
+        if ($databaseJoined) {
+            $login = $this->projectDatabaseLogin($config, $env, $plex, $services);
 
-            if ($creds === null) {
-                $this->laraKubeError('Commons S3 credentials (plex-admin) not found. Re-run `larakube plex:init`.');
-
+            if ($login === null || ! $this->ensureDatabaseLogin($login, $plex)) {
                 return 1;
             }
 
+            $plex->registerTenantDatabase($tenant, $dbDriver);
+        }
+
+        // Object storage: a bucket of the app's own on the Commons backend the app declared
+        // (its StorageDriver's service and port), and a key allowed on that bucket only. The
+        // key goes to the app's storage-login Secret, never into .env (ADR 0052).
+        $s3 = null;
+        $storage = $config->getObjectStorage();
+        if ($storage !== null && in_array($storage->commonsServiceName(), $services, true)) {
             $svc = $storage->commonsServiceName();
             $bucket = $plex->plexBucketName($tenant);
             $s3 = [
                 'service' => $svc,
                 'port' => $storage->port(),
-                'access' => $creds['access'],
-                'secret' => $creds['secret'],
                 'host' => $plex->commonsSpec()['services'][$svc]['host'] ?? null,  // public host for AWS_URL
             ];
 
@@ -338,6 +345,11 @@ class PlexJoinCommand extends Command
             }
 
             if (! $this->option('private-storage') && ! $this->allowPublicReads($storage, $bucket, $plex)) {
+                return 1;
+            }
+
+            $storageLogin = $this->projectStorageLogin($config, $env, $plex, $services);
+            if ($storageLogin === null || ! $this->ensureStorageLogin($storageLogin, $plex)) {
                 return 1;
             }
         }
@@ -376,49 +388,13 @@ class PlexJoinCommand extends Command
         ]);
         $plex->saveRegistry($registry);
 
-        // Push secrets to OpenBao if bootstrapped
-        $kubectl = $plex->kubectl();
-        $dbHandledByOpenBao = false;
-        if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
-            $targetNs = $config->getNamespace($env);
-            if ($dbService !== null) {
-                $dbConfig = 'plex-'.$dbService;
-                if ($this->databaseEngineMounted($kubectl) && $this->kubernetesAuthEnabled($kubectl)) {
-                    $roleName = 'tenant-'.$tenant;
-                    // registerStaticRole()'s POST is idempotent — a no-op for
-                    // an already-registered role's password. That's correct
-                    // here: joining/re-joining should never reset a
-                    // credential as a side effect. An explicit reset is
-                    // plex:rotate's job (rotateStaticRole), not this one's.
-                    if ($this->registerStaticRole($kubectl, $roleName, $dbConfig, $tenant, '168h')
-                        && $this->wireTenantDbSecret($kubectl, $targetNs, $roleName)) {
-                        $dbHandledByOpenBao = true;
-                    } else {
-                        $this->laraKubeWarn("Could not wire OpenBao rotation for '{$tenant}'s DB password — falling back to .env.");
-                    }
-                }
-                if (! $dbHandledByOpenBao) {
-                    $this->pushClusterSecret($kubectl, 'DB_PASSWORD', $password, $env);
-                }
-            }
-            // S3 keys are NOT synced into a Kubernetes Secret here. A tenant-scoped
-            // sync now exists (syncOpenBaoToNamespace's $prefix param, added for
-            // dotenv:push), but wiring this tenant's S3 keys through it is a
-            // separate change from this one — .env.{env} (written below) remains
-            // the delivery path for these until that's done.
-            if ($s3 !== null && isset($s3['service'])) {
-                $s3Prefix = strtoupper((string) $s3['service']);
-                $this->pushClusterSecret($kubectl, "{$s3Prefix}_KEY_ID", $s3['access'], $env);
-                $this->pushClusterSecret($kubectl, "{$s3Prefix}_SECRET_KEY", $s3['secret'], $env);
-            }
-        }
+        // Nothing from this join goes into OpenBao's environment-wide keys: those are shared by
+        // every project on the cluster, so one project's join would overwrite another's. The
+        // database password and the app's own S3 key were delivered above, to Secrets of their own.
 
-        // 8. Write tenant config (.env + managed). DB_PASSWORD is omitted when
-        //    OpenBao/ESO now owns it via laravel-secrets — a build-time .env
-        //    snapshot would go stale the moment OpenBao rotates it later, with
-        //    nothing to re-trigger a redeploy, so there must be exactly one
-        //    source of truth, not two.
-        $this->writeTenantConfig($projectPath, $config, $env, $tenant, $password, $redisIndex, $services, $s3, $search, $dbHandledByOpenBao);
+        // 8. Write tenant config (.env + managed). The database password stays out of .env: it
+        //    lives only in the database-login Secret, so nothing can go stale (ADR 0052).
+        $this->writeTenantConfig($projectPath, $config, $env, $tenant, '', $redisIndex, $services, $s3, $search, $databaseJoined);
 
         // 9. Regenerate manifests so this env's overlay DROPS the now-managed
         //    services (heal writes their delete-patches) instead of shipping
@@ -454,7 +430,7 @@ class PlexJoinCommand extends Command
         // the plex-ready set.
         $drivers = array_filter([
             $config->getDatabase(),
-            $config->getCacheDriver(),
+            ...$config->getCacheDrivers(),
             $config->getScoutDriver(),
             $config->getObjectStorage(),
         ]);
@@ -524,16 +500,45 @@ class PlexJoinCommand extends Command
      */
     protected function writeTenantConfig(string $projectPath, ConfigData $config, string $env, string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null, bool $dbHandledByOpenBao = false): void
     {
-        $values = $this->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search);
+        $values = $this->commonsEnvValues(
+            $tenant,
+            $password,
+            $redisIndex,
+            $services,
+            $s3,
+            $search,
+            $config->framework?->usesDatabaseUrl() ?? false,
+        );
+        $database = $config->getDatabase();
+        if ($config->framework?->usesDatabaseUrl()
+            && $database !== null
+            && in_array($database->commonsServiceName(), $services, true)
+            && isset($values['DB_HOST'], $values['DB_DATABASE'], $values['DB_USERNAME'], $values['DB_PASSWORD'])) {
+            $values['DATABASE_URL'] = $database->connectionUrl(
+                (string) $values['DB_USERNAME'],
+                (string) $values['DB_PASSWORD'],
+                (string) $values['DB_HOST'],
+                (string) $values['DB_DATABASE'],
+            ) ?? '';
+        }
 
         // Not just omitted from what's WRITTEN — actively stripped from what's
         // already there. Omission alone leaves a stale DB_PASSWORD line from
         // before this tenant became OpenBao-managed sitting in the file
         // forever, silently diverging from the real (rotating) value.
         $removeKeys = [];
+        if ($s3 !== null && ! isset($s3['access'])) {
+            // The app's own S3 key lives in its storage-login Secret.
+            $removeKeys[] = 'AWS_ACCESS_KEY_ID';
+            $removeKeys[] = 'AWS_SECRET_ACCESS_KEY';
+        }
         if ($dbHandledByOpenBao) {
             unset($values['DB_PASSWORD']);
             $removeKeys[] = 'DB_PASSWORD';
+            if ($config->framework?->usesDatabaseUrl()) {
+                unset($values['DATABASE_URL']);
+                $removeKeys[] = 'DATABASE_URL';
+            }
         }
 
         // Local reads .env (what the hostPath-mounted pod loads); cloud envs use

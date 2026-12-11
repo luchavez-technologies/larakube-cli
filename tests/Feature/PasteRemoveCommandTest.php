@@ -59,8 +59,8 @@ test('yopass:remove --purge flushes and frees only that instance\'s Commons Redi
     $this->artisan('yopass:remove local --domain=paste.check.example.com --purge --force')->assertExitCode(0);
 
     // Its keys are cleared before the index is handed back.
-    Process::assertRan(fn ($process) => str_contains($process->command, 'redis-cli -n 5 FLUSHDB'));
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'redis-cli -n 2 FLUSHDB'));
+    Process::assertRan(fn ($process) => str_contains((string) $process->input, "SELECT 5\nFLUSHDB"));
+    Process::assertNotRan(fn ($process) => str_contains((string) $process->input, "SELECT 2\nFLUSHDB"));
 
     $tenants = end($saved)['tenants'];
     expect($tenants)->not->toHaveKey('yopass_paste_check_example_com')

@@ -71,16 +71,21 @@ return [
     |--------------------------------------------------------------------------
     */
 
-    'remove' => (Phar::running() !== '') ? [
-        // Remove build and rename tools ONLY from the standalone binary
-        BuildCommand::class,
-        RenameCommand::class,
-        InstallCommand::class,
+    'remove' => array_merge(
+        [
+            // Replaced by App\Commands\App\AppInstallCommand in dev, tests, and PHAR builds.
+            InstallCommand::class,
+        ],
+        (Phar::running() !== '') ? [
+            // Remove build and rename tools ONLY from the standalone binary
+            BuildCommand::class,
+            RenameCommand::class,
 
-        // Remove all make: commands
-        ConsoleMakeCommand::class,
-        TestMakeCommand::class,
-        FactoryMakeCommand::class,
-        ModelMakeCommand::class,
-    ] : [],
+            // Remove all make: commands
+            ConsoleMakeCommand::class,
+            TestMakeCommand::class,
+            FactoryMakeCommand::class,
+            ModelMakeCommand::class,
+        ] : [],
+    ),
 ];

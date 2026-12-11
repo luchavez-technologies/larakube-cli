@@ -72,11 +72,38 @@ trait ManagesToolCustomEnv
         array $setSecret,
         array $unset,
     ): array {
-        $namespace = $names->namespace();
-        $configMapName = $this->customEnvConfigMapName($names);
-        $secretName = $this->customEnvSecretName($names);
-        $labels = $names->labels();
+        return $this->applyCustomEnvByNames(
+            kubectl: $kubectl,
+            namespace: $names->namespace(),
+            configMapName: $this->customEnvConfigMapName($names),
+            secretName: $this->customEnvSecretName($names),
+            labels: $names->labels(),
+            set: $set,
+            setSecret: $setSecret,
+            unset: $unset,
+        );
+    }
 
+    /**
+     * Applies custom env overlay changes directly by namespace + resource names
+     * so built-in tools and data apps share the exact same update/secret-move logic.
+     *
+     * @param  array<string, string>  $labels
+     * @param  array<string, string>  $set
+     * @param  array<string, string>  $setSecret
+     * @param  list<string>  $unset
+     * @return array{configMap: string, secret: string, changed: bool}
+     */
+    protected function applyCustomEnvByNames(
+        Kubectl $kubectl,
+        string $namespace,
+        string $configMapName,
+        string $secretName,
+        array $labels,
+        array $set,
+        array $setSecret,
+        array $unset,
+    ): array {
         $existingConfigMap = $kubectl->get(new ResourceRef('ConfigMap', $configMapName, $namespace));
         $existingSecret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
         $existingConfigMapKeys = $existingConfigMap !== null ? array_keys((array) ($existingConfigMap['data'] ?? [])) : [];
@@ -128,9 +155,14 @@ trait ManagesToolCustomEnv
      */
     protected function ensureCustomEnvWired(Kubectl $kubectl, ToolInstance $names, string $configMapName, string $secretName): bool
     {
+        return $this->ensureCustomEnvWiredByNames($kubectl, $names->namespace(), $names->deployment(), $configMapName, $secretName);
+    }
+
+    protected function ensureCustomEnvWiredByNames(Kubectl $kubectl, string $namespace, string $deployment, string $configMapName, string $secretName): bool
+    {
         return $kubectl->ensureDeploymentEnvFrom(
-            $names->namespace(),
-            $names->deployment(),
+            $namespace,
+            $deployment,
             [
                 ['kind' => 'configMapRef', 'name' => $configMapName],
                 ['kind' => 'secretRef', 'name' => $secretName],

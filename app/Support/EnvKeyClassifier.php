@@ -82,6 +82,9 @@ final class EnvKeyClassifier
         } elseif (isset($this->componentSecretKeys[$key])) {
             $secret = true;
             $secretReason = 'component-secret';
+        } elseif ($this->framework->usesDatabaseUrl() && $key === 'DATABASE_URL') {
+            $secret = true;
+            $secretReason = 'framework:database-url';
         } elseif ($matchedPrefix === null && ($pattern = self::matchingSecretNamePattern($key)) !== null) {
             $secret = true;
             $secretReason = "name:{$pattern}";

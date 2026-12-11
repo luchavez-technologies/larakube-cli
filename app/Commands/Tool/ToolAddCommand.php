@@ -33,7 +33,7 @@ class ToolAddCommand extends Command
         {--no-wire-mail : Never wire to Stalwart, even interactively}
         {--wire-sso : Wire each installed tool to Zitadel SSO without asking}
         {--no-wire-sso : Never wire to SSO, even interactively}
-        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Redis), without an interactive prompt}
+        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Valkey), without an interactive prompt}
         {--force : Skip the confirmation prompt}';
 
     protected $description = 'Interactively discover and install LaraKube shared cluster tools';

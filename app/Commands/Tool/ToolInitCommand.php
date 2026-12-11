@@ -24,13 +24,14 @@ class ToolInitCommand extends Command
     protected $signature = 'tool:init
         {environment? : Environment this install targets — "local" (default) or cloud.}
         {--tool= : The tool to deploy (e.g. outline, vaultwarden, zitadel)}
-        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Redis), without an interactive prompt}
+        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Valkey), without an interactive prompt}
         {--ignore-capacity : Proceed even when cluster capacity is insufficient}
         {--guest= : Guest team token for isolated shared-server deployment}
         {--guest-memory= : Guest namespace memory request limit (e.g. 1Gi)}
         {--guest-cpu= : Guest namespace CPU request limit (e.g. 1)}
         {--guest-storage= : Guest namespace storage request limit (e.g. 5Gi)}
-        {--guest-pods= : Guest namespace pod limit (e.g. 20)}';
+        {--guest-pods= : Guest namespace pod limit (e.g. 20)}
+        {--path= : Local app directory containing app.yaml (for data apps)}';
 
     protected $description = 'Deploy a LaraKube cluster tool into the shared cluster';
 
@@ -47,6 +48,26 @@ class ToolInitCommand extends Command
 
     public function handle(): int
     {
+        $rawSlug = strtolower(trim((string) $this->option('tool')));
+        if ($rawSlug !== '' && ClusterTool::tryFrom($rawSlug) === null && ($this->hasDataAppSource($rawSlug))) {
+            $forward = ['environment' => (string) ($this->argument('environment') ?: 'local'), '--app' => $rawSlug];
+            foreach (['path', 'domain', 'context', 'guest'] as $opt) {
+                if ($this->option($opt)) {
+                    $forward['--'.$opt] = $this->option($opt);
+                }
+            }
+            foreach (['vpn-only', 'proxied'] as $flag) {
+                if ($this->getDefinition()->hasOption($flag) && $this->option($flag)) {
+                    $forward['--'.$flag] = true;
+                }
+            }
+            if ($this->option('no-interaction')) {
+                $forward['--no-interaction'] = true;
+            }
+
+            return $this->call('app:install', $forward);
+        }
+
         $tool = $this->resolveTool((string) $this->option('tool'));
 
         if ($tool === null) {
@@ -110,5 +131,14 @@ class ToolInitCommand extends Command
         }
 
         return $tool;
+    }
+
+    private function hasDataAppSource(string $slug): bool
+    {
+        if (trim((string) ($this->option('path') ?? '')) !== '') {
+            return true;
+        }
+
+        return is_dir(home_path(".larakube/apps/{$slug}"));
     }
 }

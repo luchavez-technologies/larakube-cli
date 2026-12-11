@@ -5,6 +5,7 @@ namespace App\Commands;
 use App\Contracts\HasArtisanCommands;
 use App\Contracts\HasHiddenComponents;
 use App\Contracts\HasLifecycleHooks;
+use App\Data\ConfigData;
 use App\Enums\Blueprint;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
@@ -105,14 +106,21 @@ class FeatureAddCommand extends Command
                 continue;
             }
 
-            if ($this->option($case->value)) {
-                $selectedItems[] = $case->value;
+            if ($this->featureFlagGiven($case->value)) {
+                $backend = $this->backendFlagChoices()[$case->value] ?? null;
+                $selectedItems[] = $backend ? "{$case->value}={$backend->value}" : $case->value;
             }
         }
 
         foreach (CacheDriver::cases() as $case) {
             if ($this->option($case->value)) {
                 $selectedItems[] = $case->value;
+            }
+        }
+
+        foreach (['cache', 'sessions'] as $name) {
+            if (is_string($this->option($name)) && $this->option($name) !== '') {
+                $selectedItems[] = "{$name}={$this->option($name)}";
             }
         }
 
@@ -187,7 +195,7 @@ class FeatureAddCommand extends Command
             }
 
             $options['database'] = 'Database Engine (MySQL, Postgres, etc.)';
-            $options['cache'] = 'Cache Driver (Redis, Memcached)';
+            $options['cache'] = 'Cache Driver (Valkey, Memcached)';
             $options['storage'] = 'Object Storage (SeaweedFS, Garage)';
 
             if ($config->isPhp()) {
@@ -342,6 +350,21 @@ class FeatureAddCommand extends Command
         foreach (array_unique($selectedItems) as $item) {
             $matched = false;
 
+            // cache=redis, sessions=redis, queues=redis, scheduler=database.
+            if (str_contains($item, '=')) {
+                [$name, $value] = explode('=', $item, 2);
+                $backend = CacheDriver::tryFrom($value);
+
+                if (in_array($backend, ConfigData::BACKEND_CHOICES[$name] ?? [], true)) {
+                    $this->chooseBackendFor($name, $backend, $config);
+                    $addedCount++;
+                } else {
+                    $this->laraKubeError("Unrecognized item: '{$item}'. Only cache, sessions (database, redis, memcached), queues and scheduler (database, redis) take a backend.");
+                }
+
+                continue;
+            }
+
             $database = DatabaseDriver::tryFrom($item);
             if ($database) {
                 $this->addDatabase($database, $config);
@@ -425,6 +448,7 @@ class FeatureAddCommand extends Command
             // Collect instructions from all added components
             $allInstructions = [];
             foreach (array_unique($selectedItems) as $item) {
+                $item = strtok($item, '=');
                 $component = DatabaseDriver::tryFrom($item)
                     ?? CacheDriver::tryFrom($item)
                     ?? LaravelFeature::tryFrom($item)

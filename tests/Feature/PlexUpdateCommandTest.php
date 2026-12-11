@@ -52,8 +52,8 @@ function plexUpdateJson(string $command, array $arguments): array
 
 test('plex:outdated lists the services this build would change and applies nothing', function (): void {
     Process::fake(plexUpdateFakes(
-        ['postgres' => plexUpdateTemplate('pgvector/pgvector:0.8.7-pg17-trixie'), 'redis' => plexUpdateTemplate('valkey/valkey:8.0-alpine', ['livenessProbe' => ['tcpSocket' => ['port' => 6379]]])],
-        ['postgres' => plexUpdateTemplate('postgres:17.9'), 'redis' => plexUpdateTemplate('valkey/valkey:8.0-alpine')],
+        ['postgres' => plexUpdateTemplate('pgvector/pgvector:0.8.7-pg17-trixie'), 'redis' => plexUpdateTemplate('valkey/valkey:9.2.2-alpine', ['livenessProbe' => ['tcpSocket' => ['port' => 6379]]])],
+        ['postgres' => plexUpdateTemplate('postgres:17.9'), 'redis' => plexUpdateTemplate('valkey/valkey:9.2.2-alpine')],
         $applied,
     ));
 
@@ -62,15 +62,15 @@ test('plex:outdated lists the services this build would change and applies nothi
     expect($result['success'])->toBeTrue()
         ->and($result['outdated'])->toBe([
             ['service' => 'postgres', 'stateful' => true, 'from' => 'postgres:17.9', 'to' => 'pgvector/pgvector:0.8.7-pg17-trixie', 'paused' => false],
-            ['service' => 'redis', 'stateful' => true, 'from' => 'valkey/valkey:8.0-alpine', 'to' => 'valkey/valkey:8.0-alpine', 'paused' => false],
+            ['service' => 'redis', 'stateful' => true, 'from' => 'valkey/valkey:9.2.2-alpine', 'to' => 'valkey/valkey:9.2.2-alpine', 'paused' => false],
         ])
         ->and($applied)->toBe([]);
 });
 
 test('plex:update re-applies the Commons and waits for each changed service', function (): void {
     Process::fake(plexUpdateFakes(
-        ['postgres' => plexUpdateTemplate('pgvector/pgvector:0.8.7-pg17-trixie'), 'redis' => plexUpdateTemplate('valkey/valkey:8.0-alpine')],
-        ['postgres' => plexUpdateTemplate('postgres:17.9'), 'redis' => plexUpdateTemplate('valkey/valkey:8.0-alpine')],
+        ['postgres' => plexUpdateTemplate('pgvector/pgvector:0.8.7-pg17-trixie'), 'redis' => plexUpdateTemplate('valkey/valkey:9.2.2-alpine')],
+        ['postgres' => plexUpdateTemplate('postgres:17.9'), 'redis' => plexUpdateTemplate('valkey/valkey:9.2.2-alpine')],
         $applied,
     ));
 
@@ -103,7 +103,7 @@ test('plex:update keeps the saved services and moves plain Postgres 17 to the pg
 });
 
 test('an up-to-date Commons is left alone', function (): void {
-    $same = plexUpdateTemplate('valkey/valkey:8.0-alpine');
+    $same = plexUpdateTemplate('valkey/valkey:9.2.2-alpine');
     Process::fake(plexUpdateFakes(['redis' => $same], ['redis' => $same], $applied));
 
     expect(plexUpdateJson('plex:update', ['--confirm-commons-restart' => true]))->toBe(['success' => true, 'updated' => [], 'changes' => []])
@@ -148,8 +148,8 @@ test('with no Commons on the cluster both commands say to run plex:init', functi
 test('plex:update --service applies only that service\'s Deployment', function (): void {
     $sent = null;
     $fakes = plexUpdateFakes(
-        ['postgres' => plexUpdateTemplate('pgvector/pgvector:0.8.7-pg17-trixie'), 'redis' => plexUpdateTemplate('valkey/valkey:8.0-alpine', ['livenessProbe' => ['tcpSocket' => ['port' => 6379]]])],
-        ['postgres' => plexUpdateTemplate('postgres:17.9'), 'redis' => plexUpdateTemplate('valkey/valkey:8.0-alpine')],
+        ['postgres' => plexUpdateTemplate('pgvector/pgvector:0.8.7-pg17-trixie'), 'redis' => plexUpdateTemplate('valkey/valkey:9.2.2-alpine', ['livenessProbe' => ['tcpSocket' => ['port' => 6379]]])],
+        ['postgres' => plexUpdateTemplate('postgres:17.9'), 'redis' => plexUpdateTemplate('valkey/valkey:9.2.2-alpine')],
         $applied,
     );
     $fakes['*apply -n larakube-plex -f*'] = function (PendingProcess $process) use (&$sent) {

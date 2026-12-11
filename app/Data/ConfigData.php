@@ -29,6 +29,7 @@ use App\Traits\LaraKubeOutput;
 use BackedEnum;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use RuntimeException;
 use Spatie\LaravelData\Data;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -58,6 +59,14 @@ class ConfigData extends Data
     const array DEFAULT_RESOURCES = [
         'requests' => ['cpu' => '50m', 'memory' => '128Mi'],
         'limits' => ['cpu' => '1', 'memory' => '1Gi'],
+    ];
+
+    /** What each backend choice can run on. */
+    public const BACKEND_CHOICES = [
+        'cache' => [CacheDriver::DATABASE, CacheDriver::REDIS, CacheDriver::MEMCACHED],
+        'sessions' => [CacheDriver::DATABASE, CacheDriver::REDIS, CacheDriver::MEMCACHED],
+        'queues' => [CacheDriver::DATABASE, CacheDriver::REDIS],
+        'scheduler' => [CacheDriver::DATABASE, CacheDriver::REDIS],
     ];
 
     public function __construct(
@@ -92,6 +101,21 @@ class ConfigData extends Data
         public ?CacheDriver $cacheDriver = null,
         /** @var array<CacheDriver> */
         public array $cacheDrivers = [],
+        /**
+         * What QUEUE_CONNECTION points at: database or redis. Null means
+         * database, the same default Laravel ships with.
+         */
+        public ?CacheDriver $queueDriver = null,
+        /**
+         * Where the scheduler keeps its overlap locks: database or redis.
+         * Null means database.
+         */
+        public ?CacheDriver $schedulerDriver = null,
+        /**
+         * Where sessions live: database, redis or memcached. Null means
+         * database. Kept apart from the cache so moving one never moves the other.
+         */
+        public ?CacheDriver $sessionDriver = null,
         public ?DatabaseDriver $database = null,
         /** @var array<DatabaseDriver> */
         public array $databases = [],
@@ -452,7 +476,7 @@ class ConfigData extends Data
 
     public function getCacheDriver(): ?CacheDriver
     {
-        if ($this->framework?->isServerApp()) {
+        if ($this->framework?->isServerApp() && ! $this->framework->usesDatabaseUrl()) {
             return $this->cacheDriver;
         }
 
@@ -1191,6 +1215,152 @@ class ConfigData extends Data
         return $this;
     }
 
+    public function getQueueDriver(): CacheDriver
+    {
+        // Horizon only runs on Redis queues.
+        if ($this->hasFeature(LaravelFeature::HORIZON)) {
+            return CacheDriver::REDIS;
+        }
+
+        return $this->queueDriver ?? CacheDriver::DATABASE;
+    }
+
+    public function setQueueDriver(?CacheDriver $driver): self
+    {
+        $this->queueDriver = self::assertQueueOrSchedulerDriver($driver, 'queues');
+
+        return $this;
+    }
+
+    public function getSchedulerDriver(): CacheDriver
+    {
+        return $this->schedulerDriver ?? CacheDriver::DATABASE;
+    }
+
+    public function setSchedulerDriver(?CacheDriver $driver): self
+    {
+        $this->schedulerDriver = self::assertQueueOrSchedulerDriver($driver, 'scheduler');
+
+        return $this;
+    }
+
+    public function getSessionDriver(): CacheDriver
+    {
+        return $this->sessionDriver ?? CacheDriver::DATABASE;
+    }
+
+    public function setSessionDriver(?CacheDriver $driver): self
+    {
+        $this->sessionDriver = $driver;
+
+        return $this;
+    }
+
+    /**
+     * Whether any choice (cache, sessions, queues, scheduler, Horizon) runs on
+     * this backend, so its service has to stay.
+     */
+    public function usesBackend(CacheDriver $driver): bool
+    {
+        return $this->cacheDriver === $driver
+            || $this->sessionDriver === $driver
+            || $this->queueDriver === $driver
+            || $this->schedulerDriver === $driver
+            || ($driver === CacheDriver::REDIS && $this->hasFeature(LaravelFeature::HORIZON));
+    }
+
+    /**
+     * Use one backend for everything it can serve: --redis, --memcached,
+     * --database. Queues and scheduler locks only run on database or Redis.
+     */
+    public function useBackendEverywhere(CacheDriver $driver): self
+    {
+        $this->cacheDriver = $driver;
+        $this->sessionDriver = $driver;
+        $this->cacheDrivers = array_values(array_filter($this->cacheDrivers, fn ($d) => $d !== $driver));
+
+        if ($driver !== CacheDriver::MEMCACHED) {
+            $this->queueDriver = $driver;
+            $this->schedulerDriver = $driver;
+        }
+
+        return $this;
+    }
+
+    /**
+     * The one place that writes which backend the app uses for its cache,
+     * sessions, queue and scheduler locks. Driver enums only write how to
+     * reach a service (host, port, URL); the choice of service lives here, so
+     * two writers can never disagree about the same key.
+     *
+     * @return array<string, string>
+     */
+    public function getDriverSelectionVariables(): array
+    {
+        if ($this->framework?->isStaticSpa()
+            || ($this->framework?->isServerApp() && ! $this->framework->usesDatabaseUrl())) {
+            return [];
+        }
+
+        $vars = $this->getCacheDriver()?->selectionVariables($this) ?? [];
+        $vars['SESSION_DRIVER'] = $this->getSessionDriver()->value;
+
+        if ($this->hasFeature(LaravelFeature::QUEUES)
+            || $this->hasFeature(LaravelFeature::HORIZON)
+            || $this->queueDriver !== null) {
+            $vars['QUEUE_CONNECTION'] = $this->getQueueDriver()->value;
+        }
+
+        // Laravel PHP reads its own setting for scheduler locks. Laravel Go and
+        // Rust take them from the default cache, so for them scheduler=redis
+        // is stored as cache=redis instead (see chooseBackend()).
+        if ($this->getSchedulerDriver() === CacheDriver::REDIS && ! $this->framework?->usesDatabaseUrl()) {
+            $vars['SCHEDULE_CACHE_DRIVER'] = 'redis';
+        }
+
+        return $vars;
+    }
+
+    /**
+     * Record the backend for 'cache', 'sessions', 'queues' or 'scheduler', and
+     * add the service it runs on when the project lacks it. Returns notes
+     * worth telling the user.
+     *
+     * @return array<int, string>
+     */
+    public function chooseBackend(string $what, CacheDriver $driver): array
+    {
+        if (! in_array($driver, self::BACKEND_CHOICES[$what] ?? [], true)) {
+            $allowed = implode(' or ', array_map(fn (CacheDriver $d) => $d->value, self::BACKEND_CHOICES[$what] ?? []));
+
+            throw new InvalidArgumentException(isset(self::BACKEND_CHOICES[$what])
+                ? "The {$what} can run on {$allowed}, not {$driver->value}."
+                : "Unknown backend choice '{$what}'.");
+        }
+
+        $notes = [];
+
+        // Laravel Go and Rust take scheduler locks from the default cache.
+        if ($what === 'scheduler' && $driver === CacheDriver::REDIS
+            && $this->framework?->usesDatabaseUrl() && $this->getCacheDriver() !== CacheDriver::REDIS) {
+            $notes[] = 'The '.$this->framework->getLabel().' scheduler keeps its locks in the app cache, so the cache moves to Valkey too. Sessions stay where they are.';
+            $this->chooseBackend('cache', CacheDriver::REDIS);
+        }
+
+        match ($what) {
+            'cache' => $this->moveCache($driver),
+            'sessions' => $this->setSessionDriver($driver),
+            'queues' => $this->setQueueDriver($driver),
+            'scheduler' => $this->setSchedulerDriver($driver),
+        };
+
+        if ($driver !== CacheDriver::DATABASE && ! in_array($driver, $this->getCacheDrivers(), true)) {
+            $this->cacheDrivers[] = $driver;
+        }
+
+        return $notes;
+    }
+
     public function setScoutDriver(?SearchDriver $driver): self
     {
         $this->scoutDriver = $driver;
@@ -1769,14 +1939,20 @@ class ConfigData extends Data
         ], $envs);
 
         if ($environment === 'local') {
-            // Shared Mailpit in larakube-shared handles all local outbound mail.
-            $envs = array_merge($envs, [
-                'MAIL_MAILER' => 'smtp',
-                'MAIL_HOST' => 'mailpit.larakube-shared.svc.cluster.local',
-                'MAIL_PORT' => '1025',
-                'MAIL_USERNAME' => 'null',
-                'MAIL_ENCRYPTION' => 'null',
-            ]);
+            if ($this->framework?->usesDatabaseUrl()) {
+                // Laravel Go/Rust do not ship an SMTP transport; their scaffold
+                // defaults to the supported log mailer.
+                $envs['MAIL_MAILER'] = 'log';
+            } else {
+                // Shared Mailpit in larakube-shared handles local Laravel mail.
+                $envs = array_merge($envs, [
+                    'MAIL_MAILER' => 'smtp',
+                    'MAIL_HOST' => 'mailpit.larakube-shared.svc.cluster.local',
+                    'MAIL_PORT' => '1025',
+                    'MAIL_USERNAME' => 'null',
+                    'MAIL_ENCRYPTION' => 'null',
+                ]);
+            }
         }
 
         if ($environment === 'local' && $this->frontend?->requiresNodePod()) {
@@ -1790,6 +1966,18 @@ class ConfigData extends Data
                 }
                 $envs = array_merge($envs, $component->getPublicEnvironmentVariables($this, $environment));
             }
+        }
+
+        // Not gated on isPlexBacked(): which backend the app uses is the
+        // project's choice, wherever that backend runs.
+        $envs = array_merge($envs, $this->getDriverSelectionVariables());
+
+        if ($this->framework?->usesDatabaseUrl()) {
+            // Go/Rust use DATABASE_URL for their default connection. DB_CONNECTION
+            // only selects an explicitly registered named connection; the database
+            // component's PHP-style driver value would make scaffolded apps fail boot.
+            $envs['DB_CONNECTION'] = '';
+            unset($envs['DB_HOST'], $envs['DB_PORT'], $envs['DB_DATABASE'], $envs['DB_USERNAME']);
         }
 
         // Bedrock refuses to boot without these, and reads none of Laravel's APP_* keys.
@@ -1829,7 +2017,7 @@ class ConfigData extends Data
 
         $envs = $this->serverVariation?->getSecretEnvironmentVariables($this, $environment) ?? [];
 
-        if ($environment === 'local') {
+        if ($environment === 'local' && ! $this->framework?->usesDatabaseUrl()) {
             $envs['MAIL_PASSWORD'] = 'null';
         }
 
@@ -1911,6 +2099,8 @@ class ConfigData extends Data
                 $names = array_merge($names, array_keys($vars));
             }
         }
+
+        $names = array_merge($names, array_keys($this->getDriverSelectionVariables()));
 
         return array_unique($names);
     }
@@ -2197,5 +2387,27 @@ class ConfigData extends Data
 
         $prefix = ($existing !== '' && ! str_ends_with($existing, "\n")) ? "\n" : '';
         file_put_contents($gitignore, $prefix.$pattern."\n", FILE_APPEND);
+    }
+
+    /** Make $driver the cache store, keeping the old one's service only if something still uses it. */
+    private function moveCache(CacheDriver $driver): void
+    {
+        $previous = $this->cacheDriver;
+        $this->cacheDriver = $driver;
+        $this->cacheDrivers = array_values(array_filter($this->cacheDrivers, fn ($d) => $d !== $driver));
+
+        if ($previous !== null && $previous !== $driver && $previous !== CacheDriver::DATABASE
+            && $this->usesBackend($previous) && ! in_array($previous, $this->cacheDrivers, true)) {
+            $this->cacheDrivers[] = $previous;
+        }
+    }
+
+    private static function assertQueueOrSchedulerDriver(?CacheDriver $driver, string $what): ?CacheDriver
+    {
+        if ($driver !== null && ! in_array($driver, [CacheDriver::DATABASE, CacheDriver::REDIS], true)) {
+            throw new InvalidArgumentException("The {$what} can run on database or redis, not {$driver->value}.");
+        }
+
+        return $driver;
     }
 }

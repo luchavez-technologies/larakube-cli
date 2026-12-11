@@ -40,27 +40,61 @@ spec:
       imagePullSecrets:
         - name: {{ $pullSecret }}
 @endif
-@if($migrate)
+@if($waitForDatabase || $waitForRedis || $migrate)
       initContainers:
+@if($waitForDatabase)
+        - name: wait-for-database
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z -w 2 {{ $config->getDatabase()->getPodName($config) }} {{ $config->getDatabase()->dbPort() }}; do echo 'Waiting for database...'; sleep 2; done"]
+@endif
+@if($waitForRedis)
+        - name: wait-for-redis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z -w 2 redis {{ \App\Enums\CacheDriver::REDIS->dbPort() }}; do echo 'Waiting for Valkey...'; sleep 2; done"]
+@endif
+@if($migrate)
         - name: migrate
           image: {{ $config->getName() }}:latest
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", {!! json_encode($migrate) !!}]
+          command: ["sh", "-c", {!! json_encode($migrate, JSON_UNESCAPED_SLASHES) !!}]
           envFrom:
 @if($envSecret)
             - secretRef:
                 name: {{ $envSecret }}
+            - secretRef:
+                name: laravel-secrets
+                optional: true
+            - secretRef:
+                name: database-login
+                optional: true
+            - secretRef:
+                name: storage-login
+                optional: true
+            - secretRef:
+                name: redis-login
+                optional: true
 @else
             - configMapRef:
                 name: laravel-config
                 optional: true
             - secretRef:
                 name: laravel-secrets
+            - secretRef:
+                name: database-login
+                optional: true
+            - secretRef:
+                name: storage-login
+                optional: true
+            - secretRef:
+                name: redis-login
+                optional: true
 @endif
+@php($sqliteMount = in_array($framework, [\App\Enums\AppFramework::LARAVEL_GO, \App\Enums\AppFramework::LARAVEL_RUST], true) ? '/app/storage' : '/app/prisma')
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)
           volumeMounts:
             - name: sqlite-data
-              mountPath: /app/prisma
+              mountPath: {{ $sqliteMount }}
+@endif
 @endif
 @endif
       containers:
@@ -76,12 +110,33 @@ spec:
 @if($envSecret)
             - secretRef:
                 name: {{ $envSecret }}
+            - secretRef:
+                name: laravel-secrets
+                optional: true
+            - secretRef:
+                name: database-login
+                optional: true
+            - secretRef:
+                name: storage-login
+                optional: true
+            - secretRef:
+                name: redis-login
+                optional: true
 @else
             - configMapRef:
                 name: laravel-config
                 optional: true
             - secretRef:
                 name: laravel-secrets
+            - secretRef:
+                name: database-login
+                optional: true
+            - secretRef:
+                name: storage-login
+                optional: true
+            - secretRef:
+                name: redis-login
+                optional: true
 @endif
 @php($resources = $config->getResources($environment, 'web'))
 @if(!empty($resources['requests']) || !empty($resources['limits']))
@@ -120,10 +175,11 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 10
+@php($sqliteMount = in_array($framework, [\App\Enums\AppFramework::LARAVEL_GO, \App\Enums\AppFramework::LARAVEL_RUST], true) ? '/app/storage' : '/app/prisma')
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)
           volumeMounts:
             - name: sqlite-data
-              mountPath: /app/prisma
+              mountPath: {{ $sqliteMount }}
 @endif
 @if($config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE)
       volumes:

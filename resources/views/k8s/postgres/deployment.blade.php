@@ -21,19 +21,37 @@ spec:
             - containerPort: {{ $driver->dbPort() }}
           env:
             - name: POSTGRES_DB
+@if($envSecret ?? null)
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $envSecret }}
+                  key: DB_DATABASE
+@else
               valueFrom:
                 configMapKeyRef:
                   name: laravel-config
                   key: DB_DATABASE
+@endif
             - name: POSTGRES_USER
+@if($envSecret ?? null)
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $envSecret }}
+                  key: DB_USERNAME
+@else
               valueFrom:
                 configMapKeyRef:
                   name: laravel-config
                   key: DB_USERNAME
+@endif
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
+@if($envSecret ?? null)
+                  name: {{ $envSecret }}
+@else
                   name: laravel-secrets
+@endif
                   key: DB_PASSWORD
           readinessProbe:
             tcpSocket:

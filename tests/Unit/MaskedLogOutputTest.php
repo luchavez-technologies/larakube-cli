@@ -37,3 +37,16 @@ test('ordinary progress lines pass through unchanged', function (): void {
 
     expect($log)->toBe("  ▸ Setting up the shared Commons (postgres)\ndeployment \"postgres\" successfully rolled out\n");
 });
+
+test('prose that mentions Secrets and a command with a colon is not masked', function (): void {
+    $line = '  ✅ status.example.com is paused. Its data (PVCs, Secrets) is untouched — run `larakube tool:resume production --domain=status.example.com` to bring it back.';
+    [$log] = maskedLogOutputRun([$line]);
+
+    expect($log)->toBe($line."\n");
+});
+
+test('a credential after a colon later in the line is still masked', function (): void {
+    [$log] = maskedLogOutputRun(['  Grafana: https://grafana.example.com (password: Gr4f4na-9)', '  Admin: password Pw-777777']);
+
+    expect($log)->not->toContain('Gr4f4na-9')->not->toContain('Pw-777777')->toContain('https://grafana.example.com');
+});

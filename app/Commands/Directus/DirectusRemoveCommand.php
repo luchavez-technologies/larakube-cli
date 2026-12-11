@@ -19,7 +19,7 @@ class DirectusRemoveCommand extends AbstractToolRemoveCommand
         {--context=  : Target a specific kube-context}
         {--domain=   : The instance\'s domain/host — omit for the default instance}
         {--all       : Remove all registered instances of Directus}
-        {--purge     : Also destroy persistent data — drop the Plex Commons database and release the Redis index. Irreversible.}
+        {--purge     : Also destroy persistent data — drop the Plex Commons database and release the Valkey index. Irreversible.}
         {--force     : Skip the confirmation prompt}';
 
     protected function tool(): ClusterTool

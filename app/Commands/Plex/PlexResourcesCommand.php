@@ -29,14 +29,14 @@ class PlexResourcesCommand extends Command
         {--cpu= : CPU limit (e.g. 500m, 1000m, 2000m)}
         {--storage= : Storage PVC size (e.g. 10Gi, 20Gi)}
         {--max-connections= : PostgreSQL max_connections limit}
-        {--maxclients= : Redis maxclients limit}
+        {--maxclients= : Valkey maxclients limit}
         {--pooler= : Enable or disable PgBouncer pooler ("on" / "off")}
         {--pool-mode= : PgBouncer pool mode ("transaction" or "session")}
         {--pool-size= : PgBouncer default pool size}
         {--max-clients= : PgBouncer max client connections}
         {--reset : Reset target service to Commons defaults}
         {--json : Output result as JSON}
-        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Redis), without an interactive prompt}
+        {--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Valkey), without an interactive prompt}
         {--context= : Target a specific kube-context (else: the project env context, or you are prompted)}';
 
     protected $description = 'Configure Kubernetes resource limits, connection tuning and storage for Commons services';
@@ -226,7 +226,7 @@ class PlexResourcesCommand extends Command
             if ($service === 'postgres') {
                 $actionOptions['connections'] = 'Tune engine max_connections';
             } elseif ($service === 'redis') {
-                $actionOptions['tuning'] = 'Tune Redis clients & eviction';
+                $actionOptions['tuning'] = 'Tune Valkey clients & eviction';
             }
 
             $action = select(
@@ -252,7 +252,7 @@ class PlexResourcesCommand extends Command
             } elseif ($action === 'tuning') {
                 $currentClients = $spec['services'][$service]['maxclients'] ?? 10000;
                 $maxClients = text(
-                    label: 'Redis maxclients limit',
+                    label: 'Valkey maxclients limit',
                     placeholder: (string) $currentClients,
                     default: '',
                     required: false,

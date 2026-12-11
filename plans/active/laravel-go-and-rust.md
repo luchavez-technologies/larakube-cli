@@ -1,15 +1,16 @@
 # Laravel Go and Laravel Rust replace Gin and Axum; the Laravel CLI replaces `laravel/installer`
 
-**Status:** approved to build, not started. Written for Antigravity.
+**Status:** approved; implementation is in progress. CLI work remains local and unpublished.
 
 **Repos:**
-- **cli:** most of the work.
-- **larakube-builder:** the scaffolding images. Ask the owner before pushing.
+- **cli:** most of the work (framework integration, Dockerfile templates, manifests, tests).
+- **larakube-runtime** (new repo, owner creates/publishes): production-grade Go/Rust runtime base images. One repo, separate `go` and `rust` images (same model as `larakube-builder` / ServerSideUp docker-php).
+- **larakube-builder** (existing): scaffolding images only (`laravel new` + toolchains + Node + Laravel CLI). Ask the owner before pushing.
 - **docs.**
 - **larakube-workspace:** only if local development needs it. The owner pushes that repo, never an agent.
 - **desktop:** nothing. Its framework list comes from `larakube new:frameworks --json`.
 
-**ADR:** CLI ADR 0051, written in Phase 2.
+**ADR:** [CLI ADR 0051](../docs/decisions/0051-laravel-go-and-rust.md).
 
 ---
 
@@ -98,7 +99,11 @@
 4. **The Laravel CLI replaces `laravel/installer` everywhere.**
    - The builder images ship the pinned `laravel` binary, checked against its published SHA-256. They no longer use Composer for it. `statamic/cli` stays.
    - Before pinning, look up the latest release on GitHub. Never guess.
-5. **Scaffolding happens in builder images, as today.** There are new `go` and `rust` images in `larakube-builder` (Go 1.27+, or Rust 1.99+, plus Node LTS, Git and the Laravel CLI), so a person doesn't need Go or Rust installed to start a project.
+5. **Split builder images from runtime base images (three image jobs).**
+   - **Builder/scaffolding images (`larakube-builder`, existing repo):** run `laravel new` and project creation only. Add `go` and `rust` builder images (Go 1.27+ or Rust 1.99+, plus Node LTS, Git and the pinned Laravel CLI). A person doesn't need Go or Rust installed to start a project.
+   - **Runtime base images (`larakube-runtime`, new repo, one repo / separate `go` and `rust` images):** the production-grade base your app image `FROM`s, like ServerSideUp is for PHP. This is the contract LaraKube-generated Dockerfiles/manifests rely on (so we don't re-invent users, paths, permissions, signals, dev/prod in every template).
+   - **Dev/workspace images:** local `larakube up` on Kiri. Follows the Phase 0 answer and the runtime contract; larakube-workspace changes are owner-push only.
+   - The runtime base image is thin and built on a proven upstream base (default: `debian-slim` for both). We do **not** copy PHP-specific SSU complexity (no FPM/Nginx/S6/PHP extensions).
 
 ---
 
@@ -150,56 +155,64 @@ Run everything in throwaway containers, never on the host. Record each answer un
 
 **STOP.**
 
-### Phase 2: Laravel Go and Laravel Rust (CLI, builder, docs; ADR 0051)
+### Phase 2: Laravel Go and Laravel Rust (CLI, builder, runtime images, docs; ADR 0051)
 
-1. **Write CLI ADR 0051,** "Laravel comes in PHP, Go and Rust; the Laravel CLI scaffolds all three": decisions 1–5.
-2. **Builder images:** add `go` and `rust` images to `larakube-builder`, each with its toolchain, Node LTS, Git and the pinned Laravel CLI. Add `BuilderImage::go()` and `::rust()`.
-3. **`AppFramework`:**
+1. **Write CLI ADR 0051,** "Laravel comes in PHP, Go and Rust; the Laravel CLI scaffolds all three": decisions 1–5 plus the runtime-image contract below.
+2. **Builder images (`larakube-builder`, scaffolding only):** add `go` and `rust` images, each with its toolchain, Node LTS, Git and the pinned Laravel CLI. Add `BuilderImage::go()` and `::rust()`. Ask the owner before pushing; images must be published before the CLI release that uses them.
+3. **Runtime base images (`larakube-runtime`, new repo, owner creates/publishes):** one repo, separate `go` and `rust` images (like `larakube-builder`/ServerSideUp). These are the ServerSideUp-equivalent for Go/Rust and define the contract LaraKube relies on. Defaults (confirmed):
+   - **Upstream base:** `debian-slim` for both (safest; Go may gain a distroless variant later since it can build `CGO_ENABLED=0`; Rust stays glibc-friendly by default). Pin by digest; verify exact upstream tags before pinning.
+   - **User:** non-root `app` with a fixed UID/GID, with UID/GID remap support for local dev (SSU-style permission behavior). No `www-data`.
+   - **Workdir/layout (Go/Rust convention, not PHP):** `/app` workdir. The binary and `public/`, `storage/` live under `/app`; Rust also ships `resources/views/` (Rust reads views from disk) and SSR ships `bootstrap/ssr/` when on.
+   - **Runtime:** `ca-certificates` + `tzdata`; logs to stdout/stderr; clean SIGTERM (binary as PID 1, or a tiny init only if needed); defaults `SERVER_HOST=0.0.0.0`, `SERVER_PORT=8000`; healthcheck convention `/up` on 8000.
+   - **Targets:** `dev` (toolchain + watch/run for `larakube up`) and slim `runtime` (binary + assets only). Do not bake secrets or env values into images.
+4. **`AppFramework`:**
    - add `LARAVEL_GO` and `LARAVEL_RUST`, with label, description and language;
    - port 8000, health check `/up`;
    - workspace runtime `GO` or `RUST`, the detect files (`go.mod` / `Cargo.toml` plus the `laravel` dependency), and `isDeployable()`;
    - a beta flag through `ToolMaturity`.
    - **Shared Laravel behaviour goes behind small methods**, so PHP code paths stay untouched:
-     - `consoleBinary()`: `./app` for Go, `./<project>` for Rust;
+     - `consoleBinary()`: `./app` (Go) and the project binary for Rust (confirm the built name in Phase 0);
      - `runsQueueWorkers()`, `runsScheduler()` and `migrateCommand()`.
-4. **`larakube new`:**
+5. **`larakube new`:**
    - a language question (PHP, Go or Rust), with `--php`, `--go` and `--rust` flags;
    - Go and Rust run `laravel new <name> --go|--rust --no-interaction` in their builder image, then the usual LaraKube steps (blueprint, manifests, Plex join).
+   - Until database selection is exposed for Go/Rust creation, omit the database picker and default both frameworks to PostgreSQL. The normal Plex join should demand-bootstrap the `postgres` and `redis` Commons services on a fresh install (unless `--no-plex` is set).
    - Throw `MissingFlagException` when running without questions and no language flag is given (AGENTS.md). Never guess a default.
-5. **Production images:**
+6. **Production Dockerfile templates (use the runtime base image):**
    - **`docker/laravel-go.blade.php`:**
      1. a Node stage runs `npm ci && npm run build`;
-     2. a Go stage runs `go build -trimpath -o app .`;
-     3. the final stage is a minimal image with `app`, `public/` and `storage/` (plus `bootstrap/ssr/` when SSR is on), running as a non-root user, with `SERVER_HOST=0.0.0.0` and `SERVER_PORT=8000`.
+     2. a Go build stage runs `go build -trimpath -o app .` (confirm `CGO_ENABLED` in Phase 0);
+     3. the final stage `FROM` the `larakube-runtime` Go runtime image and copies `app`, `public/` and `storage/` (plus `bootstrap/ssr/` when SSR is on) into `/app`, running as the non-root `app` user, with `SERVER_HOST=0.0.0.0` and `SERVER_PORT=8000`.
    - **`docker/laravel-rust.blade.php`:** the same shape.
      - `cargo build --release` uses BuildKit cache mounts for the cargo registry and `target/`.
-     - The final image also carries `resources/views/`, because Rust reads views from disk.
-6. **Kubernetes:** reuse the Laravel PHP shape wherever it exists, rather than copying it.
-   - **Web Deployment:** runs the binary; readiness and liveness checks on `/up`.
+     - The final image also carries `resources/views/` (Rust reads views from disk) and the release binary.
+   - Templates target the runtime contract; they do not re-implement user/permission/signal logic that belongs in the base image.
+7. **Kubernetes:** reuse the Laravel PHP shape wherever it exists, rather than copying it.
+   - **Web Deployment:** runs the binary; readiness and liveness checks on `/up` (port 8000).
    - **Worker Deployment:** runs `queue:work`.
    - **Scheduler:** uses the same mechanism Laravel PHP uses, running `schedule:run`.
    - **Migrate:** the same migrate step Laravel PHP uses, running `migrate --force`.
-   - **`storage/`:** handled as for Laravel PHP.
+   - **`storage/`:** handled as for Laravel PHP, but mounted at the `/app`-based paths defined by the runtime contract.
    - **The database URL:**
      - `DATABASE_URL` is written whole into the app's Secret, built from the Commons or project database credentials, and read with `valueFrom` (ADR 0018). No literal env on the Deployment.
-     - Redis and the queue follow whatever Phase 0 found.
+     - Use the scaffold's built-in Redis integration for cache, sessions and queues. Set `REDIS_URL`, `REDIS_DB` and `REDIS_CACHE_DB` for the Commons tenant or self-hosted Valkey instance; never add a Laravel-specific Redis client.
    - **Local development on Kiri** follows the Phase 0 answer:
-     - if `laravel dev` works in a pod, the web pod runs it;
+     - if `laravel dev` works in a pod (binds `0.0.0.0`, Vite controllable), the web pod runs it on the dev/runtime image;
      - otherwise, `go run .` or `cargo run` plus the usual Vite pod.
-     - If the workspace images need the Laravel CLI, prepare the larakube-workspace change and **ask the owner to push it**.
-7. **Env keys (ADR 0042):**
+     - If workspace images need the Laravel CLI or toolchain, prepare the larakube-workspace change and **ask the owner to push it**.
+8. **Env keys (ADR 0042):**
    - teach the one classifier about `DATABASE_URL` (secret) and the frameworks' build-time prefixes (`VITE_*`) through `AppFramework::publicEnvPrefixes()`;
    - no new rule lists;
    - `APP_KEY` is generated the way Laravel PHP's is, as a `base64:` key of 32 random bytes.
-8. **Docs:**
+9. **Docs:**
    - add Laravel Go and Laravel Rust to `docs/src/data/frameworks.ts` with status `unverified`, and write their pages from the code (use the NestJS page as the template);
    - update the "Frameworks and Scaffolding" table in Outline.
-9. **Tests:**
+10. **Tests:**
    - `larakube new --go` and `--rust` run the right builder command;
    - running without questions and without a language flag throws;
    - manifests have the web, worker, scheduler and migrate parts, `/up` and port 8000;
    - `DATABASE_URL` is in the Secret, never as a literal env value;
-   - the Dockerfiles render;
+   - the Dockerfiles render against the runtime contract (`/app`, non-root `app` user, port 8000, `SERVER_HOST`/`SERVER_PORT`);
    - the classifier marks `DATABASE_URL` as a secret.
 
 **Live check by the owner** after `./build`, for each language:
@@ -247,9 +260,10 @@ The docs status changes to `verified` only after this passes.
 - **Run the whole suite before saying anything is done.** The commit hook runs it. Never use `--no-verify`, and never run PHPStan on a subset.
 - **One heavy process at a time.** Rust builds count.
 - **The owner runs `./build`.**
-- **Ask before pushing larakube-builder.** Never push larakube-workspace.
-- **Pin and verify** the Laravel CLI, Go, Rust and Node versions after checking their latest releases on the web.
+- **Ask before pushing larakube-builder.** The owner creates/publishes `larakube-runtime`. Never push larakube-workspace.
+- **Pin and verify** the Laravel CLI, Go, Rust, Node and upstream base-image digests after checking their latest releases on the web.
 - **Never `curl | sh` inside LaraKube's own scripts.** Download the pinned release and check its checksum.
+- **Follow Go/Rust conventions for the runtime image** (e.g. `/app` workdir, non-root `app` user) rather than PHP conventions; keep the SSU-style *contract* (stable UID/GID + remap for dev, stdout/stderr, env-driven config, healthcheck, clean signals).
 - **Mark both frameworks as beta in the UI and the docs** until Laravel calls them 1.0.
 - **Never write real customer or partner names.** Use `example.com`.
 - **CLI `develop` needs a pull request.** Check `git status --porcelain` before every commit; other agents edit this repo.
@@ -258,11 +272,11 @@ The docs status changes to `verified` only after this passes.
 
 ## Phase 0 findings
 
-(Antigravity fills this in.)
+Live container verification is still pending. The builder image publication and Go/Rust runtime images have not been confirmed, so do not mark either framework verified yet.
 
 ## Progress
 
-- [ ] Phase 0: try it for real
-- [ ] Phase 1: the Laravel CLI replaces `laravel/installer`
-- [ ] Phase 2: Laravel Go and Laravel Rust (ADR 0051)
-- [ ] Phase 3: remove Gin and Axum (same release as Phase 2)
+- [ ] Phase 0: try it for real — blocked on published builder/runtime images and owner-run container checks.
+- [x] Phase 1: the Laravel CLI replaces `laravel/installer` — local CLI commit `ba788544`; not pushed.
+- [ ] Phase 2: Laravel Go and Laravel Rust (ADR 0051) — CLI wiring, manifests, tests, and docs are implemented locally; format, static analysis, and the full CLI suite pass. Live verification remains blocked on published images and owner-run container checks.
+- [x] Phase 3: remove Gin and Axum (same release as Phase 2) — CLI commands/templates/tests and docs/catalog entries are removed; the full CLI suite passes.

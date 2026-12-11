@@ -32,7 +32,7 @@ class CloudProvisionNfsCommand extends Command
      */
     protected $aliases = ['cloud:provision:nfs'];
 
-    protected $description = '[Experimental] In-cluster NFS for RWX shared storage — works on some clusters but NOT DOKS (mount hangs). Prefer externalizing to object storage + Redis';
+    protected $description = '[Experimental] In-cluster NFS for RWX shared storage — works on some clusters but NOT DOKS (mount hangs). Prefer externalizing to object storage + Valkey';
 
     public function handle(): int
     {
@@ -144,7 +144,7 @@ class CloudProvisionNfsCommand extends Command
         }
 
         // Be explicit about the tradeoff — the server pod is a soft SPOF.
-        $this->laraKubeWarn('The NFS server is a SINGLE pod: a soft single-point-of-failure for STORAGE (your app pods stay HA). For production-grade shared storage, externalize to object storage + Redis instead.');
+        $this->laraKubeWarn('The NFS server is a SINGLE pod: a soft single-point-of-failure for STORAGE (your app pods stay HA). For production-grade shared storage, externalize to object storage + Valkey instead.');
 
         return $this->confirmStep('Proceed with the in-cluster NFS install?');
     }

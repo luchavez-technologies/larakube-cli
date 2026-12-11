@@ -155,9 +155,9 @@ class PlexShowCommand extends Command
                 }
 
                 if (($alloc['redis_index'] ?? null) !== null) {
-                    $this->line("      <fg=gray>├─ Redis DB:</> {$alloc['redis_index']}");
+                    $this->line("      <fg=gray>├─ Valkey DB:</> {$alloc['redis_index']}");
                 } else {
-                    $this->line('      <fg=gray>├─ Redis DB:</> <fg=gray>—</>');
+                    $this->line('      <fg=gray>├─ Valkey DB:</> <fg=gray>—</>');
                 }
 
                 if ($alloc['s3_bucket'] ?? null) {

@@ -3,7 +3,7 @@
 use App\Enums\CacheDriver;
 
 test('cache driver has correct labels', function (): void {
-    expect(CacheDriver::REDIS->getLabel())->toBe('Redis')
+    expect(CacheDriver::REDIS->getLabel())->toBe('Valkey')
         ->and(CacheDriver::MEMCACHED->getLabel())->toBe('Memcached')
         ->and(CacheDriver::DATABASE->getLabel())->toBe('Database (uses your primary DB)');
 });
@@ -23,5 +23,5 @@ test('cache driver has correct pod names', function (): void {
 test('cache driver select options are valid', function (): void {
     $options = CacheDriver::getSelectOptions();
     expect($options)->toBeArray()
-        ->and($options)->toHaveKey('redis', 'Redis');
+        ->and($options)->toHaveKey('redis', 'Valkey');
 });

@@ -2,6 +2,7 @@
 
 namespace App\Commands\Tool;
 
+use App\Apps\AppSpec;
 use App\Enums\ClusterTool;
 use App\Traits\LaraKubeOutput;
 use Carbon\CarbonImmutable;
@@ -10,6 +11,7 @@ use Illuminate\Support\Facades\File;
 use function Laravel\Prompts\table;
 
 use LaravelZero\Framework\Commands\Command;
+use Throwable;
 
 /**
  * Browse and paginate the full Cluster Tool & Marketplace catalog.
@@ -159,6 +161,53 @@ class ToolCatalogCommand extends Command
             $seen[$tool->value] = true;
         }
 
+        foreach ($this->readCachedDataApps() as $spec) {
+            if (isset($seen[$spec->slug])) {
+                continue;
+            }
+
+            $dbs = [];
+            if (isset($spec->requires['postgres'])) {
+                $dbs[] = 'postgres';
+                if ((bool) ($spec->requires['postgres']['sqlite_alternative'] ?? false)) {
+                    $dbs[] = 'sqlite';
+                }
+            }
+            if (isset($spec->requires['mysql'])) {
+                $dbs[] = 'mysql';
+            }
+
+            $entries[] = [
+                'tool' => $spec->slug,
+                'icon' => $spec->icon ?? '📦',
+                'brand' => $spec->name,
+                'label' => $spec->description,
+                'name' => $spec->name,
+                'tagline' => $spec->description,
+                'logo' => null,
+                'paid' => false,
+                'stack' => array_keys($spec->requires),
+                'categories' => [$spec->category],
+                'source' => 'official',
+                'upvotesCount' => 0,
+                'remoteUpdatedAt' => null,
+                'requiresAdminEmail' => ($spec->admin['mode'] ?? 'none') === 'env',
+                'multiInstance' => true,
+                'supportsNoPlex' => (bool) ($spec->requires['postgres']['sqlite_alternative'] ?? false),
+                'commonsCapabilities' => [
+                    'databases' => $dbs,
+                    'plexDatabases' => array_values(array_filter($dbs, static fn (string $db): bool => $db !== 'sqlite')),
+                    'supportsSqlite' => in_array('sqlite', $dbs, true),
+                    'cache' => isset($spec->requires['redis']) ? ['redis'] : [],
+                    'storage' => isset($spec->requires['s3']) ? ['s3'] : [],
+                    'auth' => $spec->hasOidc() ? ['oidc'] : [],
+                    'mail' => isset($spec->wiring['smtp']) ? ['smtp'] : [],
+                ],
+                'initFields' => $spec->inputs,
+            ];
+            $seen[$spec->slug] = true;
+        }
+
         foreach ($this->readCachedCommunityTools() as $community) {
             $slug = (string) ($community['tool'] ?? $community['slug'] ?? '');
             if ($slug === '' || isset($seen[$slug])) {
@@ -226,5 +275,27 @@ class ToolCatalogCommand extends Command
         $items = array_is_list($decoded) ? $decoded : ($decoded['data'] ?? []);
 
         return is_array($items) ? array_values(array_filter($items, 'is_array')) : [];
+    }
+
+    /**
+     * @return list<AppSpec>
+     */
+    private function readCachedDataApps(): array
+    {
+        $root = home_path('.larakube/apps');
+        if (! is_dir($root)) {
+            return [];
+        }
+
+        $specs = [];
+        foreach (glob("{$root}/*/latest/app.yaml") ?: [] as $manifestFile) {
+            try {
+                $specs[] = AppSpec::fromDirectory(dirname($manifestFile));
+            } catch (Throwable) {
+                continue;
+            }
+        }
+
+        return $specs;
     }
 }

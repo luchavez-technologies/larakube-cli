@@ -18,11 +18,12 @@ use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 use Illuminate\Support\Arr;
-use InvalidArgumentException;
 use Symfony\Component\Console\Input\InputOption;
 
 trait InteractsWithDynamicOptions
 {
+    use ReadsBackendFlags;
+
     /**
      * Define the dynamic architectural options for the command.
      */
@@ -43,15 +44,17 @@ trait InteractsWithDynamicOptions
             ...DeploymentStrategy::getCommandOptionArrays(),
         ];
 
+        // First, so --queues / --scheduler take their optional backend value.
+        $this->addBackendOptions();
+
         foreach ($options as $option) {
-            try {
+            // Several enums share a name (database), and backend options came first.
+            if (! $this->getDefinition()->hasOption(Arr::get($option, 'name'))) {
                 $this->addOption(
                     name: Arr::get($option, 'name'),
                     mode: InputOption::VALUE_NONE,
                     description: Arr::get($option, 'description'),
                 );
-            } catch (InvalidArgumentException $e) {
-                // Option already exists, skip it
             }
         }
     }
@@ -92,7 +95,7 @@ trait InteractsWithDynamicOptions
                 continue;
             }
 
-            if ($this->option($case->value) && ! $config->hasFeature($case)) {
+            if ($this->featureFlagGiven($case->value) && ! $config->hasFeature($case)) {
                 $config->addFeature($case);
             }
         }
@@ -152,10 +155,11 @@ trait InteractsWithDynamicOptions
             }
         }
 
-        // Cache Drivers
+        // Cache Drivers. --redis / --memcached / --database are shortcuts: the
+        // backend for everything it can serve (cache, sessions, queues, scheduler).
         foreach (CacheDriver::cases() as $case) {
             if ($this->option($case->value)) {
-                $config->setCacheDriver($case);
+                $config->useBackendEverywhere($case);
                 break;
             }
         }
@@ -239,11 +243,12 @@ trait InteractsWithDynamicOptions
             }
 
             if (empty($config->getDatabases())) {
-                $config->addDatabase(DatabaseDriver::MYSQL);
+                // Laravel Go and Rust default to Postgres (ADR 0051).
+                $config->addDatabase($config->framework?->usesDatabaseUrl() ? DatabaseDriver::POSTGRESQL : DatabaseDriver::MYSQL);
             }
 
             if (! $config->hasCacheDriver()) {
-                $config->setCacheDriver(CacheDriver::REDIS);
+                $config->useBackendEverywhere(CacheDriver::DATABASE);
             }
 
             if (! $config->hasStrategy()) {
@@ -253,6 +258,10 @@ trait InteractsWithDynamicOptions
             if (! $config->hasGithubActions()) {
                 $config->setGithubActions(true);
             }
+        }
+
+        foreach ($this->applyBackendFlags($config) as $note) {
+            $this->laraKubeInfo($note);
         }
 
         $config->resolveDependencies();

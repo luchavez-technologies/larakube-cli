@@ -10,6 +10,8 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 test('AppFramework has the expected cases', function (): void {
     expect(AppFramework::cases())->toHaveCount(15)
         ->and(AppFramework::LARAVEL->value)->toBe('laravel')
+        ->and(AppFramework::LARAVEL_GO->value)->toBe('laravel-go')
+        ->and(AppFramework::LARAVEL_RUST->value)->toBe('laravel-rust')
         ->and(AppFramework::STATAMIC->value)->toBe('statamic')
         ->and(AppFramework::WORDPRESS->value)->toBe('wordpress')
         ->and(AppFramework::NEXTJS->value)->toBe('nextjs');
@@ -303,4 +305,15 @@ test('the first flag given for a question wins, and a flag outside what Statamic
 
     expect($command->db())->toBe(App\Enums\DatabaseDriver::POSTGRESQL)
         ->and($command->features())->toContain('horizon', 'scout');
+});
+
+test('statamic:new takes the same backend flags as new, with values', function (): void {
+    $definition = Artisan::all()['statamic:new']->getDefinition();
+    $input = new Symfony\Component\Console\Input\ArgvInput(['larakube', 'blog', '--queues=redis', '--scheduler', '--cache=redis', '--sessions=database'], $definition);
+
+    expect($input->getOption('queues'))->toBe('redis')
+        ->and($input->getOption('scheduler'))->toBeNull()
+        ->and($input->getOption('cache'))->toBe('redis')
+        ->and($input->getOption('sessions'))->toBe('database')
+        ->and($definition->getOption('redis')->acceptValue())->toBeFalse();
 });

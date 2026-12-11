@@ -56,6 +56,8 @@ function plexJoinPublicStorageRun(array $arguments, array $fakes): int
 function plexJoinPublicStorageFakes(string $publicBuckets = '', bool $commonsServesPublicBuckets = true): array
 {
     return [
+        ...databaseLoginWorksFakes(),
+        ...storageLoginWorksFakes(),
         '*get deploy seaweedfs*' => Process::result(output: $commonsServesPublicBuckets ? 'plex-public-buckets' : ''),
         '*cluster-info*' => Process::result(output: 'Kubernetes control plane is running'),
         '*get configmap plex-commons*' => Process::result(output: (string) json_encode(['version' => 1, 'services' => [
@@ -97,4 +99,24 @@ test('plex:join says to run plex:init when the Commons is too old to serve publi
     expect(plexJoinPublicStorageRun([], plexJoinPublicStorageFakes("shop-local\n", commonsServesPublicBuckets: false)))->toBe(1)
         ->and(State::lastError())->toContain('predates public file links');
     Process::assertDidntRun(fn ($process): bool => str_contains((string) $process->command, 'rollout restart deploy/seaweedfs'));
+});
+
+test('plex:join starts a paused Commons service before setting the app up on it', function (): void {
+    expect(plexJoinPublicStorageRun([], [
+        // "0\n", not "0": a fake's falsy output reads as no output.
+        '*deployment/seaweedfs*spec.replicas*' => Process::result(output: "0\n"),
+        ...plexJoinPublicStorageFakes(),
+    ]))->toBe(0);
+
+    Process::assertRan(fn ($process): bool => str_contains((string) $process->command, 'scale')
+        && str_contains((string) $process->command, 'deployment/seaweedfs') && str_contains((string) $process->command, '--replicas=1'));
+    Process::assertRan(fn ($process): bool => str_contains((string) $process->command, 'rollout')
+        && str_contains((string) $process->command, 'deployment/seaweedfs'));
+});
+
+test('a bucket step that times out fails the join plainly instead of crashing', function (): void {
+    expect(plexJoinPublicStorageRun([], [
+        '*s3.bucket.create*' => fn () => throw new RuntimeException('The process exceeded the timeout of 60 seconds.'),
+        ...plexJoinPublicStorageFakes(),
+    ]))->toBe(1);
 });

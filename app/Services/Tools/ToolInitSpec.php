@@ -421,7 +421,7 @@ final class ToolInitSpec
         // is infrastructure plumbing (like --context), not a deploy choice —
         // it stays out of self::for()/fields() and never shows up as a Desktop
         // form field.
-        $options[] = '{--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Redis), without an interactive prompt}';
+        $options[] = '{--confirm-commons-restart : Confirm restarting a running Commons service (e.g. Valkey), without an interactive prompt}';
         $options[] = '{--ignore-capacity : Proceed even when cluster capacity is insufficient}';
 
         return $tool->canonicalTool()->value.':init {environment? : Environment this install targets — "local" (default) or cloud.} '.implode(' ', $options);
@@ -432,7 +432,7 @@ final class ToolInitSpec
         return match ($tool->canonicalTool()) {
             ClusterTool::BULWARK => 'Deploy Bulwark — a JMAP webmail UI for Stalwart — into larakube-shared',
             ClusterTool::CHATWOOT => 'Deploy the Chatwoot helpdesk stack into larakube-shared',
-            ClusterTool::DIRECTUS => 'Deploy a Directus stack (Postgres + Redis + SeaweedFS) into larakube-shared',
+            ClusterTool::DIRECTUS => 'Deploy a Directus stack (Postgres + Valkey + SeaweedFS) into larakube-shared',
             ClusterTool::DOCUMENSO => 'Deploy the Documenso electronic signature stack into larakube-shared',
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
             ClusterTool::FORGEJO => 'Deploy the cluster-wide Forgejo forge, CI/CD runner, and package registry',

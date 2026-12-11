@@ -78,7 +78,7 @@ class PlexDestroyCommand extends Command
         }
 
         $this->laraKubeWarn("⚠ This DESTROYS the entire Commons in '{$ns}' on {$where}:");
-        $this->laraKubeLine('    • every service (Postgres, Redis, object storage, …) and its data');
+        $this->laraKubeLine('    • every service (Postgres, Valkey, object storage, …) and its data');
         $this->laraKubeLine('    • the tenant registry and admin credentials');
         if (! empty($tenants)) {
             $this->laraKubeWarn('  '.count($tenants).' tenant(s) will lose ALL their data: '.implode(', ', $tenants).'.');

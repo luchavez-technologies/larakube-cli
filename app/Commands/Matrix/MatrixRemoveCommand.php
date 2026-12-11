@@ -17,7 +17,7 @@ class MatrixRemoveCommand extends AbstractToolRemoveCommand
         {--context= : Target a specific kube-context (defaults to the environment\'s saved cloud target)}
         {--domain= : The instance\'s host, to target a specific one (e.g. --domain=blog.example.com). Omit for the default instance}
         {--all : Remove all registered instances of this tool}
-        {--purge : Also destroy persistent data — drop the Plex Commons database and release the Redis index. Irreversible.}
+        {--purge : Also destroy persistent data — drop the Plex Commons database and release the Valkey index. Irreversible.}
         {--force : Skip the confirmation prompt (required for non-interactive runs)}';
 
     protected function tool(): ClusterTool

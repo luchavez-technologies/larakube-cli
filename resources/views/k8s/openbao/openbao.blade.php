@@ -153,12 +153,19 @@ spec:
             port: 8200
           initialDelaySeconds: 2
           periodSeconds: 5
+          # A busy laptop or small VPS can take over a second to answer; the
+          # 1s default marked OpenBao unready and the liveness probe killed it.
+          timeoutSeconds: 5
         livenessProbe:
           httpGet:
             path: /v1/sys/health?uninitcode=200&sealedcode=200&standbycode=200
             port: 8200
           initialDelaySeconds: 5
           periodSeconds: 10
+          timeoutSeconds: 5
+          # A restart cuts off every secret sync and rotation, so only restart
+          # after a full minute of no answer, not after three slow replies.
+          failureThreshold: 6
       volumes:
       - name: config
         configMap:

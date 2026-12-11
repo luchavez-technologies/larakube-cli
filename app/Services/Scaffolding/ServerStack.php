@@ -64,7 +64,7 @@ final class ServerStack
     {
         return in_array($framework, [
             AppFramework::DJANGO, AppFramework::FASTAPI, AppFramework::NESTJS, AppFramework::ADONISJS,
-            AppFramework::SPRINGBOOT, AppFramework::DOTNET, AppFramework::GIN, AppFramework::AXUM,
+            AppFramework::SPRINGBOOT, AppFramework::DOTNET,
             AppFramework::WORDPRESS,
         ], true);
     }

@@ -129,7 +129,7 @@ spec:
           # container image below: the init container runs the schema setup the
           # server then expects, so a floating tag can migrate the database to a
           # version the running server doesn't match.
-          image: ghcr.io/zitadel/zitadel:v4.16.1
+          image: ghcr.io/zitadel/zitadel:v4.21.0
           command: ["/app/zitadel", "init", "schema"]
           env: &zitadelEnv
             - name: ZITADEL_MASTERKEY
@@ -219,7 +219,7 @@ spec:
       containers:
         - name: zitadel
           # Keep in lockstep with the zitadel-init image above.
-          image: ghcr.io/zitadel/zitadel:v4.16.1
+          image: ghcr.io/zitadel/zitadel:v4.21.0
           # Idle reading ~90Mi / 17m; requests only, so the capacity
           # guard counts it. No limit: a spike must not OOM-kill it.
           resources:

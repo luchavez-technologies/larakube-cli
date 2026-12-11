@@ -49,7 +49,7 @@ class CloudExternalizeCommand extends Command
     protected $signature = 'cloud:externalize
                             {environment? : The environment to externalize (omit to pick from the project)}';
 
-    protected $description = 'Externalize a multi-node environment — uploads on S3, sessions/cache on Redis/Memcached or the database';
+    protected $description = 'Externalize a multi-node environment — uploads on S3, sessions/cache on Valkey/Memcached or the database';
 
     public function handle(): int
     {
@@ -172,9 +172,14 @@ class CloudExternalizeCommand extends Command
     public function externalizedEnvValues(CacheDriver $cache, bool $hasS3, ConfigData $config): array
     {
         $values = array_intersect_key(
-            $cache->getPublicEnvironmentVariables($config),
+            ['SESSION_DRIVER' => $cache->value, ...$cache->selectionVariables($config)],
             array_flip(self::DRIVER_SELECTOR_KEYS),
         );
+
+        // Database queues already work across nodes; only Redis moves them.
+        if ($cache === CacheDriver::REDIS) {
+            $values['QUEUE_CONNECTION'] = 'redis';
+        }
 
         if ($hasS3) {
             // The Laravel disk selector — sourced from the project's storage enum
@@ -299,7 +304,7 @@ class CloudExternalizeCommand extends Command
             $options['commons'] = 'Join the shared Commons already on this cluster';
         }
         $options['selfhost'] = 'Self-host them in this project (via `larakube add`)';
-        $options['managed'] = "Managed / external (e.g. DO Spaces, Managed Redis) — I'll set the creds";
+        $options['managed'] = "Managed / external (e.g. DO Spaces, Managed Valkey) — I'll set the creds";
 
         $choice = select(
             label: 'Externalized backends',

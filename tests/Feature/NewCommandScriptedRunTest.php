@@ -15,12 +15,14 @@ test('laravel new only gets the terminal when there is one to hand over', functi
     'no-interaction' => [true, true, false],
 ]);
 
-test('a headless laravel new runs without -it and with a non-interactive installer', function (): void {
+test('a headless laravel new runs without -it and is non-interactive by flags (Laravel CLI has no --no-interaction)', function (): void {
     $source = (string) file_get_contents(base_path('app/Commands/NewCommand.php'));
 
     expect($source)->toContain('run --rm {$ttyFlag}-v')
         ->and($source)->not->toContain('run --rm -it -v $baseDir')
-        ->and($source)->toContain("\$extraArgs[] = '--no-interaction';");
+        ->and($source)->toContain("'--no-node'")
+        ->and($source)->toContain("'--no-boost'")
+        ->and($source)->not->toContain("\$extraArgs[] = '--no-interaction';");
 });
 
 test('new only offers to start the app when a person can answer', function (): void {

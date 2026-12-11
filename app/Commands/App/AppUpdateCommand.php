@@ -1,0 +1,168 @@
+<?php
+
+namespace App\Commands\App;
+
+use App\Apps\AppLifecycleManager;
+use App\Apps\AppSpec;
+use App\Apps\AppSpecStore;
+use App\Apps\InputsParser;
+use App\Apps\RenderContext;
+use App\Services\Kubectl;
+use App\Services\ToolRegistry;
+use App\Traits\ConfirmsDestructiveAction;
+use App\Traits\DeploysClusterTool;
+use App\Traits\EmitsJsonOutput;
+use App\Traits\LaraKubeOutput;
+use App\Traits\RequiresFlagsWhenNonInteractive;
+use InvalidArgumentException;
+use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
+
+/**
+ * Updates an installed data app — or adopts a live legacy install onto `app.yaml`
+ * — while preserving inputs/bindings, safely pruning removed stateless resources,
+ * and supporting service rebinding (e.g. Commons -> AWS RDS).
+ */
+class AppUpdateCommand extends Command
+{
+    use ConfirmsDestructiveAction, DeploysClusterTool, EmitsJsonOutput, LaraKubeOutput, RequiresFlagsWhenNonInteractive;
+
+    protected $signature = 'app:update
+        {environment=local : Target environment ("local" or cloud environment)}
+        {--app= : Installed app slug to update or adopt}
+        {--path= : Local app directory containing target app.yaml}
+        {--release= : Target release version}
+        {--domain= : Host or instance identifying the installed target}
+        {--input=* : KEY=VALUE input overrides}
+        {--inputs-file= : Path to JSON or YAML overrides (supports inputs and bindings)}
+        {--context= : Target a specific kube-context}
+        {--allow-undigested : Allow container images without @sha256 digest during local authoring}
+        {--force : Proceed across breaking releases without interactive confirmation}
+        {--json : Emit machine-readable JSON output}';
+
+    protected $description = 'Update or adopt an installed app using a declarative app.yaml release';
+
+    public function handle(AppLifecycleManager $manager, AppSpecStore $specStore): int
+    {
+        $json = (bool) $this->option('json');
+        if ($json) {
+            $this->enableJsonMode();
+        } else {
+            $this->renderHeader();
+        }
+
+        $slug = trim((string) ($this->option('app') ?? ''));
+        if ($slug === '' && trim((string) ($this->option('path') ?? '')) === '') {
+            return $this->failOut($json, 'Pass --app=<slug> or --path=<dir>.');
+        }
+
+        try {
+            $spec = InputsParser::resolveSpec(
+                path: (string) ($this->option('path') ?? ''),
+                slug: $slug,
+                release: ((string) ($this->option('release') ?? '')) ?: null,
+            );
+            $filePayload = InputsParser::parseFile((string) ($this->option('inputs-file') ?? ''));
+            $cliInputs = InputsParser::parseKeyValuePairs(array_map('strval', (array) $this->option('input')), castScalars: true);
+        } catch (InvalidArgumentException $e) {
+            return $this->failOut($json, $e->getMessage());
+        }
+
+        $env = (string) $this->argument('environment');
+        $contextName = $this->resolveToolContext($env, (string) ($this->option('context') ?: '') ?: null);
+        $cluster = Kubectl::forContext($contextName);
+        $registry = ToolRegistry::on($cluster);
+        $entries = $registry->entriesBySlug($spec->slug);
+
+        if ($entries === []) {
+            return $this->failOut($json, "App '{$spec->slug}' is not registered on this cluster.");
+        }
+
+        $domainFilter = trim((string) ($this->option('domain') ?? ''));
+        $row = null;
+        if ($domainFilter !== '') {
+            foreach ($entries as $candidate) {
+                if (($candidate['host'] ?? null) === $domainFilter || ($candidate['instance'] ?? null) === $domainFilter) {
+                    $row = $candidate;
+                    break;
+                }
+            }
+            if ($row === null) {
+                return $this->failOut($json, "No installed instance of '{$spec->slug}' matches '{$domainFilter}'.");
+            }
+        } elseif (count($entries) === 1) {
+            $row = $entries[0];
+        } else {
+            return $this->failOut($json, "Multiple instances of '{$spec->slug}' exist; pass --domain=<host>.");
+        }
+
+        if ($spec->breaking && ! (bool) $this->option('force')) {
+            $note = $spec->upgradeNotes ?: "{$spec->name} v{$spec->version} is marked breaking; take a backup before upgrading.";
+            if ($this->cannotPrompt()) {
+                return $this->failOut($json, "{$note} Pass --force after backing up.");
+            }
+            if (! $this->confirmDestructive([$note])) {
+                return 0;
+            }
+        }
+
+        $host = (string) ($row['host'] ?? '');
+        $instance = (string) ($row['instance'] ?? AppSpec::instanceSlugFromHost($host));
+        $namespace = (string) ($row['namespace'] ?? $spec->defaultNamespace());
+        $prior = is_string($row['spec_configmap'] ?? null) && $row['spec_configmap'] !== ''
+            ? $specStore->load($cluster, $namespace, (string) $row['spec_configmap'])
+            : null;
+
+        $savedInputs = is_array($prior['meta']['inputs'] ?? null) ? $prior['meta']['inputs'] : [];
+        $savedBindings = is_array($prior['meta']['bindings'] ?? null) ? $prior['meta']['bindings'] : [];
+
+        $fileInputs = is_array($filePayload['inputs'] ?? null) ? $filePayload['inputs'] : (isset($filePayload['bindings']) ? [] : $filePayload);
+        $newBindings = is_array($filePayload['bindings'] ?? null) ? $filePayload['bindings'] : [];
+
+        $mergedInputs = array_merge($spec->defaultInputs(), $savedInputs, $fileInputs, $cliInputs);
+        /** @var array<string, array<string, mixed>> $mergedBindings */
+        $mergedBindings = array_replace_recursive($savedBindings, $newBindings);
+
+        $renderContext = new RenderContext(
+            host: $host,
+            instance: $instance,
+            environment: $env,
+            inputs: $mergedInputs,
+            bindings: $mergedBindings,
+            guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
+            includeDigests: ! (bool) $this->option('allow-undigested'),
+        );
+
+        try {
+            $summary = $manager->install(
+                kubectl: $cluster,
+                spec: $spec,
+                context: $renderContext,
+                requireDigests: ! (bool) $this->option('allow-undigested'),
+            );
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return $this->failOut($json, $e->getMessage());
+        }
+
+        if ($json) {
+            $this->jsonOutput(['success' => true, 'slug' => $spec->slug] + $summary);
+
+            return 0;
+        }
+
+        $this->laraKubeInfo("Updated {$spec->name} to v{$spec->version} ({$host}).");
+
+        return 0;
+    }
+
+    private function failOut(bool $json, string $message): int
+    {
+        if ($json) {
+            $this->jsonOutput(['success' => false, 'error' => $message]);
+        } else {
+            $this->laraKubeError($message);
+        }
+
+        return 1;
+    }
+}

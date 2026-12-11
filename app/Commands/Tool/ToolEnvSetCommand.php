@@ -2,9 +2,13 @@
 
 namespace App\Commands\Tool;
 
+use App\Apps\AppSpecStore;
+use App\Apps\InstalledApp;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
+use App\Services\ToolRegistry;
+use App\Support\Labels;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithToolRegistry;
@@ -60,23 +64,68 @@ class ToolEnvSetCommand extends Command
             '--tool=n8n',
         );
         $tool = ClusterTool::tryFrom($toolSlug);
-        if ($tool === null) {
-            return $this->failOut($json, "Unknown tool '{$toolSlug}'.");
-        }
-
+        $kc = Kubectl::fromPrefix($kubectl);
         $domainOption = (string) ($this->option('domain') ?: '');
-        $instancePreference = $this->resolveInstanceForTool($tool, $kubectl, $domainOption);
-        if ($instancePreference === false) {
-            return 1;
-        }
 
-        $entry = $this->findToolInstanceEntry($kubectl, $tool, $instancePreference);
-        if ($entry === null) {
-            return $this->failOut($json, "'{$tool->value}' is not registered on this cluster.");
-        }
+        if ($tool === null) {
+            $entries = ToolRegistry::on($kubectl)->entriesBySlug($toolSlug);
+            if ($entries === []) {
+                return $this->failOut($json, "Unknown tool '{$toolSlug}'.");
+            }
 
-        $instance = (string) ($entry['instance'] ?? '');
-        $names = ToolInstance::forInstance($tool, $instance, (string) ($entry['engine'] ?? '') ?: null);
+            $row = count($entries) === 1 ? $entries[0] : null;
+            if ($domainOption !== '') {
+                $normalized = ToolInstance::normalizeHost($domainOption);
+                $row = null;
+                foreach ($entries as $candidate) {
+                    if (($candidate['host'] ?? null) === $normalized || ($candidate['instance'] ?? null) === $domainOption) {
+                        $row = $candidate;
+                        break;
+                    }
+                }
+            }
+            if ($row === null) {
+                return $this->failOut($json, "Could not resolve an installed instance for '{$toolSlug}'. Pass --domain=<host>.");
+            }
+
+            $instance = (string) ($row['instance'] ?? '');
+            $namespace = (string) ($row['namespace'] ?? "larakube-{$toolSlug}");
+            $specCm = (string) ($row['spec_configmap'] ?? '');
+            $loaded = $specCm !== '' ? app(AppSpecStore::class)->load($kc, $namespace, $specCm) : null;
+            if ($loaded === null) {
+                return $this->failOut($json, "'{$toolSlug}' has no stored app-spec ConfigMap on this cluster.");
+            }
+            $app = InstalledApp::fromDataApp($loaded['spec'], $row, $loaded['meta']);
+            $deployment = $app->deploymentName();
+            $configMapName = $app->customEnvConfigMapName();
+            $secretName = $app->customEnvSecretName();
+            $labels = array_filter([
+                Labels::MANAGED_BY => 'larakube',
+                Labels::TOOL => $app->slug(),
+                Labels::COMPONENT => $loaded['spec']->primaryComponentName(),
+                Labels::INSTANCE => $instance,
+            ], static fn (string $v): bool => $v !== '');
+            $label = $app->label();
+        } else {
+            $instancePreference = $this->resolveInstanceForTool($tool, $kubectl, $domainOption);
+            if ($instancePreference === false) {
+                return 1;
+            }
+
+            $entry = $this->findToolInstanceEntry($kubectl, $tool, $instancePreference);
+            if ($entry === null) {
+                return $this->failOut($json, "'{$tool->value}' is not registered on this cluster.");
+            }
+
+            $instance = (string) ($entry['instance'] ?? '');
+            $names = ToolInstance::forInstance($tool, $instance, (string) ($entry['engine'] ?? '') ?: null);
+            $namespace = $names->namespace();
+            $deployment = $names->deployment();
+            $configMapName = $this->customEnvConfigMapName($names);
+            $secretName = $this->customEnvSecretName($names);
+            $labels = $names->labels();
+            $label = $tool->getLabel();
+        }
 
         [$set, $setErrors] = $this->parseEnvPairs((array) $this->option('set'));
         [$setSecret, $setSecretErrors] = $this->parseEnvPairs((array) $this->option('set-secret'));
@@ -96,11 +145,10 @@ class ToolEnvSetCommand extends Command
             return $this->failOut($json, 'Nothing to do — pass --set=, --set-secret=, and/or --unset=.');
         }
 
-        $kc = Kubectl::fromPrefix($kubectl);
-        $result = $this->applyCustomEnvChanges($kc, $names, $set, $setSecret, $unset);
+        $result = $this->applyCustomEnvByNames($kc, $namespace, $configMapName, $secretName, $labels, $set, $setSecret, $unset);
 
-        if (! $this->ensureCustomEnvWired($kc, $names, $result['configMap'], $result['secret'])) {
-            return $this->failOut($json, "Updated the custom env values, but wiring them into {$tool->getLabel()}'s Deployment failed — re-run this command to retry just that step.");
+        if (! $this->ensureCustomEnvWiredByNames($kc, $namespace, $deployment, $result['configMap'], $result['secret'])) {
+            return $this->failOut($json, "Updated the custom env values, but wiring them into {$label}'s Deployment failed — re-run this command to retry just that step.");
         }
 
         $vaulted = false;
@@ -113,14 +161,14 @@ class ToolEnvSetCommand extends Command
 
         $restarted = false;
         if ($this->option('restart')) {
-            $restarted = $kc->rolloutRestart($names->namespace(), $names->deployment())->ok;
+            $restarted = $kc->rolloutRestart($namespace, $deployment)->ok;
         }
 
         if ($json) {
             $this->jsonOutput([
                 'success' => true,
                 'instance' => $instance,
-                'namespace' => $names->namespace(),
+                'namespace' => $namespace,
                 'set' => array_keys($set),
                 'setSecret' => array_keys($setSecret),
                 'unset' => $unset,
@@ -131,7 +179,7 @@ class ToolEnvSetCommand extends Command
             return 0;
         }
 
-        $this->laraKubeInfo("✅ Updated {$tool->getLabel()}'s custom environment variables.");
+        $this->laraKubeInfo("✅ Updated {$label}'s custom environment variables.");
         if ($vaulted) {
             $this->line('  <fg=gray>Secret value(s) also mirrored into OpenBao for backup.</>');
         }
@@ -140,7 +188,7 @@ class ToolEnvSetCommand extends Command
                 ? '  <fg=gray>Deployment rolled out — the new values are live.</>'
                 : '  <fg=yellow>⚠ Rollout restart failed — the values are saved but the running pod has not picked them up yet.</>');
         } elseif ($result['changed']) {
-            $this->line("  <fg=gray>Saved. Pass --restart, or `larakube tool:env:set {$env} --tool={$tool->value} --restart`, to apply it to the running pod.</>");
+            $this->line("  <fg=gray>Saved. Pass --restart, or `larakube tool:env:set {$env} --tool={$toolSlug} --restart`, to apply it to the running pod.</>");
         }
 
         return 0;

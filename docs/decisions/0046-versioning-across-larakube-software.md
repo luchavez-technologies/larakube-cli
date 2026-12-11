@@ -28,7 +28,9 @@ The CLI's automated scheme worked well for the v0.35.0 release: the version came
 
 2. **Images that package other software (the runner): dated tags, pinned by digest.**
    - Stable images are `vYYYY.MM.DD`, built on demand after a CLI release; `canary` follows the CLI's canary.
-   - What's inside is recorded as image labels (`dev.larakube.cli.version`), because the runner's meaningful version is the CLI it contains.
+   - What's inside is recorded as image labels under `app.larakube` (reverse DNS of larakube.app), because the runner's meaningful version is the CLI it contains:
+     - `app.larakube.cli.version`: the CLI version inside;
+     - `app.larakube.cli.trusted-keys`: the signing keys that CLI trusts (from `larakube templates:keys`). Cloud sends an install down the signed-release path only when the runner trusts the release's key, so a new key or release can never get ahead of the runner.
    - Production references the image only by `@sha256:` digest. Cloud refuses an unpinned runner on `cloud-production`.
 
 3. **Services LaraKube runs itself (LaraKube Cloud): no version numbers.**

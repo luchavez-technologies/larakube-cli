@@ -175,7 +175,7 @@ class DotenvPushCommand extends Command
         ));
         $toPush = array_diff_key($toPush, array_flip($plexManaged));
 
-        // Shared Commons credentials (S3 keys, the search key) have no OpenBao source of their own, so
+        // Shared Commons credentials (the search key) have no OpenBao source of their own, so
         // the cluster's live value is pushed in place of the local copy; without it they never arrive.
         $fromCommons = $classifier->plexManagedKeys() === [] ? [] : array_intersect_key(
             (new PlexService($context))->sharedTenantSecrets(),
@@ -194,7 +194,7 @@ class DotenvPushCommand extends Command
         }
 
         $missingFromCommons = array_values(array_diff(
-            array_intersect(['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'MEILISEARCH_KEY'], $classifier->plexManagedKeys()),
+            array_intersect(['MEILISEARCH_KEY'], $classifier->plexManagedKeys()),
             array_keys($fromCommons),
         ));
         if ($missingFromCommons !== [] && ! $this->option('json')) {

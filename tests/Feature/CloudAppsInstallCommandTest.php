@@ -301,3 +301,24 @@ test('safe install options are forwarded per tool spec and unsupported options a
             '--no-realtime' => true,
         ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-realtime');
 });
+
+test('a release, path or inputs file installs a built-in tool from Cloud\'s data release, and no flags keep tool:init', function (): void {
+    // Found live: Cloud sent `kuma --release=2.5.12 --inputs-file=…`, but kuma is still a built-in
+    // tool, so the release was ignored and tool:init ran with a downloaded legacy template.
+    $command = app(CloudAppsInstallCommand::class);
+    $isDataApp = function (array $argv) use ($command): bool {
+        $setInput = (function (ArrayInput $in): void {
+            $this->input = $in;
+        })->bindTo($command, CloudAppsInstallCommand::class);
+        $setInput(new ArrayInput($argv, $command->getDefinition()));
+
+        return (fn (): bool => $this->isDataAppRequest((string) $argv['app']))->call($command);
+    };
+
+    expect(ClusterTool::tryFrom('kuma'))->not->toBeNull()
+        ->and($isDataApp(['app' => 'kuma', '--release' => '2.5.12', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
+        ->and($isDataApp(['app' => 'kuma', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
+        ->and($isDataApp(['app' => 'kuma']))->toBeFalse()
+        // The Commons and platform installs never take the data path.
+        ->and($isDataApp(['app' => 'plex', '--release' => '1.0.0']))->toBeFalse();
+});

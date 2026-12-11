@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
+use App\Data\KubectlResult;
 use App\Data\ToolInstance;
 use App\Enums\CacheDriver;
 use App\Enums\ClusterTool;
@@ -11,6 +12,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\RenderDriver;
 use App\Enums\SearchDriver;
 use App\Enums\StorageDriver;
+use App\Services\Redis\RedisLogins;
 use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -127,6 +129,12 @@ final class PlexService
             }
         }
 
+        // A saved image is LaraKube's own earlier pin, not a choice, when it is the same image
+        // repository: it moves to this build's pin, so plex:update can roll a new version out.
+        foreach ($resolved as $name => $service) {
+            $resolved[$name]['image'] = self::followPin($name, (string) $service['image'], (string) $defaults[$name]['image']);
+        }
+
         // The Commons Postgres runs the pgvector image so a Laravel AI tenant can
         // turn the extension on. One saved on the plain Postgres 17 image moves
         // to it: same major and Debian release, so the data folder carries over.
@@ -139,6 +147,33 @@ final class PlexService
             'version' => $spec['version'] ?? 1,
             'services' => $resolved,
         ];
+    }
+
+    /**
+     * The image a Commons service should run: this build's pin when the saved image is an earlier
+     * pin of the same repository, otherwise the saved image. Services that keep data only move
+     * within one major version, so their data folder stays readable. Meilisearch never moves on
+     * its own: a newer release can't open an older release's data without a dump and restore.
+     * A different repository is a custom image and is always kept. Pure.
+     */
+    public static function followPin(string $service, string $saved, string $pin): string
+    {
+        [$savedRepo, $savedTag] = self::splitImage($saved);
+        [$pinRepo, $pinTag] = self::splitImage($pin);
+
+        if ($saved === $pin || $savedRepo !== $pinRepo || $service === 'meilisearch') {
+            return $saved;
+        }
+
+        if (in_array($service, ['redis', 'headless-shell'], true)) {
+            return $pin;
+        }
+
+        // Same major and the same variant (-pg17-trixie, -alpine…): another Debian or libc release
+        // can change how text sorts, which quietly breaks Postgres indexes.
+        return self::majorOf($savedTag) !== null
+            && self::majorOf($savedTag) === self::majorOf($pinTag)
+            && self::variantOf($savedTag) === self::variantOf($pinTag) ? $pin : $saved;
     }
 
     /**
@@ -258,19 +293,15 @@ final class PlexService
 
     /**
      * The Commons credentials every tenant shares, keyed by the env key a tenant reads each from, read
-     * live from plex-admin. These have no per-tenant OpenBao source the way a tenant's database password
-     * does, so whatever delivers a tenant's secrets must take them from here, never from its .env copy.
+     * live from plex-admin. These have no per-tenant source, so whatever delivers a tenant's secrets must
+     * take them from here, never from its .env copy. S3 isn't one of them: each project gets its own
+     * storage login in the storage-login Secret (ADR 0052), never the Commons admin key.
      *
      * @return array<string, string>
      */
     public function sharedTenantSecrets(): array
     {
         $values = [];
-
-        if (($s3 = $this->s3Credentials()) !== null) {
-            $values['AWS_ACCESS_KEY_ID'] = $s3['access'];
-            $values['AWS_SECRET_ACCESS_KEY'] = $s3['secret'];
-        }
 
         if (($meili = $this->meiliKey()) !== null) {
             $values['MEILISEARCH_KEY'] = $meili;
@@ -327,7 +358,7 @@ final class PlexService
      * @param  array<string, mixed>|null  $search
      * @return array<string, int|string>
      */
-    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null): array
+    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null, bool $useRedisUrl = false): array
     {
         $ns = self::NAMESPACE;
         $values = [];
@@ -349,10 +380,17 @@ final class PlexService
         }
 
         if (in_array('redis', $services, true)) {
-            $values['REDIS_HOST'] = "redis.{$ns}.svc.cluster.local";
-            $values['REDIS_PORT'] = 6379;
+            if ($useRedisUrl) {
+                $values['REDIS_URL'] = "redis://redis.{$ns}.svc.cluster.local:6379";
+            } else {
+                $values['REDIS_HOST'] = "redis.{$ns}.svc.cluster.local";
+                $values['REDIS_PORT'] = 6379;
+            }
+            // Cache on the same index: a tenant's login may use only its own (Laravel's cache
+            // connection otherwise defaults to index 1, another tenant's).
             if ($redisIndex !== null) {
                 $values['REDIS_DB'] = $redisIndex;
+                $values['REDIS_CACHE_DB'] = $redisIndex;
             }
         }
 
@@ -365,8 +403,11 @@ final class PlexService
             // can carry); SeaweedFS tolerates either, so one rule fits all backends.
             $bucket = $this->plexBucketName($tenant);
             $values['FILESYSTEM_DISK'] = 's3';
-            $values['AWS_ACCESS_KEY_ID'] = $s3['access'];
-            $values['AWS_SECRET_ACCESS_KEY'] = $s3['secret'];
+            // A project's own key is delivered in its storage-login Secret instead.
+            if (isset($s3['access'], $s3['secret'])) {
+                $values['AWS_ACCESS_KEY_ID'] = $s3['access'];
+                $values['AWS_SECRET_ACCESS_KEY'] = $s3['secret'];
+            }
             $values['AWS_DEFAULT_REGION'] = 'us-east-1';
             $values['AWS_BUCKET'] = $bucket;
             $values['AWS_ENDPOINT'] = 'http://'.$s3['service'].'.'.$ns.'.svc.cluster.local:'.$s3['port'];
@@ -646,7 +687,27 @@ final class PlexService
         $registry['tenants'][$tenant]['redis_index'] = $index;
         $this->saveRegistry($registry);
 
+        // This tenant connects without a login of its own, so the default login must be open.
+        (new RedisLogins($this))->syncDefault();
+
         return $index;
+    }
+
+    /**
+     * The Commons Valkey admin login's password, added to plex-admin once and never rotated here:
+     * a running Valkey and the exporter read it from there.
+     */
+    public function ensureRedisAdminPassword(): void
+    {
+        $kube = Kubectl::fromPrefix($this->kubectl());
+        if (($kube->secretValue(self::NAMESPACE, 'plex-admin', RedisLogins::ADMIN_PASSWORD_KEY) ?? '') !== '') {
+            return;
+        }
+
+        $value = [RedisLogins::ADMIN_PASSWORD_KEY => bin2hex(random_bytes(24))];
+        if (! $kube->patchSecret(self::NAMESPACE, 'plex-admin', $value)->ok) {
+            $kube->putSecret(self::NAMESPACE, 'plex-admin', $value);
+        }
     }
 
     /**
@@ -662,13 +723,15 @@ final class PlexService
             return;
         }
 
-        Process::run($this->kubectl().' exec -n '.self::NAMESPACE." deploy/redis -- redis-cli -n {$index} FLUSHDB");
+        $logins = new RedisLogins($this);
+        $logins->run("SELECT {$index}\nFLUSHDB\n");
 
         unset($registry['tenants'][$tenant]['redis_index']);
         if (($registry['tenants'][$tenant] ?? []) === []) {
             unset($registry['tenants'][$tenant]);
         }
         $this->saveRegistry($registry);
+        $logins->syncDefault();
     }
 
     // ── Allocation ───────────────────────────────────────────────────────────
@@ -679,6 +742,39 @@ final class PlexService
      * DatabaseDriver enum, so this one path serves Postgres, MySQL and MariaDB.
      * Null when the engine has no tenant SQL, so there is nothing to run.
      */
+    /**
+     * Create a login's database and role in the Commons, for ADR 0052's DatabaseLogins. A null
+     * password creates a missing role without one and never changes an existing role's password,
+     * because OpenBao owns it.
+     */
+    public function runLoginSql(DatabaseDriver $driver, string $database, string $role, ?string $password, bool $withVector = false): ?ProcessResult
+    {
+        $sql = $driver->commonsTenantSql($database, $role, $password, $withVector);
+
+        return $sql === null ? null : $this->runAdminSql($driver, $sql, 'login.sql');
+    }
+
+    /**
+     * Try a real password login, over TCP so Postgres can't fall back to its trusted local socket.
+     * The password goes in on stdin, so it never shows up in a process list.
+     */
+    public function canLogIn(DatabaseDriver $driver, string $database, string $role, string $password): KubectlResult
+    {
+        $script = match ($driver) {
+            DatabaseDriver::POSTGRESQL => 'IFS= read -r PGPASSWORD; export PGPASSWORD; psql -h "$(hostname -i | cut -d" " -f1)" -U "$1" -d "$2" -tAc "select 1"',
+            DatabaseDriver::MARIADB => 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; mariadb -h 127.0.0.1 -u "$1" "$2" -e "select 1"',
+            default => 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; mysql -h 127.0.0.1 -u "$1" "$2" -e "select 1"',
+        };
+
+        return Kubectl::fromPrefix($this->kubectl())->exec(
+            self::NAMESPACE,
+            'deploy/'.$driver->value,
+            ['sh', '-c', $script, 'sh', $role, $database],
+            $password."\n",
+            timeoutSeconds: 30,
+        );
+    }
+
     public function runTenantDatabaseSql(DatabaseDriver $driver, string $tenant, string $password, bool $withVector = false): ?ProcessResult
     {
         $sql = $driver->commonsTenantSql($tenant, $tenant, $password, $withVector);
@@ -905,7 +1001,7 @@ final class PlexService
     {
         $drivers = array_filter([
             $config->getDatabase(),
-            $config->getCacheDriver(),
+            ...$config->getCacheDrivers(),
             $config->getScoutDriver(),
             $config->getObjectStorage(),
         ]);
@@ -992,6 +1088,29 @@ final class PlexService
     public function buildDropTenantSql(string $db, string $role): string
     {
         return (string) DatabaseDriver::POSTGRESQL->commonsDropSql($db, $role);
+    }
+
+    /** A tag without its leading version: "0.8.7-pg17-trixie" → "-pg17-trixie", "8.4" → "". */
+    private static function variantOf(string $tag): string
+    {
+        return (string) preg_replace('/^v?\d+(\.\d+)*/', '', $tag);
+    }
+
+    /** @return array{0: string, 1: string} repository (without a docker.io/library prefix) and tag */
+    private static function splitImage(string $image): array
+    {
+        $image = (string) preg_replace('#^docker\.io/(library/)?#', '', $image);
+        $colon = strrpos($image, ':');
+
+        return $colon === false || str_contains(substr($image, $colon), '/')
+            ? [$image, 'latest']
+            : [substr($image, 0, $colon), substr($image, $colon + 1)];
+    }
+
+    /** The first number in a tag. Postgres's own major sits in the variant (-pg17) for pgvector tags. */
+    private static function majorOf(string $tag): ?string
+    {
+        return preg_match('/^v?(\d+)/', $tag, $m) === 1 ? $m[1] : null;
     }
 
     /**

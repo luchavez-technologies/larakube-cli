@@ -330,3 +330,33 @@ function openBaoRegistryRow(): array
 {
     return ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'];
 }
+
+/**
+ * Fakes for a DatabaseLogins check on a cluster without OpenBao: the owner Secret and the
+ * delivered database-login Secret hold the same password. Spread first into a Process::fake().
+ *
+ * @return array<string, mixed>
+ */
+function databaseLoginWorksFakes(): array
+{
+    return [
+        '*get secret login-*' => base64_encode('login-pw'),
+        '*get secret database-login*DB_PASSWORD*' => base64_encode('login-pw'),
+        '*get secret database-login*--ignore-not-found*' => 'secret/database-login',
+    ];
+}
+
+/**
+ * Process fakes under which an app's own S3 key on the Commons already exists, is mounted by
+ * SeaweedFS, and passes the signed check. Spread these BEFORE broader patterns.
+ *
+ * @return array<string, string>
+ */
+function storageLoginWorksFakes(): array
+{
+    return [
+        '*get deploy seaweedfs*secret.secretName*' => 'plex-public-buckets plex-s3-keys',
+        '*get secret plex-s3-keys*' => base64_encode('GKexisting'),
+        '*run s3-check-*' => '',
+    ];
+}

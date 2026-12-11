@@ -30,7 +30,7 @@ web/app/uploads/*
 # Build output: the image restores and publishes it itself.
 bin
 obj
-@elseif($config->framework === \App\Enums\AppFramework::AXUM)
+@elseif($config->framework === \App\Enums\AppFramework::LARAVEL_RUST)
 # Build output: the image compiles for its own platform.
 target
 @elseif($config->framework === \App\Enums\AppFramework::SPRINGBOOT)
@@ -49,9 +49,9 @@ build
 @else
 # vendor/ ships in the image: every build path runs composer install first
 # (CI jobs and cloud:deploy alike), and the deploy stage copies the context.
-@if(! $config->getGithubActions())
+# node_modules never does: the assets stage runs `npm ci` itself, so a host copy
+# only slows the build and bloats the image.
 node_modules
-@endif
 @endif
 @unless($config->framework !== null && ! $config->framework->isPhp())
 

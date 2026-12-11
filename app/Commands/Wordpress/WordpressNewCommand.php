@@ -10,6 +10,7 @@ use App\Enums\PhpVersion;
 use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
+use App\Services\Scaffolding\BuilderImage;
 use App\Traits\AsksServerStack;
 use App\Traits\CheckPrerequisites;
 use App\Traits\GathersInfrastructureConfig;
@@ -187,7 +188,7 @@ class WordpressNewCommand extends Command
 
         $runtime = $this->containerRuntime();
 
-        $envFlags = '-e COMPOSER_CACHE_DIR=/dev/null -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false';
+        $envFlags = BuilderImage::cacheArguments().' -e COMPOSER_ALLOW_SUPERUSER=1 -e SHOW_WELCOME_MESSAGE=false';
         $scaffold = "composer create-project roots/bedrock $appName --prefer-dist --no-interaction";
 
         // Hand the terminal to composer when there is one, so its progress

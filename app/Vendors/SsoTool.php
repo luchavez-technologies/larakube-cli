@@ -26,7 +26,7 @@ final class SsoTool implements ClusterToolVendor, HasAdminEmailPrompt, HasCommon
     public function images(): array
     {
         return [
-            'zitadel' => 'ghcr.io/zitadel/zitadel:v4.16.1',
+            'zitadel' => 'ghcr.io/zitadel/zitadel:v4.21.0',
             'proxy' => 'quay.io/oauth2-proxy/oauth2-proxy:v7.15.3',
             'postgres' => 'postgres:15-alpine',
             'busybox' => 'busybox:1.36',

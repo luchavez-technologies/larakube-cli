@@ -56,6 +56,28 @@ test('Laravel asks the same questions as new:options, plus the rules the wizard 
         ->and($fields['features']['conflicts'])->toBe([['horizon', 'queues']]);
 });
 
+test('Laravel Go and Rust expose only supported runtime and shared creation fields', function (): void {
+    $frameworks = collect(newFrameworksCatalog())->keyBy('slug');
+
+    foreach (['laravel-go', 'laravel-rust'] as $slug) {
+        $framework = $frameworks[$slug];
+        $fields = collect($framework['fields'])->keyBy('key');
+
+        expect($framework['beta'])->toBeTrue()
+            ->and($fields->keys()->all())->toBe(['name', 'email', 'features', 'cache', 'sessions', 'queueBackend', 'schedulerBackend', 'storage', 'selfContained'])
+            ->and(array_column($fields['features']['options'], 'value'))->toBe(['queues', 'scheduler'])
+            ->and(array_column($fields['storage']['options'], 'flag'))->toBe([null, '--seaweedfs', '--garage'])
+            ->and($fields['storage']['default'])->toBe('none')
+            ->and(array_column($fields['cache']['options'], 'flag'))->toBe(['--cache=database', '--cache=redis'])
+            ->and($fields['cache']['default'])->toBe('database')
+            ->and($fields['cache']['forcedWhen'][1])->toMatchArray(['when' => ['schedulerBackend' => 'redis'], 'value' => 'redis', 'by' => 'scheduler locks'])
+            ->and($fields['cache']['forcedWhen'][1]['reason'])->toStartWith('Locked to Valkey')
+            ->and($fields['queueBackend']['visibleWhen'])->toBe(['features' => 'queues'])
+            ->and($fields['schedulerBackend']['visibleWhen'])->toBe(['features' => 'scheduler'])
+            ->and(array_column($fields['schedulerBackend']['options'], 'flag'))->toBe(['--scheduler=database', '--scheduler=redis']);
+    }
+});
+
 test('every flag the catalog names exists on the command that scaffolds the app', function (): void {
     $commands = Artisan::all();
 
@@ -74,7 +96,8 @@ test('every flag the catalog names exists on the command that scaffolds the app'
             $flags = isset($field['flag']) ? [$field['flag']] : array_column($field['options'] ?? [], 'flag');
 
             foreach (array_filter($flags) as $flag) {
-                $option = ltrim(rtrim($flag, '='), '-');
+                // --cache=redis names the option `cache`.
+                $option = strtok(ltrim($flag, '-'), '=');
 
                 expect($definition->hasOption($option))->toBeTrue("{$framework['command']} has no option --{$option} for {$field['key']}");
             }
@@ -87,7 +110,7 @@ test('Statamic and Next.js ask their driver questions by flag, with none spelled
     $statamic = collect($catalog['statamic']['fields'])->keyBy('key');
     $nextjs = collect($catalog['nextjs']['fields'])->keyBy('key');
 
-    expect($statamic->keys()->all())->toBe(['name', 'email', 'php', 'features', 'database', 'cache', 'storage', 'search', 'content', 'starterKit', 'selfContained'])
+    expect($statamic->keys()->all())->toBe(['name', 'email', 'php', 'features', 'database', 'cache', 'sessions', 'queueBackend', 'schedulerBackend', 'storage', 'search', 'content', 'starterKit', 'selfContained'])
         ->and(array_column($statamic['php']['options'], 'value'))->not->toContain('8.1')
         ->and($statamic['cache']['forcedWhen'][0]['value'])->toBe('redis')
         ->and(collect($statamic['storage']['options'])->firstWhere('value', 'none')['flag'])->toBe('--no-storage')
@@ -115,7 +138,10 @@ test('the catalog names its categories, each framework\'s fixed arguments and wh
     $laravel = collect($frameworks['laravel']['fields'])->keyBy('key');
 
     expect(array_column($payload['categories'], 'id'))->toBe(['fullstack', 'cms', 'frontend', 'docs'])
-        ->and($frameworks['laravel']['args'])->toBe(['--fast'])
+        // `new` serves three languages and won't guess one headless.
+        ->and($frameworks['laravel']['args'])->toBe(['--php', '--fast'])
+        ->and($frameworks['laravel-go']['args'])->toBe(['--go', '--fast'])
+        ->and($frameworks['laravel-rust']['args'])->toBe(['--rust', '--fast'])
         ->and($frameworks['statamic']['args'])->toBe(['--fast'])
         ->and($frameworks['nextjs']['args'])->toBe(['--fast'])
         ->and($laravel['database']['group'])->toBe('essential')
@@ -131,7 +157,7 @@ test('the catalog names its categories, each framework\'s fixed arguments and wh
 test('every server framework asks database, cache, storage and search from one shared list', function (): void {
     $catalog = collect(newFrameworksCatalog())->keyBy('slug');
 
-    foreach (['django', 'fastapi', 'nestjs', 'adonisjs', 'springboot', 'dotnet', 'gin', 'axum'] as $slug) {
+    foreach (['django', 'fastapi', 'nestjs', 'adonisjs', 'springboot', 'dotnet'] as $slug) {
         $fields = collect($catalog[$slug]['fields'])->keyBy('key');
 
         $defaultDb = $slug === 'nestjs' ? 'sqlite' : 'postgres';
@@ -184,20 +210,27 @@ test('the server stack questions are answered by flags, then by --fast, and neve
 test('apps that join the Commons by default offer an opt-out and say which choices are shared', function (): void {
     $catalog = collect(newFrameworksCatalog())->keyBy('slug');
 
-    foreach (['laravel', 'statamic', 'wordpress', 'nextjs'] as $slug) {
+    foreach (['laravel', 'laravel-go', 'laravel-rust', 'statamic', 'wordpress', 'nextjs'] as $slug) {
         $fields = collect($catalog[$slug]['fields'])->keyBy('key');
         $optOut = collect($catalog[$slug]['fields'])->firstWhere('role', 'commons-opt-out');
 
         expect($optOut['flag'])->toBe('--no-plex')
-            ->and($optOut['default'])->toBeFalse()
-            ->and(collect($fields['database']['options'])->firstWhere('value', 'postgres') ?? collect($fields['database']['options'])->first())->toHaveKey('commons');
+            ->and($optOut['default'])->toBeFalse();
+
+        if (in_array($slug, ['laravel-go', 'laravel-rust'], true)) {
+            expect($fields)->not->toHaveKey('database');
+        } else {
+            $databaseOptions = collect($fields['database']['options']);
+
+            expect($databaseOptions->firstWhere('value', 'postgres') ?? $databaseOptions->first())->toHaveKey('commons');
+        }
     }
 
     $postgres = collect(collect($catalog['laravel']['fields'])->firstWhere('key', 'database')['options'])->firstWhere('value', 'postgres');
 
     expect($postgres['commons'])->toBe('postgres');
 
-    foreach (['django', 'gin', 'vite'] as $slug) {
+    foreach (['django', 'fastapi', 'vite'] as $slug) {
         expect(collect($catalog[$slug]['fields'])->firstWhere('role', 'commons-opt-out'))->toBeNull();
     }
 });

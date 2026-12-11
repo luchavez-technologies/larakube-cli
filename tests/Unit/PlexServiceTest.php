@@ -269,7 +269,21 @@ test('commonsEnvValues points a tenant at the Commons services', function (): vo
 
     expect($values['DB_HOST'])->toBe('postgres.larakube-plex.svc.cluster.local')
         ->and($values['DB_DATABASE'])->toBe('shop')
-        ->and($values['REDIS_DB'])->toBe(2);
+        ->and($values['REDIS_DB'])->toBe(2)
+        // Found live: Laravel's cache connection defaults to index 1, which the tenant's login can't use.
+        ->and($values['REDIS_CACHE_DB'])->toBe(2);
+});
+
+test('commonsEnvValues configures Redis URLs and isolated cache indexes for Go and Rust tenants', function (): void {
+    $values = (new PlexService)->commonsEnvValues('shop', 'secret', 2, ['redis'], useRedisUrl: true);
+
+    expect($values)
+        ->toMatchArray([
+            'REDIS_URL' => 'redis://redis.larakube-plex.svc.cluster.local:6379',
+            'REDIS_DB' => 2,
+            'REDIS_CACHE_DB' => 2,
+        ])
+        ->not->toHaveKeys(['REDIS_HOST', 'REDIS_PORT']);
 });
 
 test('allocating an AI tenant sends the vector extension to the Commons Postgres as its admin', function (): void {

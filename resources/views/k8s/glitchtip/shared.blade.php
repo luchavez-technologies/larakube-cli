@@ -330,7 +330,7 @@ spec:
     spec:
       containers:
         - name: valkey
-          image: valkey/valkey:8.0-alpine
+          image: valkey/valkey:9.2.2-alpine
           ports:
             - containerPort: 6379
           resources:

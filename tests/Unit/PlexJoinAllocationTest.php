@@ -226,6 +226,7 @@ test('Commons bucket commands are per-backend (SeaweedFS weed shell, Garage CLI)
     expect(StorageDriver::SEAWEEDFS->commonsBucketCreateCommand('app-five'))
         ->toContain('s3.bucket.create -name app-five')
         ->toContain('weed shell')
+        ->toContain('*"already exists"*) exit 0') // a re-run, not a failure
         ->and(StorageDriver::SEAWEEDFS->commonsBucketDeleteCommand('app-five'))
         ->toContain('s3.bucket.delete -name app-five')
         ->and(StorageDriver::GARAGE->commonsBucketCreateCommand('app-five'))

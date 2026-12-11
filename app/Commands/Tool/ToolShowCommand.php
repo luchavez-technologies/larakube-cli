@@ -2,8 +2,12 @@
 
 namespace App\Commands\Tool;
 
+use App\Apps\AppSpecStore;
+use App\Apps\InstalledApp;
 use App\Enums\ClusterTool;
 use App\Exceptions\MissingFlagException;
+use App\Services\Kubectl;
+use App\Services\ToolRegistry;
 use App\Traits\InteractsWithToolRegistry;
 use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
@@ -34,14 +38,25 @@ class ToolShowCommand extends Command
 
     protected $aliases = ['app:show'];
 
-    public function handle(): int
+    public function handle(AppSpecStore $specStore): int
     {
         [$env, $kubectl] = $this->resolveStandaloneEnvironmentAndKubectl();
 
-        $tool = $this->resolveTool($kubectl);
-        if ($tool === null) {
+        $explicitSlug = trim((string) ($this->option('tool') ?? ''));
+        if ($explicitSlug !== '' && ClusterTool::tryFrom($explicitSlug) === null) {
+            return $this->showDataApp($kubectl, $explicitSlug, $specStore);
+        }
+
+        $resolved = $this->resolveTool($kubectl);
+        if ($resolved === null) {
             return 1;
         }
+
+        if (is_string($resolved)) {
+            return $this->showDataApp($kubectl, $resolved, $specStore);
+        }
+
+        $tool = $resolved;
 
         if ($tool->service() === null) {
             $this->laraKubeError("{$tool->getLabel()} has no web interface, so there is nothing to show.");
@@ -69,7 +84,7 @@ class ToolShowCommand extends Command
      * ACTUALLY installed on this cluster (not the full catalogue — offering an
      * uninstalled tool would only ever produce "not installed").
      */
-    protected function resolveTool(string $kubectl): ?ClusterTool
+    protected function resolveTool(string $kubectl): ClusterTool|string|null
     {
         $slug = (string) ($this->option('tool') ?? '');
 
@@ -85,19 +100,22 @@ class ToolShowCommand extends Command
             return $tool;
         }
 
-        $installedTools = [];
+        $installedOptions = [];
         foreach ($this->getRegisteredTools($kubectl) as $entry) {
-            $slug = $entry['tool'] ?? null;
-            if ($slug !== null) {
-                $tool = ClusterTool::tryFrom((string) $slug);
-                if ($tool !== null) {
-                    $installedTools[] = $tool->canonicalTool($entry['engine'] ?? null)->value;
-                }
+            $entrySlug = (string) ($entry['tool'] ?? '');
+            if ($entrySlug === '') {
+                continue;
+            }
+            $tool = ClusterTool::tryFrom($entrySlug);
+            if ($tool !== null) {
+                $canonical = $tool->canonicalTool($entry['engine'] ?? null);
+                $installedOptions[$canonical->value] = $canonical->getLabel();
+            } else {
+                $installedOptions[$entrySlug] = ucfirst($entrySlug).' (data app)';
             }
         }
-        $installedTools = array_values(array_unique($installedTools));
 
-        if ($installedTools === []) {
+        if ($installedOptions === []) {
             $this->laraKubeInfo('No tools are installed on this cluster.');
             $this->line('  <fg=gray>Install one with</> <fg=blue>larakube tool:add</><fg=gray>.</>');
 
@@ -105,26 +123,96 @@ class ToolShowCommand extends Command
         }
 
         if ($this->cannotPrompt()) {
+            $firstSlug = (string) array_key_first($installedOptions);
             throw new MissingFlagException(
                 'tool',
                 'which tool to show',
-                'larakube tool:show production --tool='.$installedTools[0],
+                'larakube tool:show production --tool='.$firstSlug,
             );
         }
 
-        $options = [];
-        foreach (ClusterTool::cases() as $tool) {
-            if (in_array($tool->value, $installedTools, true)) {
-                $options[$tool->value] = $tool->getLabel();
-            }
+        asort($installedOptions);
+
+        $chosen = \Laravel\Prompts\select(
+            label: 'Which tool would you like to see?',
+            options: $installedOptions,
+            scroll: max(5, count($installedOptions)),
+        );
+
+        return ClusterTool::tryFrom($chosen) ?? $chosen;
+    }
+
+    private function showDataApp(string $kubectl, string $slug, AppSpecStore $specStore): int
+    {
+        $registry = ToolRegistry::on($kubectl);
+        $entries = $registry->entriesBySlug($slug);
+        if ($entries === []) {
+            $this->laraKubeError("Unknown tool '{$slug}'.");
+
+            return 1;
         }
 
-        asort($options);
+        $domain = trim((string) ($this->option('domain') ?? ''));
+        $row = null;
+        if ($domain !== '') {
+            foreach ($entries as $candidate) {
+                if (($candidate['host'] ?? null) === $domain || ($candidate['instance'] ?? null) === $domain) {
+                    $row = $candidate;
+                    break;
+                }
+            }
+        } elseif (count($entries) === 1) {
+            $row = $entries[0];
+        } else {
+            $this->laraKubeError("Multiple instances of '{$slug}' found; pass --domain=<host>.");
 
-        return ClusterTool::from(\Laravel\Prompts\select(
-            label: 'Which tool would you like to see?',
-            options: $options,
-            scroll: max(5, count($options)),
-        ));
+            return 1;
+        }
+
+        if ($row === null) {
+            $this->laraKubeError("No installed instance of '{$slug}' matches '{$domain}'.");
+
+            return 1;
+        }
+
+        $cluster = Kubectl::fromPrefix($kubectl);
+        $namespace = (string) ($row['namespace'] ?? "larakube-{$slug}");
+        $specCm = (string) ($row['spec_configmap'] ?? '');
+        $loaded = $specCm !== '' ? $specStore->load($cluster, $namespace, $specCm) : null;
+        $app = $loaded !== null ? InstalledApp::fromDataApp($loaded['spec'], $row, $loaded['meta']) : null;
+        $host = (string) ($row['host'] ?? '');
+        $instance = (string) ($row['instance'] ?? '');
+        $aliases = (array) ($row['aliases'] ?? []);
+        $payload = [
+            'tool' => $slug,
+            'name' => $app?->label() ?? ucfirst($slug),
+            'instance' => $instance,
+            'namespace' => $namespace,
+            'host' => $host,
+            'url' => $host !== '' ? "https://{$host}" : null,
+            'aliases' => $aliases,
+            'version' => $app?->version() ?? ($row['version'] ?? null),
+            'source' => 'data',
+            'deployment' => $app?->deploymentName() ?? ($instance !== '' ? "{$slug}-{$instance}" : $slug),
+        ];
+
+        if ($this->option('json')) {
+            $this->line((string) json_encode($payload, JSON_UNESCAPED_SLASHES));
+
+            return 0;
+        }
+
+        $this->renderHeader();
+        $this->laraKubeInfo("{$payload['name']} ({$slug})");
+        if ($payload['url'] !== null) {
+            $this->line("  <fg=gray>Access URL:</>  <fg=blue>{$payload['url']}</>");
+        }
+        $this->line("  <fg=gray>Namespace:</>   {$namespace}");
+        $this->line("  <fg=gray>Deployment:</>  {$payload['deployment']}");
+        if ($payload['version'] !== null) {
+            $this->line("  <fg=gray>Version:</>     v{$payload['version']}");
+        }
+
+        return 0;
     }
 }

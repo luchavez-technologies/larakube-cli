@@ -230,7 +230,7 @@ test('plex:show --json reports the service catalog grouped by category, with onl
         ])
         ->and($catalog['cache']['active'])->toBeNull()
         ->and($catalog['cache']['options'])->toEqual([
-            'redis' => ['label' => 'Redis', 'enabled' => false, 'ready' => true],
+            'redis' => ['label' => 'Valkey', 'enabled' => false, 'ready' => true],
             'memcached' => ['label' => 'Memcached', 'enabled' => false, 'ready' => false],
         ])
         ->and($catalog['storage']['active'])->toBeNull()

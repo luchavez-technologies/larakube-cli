@@ -7,5 +7,5 @@ metadata:
 type: Opaque
 stringData:
 @foreach($secrets as $key => $value)
-  {{ $key }}: {!! json_encode((string) $value) !!}
+  {{ $key }}: {!! json_encode((string) $value, JSON_UNESCAPED_SLASHES) !!}
 @endforeach

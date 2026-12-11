@@ -77,7 +77,7 @@ class DownCommand extends Command
             }
 
             if ($commonsTenant !== null) {
-                $this->line("  <fg=red>[COMMONS]</> Would evict Plex Commons tenant '{$commonsTenant}' (database, Redis slot, bucket), if registered.");
+                $this->line("  <fg=red>[COMMONS]</> Would evict Plex Commons tenant '{$commonsTenant}' (database, Valkey slot, bucket), if registered.");
             }
 
             $this->laraKubeInfo('DRY RUN COMPLETE: No resources were modified.');

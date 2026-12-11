@@ -8,10 +8,12 @@ return [
 
     'trusted_keys' => [
         'production-2026-11' => 'g7nQmcMiT3Gas/+VWnJR2PU6nrU5gtPYGJUUm5VG4JE=',
+        'production-2026-12-11' => 'hyZUuTs0Q7YzdwMckl7X+ITiPQvLX01B0gYACDY3jaI=',
     ],
 
     'staging_keys' => [
         'staging-2026-11' => 'KWbj/BrMS5Uk3heeUeZxpRsk5O5dc6xRkKtOYmk382g=',
+        'staging-2026-12-11' => 'ROxS4JObkF5taRrr0PGwOPkR1X4Sg+6HcOSvAW98kXI=',
     ],
 
     'dev_key' => env('LARAKUBE_TEMPLATE_DEV_KEY'),

@@ -7,9 +7,18 @@ use App\Data\ConfigData;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
+use App\Enums\LaravelFeature;
 use App\Enums\StorageDriver;
+use App\Services\Databases\DatabaseLogin;
+use App\Services\Databases\DatabaseLogins;
+use App\Services\Databases\LoginDelivery;
 use App\Services\Kubectl;
 use App\Services\PlexService;
+use App\Services\Redis\RedisLogin;
+use App\Services\Redis\RedisLogins;
+use App\Services\Storage\StorageLogin;
+use App\Services\Storage\StorageLogins;
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Process\FakeInvokedProcess;
 use Illuminate\Process\InvokedProcess;
 use Illuminate\Support\Facades\Process;
@@ -19,6 +28,7 @@ use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\select;
 
 use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
  * Shared helpers for the Plex feature — the multi-tenant "Commons" (shared
@@ -280,9 +290,9 @@ trait InteractsWithPlex
      * @param  array<int, string>  $services
      * @return array<string, int|string>
      */
-    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null): array
+    public function commonsEnvValues(string $tenant, string $password, ?int $redisIndex, array $services, ?array $s3 = null, ?array $search = null, bool $useRedisUrl = false): array
     {
-        return $this->plex()->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search);
+        return $this->plex()->commonsEnvValues($tenant, $password, $redisIndex, $services, $s3, $search, $useRedisUrl);
     }
 
     /**
@@ -391,6 +401,157 @@ trait InteractsWithPlex
         }
     }
 
+    /**
+     * The project's login on the Commons database for an environment, or null when its database
+     * isn't on the Commons there. plex:join and up both build it here, so they always agree.
+     * $services overrides the recorded Commons services (plex:join hasn't recorded them yet).
+     *
+     * @param  list<string>|null  $services
+     */
+    protected function projectDatabaseLogin(ConfigData $config, string $env, ?PlexService $plex = null, ?array $services = null): ?DatabaseLogin
+    {
+        $driver = $config->getDatabase();
+        $service = $driver?->commonsServiceName();
+
+        if ($driver === null || $service === null || ! in_array($service, $services ?? $config->getPlex($env), true)) {
+            return null;
+        }
+
+        $tenant = ($plex ?? $this->plex())->plexTenantIdentifier($config->getName(), $env);
+
+        return new DatabaseLogin(
+            driver: $driver,
+            database: $tenant,
+            role: $tenant,
+            deliveries: [new LoginDelivery(
+                namespace: $config->getNamespace($env),
+                databaseUrl: $config->framework?->usesDatabaseUrl() ?? false,
+            )],
+            withVector: $config->hasFeature(LaravelFeature::AI),
+        );
+    }
+
+    /**
+     * The project's Valkey login for an environment, or null when it doesn't use the Commons
+     * Valkey there. $index is the tenant's index (plex:join passes the one it just allocated;
+     * otherwise the registry's). Shared by plex:join and up, like projectDatabaseLogin().
+     *
+     * @param  list<string>|null  $services
+     */
+    protected function projectRedisLogin(ConfigData $config, string $env, ?PlexService $plex = null, ?array $services = null, ?int $index = null): ?RedisLogin
+    {
+        if (! in_array('redis', $services ?? $config->getPlex($env), true)) {
+            return null;
+        }
+
+        $plex ??= $this->plex();
+        $tenant = $plex->plexTenantIdentifier($config->getName(), $env);
+        $index ??= $plex->registry()['tenants'][$tenant]['redis_index'] ?? null;
+
+        return is_int($index) ? new RedisLogin(
+            username: $tenant,
+            index: $index,
+            namespace: $config->getNamespace($env),
+            redisUrl: $config->framework?->usesDatabaseUrl() ?? false,
+        ) : null;
+    }
+
+    /**
+     * The project's S3 key for an environment, or null when its object storage isn't on the
+     * Commons there. Shared by plex:join and up.
+     *
+     * @param  list<string>|null  $services
+     */
+    protected function projectStorageLogin(ConfigData $config, string $env, ?PlexService $plex = null, ?array $services = null): ?StorageLogin
+    {
+        $storage = $config->getObjectStorage();
+        if ($storage === null || ! in_array($storage->commonsServiceName(), $services ?? $config->getPlex($env), true)) {
+            return null;
+        }
+
+        $plex ??= $this->plex();
+
+        return new StorageLogin($storage, $plex->plexBucketName($plex->plexTenantIdentifier($config->getName(), $env)), $config->getNamespace($env));
+    }
+
+    /** Create or repair a database login, explaining what failed and how to fix it. */
+    protected function ensureDatabaseLogin(DatabaseLogin $login, ?PlexService $plex = null): bool
+    {
+        $plex ??= $this->plex();
+        $result = null;
+
+        $this->withSpin("Checking the database login for '{$login->role}'...", function () use ($plex, $login, &$result) {
+            $result = (new DatabaseLogins($plex, $this->targetsLocalCluster()))->ensure($login);
+
+            return $result->ok;
+        });
+
+        if ($result->ok) {
+            return true;
+        }
+
+        $this->laraKubeError("The database login for '{$login->role}' isn't working ({$result->failedStep}): {$result->reason}");
+        if ($result->fix !== null) {
+            $this->laraKubeLine('  <fg=gray>Fix:</> '.OutputFormatter::escape((string) $result->fix));
+        }
+
+        return false;
+    }
+
+    /** Give an app its own Valkey login on its index, explaining what failed and how to fix it. */
+    protected function ensureRedisLogin(RedisLogin $login, ?PlexService $plex = null): bool
+    {
+        $plex ??= $this->plex();
+        $result = null;
+
+        $this->withSpin("Checking the Redis login for '{$login->username}'...", function () use ($plex, $login, &$result) {
+            $result = (new RedisLogins($plex))->ensure($login);
+
+            return $result->ok;
+        });
+
+        if ($result->ok) {
+            $open = (new RedisLogins($plex))->tenantsNeedingDefault();
+            if ($open !== []) {
+                $this->laraKubeLine('  <fg=gray>Valkey keeps its open login until '.implode(', ', $open).' run with a login of their own'
+                    .(in_array($login->username, $open, true) ? ' (this app: after `larakube up` or its next deploy)' : '').'.</>');
+            }
+
+            return true;
+        }
+
+        $this->laraKubeError("The Valkey login for '{$login->username}' isn't working ({$result->failedStep}): {$result->reason}");
+        if ($result->fix !== null) {
+            $this->laraKubeLine('  <fg=gray>Fix:</> '.OutputFormatter::escape((string) $result->fix));
+        }
+
+        return false;
+    }
+
+    /** Give an app its own S3 key on its bucket, explaining what failed and how to fix it. */
+    protected function ensureStorageLogin(StorageLogin $login, ?PlexService $plex = null): bool
+    {
+        $plex ??= $this->plex();
+        $result = null;
+
+        $this->withSpin("Checking the storage key for '{$login->bucket}'...", function () use ($plex, $login, &$result) {
+            $result = (new StorageLogins($plex))->ensure($login);
+
+            return $result->ok;
+        });
+
+        if ($result->ok) {
+            return true;
+        }
+
+        $this->laraKubeError("The storage key for '{$login->bucket}' isn't working ({$result->failedStep}): {$result->reason}");
+        if ($result->fix !== null) {
+            $this->laraKubeLine('  <fg=gray>Fix:</> '.OutputFormatter::escape((string) $result->fix));
+        }
+
+        return false;
+    }
+
     protected function joinPlexCommons(ConfigData $config, string $projectPath): void
     {
         $eligible = $this->projectCommonsServices($config);
@@ -442,6 +603,10 @@ trait InteractsWithPlex
     protected function applyCommons(array $spec, string $label, ?string $onlyService = null): bool
     {
         $plex = $this->plex();
+        if ($spec['services']['redis']['enabled'] ?? false) {
+            $plex->ensureRedisAdminPassword();
+        }
+
         $temporaryDirectory = TemporaryDirectory::make();
         $tmp = $temporaryDirectory->path('larakube-plex-commons.yaml');
         $manifest = $plex->renderCommonsManifest($spec, $this->targetsLocalCluster());
@@ -730,6 +895,14 @@ trait InteractsWithPlex
 
             return $result->successful();
         });
+
+        // The spinner reports a thrown error (a timeout, say) itself, leaving no result.
+        if (! $result instanceof ProcessResult) {
+            $this->laraKubeError("Could not create the Commons S3 bucket '{$bucket}': {$driver->value} didn't answer.");
+            $this->laraKubeLine('  <fg=gray>Fix:</> check it runs (larakube plex:show), then run this command again.');
+
+            return false;
+        }
 
         if (! $result->successful()) {
             $this->laraKubeError("Could not create the Commons S3 bucket '{$bucket}'.");
@@ -1093,7 +1266,7 @@ trait InteractsWithPlex
         $this->laraKubeWarn('This change restarts running Commons service(s): '.implode(', ', $restarts).'.');
         $this->laraKubeLine('  Every tool using them is briefly unavailable while they restart.');
         if (in_array('redis', $restarts, true)) {
-            $this->laraKubeLine('  Redis keeps its data in memory only: sessions, caches and queued jobs are lost.');
+            $this->laraKubeLine('  Valkey keeps its data in memory only: sessions, caches and queued jobs are lost.');
         }
 
         // The explicit escape hatch for a caller that already confirmed this

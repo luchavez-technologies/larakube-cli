@@ -1,0 +1,210 @@
+<?php
+
+use App\Apps\AppSpec;
+use App\Apps\ManifestRenderer;
+use App\Apps\RenderContext;
+use App\Services\GuestSpace;
+use App\Support\Labels;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Yaml\Yaml;
+
+function makeRendererTestApp(string $appYaml, array $files): AppSpec
+{
+    $dir = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $base = $dir->path();
+    mkdir("{$base}/manifests", 0755, true);
+    file_put_contents("{$base}/app.yaml", $appYaml);
+    foreach ($files as $rel => $content) {
+        file_put_contents("{$base}/{$rel}", $content);
+    }
+
+    static $pool = [];
+    $pool[] = $dir;
+
+    return AppSpec::fromDirectory($base);
+}
+
+test('renders defaults ConfigMap, strategic merge patch, Commons vs external AWS RDS bindings, and engine Ingress', function (): void {
+    $digest = 'sha256:'.str_repeat('b', 64);
+    $appYaml = <<<YAML
+schema: 1
+name: DemoApp
+slug: demo
+version: 1.0.0
+category: productivity
+description: Demo app
+images:
+  app:
+    repository: example/demo
+    tag: 1.2.3
+    digest: {$digest}
+inputs:
+  - key: db
+    type: select
+    default: postgres
+settings:
+  - key: LOG_LEVEL
+    label: Log Level
+    help: App log level
+    type: string
+    default: info
+requires:
+  postgres:
+    source: commons
+components:
+  - name: demo
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+hosts:
+  - prefix: demo
+    port: 8080
+    paths: ["/"]
+manifests:
+  - file: manifests/shared.yaml
+  - file: manifests/pg.yaml
+    patch: true
+    when: inputs.db == 'postgres'
+YAML;
+
+    $shared = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    ${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: app
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${defaults_configmap}
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  selector:
+    app: ${name}
+  ports:
+    - port: 8080
+      targetPort: 8080
+YAML;
+
+    $pgPatch = <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          env:
+            - name: DB_HOST
+              value: ${requires.postgres.host}
+            - name: DB_SSL_MODE
+              value: ${requires.postgres.ssl_mode}
+            - name: DB_SSL_ENABLED
+              value: "${requires.postgres.ssl_enabled}"
+            - name: DB_URL
+              value: ${requires.postgres.url}
+YAML;
+
+    $spec = makeRendererTestApp($appYaml, [
+        'manifests/shared.yaml' => $shared,
+        'manifests/pg.yaml' => $pgPatch,
+    ]);
+
+    $renderer = new ManifestRenderer;
+
+    // 1. Default Commons rendering
+    $commons = $renderer->render($spec, new RenderContext(
+        host: 'demo.example.com',
+        instance: 'demo-example-com',
+        environment: 'production',
+        vpnOnly: true,
+        proxied: true,
+        aliasHosts: ['alias.example.com'],
+    ));
+
+    $docs = $commons->documents;
+    expect($docs)->toHaveCount(4); // defaults ConfigMap, Deployment, Service, Ingress
+
+    $defaultsCm = $docs[0];
+    $deployment = $docs[1];
+    $ingress = $docs[3];
+
+    expect($defaultsCm['kind'])->toBe('ConfigMap')
+        ->and($defaultsCm['metadata']['name'])->toBe('demo-defaults-demo-example-com')
+        ->and($defaultsCm['data'])->toBe(['LOG_LEVEL' => 'info'])
+        ->and($deployment['metadata']['namespace'])->toBe('larakube-demo')
+        ->and($deployment['metadata']['labels'][Labels::TOOL])->toBe('demo')
+        ->and($deployment['spec']['template']['spec']['containers'][0]['env'])->toBe([
+            ['name' => 'DB_HOST', 'value' => 'postgres.larakube-plex.svc.cluster.local'],
+            ['name' => 'DB_SSL_MODE', 'value' => 'disable'],
+            ['name' => 'DB_SSL_ENABLED', 'value' => 'false'],
+            ['name' => 'DB_URL', 'value' => 'postgres://demo_demo_example_com@postgres.larakube-plex.svc.cluster.local:5432/demo_demo_example_com?sslmode=disable'],
+        ])
+        ->and($ingress['kind'])->toBe('Ingress')
+        ->and($ingress['metadata']['annotations']['traefik.ingress.kubernetes.io/router.tls.certresolver'])->toBe('letsencrypt')
+        ->and($ingress['metadata']['annotations']['external-dns.alpha.kubernetes.io/cloudflare-proxied'])->toBe('true')
+        ->and($ingress['metadata']['annotations']['traefik.ingress.kubernetes.io/router.middlewares'])->toBe('larakube-demo-demo-vpn-only-demo-example-com@kubernetescrd')
+        ->and($ingress['spec']['tls'][0]['hosts'])->toBe(['demo.example.com', 'alias.example.com']);
+
+    // 2. Rebound to External AWS RDS Postgres (zero manifest changes)
+    $rds = $renderer->render($spec, new RenderContext(
+        host: 'demo.example.com',
+        instance: 'demo-example-com',
+        environment: 'production',
+        bindings: [
+            'postgres' => [
+                'source' => 'external',
+                'host' => 'mydb.abc.us-east-1.rds.amazonaws.com',
+                'port' => '5432',
+                'database' => 'demo_prod',
+                'user' => 'demo_admin',
+                'ssl_mode' => 'require',
+            ],
+        ],
+    ));
+
+    expect($rds->documents[1]['spec']['template']['spec']['containers'][0]['env'])->toBe([
+        ['name' => 'DB_HOST', 'value' => 'mydb.abc.us-east-1.rds.amazonaws.com'],
+        ['name' => 'DB_SSL_MODE', 'value' => 'require'],
+        ['name' => 'DB_SSL_ENABLED', 'value' => 'true'],
+        ['name' => 'DB_URL', 'value' => 'postgresql://demo_admin@mydb.abc.us-east-1.rds.amazonaws.com:5432/demo_prod?sslmode=require'],
+    ]);
+
+    // 3. ADR 0047 GuestSpace isolation switches namespace transparently
+    $guest = $renderer->render($spec, new RenderContext(
+        host: 'demo.guest.test',
+        instance: 'demo-guest-test',
+        environment: 'local',
+        guestToken: 'acme99',
+    ));
+
+    expect($guest->documents[1]['metadata']['namespace'])->toBe(GuestSpace::namespace('acme99'))
+        ->and(Yaml::parse(explode("\n---\n", $guest->yaml)[3])['metadata']['annotations'])->not->toHaveKey('traefik.ingress.kubernetes.io/router.tls.certresolver');
+});
