@@ -293,19 +293,15 @@ final class PlexService
 
     /**
      * The Commons credentials every tenant shares, keyed by the env key a tenant reads each from, read
-     * live from plex-admin. These have no per-tenant OpenBao source the way a tenant's database password
-     * does, so whatever delivers a tenant's secrets must take them from here, never from its .env copy.
+     * live from plex-admin. These have no per-tenant source, so whatever delivers a tenant's secrets must
+     * take them from here, never from its .env copy. S3 isn't one of them: each project gets its own
+     * storage login in the storage-login Secret (ADR 0052), never the Commons admin key.
      *
      * @return array<string, string>
      */
     public function sharedTenantSecrets(): array
     {
         $values = [];
-
-        if (($s3 = $this->s3Credentials()) !== null) {
-            $values['AWS_ACCESS_KEY_ID'] = $s3['access'];
-            $values['AWS_SECRET_ACCESS_KEY'] = $s3['secret'];
-        }
 
         if (($meili = $this->meiliKey()) !== null) {
             $values['MEILISEARCH_KEY'] = $meili;
