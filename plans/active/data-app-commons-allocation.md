@@ -1,102 +1,188 @@
-# Data apps get their Commons database, Redis and storage, then batch 1 (Planka, Metabase, Chatwoot, Resume)
+# Data apps get their own Commons resources and logins, then batch 1 (Planka, Metabase, Chatwoot, Resume)
 
-**Status:** Approved 2026-12-11. Steps 1 and 2 committed to CLI `develop`; step 3 (owner check on cloud.test) is next.
+**Status:** Approved 2026-12-11. Step 1 is committed to CLI `develop` (`30e8ab30`, not pushed). Steps 2 and 3 (generalized handlers, engine choice) were approved the same day, after the first version, and are next.
 **Parent plan:** [`apps-as-data.md`](apps-as-data.md) (the "Gap found" and "Batch 1" sections).
-**Spans:** the LaraKube CLI (engine), the runner (release only), LaraKube Cloud (app packages). A pointer lives in `cloud/plans/active/data-app-commons-allocation.md`.
+**Spans:** the LaraKube CLI (engine), the runner (release only), LaraKube Cloud (requirement kinds and app packages). A pointer lives in `cloud/plans/active/data-app-commons-allocation.md`.
 
 ## Context
 
-- `app:install` renders `${requires.postgres.*}` and `${requires.redis.*}` placeholders, but **nothing creates the Commons database, its login, or the Redis index**. Only the built-in `*:init` commands allocate, through `InteractsWithPlex`.
-- Kuma works because it needs only a volume. **Umami, Kutt, Yopass and n8n are published on production now and would fail on install**: the pods start with no database. Their parity tests pass because they compare manifests only.
-- Every app in the next batch needs Postgres, so this blocks the batch.
+- `app:install` rendered `${requires.postgres.*}` and similar placeholders, but **nothing created the Commons database, its login, the Redis index or a bucket**. Only the built-in `*:init` commands allocate, through `InteractsWithPlex`.
+- Kuma works because it needs only a volume. **Umami, Kutt, Yopass and n8n are published on staging and production and would fail on install**: the pods start with no database. Their parity tests pass because they compare manifests only.
+- Apps differ in what they need:
+  - Some support several database engines (Postgres, MySQL, MariaDB, SQLite).
+  - Some need other Commons services, such as Meilisearch for search.
+  
+  A fix per service or per app would repeat for every new app, so the engine is generalized once.
+
+## Goal
+
+**Every data app gets its own resource and its own login for each Commons service it uses.** Never a shared or admin credential. Adding an app, or a new kind of Commons service, needs no change to the allocator or the renderer.
 
 ## Decisions
 
-1. **One naming rule for every data app, no per-app overrides.** The database, its login and the Redis tenant are `<slug>_<instance>`, dashes as underscores (`AppSpec::commonsTenant()`). The instance comes from the address, as everywhere else. This is the canonical rule the built-in commands already use, so a data install adopts a live built-in install's data. The one exception today, Resume's upstream-named `reactiveresume_*`, is dropped. No live Resume install exists on our clusters.
-2. **Database logins go through `DatabaseLogins` (ADR 0052), never a copy of the built-in SQL.**
-   - OpenBao owns the login when installed, otherwise a Secret in the Commons namespace.
-   - The password is delivered into the app's own credentials Secret under `db-password`, which the manifests already read. The OpenBao delivery uses an ExternalSecret with `creationPolicy: Merge`, so the Secret's other keys stay.
-   - A real login proves it before the install continues. A failure stops the install with the failed step and its fix.
-3. **Redis uses a numbered index on the shared Valkey login, as built-in apps do today.** `RedisLogins` keeps the shared login on while any tenant needs it. Per-app Valkey logins need each app's manifests to pass a username and password; that is a follow-up.
-4. **S3 gets its own bucket and its own key, through `StorageLogins`.** This is the service `plex:join` already uses for projects (commit `995b059c`). Never the Commons admin key (`plex-admin`): built-in tools still use it, and it can read, write and delete every bucket on the Commons.
-   - The bucket is `<slug>-storage-<instance>`, as the renderer already names it. It's created with `PlexService::createBucket()` and registered like a project's bucket.
-   - The key is allowed on that bucket only, and checked with a signed listing before the install goes on.
-   - It is delivered to its own Secret, `<name>-storage` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), never merged into the credentials Secret: `StorageLogins` writes the whole Secret.
-   - New placeholders `${requires.s3.credentials_secret}`, `${requires.s3.access_key_key}` and `${requires.s3.secret_key_key}` let manifests read it. The host and port come from the Commons' storage driver (SeaweedFS or Garage), not a hard-coded `seaweedfs-s3`.
-   - **One cost on SeaweedFS:** it loads keys only when it starts, so a **new** app's first install restarts it, and S3 pauses for a few seconds for every app on that Commons. Reinstalls and updates reuse the key, with no restart. Garage grants keys live. A SeaweedFS too old to read per-app keys stops the install with "run `plex:init` first".
-   - **Yopass's package is broken today:** it generates random `s3-access-key`/`s3-secret-key` values that no storage backend knows. It switches to the new placeholders and drops those two secrets.
-5. **Bindings the caller already chose win.** If Cloud (or `--inputs-file`) passes a database name or Redis index, or binds a service to an external provider, the allocator leaves it alone.
-6. **Remove keeps the data** (ADR 0024). `app:remove` deletes the app's Kubernetes objects and leaves the database and Redis index, so a reinstall finds them. A purge for data apps is a follow-up.
+1. **One naming rule for every data app, no per-app overrides.**
+   - Database, database login, Redis login and Redis tenant: `<slug>_<instance>`, dashes as underscores (`AppSpec::commonsTenant()`).
+   - Bucket: `<slug>-storage-<instance>` (`AppSpec::commonsBucket()`).
+   - Search index prefix: `<slug>_<instance>_`.
+   - The instance comes from the address, as everywhere else. The database rule is the one the built-in commands use. Resume's built-in `reactiveresume_*` / `reactive-storage-*` names are dropped; no live Resume install exists on our clusters.
+2. **Each Commons service kind has one handler,** in `App\Apps\Commons\`, implementing one contract. For one app the handler:
+   1. creates the resource (database, index, bucket, search key scope);
+   2. creates the app's own login through the existing login service;
+   3. delivers the login to the app's own Secret, `<name>-<kind>`;
+   4. proves the login works, and on failure stops the install with the failed step and its fix;
+   5. returns the binding (names, host, port, URL, Secret name).
+
+   `CommonsAllocator` only loops over the handlers. **A new Commons service kind is one handler class plus its tests.**
+
+   | Kind | Handler uses | Login | Delivered keys |
+   |---|---|---|---|
+   | `database` (Postgres, MySQL, MariaDB) | `DatabaseLogins` (ADR 0052) | Own role on its own database | `DB_USERNAME`, `DB_PASSWORD` |
+   | `redis` | `PlexService::allocateRedisIndex()` + `RedisLogins` | Own Valkey login on its own index, applied live | `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_URL` |
+   | `s3` | `PlexService::createBucket()` + `StorageLogins` | Own key on its own bucket | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+   | `search` (Meilisearch) | New, small: the Meilisearch keys API | API key limited to `<slug>_<instance>_*` indexes | `MEILI_KEY` |
+
+3. **One placeholder set for every kind:** `${requires.<kind>.host|port|url|credentials_secret}` plus kind-specific names:
+   - `database`, `user`, `engine` for databases;
+   - `db_index` for Redis;
+   - `bucket`, `region`, `internal_url`, `public_url` for S3;
+   - `index_prefix` for search.
+
+   The delivered key names are fixed (table above), so manifests write them directly. `${requires.<kind>.url}` never holds a password. An app that reads only a URL gets it from the Secret's `REDIS_URL` (or similar) through `$(VAR)` in its args.
+4. **Apps list the database engines they support, in order of preference:**
+
+   ```yaml
+   requires:
+     database:
+       engines: [postgres, mysql, mariadb, sqlite]
+   ```
+
+   - Install uses the engine the user picked, if any, else the first one the Commons offers.
+   - **SQLite** needs no Commons; the app gets a volume instead.
+   - Manifests choose their variant with `when: requires.database.engine == 'mysql'`.
+   - This replaces `sqlite_alternative` and n8n's own database input.
+5. **The existing keys keep working.** Signed releases can't change, so `requires.postgres`, `requires.mysql` and `requires.redis` stay readable as aliases for `database` (one engine) and `redis`. So do their current placeholders, including `password_secret_name` / `db-password`, which is delivered into the credentials Secret as step 1 does today. New packages use the new format.
+6. **Bindings the caller already chose win.** If Cloud (or `--inputs-file`) passes names, or binds a service to an external provider, the handler leaves it alone.
+7. **Remove keeps the data** (ADR 0024). A purge for data apps is a follow-up.
+
+## What it costs on a server's Commons
+
+- **Postgres, MySQL, MariaDB:** a new role and database; nothing else is touched.
+- **Valkey:** logins are applied live, with no restart.
+  - Valkey's shared default login stays on while any tenant still uses it (built-in tools do).
+  - `RedisLogins` turns it off by itself once every tenant has its own login.
+- **SeaweedFS:** loads keys only when it starts.
+  - The **first** install of each S3 app restarts it, and storage pauses for a few seconds for every app on that Commons.
+  - Reinstalls and updates reuse the key, with no restart. Garage grants keys live.
+  - A SeaweedFS too old to read per-app keys stops the install with "run `plex:init` first".
+- **Meilisearch:** a key is created through its API, with no restart.
 
 ## Steps
 
-### 1. Allocator (LaraKube CLI): drafted, tests passing, not committed
+### 1. Allocator, first version (LaraKube CLI): done, `30e8ab30` on `develop`
 
-- `app/Apps/CommonsAllocator.php`:
-  - reads the Plex Commons spec;
-  - for each `requires.*` with `source: commons`: Postgres or MySQL gets a `DatabaseLogins::ensure()` login and is registered in the Plex registry; Redis gets `PlexService::allocateRedisIndex()`;
-  - returns the bindings with `database`/`user` or `db_index` filled in.
-- **Still to add for S3** (decision 4): bucket + `StorageLogins::ensure()` + the new placeholders and driver-aware host, with tests for:
-  - key delivery;
-  - a reinstall that reuses the key;
-  - Garage versus SeaweedFS hosts;
-  - an old SeaweedFS refused;
-  - a failed check reporting its fix.
-  
-  Then the Yopass package fix in Cloud.
-- `AppLifecycleManager::install()` calls it after the credentials Secret exists and before rendering. `app:update` goes through `install()`, so an app installed before this fix gets its database on its next update.
-- The bindings are saved in the install record (`meta.bindings`), so later updates reuse the same names.
-- `ManifestRenderer` uses `AppSpec::commonsTenant()` for its default, so the two can't drift.
-- Tests (`tests/Unit/Apps/CommonsAllocatorTest.php`, 12 passing):
-  - login name, delivery Secret and key;
-  - Redis index and registry write;
-  - no Commons, a missing service (required or optional);
-  - caller bindings and external services untouched;
-  - a failed login reports its step and fix;
-  - the name equals the built-in command's name for Planka, Metabase, Chatwoot, Umami, Kutt and n8n.
-- `AppLifecycleCommandsTest` gets a fake Commons. The full suite still has to pass at commit.
+- `CommonsAllocator` runs in `AppLifecycleManager::install()`; `app:update` goes through it too.
+- It creates:
+  - a database login through `DatabaseLogins`;
+  - a Redis index on the shared login;
+  - a bucket and its own key through `StorageLogins`.
+- The default Commons S3 host is now the `seaweedfs` Service. It was `seaweedfs-s3`, which exists only when the Commons has a public S3 host.
+- Also in this step:
+  - ADR 0048 amendment;
+  - `app-yaml.md` table;
+  - 17 allocator tests;
+  - full suite passing.
+- The Yopass package fix (own S3 key, package `14.8.1`) is in the Cloud working tree, not committed.
 
-### 2. Record the rule (LaraKube CLI docs)
+### 2. Generalize into handlers, with per-app Valkey logins (LaraKube CLI)
 
-- ADR 0048: add decisions 1 to 4 above as an amendment ("Commons resources for data apps").
-- `docs/apps/app-yaml.md`: say what `requires.*` with `source: commons` now creates, and document the three new S3 placeholders.
+- Add the `CommonsHandler` contract and the `DatabaseHandler`, `RedisHandler` and `StorageHandler` classes. They move step 1's code into the handlers.
+- `RedisHandler` adds a `RedisLogins` login (decision 2).
+- The renderer reads the binding a handler returns, and keeps the old aliases (decision 5).
+- `AppSchema` accepts `database`, `search` and `engines`.
+- Tests:
+  - each handler: create, reuse on reinstall, failed check with its fix, caller bindings untouched;
+  - the old keys still render the same manifests (the five pilots' parity test stays green with no package change).
 
-### 3. Release the engine before anything uses it
+### 3. Database engine choice (LaraKube CLI)
 
-The order matters, because Cloud must never offer an install the runner can't finish:
-1. Commit to CLI `develop`. That publishes the canary CLI and runner.
-2. Owner check on cloud.test (dev runner): install **Umami** from Cloud on a test server, open it, log in, remove it. Then install it again and confirm the data is still there.
-3. Merge CLI `develop` into `main` (the owner approves) → v0.38.0 and a new `stable` runner. **Adopt now** on production.
-4. Owner check on production: install Umami on `demo-server`, then remove it.
+- `requires.database.engines`, picked as in decision 4.
+- SQLite gets a volume.
+- `${requires.database.engine}` is available in `when:`.
+- Tests:
+  - the engine pick (user choice, Commons order, SQLite fallback);
+  - a MySQL package rendering;
+  - n8n's current package still rendering unchanged.
 
-### 4. Batch 1 packages (LaraKube Cloud)
+### 4. Search handler (LaraKube CLI), when the first data app needs it
+
+- Before building, check Meilisearch's documentation (AGENTS.md rule) that keys limited to index patterns are in the free edition and work on the Commons' pinned version.
+- Then `SearchHandler`, with tests. No app in batch 1 needs search, so this waits for the first one that does.
+
+### 5. Cloud understands the new format (LaraKube Cloud)
+
+- `DataAppReleaseBuilder::canonicalRequirements()` knows only `postgres`, `redis` and `s3`. Add:
+  - `database` with its engines;
+  - `mysql`;
+  - `search`.
+- Add the matching `RequirementKind` values and the "this server offers it" check on the install page (`InstallableApps`).
+- A database requirement is met when the server's Commons offers **any** listed engine, or when SQLite is listed.
+- Commit the Yopass `14.8.1` fix here too: its Redis address moves to `$(REDIS_URL)` from its Secret, since its login now has a password.
+
+### 6. Release, in this order
+
+Cloud must never offer an install the runner can't finish:
+1. Commit steps 2 and 3 to CLI `develop`; the canary CLI and runner publish.
+2. Owner check on cloud.test (dev runner). Install **Umami** from Cloud on a test server, then:
+   - open it and log in;
+   - remove it;
+   - install it again, and confirm the data is still there.
+   
+   Then install **Yopass** and upload a file, which proves its S3 key.
+3. Merge CLI `develop` into `main` (the owner approves) → v0.38.0 and a new `stable` runner. The owner adopts it on **staging**, then **production**. Until it's adopted, nothing changes live: Cloud keeps using v0.37.1.
+4. Then commit step 5 and the batch-1 packages to Cloud. The owner pushes; the seeder signs and publishes on deploy.
+
+   If this went before the runner, v0.37.1 would reject the new placeholders when it verifies the release. The install would fail cleanly before touching anything, but it would waste a run.
+5. Owner check on production: install Umami on `demo-server`, then remove it.
+
+**What stays the same on staging and production:**
+- **Kuma on `demo-server`** has no requirements, so an update only re-renders it.
+- **Built-in installs** are untouched: the new code runs only for `app:install` and `app:update`.
+- **Releases already published** stay valid (decision 5).
+
+### 7. Batch 1 packages (LaraKube Cloud)
 
 For **Planka, Metabase, Chatwoot and Resume**, in `cloud/database/data/apps/<slug>/`:
-- `app.yaml` with the built-in image version, its `sha256` digest pinned, the built-in resources, host prefix and probes;
-- `manifests/*.yaml` translated from the Blade views into placeholders;
-- the wiring each app has today:
-  - Planka: Postgres, SMTP, VPN. No OIDC: Planka moved SSO to its paid edition in v2.2.0.
-  - Metabase: Postgres. The built-in `--no-plex` SQLite mode becomes an input with a SQLite alternative, as n8n does.
-  - Chatwoot: Postgres, Redis, SMTP, OIDC, white label.
-  - Resume: Postgres and S3 (its own key, decision 4). Its bucket becomes `resume-storage-<instance>`, replacing the built-in `reactive-storage-*`.
-- In the LaraKube CLI, add each one to the real-package parity test (`PilotGoldenAdoptionDiffTest`). It renders the Blade output and the package for the same inputs and compares names, images, ports, mounts, Services and Ingress.
-- Commit to Cloud. The owner pushes; the deploy's seeder signs and publishes them. This deploy must come **after** step 3's runner is adopted.
+- `app.yaml` with:
+  - the built-in image version, its `sha256` digest pinned;
+  - the built-in resources, host prefix and probes;
+  - the new `database` / `redis` / `s3` format.
+- No `db-password` secret: the handler delivers the login.
+- `manifests/*.yaml` translated from the Blade views.
+- The wiring each app has today:
+  - **Planka:** Postgres, SMTP, VPN. No OIDC: Planka moved SSO to its paid edition in v2.2.0.
+  - **Metabase:** `engines: [postgres, mysql, sqlite]`. Its built-in `--no-plex` mode becomes the SQLite engine.
+  - **Chatwoot:** Postgres, Redis, SMTP, OIDC, white label.
+  - **Resume:** Postgres and S3.
+- In the LaraKube CLI, add each one to the real-package parity test (`PilotGoldenAdoptionDiffTest`). It compares names, images, ports, mounts, Services and Ingress with the Blade output.
+- The translation is mechanical, so a cheaper model (Sonnet) drafts it. Claude reviews the diff and runs the parity test.
 - Owner check on production: install each on `demo-server`, open it, remove it.
 
-### 5. Follow-ups, each its own small plan
+### 8. Follow-ups, each its own small plan
 
-- **Move the built-in tools off the Commons admin key** onto `StorageLogins`, as data apps already are.
-- **Per-app Valkey logins for data apps** (manifests pass a username and password), so the shared Valkey login can be turned off on customer Commons too.
-- **Purge for data apps** (`app:remove --purge` drops the database and frees the Redis index).
-- **Retire the five pilots' built-in PHP and Blade**, once each has installed live through `app:install`.
-- **Vaultwarden** needs an `argon2id` secret kind; **Pocketbase** needs `DataTool` collision checks and `data:wire` metadata.
+- **Built-in tools onto per-app logins.** Move them off the Commons admin S3 key and the shared Valkey login, as data apps already are.
+- **Purge for data apps:** `app:remove --purge` drops the database, frees the Redis index and login, deletes the bucket and key.
+- **Data install over a live built-in install** of the same app reuses its database. Before Cloud offers that, check what `DatabaseLogins` does to the built-in's password.
+- **Retire the five pilots' built-in PHP and Blade,** once each has installed live through `app:install`.
+- **Vaultwarden** needs an `argon2id` secret kind.
+- **Pocketbase** needs `DataTool` collision checks and `data:wire` metadata.
 
 ## Verification
 
 - `composer test` in `cli/` and `php artisan test` in `cloud/` pass through the commit hooks.
-- The parity test covers all five pilots plus Planka, Metabase, Chatwoot and Resume.
+- The parity test covers the five pilots and batch 1, and the five pilots render unchanged after step 2.
 - Live, run by the owner:
-  - Umami on cloud.test, then on production;
+  - Umami and Yopass on cloud.test, then Umami on production;
   - each batch-1 app on production: install, open, remove;
-  - reinstall keeps the data.
-- **Done when:** an app needing Postgres or Redis installs from a signed release with no built-in code involved, and adding the next such app is only a folder in `cloud/database/data/apps/`.
+  - a reinstall keeps the data;
+  - a second app on the same Commons can't read the first app's database, Redis index or bucket with its own login.
+- **Done when:** an app needing any Commons service installs from a signed release with its own logins and no built-in code. Adding the next app is only a folder in `cloud/database/data/apps/`.
