@@ -181,6 +181,30 @@ final readonly class AppSpec
     }
 
     /**
+     * The app's bucket on the Commons object storage: `<slug>-storage-<instance>`, lower-case
+     * and within S3's 63-character limit.
+     */
+    public function commonsBucket(string $instance): string
+    {
+        $name = $instance === '' ? "{$this->slug}-storage" : "{$this->slug}-storage-{$instance}";
+        $name = trim((string) preg_replace('/[^a-z0-9-]+/', '-', strtolower($name)), '-');
+
+        return substr($name, 0, 63);
+    }
+
+    /**
+     * The Commons database, login and Redis tenant this app's instance owns: `<slug>_<instance>`,
+     * dashes as underscores (Postgres identifiers can't hold an unquoted dash). The same name the
+     * built-in commands give a canonically named tool, so a data install adopts a live one.
+     */
+    public function commonsTenant(string $instance): string
+    {
+        $slug = str_replace('-', '_', $this->slug);
+
+        return $instance === '' ? $slug : $slug.'_'.str_replace('-', '_', $instance);
+    }
+
+    /**
      * ADR 0021 sub-resource name (`{component}-{token}-{instance}`).
      */
     public function tokenName(string $token, string $instance, ?string $component = null): string

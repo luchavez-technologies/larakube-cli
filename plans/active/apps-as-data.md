@@ -449,8 +449,8 @@ These are kept as background:
   - [x] Phase 1C (`2026-12-08`): `tool:show`/`tool:rebind`/`tool:catalog` data-app support, self-contained `AppSpecStore` manifest storage, `cloud:apps:install` data-release delegation, real `larakube-apps` repository (`kuma`, `umami`, `kutt`, `yopass`, `n8n` + `validate.yml`), and real-package Golden Adoption Diff tests; legacy pilot PHP/Blade classes stay intact until Phase 2 lands Cloud's `app.yaml` `ReleaseImporter` and staging publish.
 - [x] Phase 2 (`2026-12-08`): Cloud installs from the catalog (`4135100` in `cloud/`, `923c4821` & `04aa42f2` in `cli/`) plus Cloud Admin Filament release authoring, OpenBao signing (`0e41590`), sidebar/dashboard/tabbed authoring UX (`700701b`, `b1f3c6a`, `355de38`), OpenBao `platform/*` policy fix (`cc65995`), and Horizon `256` MB master `memory_limit` fix (`ba3bc0a`). Official app packages now live in `cloud/database/data/apps/` (`OfficialPilotReleasesSeeder` + `catalog:seed-pilots`), retiring the separate local `larakube-apps` repo. First live `kuma` install (`01m9ah8fnzr9aqze1b078fwdzn`) & remove (`01m9azn7h1mzy9m5ed1t5f41z1`) succeeded on `hello-cloud` (`cloud-local`).
 - [x] Rollout (`2026-12-11`): signed pilots live on staging and production, runner trust labels, sodium-free verification (LaraKube CLI v0.37.1), Kuma installed from a signed release on production. Details in the handoff below.
-- [ ] Commons allocation in `app:install` (gap found 2026-12-11; blocks every Postgres/Redis/S3 app, see the handoff).
-- [ ] Batch 1: `planka`, `metabase`, `chatwoot`, `resume`.
+- [x] Commons allocation in `app:install` (database, Redis index, own S3 key), committed to `develop` 2026-12-11; owner live check pending.
+- [ ] Batch 1: `planka`, `metabase`, `chatwoot`, `resume` (see `data-app-commons-allocation.md`).
 - [ ] Phase 3: Zero-CLI-commit release proof (Kuma image bump from Cloud Admin); `pocketbase` once `DataTool` collision and `data:wire` metadata exist.
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions
@@ -467,6 +467,8 @@ These are kept as background:
 - The "Untrusted signing key" handoff is resolved: see [`apps-as-data-untrusted-key-handoff.md`](apps-as-data-untrusted-key-handoff.md).
 
 ### Gap found: `app:install` never allocates Commons resources (blocks every app that needs Postgres, Redis or S3)
+
+**Plan:** [`data-app-commons-allocation.md`](data-app-commons-allocation.md) covers this gap and batch 1.
 
 - `requires.postgres|redis|s3` with `source: commons` only feeds placeholders (`${requires.postgres.database}` and so on). Nothing creates the Commons database and login, the Redis index, or the bucket.
 - `AppInstallCommand` takes bindings only from `--inputs-file`, and Cloud sends none. The built-in commands allocate through `InteractsWithPlex::allocateDatabase()` / `PlexService::allocateRedisIndex()`.

@@ -1,10 +1,14 @@
 <?php
 
+use App\Apps\CommonsAllocator;
 use App\Data\ResourceRef;
 use App\Exceptions\MissingFlagException;
+use App\Services\Databases\LoginOwner;
+use App\Services\Databases\LoginResult;
 use App\Services\ToolRegistry;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Tests\Support\FakeKubectl;
 use Tests\Support\FakeToolRegistry;
@@ -180,7 +184,18 @@ YAML;
     return $base;
 }
 
+/** A Commons that offers Postgres and Redis, and a database login service that always succeeds. */
+function lifecycleCommonsFake(): void
+{
+    Process::fake([
+        '*get configmap plex-commons*' => Process::result(output: (string) json_encode(['services' => ['postgres' => ['enabled' => true], 'redis' => ['enabled' => true]]])),
+        '*' => Process::result(),
+    ]);
+    app()->instance(CommonsAllocator::class, new CommonsAllocator(ensureLogin: fn (): LoginResult => LoginResult::ok(LoginOwner::CLUSTER)));
+}
+
 test('app:install deploys idempotently, strips secret inputs from spec ConfigMap, and fails on missing required input', function (): void {
+    lifecycleCommonsFake();
     $fake = FakeKubectl::install();
     $registry = FakeToolRegistry::install();
     $appDir = makeLifecycleApp(['extraWorker' => true]);
@@ -211,6 +226,7 @@ test('app:install deploys idempotently, strips secret inputs from spec ConfigMap
 });
 
 test('app:update gates breaking upgrades behind --force, rebinds to external AWS RDS, and safely prunes removed Deployments without touching PVCs or Secrets', function (): void {
+    lifecycleCommonsFake();
     $fake = FakeKubectl::install();
     FakeToolRegistry::install();
 
@@ -281,6 +297,7 @@ test('app:update gates breaking upgrades behind --force, rebinds to external AWS
 });
 
 test('app:wire configures external Okta OIDC via discovery and displays Redirect URI, and wires SMTP', function (): void {
+    lifecycleCommonsFake();
     $fake = FakeKubectl::install();
     FakeToolRegistry::install();
     Http::fake([

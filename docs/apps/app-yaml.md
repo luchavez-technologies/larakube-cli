@@ -107,6 +107,16 @@ Cluster backing services provisioned before applying manifests:
   - `optional`: boolean (provision only if Commons provides the capability, e.g. `yopass` S3).
   - `db_secret_template`: optional Go template string for OpenBao static role rotation (`secrets:wire`).
 
+What `app:install` and `app:update` create on the Plex Commons for `source: commons` (skipped when the caller's bindings already name a `database`, `db_index` or `bucket`):
+
+| Service | Created | Named | The app reads it from |
+|---|---|---|---|
+| `postgres`, `mysql` | A database and its own login (`DatabaseLogins`, ADR 0052) | `<slug>_<instance>`, dashes as underscores | `${credentials_secret}`, key `db-password` |
+| `redis` | A numbered index on the shared Valkey login | Registered as `<slug>_<instance>` | `${requires.redis.db_index}` / `url` |
+| `s3` | A bucket and an S3 key allowed on that bucket only (`StorageLogins`), never the Commons admin key | `<slug>-storage-<instance>` | `${requires.s3.credentials_secret}`, keys `${requires.s3.access_key_key}` / `${requires.s3.secret_key_key}` |
+
+A required service the Commons doesn't offer stops the install with what to add; an optional one is skipped. On SeaweedFS, an app's **first** install restarts SeaweedFS once to load its new key (a few seconds without S3 for every app on that Commons); Garage grants keys live. `app:remove` keeps all of it (ADR 0024).
+
 External backing-service safety rules when `bindings.<service>.source == external`:
 - `app:remove` **never** drops an external database, Redis, or S3 bucket (Commons tenants are only dropped when `source == commons`).
 - `backup:run` respects external managed services (does not attempt to dump a retired Commons tenant).
@@ -199,7 +209,7 @@ Only these placeholders are recognized by `ManifestRenderer`; any unknown placeh
 - Inputs & Defaults: `${input:<key>}`, `${defaults_configmap}`, `${custom_env_configmap}`, `${custom_env_secret}`
 - Secrets: `${secret:<key>.name}` (or Secret resource name `${credentials_secret}` + key reference; secret *values* are NEVER interpolated into plain YAML Deployments or ConfigMaps)
 - Labels & Storage: `${labels_yaml}`, `${volume:<key>.name}`, `${volume:<key>.size}`
-- Requires: `${requires.<service>.host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket}`
+- Requires: `${requires.<service>.host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket|db_index|region|credentials_secret|access_key_key|secret_key_key}` (the last three are for `s3`: the Secret holding the app's S3 key and the key names inside it)
 - Wiring & Middleware: `${wiring.vpn.middleware}`, `${wiring.forward_auth.middleware}`, `${ingress.annotations_yaml}`
 - Components: `${components.<name>.memory}`, `${components.<name>.cpu}`
 

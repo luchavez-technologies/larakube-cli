@@ -40,3 +40,15 @@ Moving only Blade files to Cloud could never eliminate CLI releases or runner re
 - `GuestSpace` guest namespace isolation (ADR 0047), shared-server trial pause/resume, and per-app declarative backup all operate uniformly through `InstalledApp` and `app.yaml`.
 - Per-app `:init`/`:show`/`:logs`/`:remove` removal bumps the CLI's pre-v1 minor version when apps graduate out of the CLI; operational runtime commands (e.g., `pocketbase:backup`, `dashboard:trust`) remain in PHP.
 - Any OIDC-capable app works with external enterprise IdPs (Okta, Auth0, Keycloak, Authentik, Google Workspace) out of the box, and operators can safely inject or override arbitrary app config and secrets via `${name}-custom` without colliding with LaraKube-managed wiring.
+
+## Amendment: Commons resources for data apps
+
+`app:install` and `app:update` create what `requires.*` with `source: commons` declares, through `App\Apps\CommonsAllocator`. Rendering placeholders alone created nothing.
+
+1. **One naming rule, no per-app overrides.** The database, its login and the Redis tenant are `<slug>_<instance>` (`AppSpec::commonsTenant()`). The bucket is `<slug>-storage-<instance>` (`AppSpec::commonsBucket()`). The database rule is the one the built-in commands use, so a data install adopts a built-in install's database.
+2. **Database logins go through `DatabaseLogins` (ADR 0052).** The password is delivered to the app's credentials Secret as `db-password`. A login that fails its check stops the install with the step and its fix.
+3. **Redis is a numbered index on the shared Valkey login,** as built-in apps use today. Per-app Valkey logins need manifests that pass a username and password.
+4. **S3 is the app's own bucket and its own key, through `StorageLogins`,** the service `plex:join` uses for projects. Data apps never get the Commons admin key. The key goes to its own Secret, because `StorageLogins` writes the whole Secret.
+5. **Bindings the caller passes win,** so Cloud can point an install at existing data or an external provider.
+6. **Remove keeps the data** (ADR 0024).
+

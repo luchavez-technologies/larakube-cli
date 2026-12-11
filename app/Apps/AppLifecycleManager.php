@@ -21,6 +21,7 @@ final class AppLifecycleManager
         private readonly AppSpecStore $specStore = new AppSpecStore,
         private readonly AppSecretGenerator $secretGenerator = new AppSecretGenerator,
         private readonly OidcDiscovery $oidcDiscovery = new OidcDiscovery,
+        private readonly CommonsAllocator $commonsAllocator = new CommonsAllocator,
     ) {}
 
     /**
@@ -72,8 +73,11 @@ final class AppLifecycleManager
             );
         }
 
+        // Create the Commons database login and Redis index the app requires, after its credentials Secret exists.
+        $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $context->bindings, $context->environment === 'local');
+
         // Write external backing service password Secrets without storing plaintext passwords in the ConfigMap.
-        $cleanBindings = $this->syncExternalServiceSecrets($kubectl, $namespace, $spec, $instance, $context->bindings, $labels);
+        $cleanBindings = $this->syncExternalServiceSecrets($kubectl, $namespace, $spec, $instance, $bindings, $labels);
 
         // Pre-boot OIDC provisioning (e.g. Outline).
         if ($spec->requiresPreBootOidc()) {

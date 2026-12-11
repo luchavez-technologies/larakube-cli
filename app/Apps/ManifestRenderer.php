@@ -236,7 +236,7 @@ final class ManifestRenderer
     {
         $binding = $context->bindings[$service] ?? [];
         $source = (string) ($binding['source'] ?? $spec->requires[$service]['source'] ?? 'commons');
-        $safeDb = str_replace('-', '_', $spec->slug).($context->instance !== '' ? '_'.str_replace('-', '_', $context->instance) : '');
+        $safeDb = $spec->commonsTenant($context->instance);
 
         if ($source === 'external') {
             $defaultPort = match ($service) {
@@ -276,9 +276,12 @@ final class ManifestRenderer
                 'url' => (string) ($binding['url'] ?? $defaultUrl),
                 'internal_url' => (string) ($binding['internal_url'] ?? ($host !== '' ? "https://{$host}" : '')),
                 'public_url' => (string) ($binding['public_url'] ?? ($host !== '' ? "https://{$host}" : '')),
-                'bucket' => (string) ($binding['bucket'] ?? "{$spec->slug}-storage-{$context->instance}"),
+                'bucket' => (string) ($binding['bucket'] ?? $spec->commonsBucket($context->instance)),
                 'db_index' => (string) ($binding['db_index'] ?? '0'),
                 'region' => (string) ($binding['region'] ?? 'us-east-1'),
+                'credentials_secret' => (string) ($binding['credentials_secret'] ?? $spec->tokenName("external-{$service}", $context->instance)),
+                'access_key_key' => (string) ($binding['access_key_key'] ?? 'AWS_ACCESS_KEY_ID'),
+                'secret_key_key' => (string) ($binding['secret_key_key'] ?? 'AWS_SECRET_ACCESS_KEY'),
             ];
         }
 
@@ -286,7 +289,7 @@ final class ManifestRenderer
             'postgres' => "postgres.{$context->plexNamespace}.svc.cluster.local",
             'mysql' => "mariadb.{$context->plexNamespace}.svc.cluster.local",
             'redis' => "redis.{$context->plexNamespace}.svc.cluster.local",
-            's3' => "seaweedfs-s3.{$context->plexNamespace}.svc.cluster.local",
+            's3' => "seaweedfs.{$context->plexNamespace}.svc.cluster.local",
             'headless_chrome' => "browserless.{$context->plexNamespace}.svc.cluster.local",
             default => '',
         };
@@ -308,7 +311,7 @@ final class ManifestRenderer
         $sslEnabled = array_key_exists('ssl_enabled', $binding) ? ((bool) $binding['ssl_enabled'] ? 'true' : 'false') : 'false';
         $internalUrl = (string) ($binding['internal_url'] ?? ($service === 's3' ? "http://{$host}:{$port}" : ''));
         $publicUrl = (string) ($binding['public_url'] ?? $internalUrl);
-        $bucket = (string) ($binding['bucket'] ?? ($context->instance !== '' ? "{$spec->slug}-storage-{$context->instance}" : "{$spec->slug}-storage"));
+        $bucket = (string) ($binding['bucket'] ?? $spec->commonsBucket($context->instance));
         $dbIndex = (string) ($binding['db_index'] ?? '0');
         $region = (string) ($binding['region'] ?? 'us-east-1');
         $defaultUrl = match ($service) {
@@ -334,6 +337,10 @@ final class ManifestRenderer
             'bucket' => $bucket,
             'db_index' => $dbIndex,
             'region' => $region,
+            // The app's own S3 key, written by StorageLogins (never the Commons admin key).
+            'credentials_secret' => (string) ($binding['credentials_secret'] ?? $spec->tokenName('storage', $context->instance)),
+            'access_key_key' => 'AWS_ACCESS_KEY_ID',
+            'secret_key_key' => 'AWS_SECRET_ACCESS_KEY',
         ];
     }
 
