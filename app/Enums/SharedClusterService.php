@@ -32,7 +32,6 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'k8s.traefik-dashboard',
             self::CONSOLE => 'k8s.console-ingress',
             self::GRAFANA => 'k8s.grafana.ingress',
-            self::VAULT => 'k8s.vaultwarden.ingress',
             self::VPN => 'k8s.netbird.ingress',
             self::ERRORS => 'k8s.glitchtip.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
@@ -90,7 +89,6 @@ enum SharedClusterService: string
             self::SHEET => 'sheet',
             self::DRIVE => 'drive',
             self::MAIL => 'send',
-            self::VAULT => 'vault',
             default => $this->value,
         };
     }
@@ -133,7 +131,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VAULT, self::VPN, self::ERRORS, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::CRM, self::DATA, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::ERRORS, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::CRM, self::DATA, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -152,7 +150,6 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'Traefik dashboard',
             self::CONSOLE => 'LaraKube Console',
             self::GRAFANA => 'Grafana',
-            self::VAULT => 'Vaultwarden',
             self::VPN => 'NetBird VPN',
             self::ERRORS => 'GlitchTip',
             self::SECRETS => 'OpenBao',
@@ -196,9 +193,6 @@ enum SharedClusterService: string
             // (prometheus-{instance}), and `prometheus` alone would also match
             // an unrelated Prometheus someone installed.
             self::GRAFANA => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::GRAFANA).' -n larakube-shared',
-            // Vaultwarden's Deployment is named per instance, so a probe on a
-            // bare name never matches; select on the identity label instead.
-            self::VAULT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::VAULTWARDEN).' -n larakube-vault',
             // By label: NetBird's management Deployment is per-instance
             // (netbird-{instance}), and a bare name matches nothing.
             self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
@@ -321,7 +315,6 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'Refreshing Traefik dashboard ingress...',
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
             self::GRAFANA => 'Refreshing Grafana ingress...',
-            self::VAULT => 'Refreshing Vaultwarden ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::ERRORS => 'Refreshing GlitchTip ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
@@ -358,7 +351,6 @@ enum SharedClusterService: string
     case TRAEFIK_DASHBOARD = 'traefik-dashboard';
     case CONSOLE = 'console';
     case GRAFANA = 'grafana';
-    case VAULT = 'vault';
     case VPN = 'vpn';
     case ERRORS = 'errors';
     case SECRETS = 'secrets';

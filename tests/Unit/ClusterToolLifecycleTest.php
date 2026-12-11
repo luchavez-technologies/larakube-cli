@@ -43,7 +43,7 @@ test('only tools that own their namespace outright are torn down namespace-wide'
     ));
 
     expect(array_map(fn ($t) => $t->value, $wholesale))
-        ->toEqualCanonicalizing(['netbird', 'openbao', 'vaultwarden', 'zitadel']);
+        ->toEqualCanonicalizing(['netbird', 'openbao', 'zitadel']);
 
     foreach ($wholesale as $tool) {
         expect($tool->namespace())->not->toBe('larakube-shared');
@@ -123,8 +123,7 @@ test('command name helpers spell the canonical tool:action shape', function (): 
     ssoRegistered();
     expect(ClusterTool::DIRECTUS->initInvocation())->toBe('tool:init --tool=directus')
         ->and(ClusterTool::DIRECTUS->removeCommand())->toBe('directus:remove')
-        ->and(ClusterTool::DIRECTUS->showCommand())->toBe('directus:show')
-        ->and(ClusterTool::VAULTWARDEN->removeCommand())->toBe('vaultwarden:remove');
+        ->and(ClusterTool::DIRECTUS->showCommand())->toBe('directus:show');
 });
 
 test('deploymentName() matches the actual Deployment name each tool\'s own manifest creates', function (): void {
@@ -293,7 +292,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::VAULTWARDEN, ClusterTool::ZITADEL, ClusterTool::FORGEJO, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::DIRECTUS, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::FORGEJO, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::DIRECTUS, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -303,7 +302,6 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     expect($names)->toBe([
         'matrix' => ['synapse-secrets-inst', 'synapse-secrets-inst'],
         'grafana' => ['grafana-secrets-inst', 'grafana-secrets-inst'],
-        'vaultwarden' => ['vaultwarden-secrets-inst', 'vaultwarden-secrets-inst'],
         'zitadel' => [null, 'zitadel-secrets-inst'],
         // Canonical ({component}-{token}-{instance}) once a tool has migrated,
         // otherwise the shape its manifests still write.

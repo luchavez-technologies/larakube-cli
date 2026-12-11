@@ -9,7 +9,6 @@ use App\Traits\InteractsWithGitForge;
 use App\Traits\InteractsWithMonitoring;
 use App\Traits\InteractsWithProjectConfig;
 use App\Traits\InteractsWithSecrets;
-use App\Traits\InteractsWithVault;
 use App\Traits\InteractsWithVpn;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ManagesCompanions;
@@ -22,7 +21,7 @@ use LaravelZero\Framework\Commands\Command;
 
 class AboutCommand extends Command
 {
-    use InteractsWithEnvironments, InteractsWithErrors, InteractsWithGitForge, InteractsWithMonitoring, InteractsWithProjectConfig, InteractsWithSecrets, InteractsWithVault, InteractsWithVpn, LaraKubeOutput, ManagesCompanions, ReadsPlexCredentials;
+    use InteractsWithEnvironments, InteractsWithErrors, InteractsWithGitForge, InteractsWithMonitoring, InteractsWithProjectConfig, InteractsWithSecrets, InteractsWithVpn, LaraKubeOutput, ManagesCompanions, ReadsPlexCredentials;
 
     /**
      * The name and signature of the console command.
@@ -184,9 +183,6 @@ class AboutCommand extends Command
         // installed, so projects without monitoring don't see an empty section.
         $this->showMonitoringAccess($environment, $config);
 
-        // 6c. Vaultwarden (cluster-wide, larakube-vault) — shown only when installed.
-        $this->showVaultAccess($environment, $config);
-
         // 6d. NetBird VPN (cluster-wide, larakube-vpn) — shown only when installed.
         $this->showVpnAccess($environment, $config);
 
@@ -234,30 +230,6 @@ class AboutCommand extends Command
             ['Grafana login', $login],
             ['Prometheus', $access['prometheus'].' <fg=gray>(in-cluster)</>'],
             ['Loki', $access['loki'].' <fg=gray>(in-cluster)</>'],
-        ]);
-    }
-
-    /**
-     * Render the cluster-wide Vaultwarden stack's URL and admin token when installed.
-     */
-    protected function showVaultAccess(string $environment, ConfigData $config): void
-    {
-        $access = $this->vaultAccess($environment, $config);
-
-        if ($access === null) {
-            return;
-        }
-
-        $this->newLine();
-        $this->laraKubeInfo('Vaultwarden (Password Manager)');
-
-        $vaultUrl = $access['host'] ? "<fg=blue>https://{$access['host']}</>" : '<fg=gray>host not configured</>';
-        $token = $access['token'] !== null ? $access['token'] : '<fg=gray>unknown</>';
-
-        table(['Component', 'Access'], [
-            ['Vaultwarden', $vaultUrl],
-            ['Admin Token', $token],
-            ['Admin Panel', "{$vaultUrl}/admin"],
         ]);
     }
 

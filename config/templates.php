@@ -27,7 +27,6 @@ return [
         'pocketbase',
         'wordpress',
         'erpnext',
-        'vaultwarden',
         'outline',
         'teable',
         'documenso',

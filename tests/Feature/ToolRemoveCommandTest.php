@@ -225,7 +225,7 @@ test('a failed delete exits non-zero instead of reporting success', function ():
 });
 
 test('namespace-wholesale tools delete their own namespace and nothing shared', function (): void {
-    foreach ([ClusterTool::VAULTWARDEN, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::NETBIRD, ClusterTool::OPENBAO] as $tool) {
         Process::fake([...registeredToolRemoveFakes($tool->removeCommand()),
             '*delete namespace*' => Process::result(output: 'deleted'),
             '*' => Process::result(output: ''),

@@ -10,12 +10,12 @@ test('mail:unwire is registered', function (): void {
 
 test('mail:unwire unsets tool mail environment variables', function (): void {
     Process::fake([
-        '*get deployment vaultwarden*' => Process::result(output: 'vaultwarden-vault-example-com   1/1   1   1   10d'),
-        '*set env deployment/vaultwarden*' => Process::result(output: 'env updated'),
+        '*get deployment*outline*' => Process::result(output: 'outline-notes-example-com   1/1   1   1   10d'),
+        '*set env deployment/*outline*' => Process::result(output: 'env updated'),
         '*rollout restart*' => Process::result(output: 'restarted'),
     ]);
 
-    $this->artisan('mail:unwire', ['--tool' => 'vaultwarden'])
+    $this->artisan('mail:unwire', ['--tool' => 'outline'])
         ->assertExitCode(0)
         ->expectsOutputToContain('no longer routes mail through Stalwart');
 });

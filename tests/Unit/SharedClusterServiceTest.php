@@ -47,7 +47,6 @@ test('hostFor combines the host prefix with the given cluster domain', function 
     expect(SharedClusterService::MAILPIT->hostFor('localhost'))->toBe('mailpit.localhost')
         ->and(SharedClusterService::CONSOLE->hostFor('kube'))->toBe('console.kube')
         ->and(SharedClusterService::GRAFANA->hostFor('example.com'))->toBe('grafana.example.com')
-        ->and(SharedClusterService::VAULT->hostFor('example.com'))->toBe('vault.example.com')
         ->and(SharedClusterService::VPN->hostFor('example.com'))->toBe('vpn.example.com')
         ->and(SharedClusterService::ERRORS->hostFor('example.com'))->toBe('errors.example.com')
         ->and(SharedClusterService::SECRETS->hostFor('example.com'))->toBe('secrets.example.com')
@@ -76,11 +75,10 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     expect(SharedClusterService::DATA->hostFor('data-blog.example.com', 'blog'))->toBe('data-blog.example.com');
 });
 
-test('only Grafana, Vaultwarden, NetBird VPN, GlitchTip, OpenBao, Forgejo, Windmill, Sheet, Mail, Chat, SSO, Webmail, Notes, Drive, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
+test('only Grafana, NetBird VPN, GlitchTip, OpenBao, Forgejo, Windmill, Sheet, Mail, Chat, SSO, Webmail, Notes, Drive, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
             SharedClusterService::GRAFANA,
-            SharedClusterService::VAULT,
             SharedClusterService::VPN,
             SharedClusterService::ERRORS,
             SharedClusterService::SECRETS,

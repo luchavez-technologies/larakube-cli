@@ -279,13 +279,12 @@ test('safe install options are forwarded per tool spec and unsupported options a
         '--proxied' => '0',
     ]);
 
-    expect($wordpressOptOut['--proxied'] ?? null)->toBe('0');
-
-    expect(fn (): array => $buildArgs([
-        'app' => 'pocketbase',
-        '--domain' => 'pb.example.com',
-        '--db' => 'sqlite',
-    ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
+    expect($wordpressOptOut['--proxied'] ?? null)->toBe('0')
+        ->and(fn (): array => $buildArgs([
+            'app' => 'pocketbase',
+            '--domain' => 'pb.example.com',
+            '--db' => 'sqlite',
+        ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
         ->and(fn (): array => $buildArgs([
             'app' => 'windmill',
             '--domain' => 'jobs.example.com',

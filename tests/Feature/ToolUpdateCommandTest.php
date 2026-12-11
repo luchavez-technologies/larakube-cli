@@ -134,9 +134,9 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
     Process::fake(toolUpdateFakes(
         [
             ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'vaultwarden', 'instance' => 'vault-example-com', 'host' => 'vault.example.com'],
+            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('vaultwarden', 'vault-example-com')],
+        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('windmill', 'jobs-example-com')],
     ));
 
     // A stand-in tool:init: Outline throws the way a missing --admin-email did live.
@@ -164,19 +164,19 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
 
     $results = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($stub->ran)->toBe(['outline', 'vaultwarden'])
+    expect($stub->ran)->toBe(['outline', 'windmill'])
         ->and($results['outline']['outcome'])->toBe('failed')
         ->and($results['outline']['error'])->toContain('admin-email')
-        ->and($results['vaultwarden']['outcome'])->toBe('updated');
+        ->and($results['windmill']['outcome'])->toBe('updated');
 });
 
 test('each instance gets a start line and a closing line, which Desktop reads for per-app progress', function (): void {
     Process::fake(toolUpdateFakes(
         [
             ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'vaultwarden', 'instance' => 'vault-example-com', 'host' => 'vault.example.com'],
+            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('vaultwarden', 'vault-example-com')],
+        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('windmill', 'jobs-example-com')],
     ));
 
     app(Illuminate\Contracts\Console\Kernel::class)->registerCommand(new class extends Illuminate\Console\Command
@@ -196,8 +196,8 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
     $this->artisan('tool:update --context=test --all')
         ->expectsOutputToContain('Updating Outline (notes.example.com)...')
         ->expectsOutputToContain('Update failed: Outline (notes.example.com): Missing required --admin-email')
-        ->expectsOutputToContain('Updating Vaultwarden (vault.example.com)...')
-        ->expectsOutputToContain('Updated Vaultwarden (vault.example.com).');
+        ->expectsOutputToContain('Updating Windmill (jobs.example.com)...')
+        ->expectsOutputToContain('Updated Windmill (jobs.example.com).');
 });
 
 function toolUpdatePausedWorkload(string $tool, string $instance): array

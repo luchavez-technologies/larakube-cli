@@ -105,7 +105,6 @@ final class ToolFootprint
                 ['name' => 'netbird-client', 'view' => 'k8s.netbird.client', 'optional' => false],
             ],
             ClusterTool::ZITADEL => [['name' => 'zitadel', 'view' => 'k8s.zitadel.zitadel', 'optional' => false]],
-            ClusterTool::VAULTWARDEN => [['name' => 'vaultwarden', 'view' => 'k8s.vaultwarden.shared', 'optional' => false]],
             ClusterTool::GRAFANA => [['name' => 'monitoring', 'view' => 'k8s.grafana.shared', 'optional' => false]],
             ClusterTool::FORGEJO => [['name' => 'forgejo', 'view' => 'k8s.forgejo.forgejo', 'optional' => false]],
             ClusterTool::GLITCHTIP => [['name' => 'glitchtip', 'view' => 'k8s.glitchtip.shared', 'optional' => false]],

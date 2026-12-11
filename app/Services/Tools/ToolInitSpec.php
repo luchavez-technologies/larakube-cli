@@ -271,13 +271,6 @@ final class ToolInitSpec
                 InitOption::force(),
                 InitOption::proxied(),
             ],
-            ClusterTool::VAULTWARDEN => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Vaultwarden (example.com → vault.example.com; vault.example.com used as-is)'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::WINDMILL => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Windmill (example.com → prefix.example.com)'),
@@ -354,7 +347,6 @@ final class ToolInitSpec
             ClusterTool::TEABLE => 'Deploy Teable (spreadsheet database) into larakube-shared',
             ClusterTool::ERPNEXT => 'Deploy ERPNext (open-source accounting & ERP) into larakube-shared',
             ClusterTool::TWENTY => 'Deploy the Twenty CRM stack into larakube-shared',
-            ClusterTool::VAULTWARDEN => 'Deploy the cluster-wide Vaultwarden team password manager into larakube-vault',
             ClusterTool::WINDMILL => 'Deploy the Windmill developer workflow platform into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',

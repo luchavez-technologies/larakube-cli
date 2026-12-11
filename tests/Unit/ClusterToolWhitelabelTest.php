@@ -20,7 +20,6 @@ test('whiteLabel() returns null for unsupported tools like DNS, NetBird, OpenBao
         ClusterTool::EXTERNAL_DNS,
         ClusterTool::NETBIRD,
         ClusterTool::OPENBAO,
-        ClusterTool::VAULTWARDEN,
     ];
 
     foreach ($unsupportedTools as $tool) {

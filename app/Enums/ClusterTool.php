@@ -39,7 +39,6 @@ use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
 use App\Vendors\NoteTool;
 use App\Vendors\OcisTool;
-use App\Vendors\PasswordTool;
 use App\Vendors\RecordTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SheetTool;
@@ -87,7 +86,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
             self::OCIS => new OcisTool,
-            self::VAULTWARDEN => new PasswordTool,
             self::DOCUMENSO => new SignTool,
             self::SENDREC => new RecordTool,
             self::ZITADEL => new SsoTool,
@@ -119,7 +117,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
-            self::VAULTWARDEN => 'Vaultwarden (Bitwarden Server)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::FORGEJO => 'Forgejo (Git Forge & CI/CD)',
             self::GLITCHTIP => 'GlitchTip (Error Tracking)',
@@ -160,7 +157,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => '🔒',
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
-            self::VAULTWARDEN => '🔐',
             self::GRAFANA => '📡',
             self::FORGEJO => '🦊',
             self::GLITCHTIP => '🐛',
@@ -197,7 +193,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'OpenBao',
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
-            self::VAULTWARDEN => 'Vaultwarden',
             self::GRAFANA => 'Grafana',
             self::FORGEJO => 'Forgejo',
             self::GLITCHTIP => 'GlitchTip',
@@ -252,7 +247,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => SharedClusterService::SECRETS,
             self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
-            self::VAULTWARDEN => SharedClusterService::VAULT,
             self::GRAFANA => SharedClusterService::GRAFANA,
             self::GLITCHTIP => SharedClusterService::ERRORS,
             self::OCIS => SharedClusterService::DRIVE,
@@ -284,7 +278,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::VAULTWARDEN => 'larakube-vault',
             self::OPENBAO => 'larakube-secrets',
             self::ZITADEL => 'larakube-sso',
             self::NETBIRD => 'larakube-vpn',
@@ -637,7 +630,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'secrets',
             self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
-            self::VAULTWARDEN => 'passwords',
             self::GRAFANA => 'monitor',
             self::GLITCHTIP => 'errors',
             self::OCIS => 'drive',
@@ -683,7 +675,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'Secrets Vault & Encryption',
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
-            self::VAULTWARDEN => 'Bitwarden Password Vault',
             self::GRAFANA => 'Metrics & Observability Dashboards',
             self::FORGEJO => 'Self-Hosted Git & CI/CD',
             self::GLITCHTIP => 'Error Tracking & Sentry APM',
@@ -742,7 +733,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
-            self::VAULTWARDEN => [ToolCategory::SECURITY, ToolCategory::PRODUCTIVITY],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::FORGEJO => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY],
             self::GLITCHTIP => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
@@ -926,13 +916,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => ['s3'],
                 'auth' => [],
                 'mail' => [],
-            ],
-            self::VAULTWARDEN => [
-                'databases' => ['sqlite', 'postgresql', 'mysql', 'mariadb'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
             ],
             self::GRAFANA => [
                 'databases' => ['sqlite', 'postgresql', 'mysql'],
@@ -1202,7 +1185,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // tool without a rbacRoles() entry admits ANY authenticated
             // Zitadel user, regardless of which org they belong to.
             self::OUTLINE => ['outline-user' => 'Can log in to Outline'],
-            self::VAULTWARDEN => ['vaultwarden-user' => 'Can log in to Vaultwarden'],
             self::DOCUMENSO => ['documenso-user' => 'Can log in to Documenso'],
             self::TEABLE => ['teable-user' => 'Can log in to Teable'],
             self::ERPNEXT => ['erpnext-user' => 'Can log in to ERPNext'],
@@ -1765,7 +1747,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::TEABLE, self::HEADLAMP,
             self::ERPNEXT,
             self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
-            self::TWENTY, self::VAULTWARDEN, self::MATRIX, self::STALWART,
+            self::TWENTY, self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
             // {component}-{instance}, so listing it changes no name.
@@ -1999,7 +1981,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case OPENBAO = 'openbao';
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
-    case VAULTWARDEN = 'vaultwarden';
     case GRAFANA = 'grafana';
     case FORGEJO = 'forgejo';
     case GLITCHTIP = 'glitchtip';

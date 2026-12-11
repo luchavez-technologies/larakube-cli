@@ -18,7 +18,6 @@ test('apps LaraKube Cloud installs declare their images, and each declared image
     ClusterTool::POCKETBASE,
     ClusterTool::WORDPRESS,
     ClusterTool::ERPNEXT,
-    ClusterTool::VAULTWARDEN,
     ClusterTool::OUTLINE,
     ClusterTool::TEABLE,
     ClusterTool::DOCUMENSO,

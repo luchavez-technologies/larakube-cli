@@ -585,7 +585,7 @@ test('every tool row carries the fields its install form asks, installed or not'
         ->and($outline->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'proxied'])
         ->and($outline['adminEmail']['flag'])->toBe('--admin-email=')
         ->and(collect($rows['grafana']['initFields'])->pluck('key')->all())->toContain('noLogs', 'withTraces', 'noPlex')
-        ->and(collect($rows['vaultwarden']['initFields'])->pluck('key')->all())->not->toContain('adminEmail');
+        ->and(collect($rows['windmill']['initFields'])->pluck('key')->all())->not->toContain('adminEmail');
 
     foreach ($rows as $row) {
         expect($row['initFields'])->toBeArray()->each->toHaveKeys(['key', 'type', 'label', 'flag']);

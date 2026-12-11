@@ -24,7 +24,6 @@ use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Teable\TeableInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Twenty\TwentyInitCommand;
-use App\Commands\Vaultwarden\VaultwardenInitCommand;
 use App\Commands\Windmill\WindmillInitCommand;
 use App\Commands\Wordpress\WordpressInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
@@ -64,7 +63,6 @@ final class ToolInitCommands
             LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
             GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
             OutlineInitCommand::class => new class($tool) extends OutlineInitCommand {},
-            VaultwardenInitCommand::class => new class($tool) extends VaultwardenInitCommand {},
             SendrecInitCommand::class => new class($tool) extends SendrecInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
             TeableInitCommand::class => new class($tool) extends TeableInitCommand {},
@@ -105,7 +103,6 @@ final class ToolInitCommands
             ClusterTool::TEABLE => TeableInitCommand::class,
             ClusterTool::ERPNEXT => ErpnextInitCommand::class,
             ClusterTool::TWENTY => TwentyInitCommand::class,
-            ClusterTool::VAULTWARDEN => VaultwardenInitCommand::class,
             ClusterTool::WINDMILL => WindmillInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),

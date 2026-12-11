@@ -38,7 +38,6 @@ class CloudAppsInstallCommand extends Command
         'pocketbase',
         'wordpress',
         'erpnext',
-        'vaultwarden',
         'outline',
         'teable',
         'documenso',

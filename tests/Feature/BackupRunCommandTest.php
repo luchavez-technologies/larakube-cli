@@ -108,7 +108,6 @@ test('the inventory excludes Prometheus and includes the Synapse signing key', f
         // predating it were disposable and keeping a fallback would be exactly
         // the temporary compatibility code this repo refuses elsewhere.
         ->and($names)->toContain('ocis-drive-example-com')
-        ->and($names)->toContain('vaultwarden-vault-luchtech-dev')
         ->and($names)->toContain('forgejo-git-luchtech-dev')
         // Still the unmigrated Deployment name; it becomes
         // secrets-openbao-{instance} the moment SecretTool adopts the

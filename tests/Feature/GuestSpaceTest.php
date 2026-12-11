@@ -105,27 +105,27 @@ test('GuestSpace::ensure is idempotent and applies PSA/guest labels out-of-band 
 
 test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shared namespaces without mutating owner scope', function (): void {
     expect(ClusterTool::POCKETBASE->namespace())->toBe('larakube-shared')
-        ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-vault')
+        ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
         ->and(ClusterTool::OUTLINE->removesNamespace())->toBeFalse()
-        ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeTrue();
+        ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
 
     GuestSpace::runAs('team99aa', function (): void {
         expect(GuestSpace::activeToken())->toBe('team99aa')
             ->and(ClusterTool::POCKETBASE->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::OUTLINE->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::WINDMILL->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeFalse();
+            ->and(ClusterTool::NETBIRD->removesNamespace())->toBeFalse();
     });
 
     expect(GuestSpace::activeToken())->toBeNull()
         ->and(ClusterTool::POCKETBASE->namespace())->toBe('larakube-shared')
-        ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-vault')
-        ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeTrue();
+        ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
+        ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
 });
 
-test('isolated shared-server apps render dynamic guest namespaces instead of hardcoded larakube-shared or larakube-vault', function (string $toolName, string $view): void {
+test('isolated shared-server apps render dynamic guest namespaces instead of hardcoded larakube-shared', function (string $toolName, string $view): void {
     $tool = ClusterTool::from($toolName);
 
     GuestSpace::runAs('demo55zz', function () use ($tool, $view): void {
@@ -138,6 +138,19 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
             'host' => 'app.demo.test',
             'instance' => 'app-demo-test',
             'adminToken' => 'test-admin-token',
+            'plexNamespace' => 'larakube-plex',
+            'allowRegistration' => false,
+            'dbName' => 'sendrec_app_demo_test',
+            's3Endpoint' => 'http://seaweedfs.larakube-plex.svc.cluster.local:8333',
+            's3PublicEndpoint' => 'https://s3.demo.test',
+            'ssoWired' => false,
+            's3AccessKey' => 'access',
+            's3SecretKey' => 'secret',
+            's3Bucket' => 'sendrec-app-demo-test',
+            'smtpSecret' => 'sendrec-smtp-app-demo-test',
+            'isLocal' => false,
+            'proxied' => false,
+            'vpnOnly' => false,
             'volumeSize' => fn (string $volume, string $default): string => $default,
             'image' => 'example/app:latest',
             'storageClass' => 'local-path',
@@ -157,12 +170,11 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
 
         expect($rendered)
             ->toContain("namespace: {$ns}")
-            ->not->toContain('namespace: larakube-shared')
-            ->not->toContain('namespace: larakube-vault');
+            ->not->toContain('namespace: larakube-shared');
     });
 })->with([
-    'vaultwarden shared' => ['vaultwarden', 'k8s.vaultwarden.shared'],
-    'vaultwarden ingress' => ['vaultwarden', 'k8s.vaultwarden.ingress'],
+    'sendrec shared' => ['sendrec', 'k8s.sendrec.shared'],
+    'sendrec ingress' => ['sendrec', 'k8s.sendrec.ingress'],
 ]);
 
 test('ToolRegistry tracks guest metadata and unregisters all entries for a departed guest', function (): void {
@@ -322,8 +334,8 @@ test('guest:remove requires --force when non-interactive and deletes the guest n
             'installed_at' => '2026-12-01T00:00:00Z',
         ],
         [
-            'tool' => 'vaultwarden',
-            'host' => 'vw-guest.example.com',
+            'tool' => 'outline',
+            'host' => 'notes-guest.example.com',
             'namespace' => 'larakube-guest-departed1',
             'guest' => 'departed1',
             'storage' => 'sqlite',
