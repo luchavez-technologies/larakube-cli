@@ -209,7 +209,11 @@ Found and fixed on the way:
 
 Not built: wiring a data app to a non-Zitadel identity provider after install (the old `app:wire --provider=external`, which nothing called). `app:install` still takes external OIDC credentials.
 
-### 11. VPN-only paths on a project
+### 11. VPN-only paths on a project: built, on `develop`
+
+`vpn:wire <env> --path=/admin` (inside the project folder) saves the path on the environment (`vpnOnlyPaths`); `vpn:unwire <env> --path=/admin` removes it. The next deploy renders `overlays/<env>/vpn-paths-ingress.yaml`: a Middleware plus a second Ingress on the same hosts for just those paths, sharing the main Ingress's certificate. Removing the last path deletes the live Ingress and Middleware at once, since a deploy only applies what's rendered. For Filament, `/livewire` is a separate path; restrict it too if its requests must be VPN-only.
+
+Original note:
 
 `vpn:wire` restricts a whole tool. LaraKube Cloud's `/admin` needs one path of a project restricted while the rest stays public: a second Ingress for that path carrying the VPN middleware, set through a command and saved in the environment's config, never by hand-editing `.larakube.json`.
 

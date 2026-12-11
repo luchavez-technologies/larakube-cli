@@ -1509,6 +1509,18 @@ trait GeneratesProjectInfrastructure
             $this->appendToKustomization($k8sPath, "overlays/$env", 'reverb-ingress.yaml');
         }
 
+        // VPN-only paths (vpn:wire <env> --path=/admin): a second Ingress for just those paths.
+        foreach ($cloudEnvs as $env) {
+            if (($config->environments[$env]->vpnOnlyPaths ?? []) === []) {
+                @unlink("$k8sPath/overlays/$env/vpn-paths-ingress.yaml");
+
+                continue;
+            }
+
+            $renderStub("overlays/$env/vpn-paths-ingress.yaml", $env, $config->getNamespace($env), 'k8s.overlays.production.vpn-paths-ingress');
+            $this->appendToKustomization($k8sPath, "overlays/$env", 'vpn-paths-ingress.yaml');
+        }
+
         // App storage PVCs live in each environment's overlay (not base), so
         // their accessMode can follow that env's deployment strategy
         // (ReadWriteOnce for single-node, ReadWriteMany for multi-node-HA).
