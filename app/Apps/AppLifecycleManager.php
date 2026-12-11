@@ -23,6 +23,7 @@ final class AppLifecycleManager
         private readonly AppSecretGenerator $secretGenerator = new AppSecretGenerator,
         private readonly OidcDiscovery $oidcDiscovery = new OidcDiscovery,
         private readonly CommonsAllocator $commonsAllocator = new CommonsAllocator,
+        private readonly HostClaims $hostClaims = new HostClaims,
     ) {}
 
     /**
@@ -51,6 +52,9 @@ final class AppLifecycleManager
         $namespace = $spec->resolveNamespace($context->guestToken);
         $instance = $context->instance;
         $labels = $this->labels($spec, $instance);
+
+        // Before anything is created: a host another app or project serves stops the install.
+        $this->hostClaims->assertFree($kubectl, $spec, $instance, [$context->host, ...array_values($context->hosts), ...$context->aliasHosts]);
 
         $kubectl->apply(json_encode([
             'apiVersion' => 'v1',

@@ -238,6 +238,27 @@ test('app:install deploys idempotently, strips secret inputs from spec ConfigMap
     expect($fake->secretValue('larakube-widget', 'widget-credentials-widget-example-com', 'app-secret'))->toBe($firstAppSecret);
 });
 
+test('app:install refuses a host another app already serves, before creating anything', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install()->with([
+        'apiVersion' => 'networking.k8s.io/v1',
+        'kind' => 'Ingress',
+        'metadata' => ['name' => 'kuma-widget-example-com', 'namespace' => 'larakube-shared', 'labels' => [
+            App\Support\Labels::TOOL => 'kuma', App\Support\Labels::INSTANCE => 'widget-example-com',
+        ]],
+        'spec' => ['rules' => [['host' => 'widget.example.com']]],
+    ]);
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp();
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->expectsOutputToContain('widget.example.com is already used by kuma (widget-example-com)')
+        ->assertExitCode(1);
+
+    expect($fake->has(new ResourceRef('Namespace', 'larakube-widget', '')))->toBeFalse()
+        ->and($fake->has(new ResourceRef('Secret', 'widget-credentials-widget-example-com', 'larakube-widget')))->toBeFalse();
+});
+
 test('app:update gates breaking upgrades behind --force, rebinds to external AWS RDS, and safely prunes removed Deployments without touching PVCs or Secrets', function (): void {
     lifecycleCommonsFake();
     $fake = FakeKubectl::install();

@@ -182,6 +182,8 @@ Engine-generated Ingress definitions (supporting `--vpn-only`, `--proxied`, `--a
 
 Apps normally omit `manifests/ingress.yaml` because the engine generates the standard Traefik/K8s `Ingress` directly from `hosts:`.
 
+**One host, one app.** Before creating anything, `app:install` checks every Ingress on the cluster. If any of the app's hosts (main, extra or alias) is served by another app, another instance or a project, the install stops and names who holds it. The same app and instance re-installing is not a clash. No package needs its own collision check.
+
 ### `env`
 Static Layer 1 key/value environment entries written into the defaults ConfigMap (`${defaults_configmap}`), overridable by `${custom_env_configmap}` / `${custom_env_secret}` (Layer 2). Keep LaraKube-managed invariants (`URL`, `PORT`, DB/Redis/S3 connections, generated Secret refs, and wired `smtp`/`oidc` Secret refs) inline in the container's `env:` block (Layer 3), and never duplicate a `settings` or `env` key inline. Custom env key classification in Cloud and CLI follows ADR 0042.
 

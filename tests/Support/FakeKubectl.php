@@ -245,10 +245,11 @@ final class FakeKubectl
             });
         }
 
-        // `get KIND -n NS [-l k=v] -o json`
+        // `get KIND -n NS [-l k=v] -o json`, or every namespace with `--all-namespaces` / `-A`
         $selector = $this->option($args, '-l');
-        $items = array_values(array_filter($this->objects, function (array $object) use ($target, $namespace, $selector): bool {
-            if (strtolower($object['kind']) !== strtolower($target) || $object['metadata']['namespace'] !== $namespace) {
+        $allNamespaces = in_array('--all-namespaces', $args, true) || in_array('-A', $args, true);
+        $items = array_values(array_filter($this->objects, function (array $object) use ($target, $namespace, $selector, $allNamespaces): bool {
+            if (strtolower($object['kind']) !== strtolower($target) || (! $allNamespaces && $object['metadata']['namespace'] !== $namespace)) {
                 return false;
             }
 
