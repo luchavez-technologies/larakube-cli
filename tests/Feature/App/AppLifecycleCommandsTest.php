@@ -1,5 +1,7 @@
 <?php
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\AppSpec;
 use App\Apps\Commons\DatabaseHandler;
 use App\Apps\Commons\RedisHandler;
 use App\Apps\Commons\StorageHandler;
@@ -8,6 +10,7 @@ use App\Data\ResourceRef;
 use App\Exceptions\MissingFlagException;
 use App\Services\Databases\LoginOwner;
 use App\Services\Databases\LoginResult;
+use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -362,3 +365,26 @@ test('app:export scaffolds starter app.yaml for built-in pilot tools', function 
         ->and(file_get_contents("{$out}/app.yaml"))->toContain('slug: n8n')
         ->and(file_get_contents("{$out}/app.yaml"))->toContain('N8N_UNVERIFIED_PACKAGES_ENABLED');
 });
+
+test('SMTP static values are written whether a package puts them beside vars or, as published n8n and Kutt do, inside it', function (string $slug, array $static): void {
+    FakeKubectl::install();
+    $appsRoot = dirname(base_path()).'/cloud/database/data/apps';
+    if (! is_dir("{$appsRoot}/{$slug}")) {
+        $this->markTestSkipped('Cloud app packages directory not present.');
+    }
+
+    $wired = app(AppLifecycleManager::class)->wireSmtp(
+        Kubectl::forContext('larakube-test'),
+        AppSpec::fromDirectory("{$appsRoot}/{$slug}"),
+        'mail-example-com',
+        'larakube-shared',
+        ['host' => 'smtp.example.com', 'port' => '465', 'user' => 'mailer', 'password' => 'pw'],
+        restart: false,
+    );
+
+    expect($wired['data'])->toMatchArray($static);
+})->with([
+    'inside vars (n8n 2.47.7)' => ['n8n', ['N8N_EMAIL_MODE' => 'smtp', 'N8N_SMTP_SSL' => 'true', 'N8N_SMTP_STARTTLS' => 'false']],
+    'inside vars (Kutt 3.2.6)' => ['kutt', ['MAIL_SECURE' => 'true']],
+    'beside vars (Planka)' => ['planka', ['SMTP_SECURE' => 'true']],
+]);

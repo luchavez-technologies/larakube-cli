@@ -666,7 +666,7 @@ YAML]);
     ));
 });
 
-test('all 5 official cloud pilot packages pass schema validation and match Blade adoption output', function (string $slug): void {
+test('all official cloud app packages pass schema validation and match Blade adoption output', function (string $slug): void {
     $appsRoot = dirname(base_path()).'/cloud/database/data/apps';
     if (! is_dir($appsRoot)) {
         $this->markTestSkipped('Cloud pilot packages directory not present.');
@@ -680,6 +680,10 @@ test('all 5 official cloud pilot packages pass schema validation and match Blade
         'kutt' => 'go.example.com',
         'yopass' => 'share.example.com',
         'n8n' => 'flow.example.com',
+        'planka' => 'tasks.example.com',
+        'metabase' => 'insights.example.com',
+        'chatwoot' => 'support.example.com',
+        'resume' => 'resume.example.com',
     };
     $names = $slug === 'n8n'
         ? ToolInstance::forHost($tool, $host, 'n8n')
@@ -692,10 +696,21 @@ test('all 5 official cloud pilot packages pass schema validation and match Blade
             'redis' => ['source' => 'commons', 'db_index' => 2],
         ],
         'yopass' => ['redis' => ['source' => 'commons', 'db_index' => 4]],
+        'planka', 'metabase' => ['database' => ['source' => 'commons', 'engine' => 'postgres', 'database' => $names->database(), 'user' => $names->database()]],
+        'chatwoot' => [
+            'database' => ['source' => 'commons', 'engine' => 'postgres', 'database' => $names->database(), 'user' => $names->database()],
+            'redis' => ['source' => 'commons', 'db_index' => 3],
+        ],
+        'resume' => [
+            'database' => ['source' => 'commons', 'engine' => 'postgres', 'database' => $names->database(), 'user' => $names->database()],
+            'redis' => ['source' => 'commons', 'db_index' => 0],
+            's3' => ['source' => 'commons', 'bucket' => $names->bucket(), 'internal_url' => 'http://seaweedfs.larakube-plex.svc.cluster.local:8333'],
+        ],
         default => [],
     };
 
-    $vpnOnly = $slug !== 'kutt';
+    // Kutt's and Chatwoot's built-in names have no VPN middleware, so their Blade Ingress never adds one; their packages can.
+    $vpnOnly = ! in_array($slug, ['kutt', 'chatwoot'], true);
     $viewData = [
         'volumeSize' => fn (string $vol, string $default): string => $default,
         'host' => $host,
@@ -721,7 +736,35 @@ test('all 5 official cloud pilot packages pass schema validation and match Blade
         $viewData['customEnvSecret'] = $names->secret(SecretKind::CUSTOM);
     }
 
+    if ($slug === 'planka') {
+        $viewData['dbName'] = $names->database();
+    }
+    if ($slug === 'metabase') {
+        $viewData['dbName'] = $names->database();
+        $viewData['noPlex'] = false;
+        $viewData['appName'] = 'LaraKube Metabase';
+        $viewData['logoUrl'] = null;
+        $viewData['dbPassword'] = 'unused';
+    }
+    if ($slug === 'chatwoot') {
+        $viewData['dbName'] = $names->database();
+        $viewData['redisIndex'] = 3;
+        $viewData['appName'] = 'LaraKube Chatwoot';
+        $viewData['logoUrl'] = null;
+    }
+    if ($slug === 'resume') {
+        $viewData['dbName'] = $names->database();
+        $viewData['s3Endpoint'] = 'http://seaweedfs.larakube-plex.svc.cluster.local:8333';
+        $viewData['s3Bucket'] = $names->bucket();
+        $viewData['s3AccessKey'] = 'unused';
+        $viewData['s3SecretKey'] = 'unused';
+    }
+
     $bladeYaml = view("k8s.{$slug}.shared", $viewData)->render();
+    if ($slug === 'resume') {
+        // The package names Resume after its slug, not the built-in's `reactive` (ADR 0048 amendment).
+        $bladeYaml = str_replace(["reactive-{$names->instance}", "reactive-vpn-only-{$names->instance}"], ["resume-{$names->instance}", "resume-vpn-only-{$names->instance}"], $bladeYaml);
+    }
 
     assertGoldenAdoptionParity($bladeYaml, $spec, new RenderContext(
         host: $host,
@@ -732,4 +775,4 @@ test('all 5 official cloud pilot packages pass schema validation and match Blade
         proxied: true,
         includeDigests: false,
     ));
-})->with(['kuma', 'umami', 'kutt', 'yopass', 'n8n']);
+})->with(['kuma', 'umami', 'kutt', 'yopass', 'n8n', 'planka', 'metabase', 'chatwoot', 'resume']);

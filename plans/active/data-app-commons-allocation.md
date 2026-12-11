@@ -174,6 +174,7 @@ For **Planka, Metabase, Chatwoot and Resume**, in `cloud/database/data/apps/<slu
 - **Built-in tools onto per-app logins.** Move them off the Commons admin S3 key and the shared Valkey login, as data apps already are.
 - **Purge for data apps:** `app:remove --purge` drops the database, frees the Redis index and login, deletes the bucket and key.
 - **Data install over a live built-in install** of the same app reuses its database. Before Cloud offers that, check what `DatabaseLogins` does to the built-in's password.
+- **Engine picker in Cloud's install form.** Cloud sends no engine yet, so the LaraKube CLI takes the first engine the server's Commons offers. A picker sends `bindings.database.engine`, and could default to SQLite on small servers.
 - **Retire the five pilots' built-in PHP and Blade,** once each has installed live through `app:install`.
 - **Vaultwarden** needs an `argon2id` secret kind.
 - **Pocketbase** needs `DataTool` collision checks and `data:wire` metadata.
