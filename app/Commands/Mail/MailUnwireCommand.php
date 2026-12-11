@@ -2,6 +2,8 @@
 
 namespace App\Commands\Mail;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
@@ -21,6 +23,7 @@ use App\Traits\StreamsProcessOutput;
 use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class MailUnwireCommand extends Command
@@ -63,9 +66,38 @@ class MailUnwireCommand extends Command
         }
 
         $kubectl = Kubectl::forContext($context)->prefix();
+
+        $slug = (string) ($this->option('tool') ?? '');
+        if ($slug !== '' && ClusterTool::tryFrom($slug) === null) {
+            return $this->unwireDataApp($kubectl, $slug);
+        }
+
         $targets = $this->resolveTargets($kubectl);
 
         return $this->unwireTargets($kubectl, $targets, $env);
+    }
+
+    /** A data app: delete the SMTP Secret mail:wire wrote and restart it. */
+    protected function unwireDataApp(string $kubectl, string $slug): int
+    {
+        try {
+            $app = app(InstalledDataApps::class)->find($kubectl, $slug, (string) ($this->option('domain') ?? ''));
+        } catch (RuntimeException $e) {
+            $this->laraKubeError($e->getMessage());
+
+            return 1;
+        }
+        $spec = $app?->appSpec();
+        if ($app === null || $spec === null) {
+            $this->laraKubeError("Unknown tool '{$slug}': no built-in tool or installed app has that name.");
+
+            return 1;
+        }
+
+        app(AppLifecycleManager::class)->unwire(Kubectl::fromPrefix($kubectl), $spec, $app->instance(), $app->namespace(), 'smtp');
+        $this->laraKubeInfo("✅ {$app->label()} no longer sends mail through Stalwart.");
+
+        return 0;
     }
 
     protected function resolveTargets(string $kubectl): array

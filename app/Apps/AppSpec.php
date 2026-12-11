@@ -180,6 +180,16 @@ final readonly class AppSpec
         return $instance === '' ? $stem : "{$stem}-{$instance}";
     }
 
+    /** The app's VPN-only Middleware: `wiring.vpn.middleware_name`, or `<slug>-vpn-only-<instance>`. */
+    public function vpnMiddlewareName(string $instance): string
+    {
+        $configured = $this->wiring['vpn']['middleware_name'] ?? null;
+
+        return is_string($configured) && $configured !== ''
+            ? strtr($configured, ['${instance}' => $instance, '${name}' => $this->resourceStem($instance)])
+            : $this->tokenName('vpn-only', $instance);
+    }
+
     /**
      * The app's bucket on the Commons object storage: `<slug>-storage-<instance>`, lower-case
      * and within S3's 63-character limit.

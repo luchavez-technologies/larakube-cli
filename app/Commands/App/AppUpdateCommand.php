@@ -137,6 +137,8 @@ class AppUpdateCommand extends Command
             environment: $env,
             inputs: $mergedInputs,
             bindings: $mergedBindings,
+            vpnOnly: (bool) ($mergedInputs['vpn_only'] ?? false),
+            proxied: (bool) ($mergedInputs['proxied'] ?? false),
             guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
         );

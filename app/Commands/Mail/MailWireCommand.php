@@ -2,6 +2,9 @@
 
 namespace App\Commands\Mail;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
@@ -26,6 +29,7 @@ use function Laravel\Prompts\password;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 
 class MailWireCommand extends Command
 {
@@ -112,8 +116,11 @@ class MailWireCommand extends Command
         $wired = [];
 
         foreach ($targets as $tool) {
-            if ($this->wireTool($kubectl, $tool, $endpoint, $sender, $appPassword, $env)) {
-                $wired[] = $tool->getLabel();
+            $ok = $tool instanceof InstalledApp
+                ? $this->wireDataApp($kubectl, $tool, $endpoint, $sender, $appPassword)
+                : $this->wireTool($kubectl, $tool, $endpoint, $sender, $appPassword, $env);
+            if ($ok) {
+                $wired[] = $tool instanceof InstalledApp ? $tool->label() : $tool->getLabel();
             }
         }
 
@@ -133,12 +140,37 @@ class MailWireCommand extends Command
     }
 
     /**
-     * SMTP-capable tools (smtpEnv() !== null or SSO) whose Deployment is installed.
+     * SMTP-capable tools (smtpEnv() !== null or SSO) whose Deployment is installed, and installed
+     * data apps whose package declares `wiring.smtp`.
      *
-     * @return array<int, ClusterTool>
+     * @return array<int, ClusterTool|InstalledApp>
      */
     protected function resolveTargets(string $kubectl): array
     {
+        $dataApps = app(InstalledDataApps::class);
+        $slug = $this->option('tool');
+        if (! $this->option('all') && is_string($slug) && $slug !== '' && ClusterTool::tryFrom($slug) === null) {
+            try {
+                $app = $dataApps->find($kubectl, $slug, (string) ($this->option('domain') ?: ''));
+            } catch (RuntimeException $e) {
+                $this->laraKubeError($e->getMessage());
+
+                return [];
+            }
+            if ($app === null) {
+                $this->laraKubeError("Unknown tool '{$slug}': no built-in tool or installed app has that name.");
+
+                return [];
+            }
+            if (! isset($app->appSpec()?->wiring['smtp'])) {
+                $this->laraKubeError("{$app->label()} has no SMTP settings to wire.");
+
+                return [];
+            }
+
+            return [$app];
+        }
+
         $capable = array_filter(
             ClusterTool::cases(),
             fn (ClusterTool $t) => $t->smtpEnv() !== null || $t === ClusterTool::ZITADEL,
@@ -150,7 +182,7 @@ class MailWireCommand extends Command
         ));
 
         if ($this->option('all')) {
-            return $installed;
+            return [...$installed, ...$dataApps->withWiring($kubectl, 'smtp')];
         }
 
         $slug = $this->option('tool');
@@ -201,6 +233,34 @@ class MailWireCommand extends Command
         $this->pickedHost = $picked[1];
 
         return [$picked[0]];
+    }
+
+    /**
+     * A data app gets the sender through its package's `wiring.smtp`, which names the env keys;
+     * the app's own Secret holds them and every component restarts.
+     *
+     * @param  array{host: string, port: string}  $endpoint
+     */
+    protected function wireDataApp(string $kubectl, InstalledApp $app, array $endpoint, string $sender, string $appPassword): bool
+    {
+        $spec = $app->appSpec();
+        if ($spec === null) {
+            return false;
+        }
+
+        $ok = false;
+        $this->withSpin("Wiring {$app->label()}...", function () use ($kubectl, $app, $spec, $endpoint, $sender, $appPassword, &$ok): void {
+            app(AppLifecycleManager::class)->wireSmtp(
+                Kubectl::fromPrefix($kubectl),
+                $spec,
+                $app->instance(),
+                $app->namespace(),
+                ['host' => $endpoint['host'], 'port' => $endpoint['port'], 'user' => $sender, 'password' => $appPassword, 'from' => $sender],
+            );
+            $ok = true;
+        });
+
+        return $ok;
     }
 
     /**

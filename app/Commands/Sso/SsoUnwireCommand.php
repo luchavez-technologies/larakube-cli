@@ -2,8 +2,11 @@
 
 namespace App\Commands\Sso;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
+use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
 use App\Services\Kubectl;
@@ -20,6 +23,7 @@ use App\Traits\ResolvesToolHost;
 use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class SsoUnwireCommand extends Command
@@ -45,6 +49,11 @@ class SsoUnwireCommand extends Command
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
         $ssoNs = $this->ssoNamespace();
+
+        $slug = (string) ($this->option('tool') ?: '');
+        if ($slug !== '' && ClusterTool::tryFrom($slug) === null) {
+            return $this->unwireDataApp($env, $kubectl, $ssoNs, $slug);
+        }
 
         $selection = $this->resolveTool($kubectl);
         if ($selection === null) {
@@ -105,6 +114,43 @@ class SsoUnwireCommand extends Command
 
         // The same slug sso:wire used, so unwire targets the Secret it wrote.
         return $this->unwire($tool, $schema, $kubectl, $ssoNs, $ssoHost, $pat, $toolHost, $instance);
+    }
+
+    /** A data app: delete its Zitadel client and the OIDC Secret sso:wire wrote, then restart it. */
+    protected function unwireDataApp(string $env, string $kubectl, string $ssoNs, string $slug): int
+    {
+        try {
+            $app = app(InstalledDataApps::class)->find($kubectl, $slug, (string) ($this->option('domain') ?: ''));
+        } catch (RuntimeException $e) {
+            $this->laraKubeError($e->getMessage());
+
+            return 1;
+        }
+        $spec = $app?->appSpec();
+        if ($app === null || $spec === null) {
+            $this->laraKubeError("Unknown tool '{$slug}': no built-in tool or installed app has that name.");
+
+            return 1;
+        }
+
+        $appSecret = $spec->tokenName('sso', $app->instance());
+        $projectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
+        $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
+        $ssoHost = $this->resolveSsoHostReadOnly($env, null, $kubectl);
+        $pat = $this->readSsoSecret($kubectl, $ssoNs, 'machine-pat');
+        if ($projectId !== null && $appId !== null && $ssoHost !== null && $pat !== null
+            && ! $this->zitadelDeleteOidcApp($ssoHost, $pat, $projectId, $appId)) {
+            $this->laraKubeError("Could not delete {$app->label()}'s client in Zitadel; nothing else was changed.");
+
+            return 1;
+        }
+
+        $cluster = Kubectl::fromPrefix($kubectl);
+        $cluster->delete(new ResourceRef('Secret', $appSecret, $ssoNs));
+        app(AppLifecycleManager::class)->unwire($cluster, $spec, $app->instance(), $app->namespace(), 'oidc');
+        $this->laraKubeInfo("✅ {$app->label()} no longer signs in through Zitadel.");
+
+        return 0;
     }
 
     /** @return array{0: ClusterTool, 1: ?string}|null tool + the chosen instance's host */

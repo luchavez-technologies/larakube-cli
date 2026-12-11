@@ -2,6 +2,9 @@
 
 namespace App\Commands\Sso;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\InstalledDataApps;
+use App\Apps\OidcDiscovery;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Data\ToolInstance;
@@ -29,6 +32,7 @@ use Illuminate\Support\Str;
 use function Laravel\Prompts\confirm;
 
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class SsoWireCommand extends Command
@@ -61,6 +65,11 @@ class SsoWireCommand extends Command
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
         $ssoNs = $this->ssoNamespace();
+
+        $slug = (string) ($this->option('tool') ?: '');
+        if ($slug !== '' && ClusterTool::tryFrom($slug) === null) {
+            return $this->wireDataApp($slug, $env, $config, $kubectl, $ssoNs);
+        }
 
         $selection = $this->resolveTool($kubectl);
         if ($selection === null) {
@@ -125,6 +134,113 @@ class SsoWireCommand extends Command
         }
 
         return $this->wire($tool, $schema, $kubectl, $ssoNs, $ssoHost, $toolHost, $pat, $env, $engine, $instance);
+    }
+
+    /**
+     * A data app: register it in Zitadel with the redirect path its package declares, then let
+     * the package's `wiring.oidc` write the client into the app's own Secret.
+     */
+    protected function wireDataApp(string $slug, string $env, ?ConfigData $config, string $kubectl, string $ssoNs): int
+    {
+        try {
+            $app = app(InstalledDataApps::class)->find($kubectl, $slug, (string) ($this->option('domain') ?: ''));
+        } catch (RuntimeException $e) {
+            $this->laraKubeError($e->getMessage());
+
+            return 1;
+        }
+        if ($app === null) {
+            $this->laraKubeError("Unknown tool '{$slug}': no built-in tool or installed app has that name.");
+
+            return 1;
+        }
+
+        $spec = $app->appSpec();
+        $host = $app->host();
+        $redirectUri = $spec !== null && $host !== null ? app(OidcDiscovery::class)->redirectUri($host, $spec) : null;
+        if ($spec === null || $host === null || $redirectUri === null) {
+            $this->laraKubeError("{$app->label()} has no OIDC login to wire.");
+
+            return 1;
+        }
+
+        if (! $this->isSsoInstalled($kubectl, $ssoNs)) {
+            $this->laraKubeError('Zitadel is not installed. Run `larakube tool:init --tool=zitadel` first.');
+
+            return 1;
+        }
+        $ssoHost = $this->resolveSsoHostReadOnly($env, $config, $kubectl);
+        $pat = $this->readSsoSecret($kubectl, $ssoNs, 'machine-pat');
+        if ($ssoHost === null || $pat === null) {
+            $this->laraKubeError('Could not reach Zitadel\'s host or automation credentials — re-run `larakube tool:init --tool=zitadel` to recapture them.');
+
+            return 1;
+        }
+
+        $instance = $app->instance();
+        $appSecret = $spec->tokenName('sso', $instance);
+        $clientId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-id');
+        $clientSecret = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-secret');
+        $projectName = (string) ($this->option('project') ?: 'LaraKube Shared Tools');
+        $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $projectName);
+        if ($projectId === null) {
+            $this->laraKubeError("Could not create or find the '{$projectName}' project in Zitadel.");
+
+            return 1;
+        }
+
+        // Reuse the registered client only while it still has this app's redirect URI.
+        $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
+        $reusable = false;
+        if ($clientId !== null && $clientSecret !== null && $appId !== null && $appId !== '') {
+            $existing = ZitadelConnector::make($ssoHost, $pat)->send(GetProjectAppRequest::make($projectId, $appId));
+            $reusable = $existing->successful() && (array) $existing->json('app.oidcConfig.redirectUris') === [$redirectUri];
+        }
+
+        if (! $reusable) {
+            $registered = null;
+            $this->withSpin("Registering {$app->label()} as an OIDC client in Zitadel...", function () use (&$registered, $ssoHost, $pat, $projectId, $app, $redirectUri): void {
+                $registered = $this->zitadelCreateOidcApp($ssoHost, $pat, $projectId, $app->label(), [$redirectUri]);
+            });
+            if ($registered === null) {
+                $this->laraKubeError("Could not register {$app->label()} in Zitadel — check the automation credentials and Zitadel's own logs.");
+
+                return 1;
+            }
+
+            Kubectl::fromPrefix($kubectl)->putSecret($ssoNs, $appSecret, [
+                'project-id' => $projectId, 'app-id' => $registered['appId'],
+                'client-id' => $registered['clientId'], 'client-secret' => $registered['clientSecret'],
+            ]);
+            if ($this->secretsBackendAvailable($kubectl)) {
+                $prefix = strtoupper(str_replace('-', '_', $spec->slug));
+                $clusterEnv = $env === 'local' ? 'dev' : $env;
+                $this->pushClusterSecret($kubectl, "{$prefix}_OIDC_CLIENT_ID", $registered['clientId'], $clusterEnv);
+                $this->pushClusterSecret($kubectl, "{$prefix}_OIDC_CLIENT_SECRET", $registered['clientSecret'], $clusterEnv);
+            }
+            $clientId = $registered['clientId'];
+            $clientSecret = $registered['clientSecret'];
+        } else {
+            $this->laraKubeInfo("Reusing {$app->label()}'s existing Zitadel OIDC client (run `sso:unwire` then re-wire to rotate it).");
+        }
+
+        $ok = $this->withSpin("Wiring {$app->label()}'s login to Zitadel...", fn () => (bool) app(AppLifecycleManager::class)->wireOidc(
+            Kubectl::fromPrefix($kubectl),
+            $spec,
+            $instance,
+            $app->namespace(),
+            $host,
+            'zitadel',
+            ['client_id' => $clientId, 'client_secret' => $clientSecret, 'sso_host' => $ssoHost],
+        ));
+        if (! $ok) {
+            return 1;
+        }
+
+        $this->laraKubeInfo("✅ {$app->label()} now signs in through Zitadel.");
+        $this->line("  <fg=gray>Redirect URI registered:</> <fg=blue>{$redirectUri}</>");
+
+        return 0;
     }
 
     protected function wire(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $toolHost, string $pat, string $env, ?string $engine, string $instance): int

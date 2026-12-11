@@ -153,7 +153,7 @@ Apps normally omit `manifests/ingress.yaml` because the engine generates the sta
 Static Layer 1 key/value environment entries written into the defaults ConfigMap (`${defaults_configmap}`), overridable by `${custom_env_configmap}` / `${custom_env_secret}` (Layer 2). Keep LaraKube-managed invariants (`URL`, `PORT`, DB/Redis/S3 connections, generated Secret refs, and wired `smtp`/`oidc` Secret refs) inline in the container's `env:` block (Layer 3), and never duplicate a `settings` or `env` key inline. Custom env key classification in Cloud and CLI follows ADR 0042.
 
 ### `wiring`
-Standardizes `app:wire` / `mail:wire` / `sso:wire` / `vpn:wire`:
+What `mail:wire`, `sso:wire` and `vpn:wire` (and their `:unwire`) need to wire a data app, the same commands built-in tools use. The command does the provider side (Zitadel client, mail sender, VPN middleware); this section says the app side:
 
 - `smtp`: `{ mode: env | email_url, deployment, secret, static, vars }` (written cleanly to `${name}-smtp` Secret + rollout restart).
 - `oidc`: `{ required, redirect_path, mode: oidc | forwardauth, deployment, secret, public_client, string_cast, post_logout_redirect_uris, vars, rbac_roles }`:
@@ -162,7 +162,8 @@ Standardizes `app:wire` / `mail:wire` / `sso:wire` / `vpn:wire`:
   - Provider sources supported by `app:install` and `sso:wire`:
     - `zitadel` (default when Zitadel is installed on the cluster): auto-registers the OIDC app via Zitadel's API.
     - `external` (Okta, Auth0, Keycloak, Authentik, Google Workspace, etc.): configured via `issuer_url` (auto-discovering `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, and `end_session_endpoint` from `/.well-known/openid-configuration`, with optional explicit endpoint overrides) plus `client_id` and `client_secret`, supplied through `--inputs-file` or Cloud/Desktop forms. Runner Jobs mount `--inputs-file` from a short-lived Secret/`tmpfs`, never echo it in logs, and delete it on Job completion.
-- `vpn`: `{ middleware_name: "${name}-vpn-only" }`.
+- `vpn`: `{ middleware_name: "${name}-vpn-only" }`. A VPN-only install renders this Middleware with the app, so the Ingress never points at a missing one; `vpn:wire` / `vpn:unwire` re-render the app with `vpn_only` switched, which is saved with its inputs.
+- After `mail:wire` or `sso:wire`, every component in `components:` restarts, not only the primary one.
 - `forward_auth`: boolean / ingress middleware configuration.
 
 ### `white_label`

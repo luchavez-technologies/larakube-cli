@@ -192,7 +192,7 @@ An app that ships as a Cloud package has no other copy. Owner's rule: no backup 
 - **Same rule as apps:** package and delete in one commit, in batches, after the apps.
 - **Cost, accepted:** building a cluster's base then needs Cloud's packages too, until the local cache exists.
 
-### 10. One set of wire commands for every app
+### 10. One set of wire commands for every app: built, on `develop`
 
 `mail:wire`, `sso:wire` and `vpn:wire` are the only wiring verbs, for built-in and data apps alike. `app:wire` goes.
 - **The command does the provider side:**
@@ -202,6 +202,12 @@ An app that ships as a Cloud package has no other copy. Owner's rule: no backup 
 - **The package's `wiring:` section says the app side:** env names, the OIDC redirect path, the middleware name, which Deployments to restart. `AppLifecycleManager::wireSmtp()` / `wireOidc()` apply it, and a new `wireVpn()` joins them.
 - **Data apps are found** by their spec ConfigMap (`<slug>-app-spec-<instance>`), with `--domain` picking the instance like everywhere else.
 - **Also:** restart every Deployment of the app, not only the primary (the Chatwoot worker misses SMTP today), and make `app:install` with `vpn_only` and a later `vpn:wire` produce the same middleware.
+
+Found and fixed on the way:
+- a VPN-only data install pointed its Ingress at a Middleware nothing created (Traefik refuses such a route); the app now renders its own, and updates prune it;
+- `app:update` dropped `vpn_only` and `proxied`, so an update made a VPN-only app public; both are now saved inputs.
+
+Not built: wiring a data app to a non-Zitadel identity provider after install (the old `app:wire --provider=external`, which nothing called). `app:install` still takes external OIDC credentials.
 
 ### 11. VPN-only paths on a project
 

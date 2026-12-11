@@ -22,6 +22,7 @@ final class AppSpecStore
         'Ingress',
         'ConfigMap',
         'Job',
+        'Middleware',
     ];
 
     /** @var list<string> */

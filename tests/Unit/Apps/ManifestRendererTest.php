@@ -150,7 +150,12 @@ YAML;
     ));
 
     $docs = $commons->documents;
-    expect($docs)->toHaveCount(4); // defaults ConfigMap, Deployment, Service, Ingress
+    expect($docs)->toHaveCount(5); // defaults ConfigMap, Deployment, Service, Ingress, VPN Middleware
+
+    // VPN-only ships its own Middleware, so the Ingress never points at a missing one.
+    expect($docs[4]['kind'])->toBe('Middleware')
+        ->and($docs[4]['metadata']['name'])->toBe('demo-vpn-only-demo-example-com')
+        ->and($docs[4]['spec']['ipAllowList']['sourceRange'])->toContain('100.64.0.0/10');
 
     $defaultsCm = $docs[0];
     $deployment = $docs[1];

@@ -12,13 +12,14 @@ use App\Traits\InteractsWithVpn;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PicksRegisteredTool;
 use App\Traits\ResolvesToolHost;
+use App\Traits\SetsDataAppVpn;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
 use Throwable;
 
 class VpnUnwireCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithVpn, LaraKubeOutput, PicksRegisteredTool, ResolvesToolHost;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithVpn, LaraKubeOutput, PicksRegisteredTool, ResolvesToolHost, SetsDataAppVpn;
 
     protected $signature = 'vpn:unwire
         {environment=local : Environment whose deployment to unwire}
@@ -36,6 +37,11 @@ class VpnUnwireCommand extends Command
         $env = (string) $this->argument('environment');
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
+
+        $dataApp = $this->setDataAppVpn($env, $context, $kubectl, vpnOnly: false);
+        if ($dataApp !== null) {
+            return $dataApp;
+        }
 
         $selection = $this->resolveTool($kubectl);
         if ($selection === null) {

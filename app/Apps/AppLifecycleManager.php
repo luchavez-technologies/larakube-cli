@@ -303,7 +303,7 @@ final class AppLifecycleManager
         $kubectl->putSecret($namespace, $secretName, $data, $this->labels($spec, $instance));
 
         if ($restart) {
-            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance));
+            $this->restartComponents($kubectl, $spec, $instance, $namespace);
         }
 
         return [
@@ -366,7 +366,7 @@ final class AppLifecycleManager
         $kubectl->putSecret($namespace, $secretName, $data, $this->labels($spec, $instance));
 
         if ($restart) {
-            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance));
+            $this->restartComponents($kubectl, $spec, $instance, $namespace);
         }
 
         return [
@@ -459,6 +459,13 @@ final class AppLifecycleManager
         return $credentials !== [] ? $credentials : null;
     }
 
+    /** Undo wireSmtp() or wireOidc(): delete the app's `smtp` or `oidc` Secret and restart every component. */
+    public function unwire(Kubectl $kubectl, AppSpec $spec, string $instance, string $namespace, string $capability): void
+    {
+        $kubectl->delete(new ResourceRef('Secret', $spec->tokenName($capability, $instance), $namespace));
+        $this->restartComponents($kubectl, $spec, $instance, $namespace);
+    }
+
     /**
      * @return array<string, string>
      */
@@ -542,5 +549,18 @@ final class AppLifecycleManager
         }
 
         return $clean;
+    }
+
+    /** Restart every component of the app, so a worker picks up new wiring as well as the web pod. */
+    private function restartComponents(Kubectl $kubectl, AppSpec $spec, string $instance, string $namespace): void
+    {
+        $names = array_values(array_filter(array_map(
+            static fn (array $component): string => (string) ($component['name'] ?? ''),
+            $spec->components,
+        )));
+
+        foreach ($names === [] ? [null] : $names as $component) {
+            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance, $component));
+        }
     }
 }

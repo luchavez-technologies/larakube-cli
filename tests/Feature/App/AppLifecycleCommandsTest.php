@@ -13,7 +13,6 @@ use App\Services\Databases\LoginResult;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Tests\Support\FakeKubectl;
@@ -307,53 +306,92 @@ test('app:update gates breaking upgrades behind --force, rebinds to external AWS
         ->and(ToolRegistry::on('kubectl')->hasSlug('widget', 'widget-example-com'))->toBeFalse();
 });
 
-test('app:wire configures external Okta OIDC via discovery and displays Redirect URI, and wires SMTP', function (): void {
+test('a VPN-only data app ships its own Middleware, and app:update keeps it VPN-only', function (): void {
     lifecycleCommonsFake();
     $fake = FakeKubectl::install();
     FakeToolRegistry::install();
-    Http::fake([
-        'https://corp.okta.com/.well-known/openid-configuration' => Http::response([
-            'issuer' => 'https://corp.okta.com',
-            'authorization_endpoint' => 'https://corp.okta.com/oauth2/v1/authorize',
-            'token_endpoint' => 'https://corp.okta.com/oauth2/v1/token',
-            'userinfo_endpoint' => 'https://corp.okta.com/oauth2/v1/userinfo',
-        ], 200),
-    ]);
-
     $appDir = makeLifecycleApp();
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --vpn-only --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $middleware = new ResourceRef('Middleware', 'widget-vpn-only-widget-example-com', 'larakube-widget');
+    $ingressRef = new ResourceRef('Ingress', 'widget-widget-example-com', 'larakube-widget');
+    expect($fake->has($middleware))->toBeTrue()
+        ->and($fake->object($ingressRef)['metadata']['annotations']['traefik.ingress.kubernetes.io/router.middlewares'] ?? '')
+        ->toContain('widget-vpn-only-widget-example-com');
+
+    // An update that doesn't mention the VPN must not make the app public.
+    $this->artisan("app:update local --path={$appDir} --domain=widget.example.com --allow-undigested --force --no-interaction")
+        ->assertExitCode(0);
+
+    expect($fake->has($middleware))->toBeTrue()
+        ->and($fake->object($ingressRef)['metadata']['annotations']['traefik.ingress.kubernetes.io/router.middlewares'] ?? '')
+        ->toContain('widget-vpn-only-widget-example-com');
+});
+
+test('vpn:wire and vpn:unwire switch a data app on and off the VPN through its saved inputs', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp();
+    // vpn:wire re-renders the installed release from the local cache.
+    $cached = home_path('.larakube/apps/widget/1.0.0');
+    (new Illuminate\Filesystem\Filesystem)->copyDirectory($appDir, $cached);
+    // A real release pins its images by digest.
+    file_put_contents("{$cached}/app.yaml", str_replace(
+        "    tag: 1.0.0\n",
+        "    tag: 1.0.0\n    digest: \"sha256:".str_repeat('a', 64)."\"\n",
+        (string) file_get_contents("{$cached}/app.yaml"),
+    ));
+
     $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
         ->assertExitCode(0);
+    $middleware = new ResourceRef('Middleware', 'widget-vpn-only-widget-example-com', 'larakube-widget');
+    expect($fake->has($middleware))->toBeFalse();
 
-    $tmp = TemporaryDirectory::make()->deleteWhenDestroyed();
-    $oidcFile = $tmp->path().'/oidc.json';
-    file_put_contents($oidcFile, json_encode([
-        'issuer_url' => 'https://corp.okta.com',
-        'client_id' => 'okta-client-1',
-        'client_secret' => 'okta-secret-1',
-    ]));
+    // Artisan::call, not $this->artisan(): the nested app:update swaps the mocked output.
+    expect(Artisan::call('vpn:wire', ['environment' => 'local', '--tool' => 'widget', '--force' => true, '--no-interaction' => true]))->toBe(0)
+        ->and(Artisan::output())->toContain('Widget is now restricted to NetBird VPN peers only')
+        ->and($fake->has($middleware))->toBeTrue();
 
-    $smtpFile = $tmp->path().'/smtp.json';
-    file_put_contents($smtpFile, json_encode([
-        'host' => 'smtp.example.com',
-        'port' => '465',
-        'user' => 'bot@example.com',
-        'password' => 'smtp-pw',
-        'from' => 'Widget <noreply@example.com>',
-    ]));
-
-    $this->artisan("app:wire local --app=widget --capability=oidc --provider=external --inputs-file={$oidcFile} --json")
-        ->assertExitCode(0)
-        ->expectsOutputToContain('"redirectUri":"https://widget.example.com/auth/callback"');
-
-    expect($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_AUTH_URL'))
-        ->toBe('https://corp.okta.com/oauth2/v1/authorize');
-
-    $this->artisan("app:wire local --app=widget --capability=smtp --inputs-file={$smtpFile} --json")
-        ->assertExitCode(0);
-
-    expect($fake->secretValue('larakube-widget', 'widget-smtp-widget-example-com', 'SMTP_HOST'))
-        ->toBe('smtp.example.com');
+    expect(Artisan::call('vpn:unwire', ['environment' => 'local', '--tool' => 'widget', '--force' => true, '--no-interaction' => true]))->toBe(0)
+        ->and(Artisan::output())->toContain('Widget is reachable without the VPN again')
+        ->and($fake->has($middleware))->toBeFalse();
 });
+
+test('wiring SMTP restarts every component of a data app, and unwiring deletes its Secret', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp(['extraWorker' => true]);
+    $spec = AppSpec::fromDirectory($appDir);
+    $spec = AppSpec::fromYaml(str_replace(
+        "components:\n  - name: widget\n",
+        "components:\n  - name: widget\n  - name: widget-worker\n",
+        (string) file_get_contents("{$appDir}/app.yaml"),
+    ), $appDir);
+    $manager = app(AppLifecycleManager::class);
+    $kubectl = Kubectl::forContext('larakube-test');
+
+    $manager->wireSmtp($kubectl, $spec, 'widget-example-com', 'larakube-widget', ['host' => 'mail.example.com', 'port' => '465', 'user' => 'bot@example.com', 'password' => 'pw']);
+
+    $restarts = array_values(array_filter($fake->calls(), fn (array $args): bool => in_array('restart', $args, true)));
+    expect($fake->secretValue('larakube-widget', 'widget-smtp-widget-example-com', 'SMTP_HOST'))->toBe('mail.example.com')
+        ->and(array_map(fn (array $args): string => (string) collect($args)->first(fn (string $a): bool => str_starts_with($a, 'deployment/')), $restarts))
+        ->toBe(['deployment/widget-widget-example-com', 'deployment/widget-worker-widget-example-com']);
+
+    $manager->unwire($kubectl, $spec, 'widget-example-com', 'larakube-widget', 'smtp');
+    expect($fake->has(new ResourceRef('Secret', 'widget-smtp-widget-example-com', 'larakube-widget')))->toBeFalse();
+});
+
+test('mail:wire, sso:wire and vpn:wire name an unknown tool, whether built-in or data', function (string $command): void {
+    FakeKubectl::install();
+    FakeToolRegistry::install();
+
+    $this->artisan("{$command} local --tool=not-installed --force --no-interaction")
+        ->expectsOutputToContain("Unknown tool 'not-installed'");
+})->with(['sso:wire', 'vpn:wire', 'vpn:unwire', 'sso:unwire', 'mail:unwire']);
 
 test('SMTP static values are written whether a package puts them beside vars or inside it', function (string $smtpYaml): void {
     FakeKubectl::install();
@@ -392,3 +430,31 @@ YAML);
     'beside vars' => ["    static:\n      PHOTON_MAIL_SECURE: \"true\"\n    vars:\n      host: SMTP_HOST"],
     'inside vars' => ["    vars:\n      host: SMTP_HOST\n      static:\n        PHOTON_MAIL_SECURE: \"true\""],
 ]);
+
+test('sso:wire registers a data app in Zitadel with its package redirect path and writes the login into its own Secret', function (): void {
+    lifecycleCommonsFake();
+    ssoRegistered();
+    $fake = FakeKubectl::install();
+    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+    Saloon\Laravel\Facades\Saloon::fake([
+        App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-1']),
+        App\Http\Integrations\Zitadel\Requests\SearchProjectAppsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest::class => Saloon\Http\Faking\MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
+    ]);
+    $appDir = makeLifecycleApp();
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $this->artisan('sso:wire local --tool=widget --force --no-interaction')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('Widget now signs in through Zitadel');
+
+    Saloon\Laravel\Facades\Saloon::assertSent(fn ($request) => $request instanceof App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest
+        && $request->body()->get('redirectUris') === ['https://widget.example.com/auth/callback']);
+    expect($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_CLIENT_ID'))->toBe('cid-1')
+        ->and($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'app-id'))->toBe('app-1');
+});

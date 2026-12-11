@@ -10,12 +10,13 @@ use App\Traits\InteractsWithVpn;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PicksRegisteredTool;
 use App\Traits\ResolvesToolHost;
+use App\Traits\SetsDataAppVpn;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
 
 class VpnWireCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithVpn, LaraKubeOutput, PicksRegisteredTool, ResolvesToolHost;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithVpn, LaraKubeOutput, PicksRegisteredTool, ResolvesToolHost, SetsDataAppVpn;
 
     protected $signature = 'vpn:wire
         {environment=local : Environment whose deployment to wire}
@@ -33,6 +34,11 @@ class VpnWireCommand extends Command
         $env = (string) $this->argument('environment');
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
+
+        $dataApp = $this->setDataAppVpn($env, $context, $kubectl, vpnOnly: true);
+        if ($dataApp !== null) {
+            return $dataApp;
+        }
 
         // kubectl first: the picker reads the cluster registry, so it cannot
         // run before there is a cluster to read.

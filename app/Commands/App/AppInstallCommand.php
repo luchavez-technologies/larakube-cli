@@ -82,6 +82,13 @@ class AppInstallCommand extends Command
         $fileInputs = is_array($filePayload['inputs'] ?? null) ? $filePayload['inputs'] : $filePayload;
         $inputs = array_merge($spec->defaultInputs(), $fileInputs, $cliInputs);
         $inputs = $this->resolveRequiredInputs($spec, $inputs);
+        // The flags are saved as inputs, so app:update and vpn:wire see what the install chose.
+        if ((bool) $this->option('vpn-only')) {
+            $inputs['vpn_only'] = true;
+        }
+        if ((bool) $this->option('proxied')) {
+            $inputs['proxied'] = true;
+        }
 
         $host = trim((string) ($this->option('domain') ?: ($inputs['host'] ?? '')));
         if ($host === '') {
@@ -103,8 +110,8 @@ class AppInstallCommand extends Command
             environment: $env,
             inputs: $inputs,
             bindings: $bindings,
-            vpnOnly: (bool) $this->option('vpn-only') || (bool) ($inputs['vpn_only'] ?? false),
-            proxied: (bool) $this->option('proxied') || (bool) ($inputs['proxied'] ?? false),
+            vpnOnly: (bool) ($inputs['vpn_only'] ?? false),
+            proxied: (bool) ($inputs['proxied'] ?? false),
             guestToken: ((string) ($this->option('guest') ?? '')) ?: null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
         );

@@ -5,6 +5,7 @@ namespace App\Apps;
 use App\Enums\DatabaseDriver;
 use App\Enums\StorageDriver;
 use App\Support\Labels;
+use App\Support\VpnPeerRanges;
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
 
@@ -64,6 +65,7 @@ final class ManifestRenderer
 
         $documents = $this->ensureDefaultsConfigMap($documents, $spec, $context->instance, $namespace, $labels);
         $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations);
+        $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
 
         $yamlParts = array_map(
             static fn (array $doc): string => trim(Yaml::dump($doc, 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE)),
@@ -153,15 +155,33 @@ final class ManifestRenderer
 
     private function defaultVpnMiddleware(AppSpec $spec, string $instance, string $namespace): string
     {
-        $configured = $spec->wiring['vpn']['middleware_name'] ?? null;
-        $mwName = is_string($configured) && $configured !== ''
-            ? strtr($configured, [
-                '${instance}' => $instance,
-                '${name}' => $spec->resourceStem($instance),
-            ])
-            : $spec->tokenName('vpn-only', $instance);
+        return "{$namespace}-{$spec->vpnMiddlewareName($instance)}@kubernetescrd";
+    }
 
-        return "{$namespace}-{$mwName}@kubernetescrd";
+    /**
+     * A VPN-only app ships its own Middleware, so the Ingress never points at one that doesn't
+     * exist (Traefik refuses such a route) and removing the app removes it too.
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, string>  $labels
+     * @return list<array<string, mixed>>
+     */
+    private function ensureVpnMiddleware(array $documents, AppSpec $spec, RenderContext $context, string $namespace, array $labels): array
+    {
+        if (! $context->vpnOnly || $context->vpnMiddleware !== null) {
+            return $documents;
+        }
+
+        $name = $spec->vpnMiddlewareName($context->instance);
+        foreach ($documents as $doc) {
+            if (($doc['kind'] ?? null) === 'Middleware' && ($doc['metadata']['name'] ?? null) === $name) {
+                return $documents;
+            }
+        }
+
+        $documents[] = VpnPeerRanges::middleware($name, $namespace, $labels);
+
+        return $documents;
     }
 
     /**
