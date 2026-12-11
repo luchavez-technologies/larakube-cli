@@ -67,6 +67,21 @@ test('changing one file hash in the manifest fails signature verification', func
         ->toBeFalse();
 });
 
+test('signatures verify without the sodium extension, as in the packaged LaraKube CLI binary', function (): void {
+    $fixture = templateCanonicalJsonFixture();
+    $tampered = $fixture['manifest'];
+    $tampered['version'] = '9.9.9';
+
+    ParagonIE_Sodium_Compat::$disableFallbackForUnitTests = true;
+
+    try {
+        expect(ReleaseVerifier::verify($fixture['manifest'], $fixture['signature'], $fixture['public_key']))->toBeTrue()
+            ->and(ReleaseVerifier::verify($tampered, $fixture['signature'], $fixture['public_key']))->toBeFalse();
+    } finally {
+        ParagonIE_Sodium_Compat::$disableFallbackForUnitTests = false;
+    }
+});
+
 test('CanonicalJson rejects float values anywhere in the structure', function (): void {
     expect(fn (): string => CanonicalJson::encode(['version' => 1.5]))
         ->toThrow(InvalidArgumentException::class);
