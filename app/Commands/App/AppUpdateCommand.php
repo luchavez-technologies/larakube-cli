@@ -149,6 +149,7 @@ class AppUpdateCommand extends Command
                 spec: $spec,
                 context: $renderContext,
                 requireDigests: ! (bool) $this->option('allow-undigested'),
+                progress: $json ? null : fn (string $step) => $this->line("  {$step}"),
             );
         } catch (InvalidArgumentException|RuntimeException $e) {
             return $this->failOut($json, $e->getMessage());

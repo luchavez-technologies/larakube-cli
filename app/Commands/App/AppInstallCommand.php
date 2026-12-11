@@ -125,6 +125,7 @@ class AppInstallCommand extends Command
                 customEnvSecrets: $customEnvSecrets,
                 oidcCredentials: $oidcCredentials,
                 requireDigests: ! (bool) $this->option('allow-undigested'),
+                progress: $json ? null : fn (string $step) => $this->line("  {$step}"),
             );
         } catch (InvalidArgumentException|RuntimeException $e) {
             return $this->failOut($json, $e->getMessage());

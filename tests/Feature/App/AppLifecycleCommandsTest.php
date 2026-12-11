@@ -229,7 +229,10 @@ test('app:install deploys idempotently, strips secret inputs from spec ConfigMap
         ->and($registry->hasSlug('widget', 'widget-example-com'))->toBeTrue();
 
     // Idempotent second run keeps generated secret unchanged
+    // Each step prints as it starts, so Cloud's run panel isn't empty while the install works.
     $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->expectsOutputToContain('Preparing its settings')
+        ->expectsOutputToContain('Applying its manifests')
         ->assertExitCode(0);
 
     expect($fake->secretValue('larakube-widget', 'widget-credentials-widget-example-com', 'app-secret'))->toBe($firstAppSecret);

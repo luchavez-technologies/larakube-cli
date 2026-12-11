@@ -6,6 +6,7 @@ use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
+use Closure;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -39,7 +40,9 @@ final class AppLifecycleManager
         array $oidcCredentials = [],
         bool $requireDigests = true,
         bool $community = false,
+        ?Closure $progress = null,
     ): array {
+        $progress ??= static function (string $step): void {};
         $validation = $this->schema->validate($spec, community: $community, requireDigests: $requireDigests);
         if (! $validation->isValid()) {
             throw new InvalidArgumentException("Invalid app '{$spec->slug}': ".implode('; ', $validation->errors));
@@ -60,6 +63,7 @@ final class AppLifecycleManager
 
         $effectiveInputs = array_merge($spec->defaultInputs(), $context->inputs);
 
+        $progress('Preparing its settings and generated credentials...');
         // Ensure Layer 3 generated credentials exist idempotently.
         if ($spec->secrets !== []) {
             $this->secretGenerator->sync(
@@ -73,6 +77,9 @@ final class AppLifecycleManager
             );
         }
 
+        if ($spec->requires !== []) {
+            $progress('Creating its logins on Plex Commons (database, Valkey, storage)...');
+        }
         // Create the Commons database login and Redis index the app requires, after its credentials Secret exists.
         $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $context->bindings, $context->environment === 'local');
 
@@ -119,6 +126,7 @@ final class AppLifecycleManager
         );
 
         $rendered = $this->renderer->render($spec, $effectiveContext);
+        $progress('Applying its manifests...');
         $applyResult = $kubectl->apply($rendered->yaml, $namespace);
         if (! $applyResult->ok) {
             throw new RuntimeException("Failed applying manifests for '{$spec->slug}': {$applyResult->error}");
