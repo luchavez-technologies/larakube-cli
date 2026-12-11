@@ -63,17 +63,17 @@ test('secrets:status --json reports bootstrapped but sealed, skipping live reads
 test('secrets:status --json summarizes custom env var counts per registered tool instance without revealing values', function (): void {
     FakeToolRegistry::install([
         ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
-        ['tool' => 'pocketbase', 'instance' => 'pb-example-com', 'host' => 'pb.example.com'],
+        ['tool' => 'wordpress', 'instance' => 'pb-example-com', 'host' => 'pb.example.com'],
     ]);
 
     $configMap = json_encode([
         'apiVersion' => 'v1', 'kind' => 'ConfigMap',
-        'metadata' => ['name' => 'pocketbase-custom-pb-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'wordpress-custom-pb-example-com', 'namespace' => 'larakube-shared'],
         'data' => ['FEATURE_X' => 'true'],
     ]);
     $secret = json_encode([
         'apiVersion' => 'v1', 'kind' => 'Secret',
-        'metadata' => ['name' => 'pocketbase-custom-pb-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'wordpress-custom-pb-example-com', 'namespace' => 'larakube-shared'],
         'data' => ['WEBHOOK_SECRET' => base64_encode('super-secret')],
     ]);
 

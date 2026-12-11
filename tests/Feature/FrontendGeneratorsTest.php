@@ -58,13 +58,12 @@ use App\Commands\Astro\AstroNewCommand;
 use App\Commands\Docs\DocsNewCommand;
 use App\Commands\Vite\ViteNewCommand;
 
-test('vite:new, astro:new, docs:new, and data:wire commands are registered', function (): void {
+test('vite:new, astro:new and docs:new are registered', function (): void {
     $this->artisan('list --no-interaction')
         ->assertExitCode(0)
         ->expectsOutputToContain('vite:new')
         ->expectsOutputToContain('astro:new')
-        ->expectsOutputToContain('docs:new')
-        ->expectsOutputToContain('data:wire');
+        ->expectsOutputToContain('docs:new');
 });
 
 test('vite:new passes a template through but owns no --ts of its own', function (): void {
@@ -177,10 +176,10 @@ test('vite:new scaffolds a project with a complete, deployable blueprint', funct
         expect($gitignore)->toContain('.infrastructure/traefik/certificates')
             ->and($gitignore)->toContain('.infrastructure/k8s/overlays/local');
 
-        // A landing page has no backend: nothing may imply PocketBase exists.
+        // A landing page has no backend: nothing may imply WordPress exists.
         if (file_exists("{$project}/.env")) {
             expect(file_get_contents("{$project}/.env"))
-                ->not->toContain('POCKETBASE')
+                ->not->toContain('WORDPRESS')
                 ->not->toContain('dev.test');
         }
     } finally {

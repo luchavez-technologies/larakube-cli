@@ -34,7 +34,7 @@ class MailUnwireCommand extends Command
         {environment=local : Environment whose mail settings to unwire}
         {--tool= : The tool to unwire from Stalwart}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance. Ignored with --all}
-        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--all   : Unwire every installed SMTP-capable tool}
         {--context= : Target a specific kube-context}
         {--force : Skip confirmation prompt}';

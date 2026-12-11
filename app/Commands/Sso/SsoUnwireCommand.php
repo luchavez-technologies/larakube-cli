@@ -33,7 +33,7 @@ class SsoUnwireCommand extends Command
     protected $signature = 'sso:unwire
         {environment=local : Environment whose tool SSO to unwire}
         {--tool= : The tool to unwire from Zitadel SSO}
-        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance}
         {--context= : Target a specific kube-context}
         {--project= : Zitadel project name (default: LaraKube Shared Tools)}

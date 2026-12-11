@@ -455,6 +455,46 @@ YAML);
     'inside vars' => ["    vars:\n      host: SMTP_HOST\n      static:\n        PHOTON_MAIL_SECURE: \"true\""],
 ]);
 
+test('SMTP email_url mode writes one URL with the login encoded, plus the sender address', function (): void {
+    FakeKubectl::install();
+    $spec = AppSpec::fromYaml(<<<'YAML'
+schema: 1
+name: Beacon
+slug: beacon
+version: 1.0.0
+category: devops
+description: Error tracking
+namespace: larakube-shared
+images:
+  beacon:
+    repository: example/beacon
+    tag: 1.0.0
+components:
+  - name: beacon
+manifests:
+  - file: manifests/shared.yaml
+wiring:
+  smtp:
+    mode: email_url
+    vars:
+      from: DEFAULT_FROM_EMAIL
+YAML);
+
+    $wired = app(AppLifecycleManager::class)->wireSmtp(
+        Kubectl::forContext('larakube-test'),
+        $spec,
+        'errors-example-com',
+        'larakube-shared',
+        ['host' => 'smtp.example.com', 'port' => '465', 'user' => 'errors@example.com', 'password' => 'p@ss/word', 'from' => 'errors@example.com'],
+        restart: false,
+    );
+
+    expect($wired['data'])->toBe([
+        'EMAIL_URL' => 'smtp+ssl://errors%40example.com:p%40ss%2Fword@smtp.example.com:465',
+        'DEFAULT_FROM_EMAIL' => 'errors@example.com',
+    ]);
+});
+
 test('sso:wire registers a data app in Zitadel with its package redirect path and writes the login into its own Secret', function (): void {
     lifecycleCommonsFake();
     ssoRegistered();

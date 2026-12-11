@@ -34,8 +34,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // is excluded for the OPPOSITE reason — see its own dedicated test:
     // chat-synapse never gains an instance suffix, even when one is given.
     $expected = [
-        'twenty' => 'twenty',
-        'ocis' => 'ocis', 'glitchtip' => 'glitchtip',
+        'ocis' => 'ocis',
         'stalwart' => 'stalwart', 'grafana' => 'grafana',
         'outline' => 'outline', 'sendrec' => 'sendrec',
         'openbao' => 'openbao', 'teable' => 'teable', 'documenso' => 'documenso',
@@ -54,8 +53,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // {category}-{component}-{instance} like every other tool.
     expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird')
         ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com')
-        ->and(ClusterTool::POCKETBASE->deploymentName())->toBe('pocketbase')
-        ->and(ClusterTool::DIRECTUS->deploymentName())->toBe('directus');
+        ->and(ClusterTool::WORDPRESS->deploymentName())->toBe('wordpress');
 });
 
 test('GIT always requires a real instance — there is no bare/default deployment name', function (): void {
@@ -110,7 +108,7 @@ test('MATRIX/FORGEJO/PENPOT component lists match today\'s hand-written Blade/te
     expect($designDeployments)->toBe(['penpot-backend', 'penpot-frontend', 'penpot-exporter']);
 });
 
-test('only DESIGN\'s frontend, ERRORS\' worker, and CRM\'s worker components share the primary\'s wiring secret', function (): void {
+test('only DESIGN\'s frontend component shares the primary\'s wiring secret', function (): void {
     openBaoRegistered();
     foreach (ClusterTool::cases() as $tool) {
         $shared = array_values(array_filter($tool->components(), fn ($c) => $c->sharesPrimarySecret));
@@ -118,23 +116,12 @@ test('only DESIGN\'s frontend, ERRORS\' worker, and CRM\'s worker components sha
         if ($tool === ClusterTool::PENPOT) {
             expect($shared)->toHaveCount(1)
                 ->and($shared[0]->deployment)->toBe('penpot-frontend');
-        } elseif ($tool === ClusterTool::GLITCHTIP) {
-            expect($shared)->toHaveCount(1)
-                ->and($shared[0]->deployment)->toBe('glitchtip-worker');
-        } elseif ($tool === ClusterTool::TWENTY || $tool === ClusterTool::TWENTY) {
-            expect($shared)->toHaveCount(1)
-                ->and($shared[0]->deployment)->toBe('twenty-worker');
         } else {
             expect($shared)->toBeEmpty();
         }
     }
 
-    expect(ClusterTool::PENPOT->alsoPatchDeployments())->toBe(['penpot-frontend'])
-        ->and(ClusterTool::PENPOT->alsoPatchDeployments())->toBe(['penpot-frontend'])
-        ->and(ClusterTool::GLITCHTIP->alsoPatchDeployments())->toBe(['glitchtip-worker'])
-        ->and(ClusterTool::GLITCHTIP->alsoPatchDeployments())->toBe(['glitchtip-worker'])
-        ->and(ClusterTool::TWENTY->alsoPatchDeployments())->toBe(['twenty-worker'])
-        ->and(ClusterTool::TWENTY->alsoPatchDeployments())->toBe(['twenty-worker']);
+    expect(ClusterTool::PENPOT->alsoPatchDeployments())->toBe(['penpot-frontend']);
 });
 
 test('backupVolume is only true for the components InteractsWithBackup already covers today', function (): void {

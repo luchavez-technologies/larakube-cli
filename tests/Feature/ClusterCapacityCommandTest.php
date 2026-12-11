@@ -47,14 +47,14 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
         nodeUsedMemory: '800Mi',
         pods: [
             fakePod('traefik', 'traefik-1', '50m', '64Mi'),
-            fakePod('larakube-shared', 'pocketbase-1', '50m', '64Mi', [
-                Labels::TOOL => 'pocketbase',
+            fakePod('larakube-shared', 'wordpress-1', '50m', '64Mi', [
+                Labels::TOOL => 'wordpress',
                 Labels::INSTANCE => 'pb-example-com',
             ]),
         ],
         podMetrics: [
             ['metadata' => ['namespace' => 'traefik', 'name' => 'traefik-1'], 'containers' => [['usage' => ['cpu' => '10m', 'memory' => '64Mi']]]],
-            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'pocketbase-1'], 'containers' => [['usage' => ['cpu' => '10m', 'memory' => '64Mi']]]],
+            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'wordpress-1'], 'containers' => [['usage' => ['cpu' => '10m', 'memory' => '64Mi']]]],
         ],
     ));
 
@@ -64,21 +64,22 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
 
     expect($exit)->toBe(0)
         ->and($output['node']['basis'])->toBe('usage')
-        ->and($output['breakdown']['apps'][0]['tool'])->toBe('pocketbase');
+        ->and($output['breakdown']['apps'][0]['tool'])->toBe('wordpress');
 });
 
 test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits verdicts accurately', function (): void {
-    // 1. fits: PocketBase (~64Mi) on 2Gi node with 600Mi used -> plenty of free RAM.
+    // 1. fits: WordPress (~128Mi) on 2Gi node with 600Mi used -> plenty of free RAM.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '2Gi', nodeUsedMemory: '600Mi'));
-    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::POCKETBASE);
+    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::WORDPRESS);
     expect($fits['verdict'])->toBe('fits');
 
-    // 2. tight: 1Gi usable (~922Mi), 800Mi used (122Mi free), PocketBase leaves <15% of 922Mi (138Mi).
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '800Mi'));
-    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::POCKETBASE);
+    // 2. tight: 1Gi usable (~922Mi), 500Mi used (~422Mi free); WordPress plus the Commons it starts
+    // (~384Mi) leaves less than 15% of 922Mi (138Mi).
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '500Mi'));
+    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::WORDPRESS);
     expect($tight['verdict'])->toBe('tight');
 
-    // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Directus (~256Mi+) vs running windmill (1400Mi) -> pausing windmill frees room!
+    // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Outline (~256Mi) vs running windmill (1400Mi) -> pausing windmill frees room!
     Process::fake(capacityFakes(
         nodeCpu: '4',
         nodeMemory: '2Gi',
@@ -93,10 +94,9 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
             ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'windmill-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
-    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::DIRECTUS);
+    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OUTLINE);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
-        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('windmill')
-        ->and($wontFitNow['alternatives_that_fit'][0]['tool'])->toBe('pocketbase');
+        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('windmill');
 
     // 4. never_fits: Grafana (~1.1Gi) on a 1Gi node.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '400Mi'));

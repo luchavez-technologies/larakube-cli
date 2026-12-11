@@ -42,7 +42,7 @@ class SsoWireCommand extends Command
     protected $signature = 'sso:wire
         {environment=local : Environment whose deployment to wire}
         {--tool= : The tool to wire to Zitadel}
-        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance}
         {--context= : Target a specific kube-context}
         {--project= : Zitadel project name to register the OIDC app under (default: LaraKube Shared Tools)}

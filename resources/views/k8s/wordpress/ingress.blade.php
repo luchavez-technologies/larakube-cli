@@ -1,7 +1,20 @@
+@php
+    // `up` reconciles this Ingress with only the host; tool:init --tool=wordpress derives the
+    // instance from the host the same way and passes these names in.
+    $wordpressNames = \App\Data\ToolInstance::forInstance(
+        \App\Enums\ClusterTool::WORDPRESS,
+        $instance ?? \App\Enums\ClusterTool::WORDPRESS->instanceSlugFromHost((string) $host),
+        'wordpress',
+    );
+    $namespace ??= \App\Enums\ClusterTool::WORDPRESS->namespace();
+    $ingressName ??= $wordpressNames->deployment();
+    $serviceName ??= $wordpressNames->deployment();
+    $labels ??= $wordpressNames->labels();
+@endphp
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ $ingressName ?? 'data' }}
+  name: {{ $ingressName }}
   namespace: {{ $namespace }}
   labels:
 @foreach($labels ?? [] as $key => $value)
@@ -25,7 +38,7 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ $serviceName ?? 'data' }}
+                name: {{ $serviceName }}
                 port:
                   number: 80
 @foreach($aliasHosts ?? [] as $aliasHost)
@@ -36,7 +49,7 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ $serviceName ?? 'data' }}
+                name: {{ $serviceName }}
                 port:
                   number: 80
 @endforeach

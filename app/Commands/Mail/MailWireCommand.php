@@ -38,7 +38,7 @@ class MailWireCommand extends Command
     protected $signature = 'mail:wire
         {environment=local : Environment whose mail server to target}
         {--tool= : The tool to wire to Stalwart}
-        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance. Ignored with --all}
         {--all          : Wire every installed SMTP-capable tool}
         {--context=     : Target a specific kube-context}
@@ -432,14 +432,6 @@ class MailWireCommand extends Command
         // Grafana combines host & port into a single GF_SMTP_HOST=host:port
         if ($tool === ClusterTool::GRAFANA) {
             $logical['host'] = $endpoint['host'].':'.$endpoint['port'];
-        }
-
-        // GlitchTip consumes one composed django-environ URL (EMAIL_URL), not
-        // per-host/port/user vars. Stalwart talks implicit TLS on 465, hence
-        // smtp+ssl://, and the credentials must be percent-encoded (the
-        // sender is an email address — an unencoded @ would break the URL).
-        if ($tool === ClusterTool::GLITCHTIP) {
-            $logical['email_url'] = 'smtp+ssl://'.rawurlencode($logical['user']).':'.rawurlencode($logical['password']).'@'.$logical['host'].':'.$logical['port'];
         }
 
         $staticVars = $schema['static'] ?? [];

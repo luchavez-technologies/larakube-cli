@@ -92,8 +92,7 @@ class AstroNewCommand extends Command
 
         $this->saveProjectConfig($projectDir, $config);
 
-        // No backend vars are seeded — `larakube data:wire` adds them on demand,
-        // as PUBLIC_* so Astro's client islands can read them.
+        // No backend vars are seeded: a scaffold must never imply a service the cluster may not run.
 
         $this->withSpin('Orchestrating infrastructure manifests...', function () use ($config): void {
             $this->orchestrateProjectScaffolding($config, installFeatures: false, buildImage: false);
@@ -102,8 +101,6 @@ class AstroNewCommand extends Command
         $this->laraKubeNewLine();
 
         $this->laraKubeInfo("✅ Scaffolding complete! Created Astro site in {$appName}/");
-        $this->newLine();
-        $this->line('  <fg=gray>Run</> <fg=yellow>cd '.$appName.' && larakube data:wire</> <fg=gray>to connect PocketBase/Directus</>');
         $this->newLine();
 
         return 0;

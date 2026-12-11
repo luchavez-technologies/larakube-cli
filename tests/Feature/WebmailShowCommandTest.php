@@ -5,8 +5,7 @@ use Illuminate\Support\Facades\Process;
 
 test('bulwark:show --json includes the webmail admin password, not just the host', function (): void {
     // afterTable() only renders this to the human table — --json skipped it
-    // entirely until credentials() was added, the same gap PocketBase/WordPress/
-    // Directus had.
+    // entirely until credentials() was added.
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: ''),
         '*get deployment webmail*' => Process::result(output: ''),

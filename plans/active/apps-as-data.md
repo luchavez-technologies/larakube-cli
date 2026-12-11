@@ -452,8 +452,9 @@ These are kept as background:
 - [ ] Commons allocation in `app:install`: first version committed (`30e8ab30`); handlers, per-app Valkey logins and engine choice next (see `data-app-commons-allocation.md`).
 - [x] Batch 1: `planka`, `metabase`, `chatwoot`, `resume` are packages in `cloud/database/data/apps/` (see `data-app-commons-allocation.md`).
 - [x] Supabase and Vaultwarden are packages in Cloud, and their built-in code is gone from `develop` (plan: `cloud/plans/active/supabase-as-data-app.md`). New engine pieces: signing secret kinds, `files:` folder sets, literal `${...}` in package files, StatefulSet volume cleanup.
-- [ ] Next wave: a generic "host already in use" check in `app:install` (any app, any host), then `pocketbase` and `directus` without per-app collision checks, `twenty` (the worker waits for the server inside its own package) and `glitchtip` (its migrations Job named per release with `ttlSecondsAfterFinished`, so nothing needs deleting before apply).
-- [ ] Phase 3: Zero-CLI-commit release proof (Kuma image bump from Cloud Admin); `pocketbase` once `DataTool` collision and `data:wire` metadata exist.
+- [x] `app:install` refuses a host another app, instance or project already serves, so no package needs its own collision check.
+- [x] `pocketbase`, `directus`, `twenty` and `glitchtip` are packages in Cloud, and their built-in code is gone, with `data:wire`/`data:unwire` and the `pocketbase:backup`/`restore`/`shell` commands. Twenty's worker waits for the server; GlitchTip's migrations Job is named per release and removes itself. Directus ships without SSO wiring: since version 12 its SSO needs a paid licence key. `wiring.smtp` mode `email_url` now also writes the sender address.
+- [ ] Phase 3: Zero-CLI-commit release proof (Kuma image bump from Cloud Admin).
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions
 

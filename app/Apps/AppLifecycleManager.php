@@ -363,6 +363,11 @@ final class AppLifecycleManager
             $encodedUser = rawurlencode($user);
             $encodedPass = rawurlencode($password);
             $data[$key] = "smtp+ssl://{$encodedUser}:{$encodedPass}@{$host}:{$port}";
+            // The URL holds the login; the sender address still has its own variable.
+            $fromKey = (string) ($smtpConfig['vars']['from'] ?? '');
+            if ($fromKey !== '' && $from !== '') {
+                $data[$fromKey] = $from;
+            }
         } else {
             $vars = (array) ($smtpConfig['vars'] ?? [
                 'host' => 'SMTP_HOST',

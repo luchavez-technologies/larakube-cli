@@ -36,11 +36,6 @@ test('tool:init --tool=forgejo --app-name sets FORGEJO__ui__APP_NAME', function 
         ->assertExitCode(0);
 });
 
-test('tool:init --tool=glitchtip --app-name sets GlitchTip GLITCHTIP_INSTANCE_NAME', function (): void {
-    $this->artisan('tool:init --tool=glitchtip local --no-plex --app-name="Acme Errors" --admin-email=admin@example.com --no-interaction')
-        ->assertExitCode(0);
-});
-
 test('tool:init --tool=grafana --app-name sets Grafana GF_BRANDING_APP_TITLE', function (): void {
     $this->artisan('tool:init --tool=grafana local --app-name="Acme Monitor" --no-interaction')
         ->assertExitCode(0);

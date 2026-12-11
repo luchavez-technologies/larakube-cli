@@ -43,7 +43,7 @@ test('Cluster Tool release manifests emit cpu_request and memory_request matchin
     expect($services)->not->toBeEmpty()
         ->and($sumCpu)->toBe($measured['cpu_millicores'])
         ->and($sumMemMi)->toBe((int) ceil($measured['memory_bytes'] / 1_048_576));
-})->with(['pocketbase', 'windmill']);
+})->with(['wordpress', 'windmill']);
 
 test('Cluster Tool release manifests include Cloud-safe install options schema', function (): void {
     $digests = Mockery::mock(ImageDigestResolver::class);

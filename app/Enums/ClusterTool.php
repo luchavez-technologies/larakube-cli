@@ -29,11 +29,9 @@ use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
 use App\Tools\Windmill;
-use App\Vendors\CrmTool;
 use App\Vendors\DashboardTool;
 use App\Vendors\DnsTool;
 use App\Vendors\ErpnextTool;
-use App\Vendors\ErrorTool;
 use App\Vendors\MailTool;
 use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
@@ -76,8 +74,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::POCKETBASE => DataTool::POCKETBASE,
-            self::DIRECTUS => DataTool::DIRECTUS,
             self::WORDPRESS => DataTool::WORDPRESS,
             self::WINDMILL => new Windmill,
             self::FORGEJO => GitForgeTool::FORGEJO,
@@ -94,8 +90,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::TEABLE => new SheetTool,
             self::ERPNEXT => new ErpnextTool,
             self::GRAFANA => new MonitorTool,
-            self::TWENTY => new CrmTool,
-            self::GLITCHTIP => new ErrorTool,
             self::LIVEKIT => new MeetTool,
             self::EXTERNAL_DNS => new DnsTool,
             self::NETBIRD => new VpnTool,
@@ -107,19 +101,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function getLabel(): string
     {
         return match ($this) {
-            self::POCKETBASE => 'PocketBase (Embedded SQLite)',
-            self::DIRECTUS => 'Directus (Headless CMS)',
             self::WORDPRESS => 'WordPress (CMS & Website Platform)',
             self::WINDMILL => 'Windmill (Developer Workflow Platform)',
             self::MATRIX => 'Matrix (Synapse + Element)',
-            self::TWENTY => 'Twenty (CRM)',
             self::LIVEKIT => 'LiveKit (WebRTC Meetings)',
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::FORGEJO => 'Forgejo (Git Forge & CI/CD)',
-            self::GLITCHTIP => 'GlitchTip (Error Tracking)',
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
             self::OUTLINE => 'Outline (Team Knowledge Base)',
             self::TEABLE => 'Teable (Spreadsheet Database)',
@@ -147,19 +137,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function icon(): string
     {
         return match ($this) {
-            self::POCKETBASE => '🗄️',
-            self::DIRECTUS => '🐰',
             self::WORDPRESS => '🌐',
             self::WINDMILL => '💨',
             self::MATRIX => '💬',
-            self::TWENTY => '🤝',
             self::LIVEKIT => '🎥',
             self::OPENBAO => '🔒',
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
             self::GRAFANA => '📡',
             self::FORGEJO => '🦊',
-            self::GLITCHTIP => '🐛',
             self::OCIS => '☁️',
             self::OUTLINE => '📝',
             self::TEABLE => '📋',
@@ -183,19 +169,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function brandName(): string
     {
         return match ($this) {
-            self::POCKETBASE => 'PocketBase',
-            self::DIRECTUS => 'Directus',
             self::WORDPRESS => 'WordPress',
             self::WINDMILL => 'Windmill',
             self::MATRIX => 'Matrix',
-            self::TWENTY => 'Twenty',
             self::LIVEKIT => 'LiveKit',
             self::OPENBAO => 'OpenBao',
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
             self::GRAFANA => 'Grafana',
             self::FORGEJO => 'Forgejo',
-            self::GLITCHTIP => 'GlitchTip',
             self::OCIS => 'oCIS',
             self::OUTLINE => 'Outline',
             self::TEABLE => 'Teable',
@@ -238,17 +220,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function service(): ?SharedClusterService
     {
         return match ($this) {
-            self::POCKETBASE, self::DIRECTUS, self::WORDPRESS => SharedClusterService::DATA,
+            self::WORDPRESS => SharedClusterService::DATA,
             self::WINDMILL => SharedClusterService::WINDMILL,
             self::FORGEJO => SharedClusterService::FORGEJO,
             self::MATRIX => SharedClusterService::CHAT,
-            self::TWENTY => SharedClusterService::CRM,
             self::LIVEKIT => SharedClusterService::MEET,
             self::OPENBAO => SharedClusterService::SECRETS,
             self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
             self::GRAFANA => SharedClusterService::GRAFANA,
-            self::GLITCHTIP => SharedClusterService::ERRORS,
             self::OCIS => SharedClusterService::DRIVE,
             self::OUTLINE => SharedClusterService::NOTES,
             self::TEABLE => SharedClusterService::SHEET,
@@ -566,7 +546,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsNoPlex(): bool
     {
         return match ($this) {
-            self::MATRIX, self::OCIS, self::GLITCHTIP,
+            self::MATRIX, self::OCIS,
             self::WINDMILL, self::FORGEJO,
             self::ZITADEL,
             self::GRAFANA, self::NETBIRD => true,
@@ -621,17 +601,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function legacyCategoryPrefix(): ?string
     {
         return match ($this) {
-            self::POCKETBASE, self::DIRECTUS, self::WORDPRESS => 'data',
+            self::WORDPRESS => 'data',
             self::WINDMILL => null,
             self::FORGEJO => 'git',
             self::MATRIX => 'chat',
-            self::TWENTY => 'crm',
             self::LIVEKIT => 'meet',
             self::OPENBAO => 'secrets',
             self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
             self::GRAFANA => 'monitor',
-            self::GLITCHTIP => 'errors',
             self::OCIS => 'drive',
             self::OUTLINE => 'notes',
             self::TEABLE => 'sheets',
@@ -665,19 +643,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function tagline(): string
     {
         return match ($this->canonicalTool()) {
-            self::POCKETBASE => 'Embedded SQLite & Backend API',
-            self::DIRECTUS => 'Headless CMS & Data Platform',
             self::WORDPRESS => 'Publishing & Content Management System',
             self::WINDMILL => 'Developer Workflow Engine',
             self::MATRIX => 'Decentralized Team Chat',
-            self::TWENTY => 'CRM & Customer Management',
             self::LIVEKIT => 'WebRTC Video Meetings',
             self::OPENBAO => 'Secrets Vault & Encryption',
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
             self::GRAFANA => 'Metrics & Observability Dashboards',
             self::FORGEJO => 'Self-Hosted Git & CI/CD',
-            self::GLITCHTIP => 'Error Tracking & Sentry APM',
             self::OCIS => 'Cloud Storage & File Sync',
             self::OUTLINE => 'Team Wiki & Knowledge Base',
             self::TEABLE => 'Spreadsheet Database',
@@ -705,10 +679,8 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => ['Grafana', 'Prometheus', 'Loki'],
             self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
             self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
-            self::TWENTY => ['Twenty App', 'Worker'],
             self::FORGEJO => ['Forgejo Server', 'Actions Runner'],
             self::PENPOT => ['Backend', 'Frontend', 'Exporter'],
-            self::GLITCHTIP => ['Web API', 'Worker'],
             self::LIVEKIT => ['LiveKit Server', 'JWT Auth'],
             self::ERPNEXT => ['Frontend', 'Backend', 'WebSocket', 'Worker', 'Scheduler'],
             default => [],
@@ -723,19 +695,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function categories(): array
     {
         return match ($this->canonicalTool()) {
-            self::POCKETBASE => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH, ToolCategory::STORAGE],
-            self::DIRECTUS => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH],
             self::WORDPRESS => [ToolCategory::BACKEND, ToolCategory::DATABASE, ToolCategory::STORAGE],
             self::WINDMILL => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND],
             self::MATRIX => [ToolCategory::COMMUNICATION],
-            self::TWENTY => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND, ToolCategory::DATABASE],
             self::LIVEKIT => [ToolCategory::COMMUNICATION],
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::FORGEJO => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY],
-            self::GLITCHTIP => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
             self::OUTLINE => [ToolCategory::PRODUCTIVITY, ToolCategory::COMMUNICATION],
             self::TEABLE => [ToolCategory::DATABASE, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND],
@@ -769,20 +737,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::POCKETBASE => [
-                'databases' => ['sqlite'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::DIRECTUS => [
-                'databases' => ['postgresql', 'mysql', 'mariadb', 'sqlite'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
             self::WORDPRESS => [
                 'databases' => ['sqlite', 'mysql', 'mariadb'],
                 'cache' => ['redis'],
@@ -801,20 +755,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'databases' => ['postgresql', 'mysql', 'mariadb', 'sqlite'],
                 'cache' => ['redis'],
                 'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::TWENTY => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::GLITCHTIP => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => [],
                 'auth' => ['oidc'],
                 'mail' => ['smtp'],
             ],
@@ -969,10 +909,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function alternatives(): array
     {
-        return match ($this) {
-            self::DIRECTUS, self::TEABLE => [self::POCKETBASE],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -1383,14 +1320,11 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function requiresAdminEmail(?string $engine = null): bool
     {
         return match ($this->canonicalTool($engine)) {
-            self::POCKETBASE,
-            self::DIRECTUS,
             self::WORDPRESS,
             self::ZITADEL,
             self::STALWART,
             self::PENPOT,
             self::OUTLINE,
-            self::GLITCHTIP,
             self::FORGEJO => true,
             default => false,
         };
@@ -1420,12 +1354,12 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function hasInstanceAwareRemoval(): bool
     {
         return match ($this) {
-            self::POCKETBASE, self::DIRECTUS, self::WORDPRESS, self::OUTLINE, self::TWENTY,
+            self::WORDPRESS, self::OUTLINE,
             self::PENPOT, self::DOCUMENSO,
             self::WINDMILL,
             self::TEABLE,
             self::ERPNEXT,
-            self::GLITCHTIP, self::SENDREC,
+            self::SENDREC,
             self::OCIS => true,
             default => false,
         };
@@ -1448,20 +1382,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function configuresViaConfigFile(?string $engine = null): bool
     {
         return $this->vendor($engine) instanceof ConfiguresViaConfigFile;
-    }
-
-    /**
-     * A short operator-facing warning when this tool's SSO integration is real
-     * (oidcEnv() vars are genuinely read by the app) but gated behind a paid
-     * license even for self-hosted use. sso:wire still runs and prepares the
-     * wiring — so nothing needs to be redone once a license is bought — but
-     * login will not work until then, and the CLI needs to say so loudly
-     * rather than let a successful "wired" message imply a working login.
-     * Null when SSO just works.
-     */
-    public function ssoLicenseCaveat(?string $engine = null): ?string
-    {
-        return $this === self::DIRECTUS ? DataTool::DIRECTUS->ssoLicenseCaveat() : null;
     }
 
     /**
@@ -1742,16 +1662,16 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA, self::FORGEJO, self::OUTLINE,
-            self::WINDMILL, self::DOCUMENSO, self::POCKETBASE,
-            self::DIRECTUS, self::WORDPRESS,
+            self::WINDMILL, self::DOCUMENSO,
+            self::WORDPRESS,
             self::TEABLE, self::HEADLAMP,
             self::ERPNEXT,
             self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
-            self::TWENTY, self::MATRIX, self::STALWART,
+            self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
             // {component}-{instance}, so listing it changes no name.
-            self::EXTERNAL_DNS, self::GLITCHTIP, self::SENDREC, self::PENPOT => ResourceNaming::CANONICAL,
+            self::EXTERNAL_DNS, self::SENDREC, self::PENPOT => ResourceNaming::CANONICAL,
             default => ResourceNaming::INSTANCE_SUFFIXED,
         };
     }
@@ -1808,8 +1728,7 @@ enum ClusterTool: string implements HasWorkloadComponents
 
         // Postgres identifiers with a hyphen need quoting everywhere they're
         // used (unquoted SQL parses `-` as subtraction) — a footgun this
-        // codebase already avoids for CRM's hand-rolled equivalent
-        // (CrmTool::commonsDatabaseList()). Instance slugs come from
+        // codebase already avoids elsewhere. Instance slugs come from
         // instanceSlugFromHost(), which is hyphen-heavy by design (dashed
         // hostnames), so convert them here too rather than leaving a mixed
         // `db_instance-with-hyphens` name.
@@ -1971,19 +1890,15 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     // Canonical Individual Tool Cases
-    case POCKETBASE = 'pocketbase';
-    case DIRECTUS = 'directus';
     case WORDPRESS = 'wordpress';
     case WINDMILL = 'windmill';
     case MATRIX = 'matrix';
-    case TWENTY = 'twenty';
     case LIVEKIT = 'livekit';
     case OPENBAO = 'openbao';
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
     case GRAFANA = 'grafana';
     case FORGEJO = 'forgejo';
-    case GLITCHTIP = 'glitchtip';
     case OCIS = 'ocis';
     case OUTLINE = 'outline';
     case TEABLE = 'teable';

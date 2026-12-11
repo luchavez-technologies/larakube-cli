@@ -85,8 +85,6 @@ final class ToolFootprint
         $vars = $this->placeholderVars($tool, $options);
 
         $views = match ($tool) {
-            ClusterTool::POCKETBASE => [['name' => 'pocketbase', 'view' => 'k8s.pocketbase.pocketbase', 'optional' => false]],
-            ClusterTool::DIRECTUS => [['name' => 'directus', 'view' => 'k8s.directus.directus', 'optional' => false]],
             ClusterTool::WORDPRESS => [['name' => 'wordpress', 'view' => 'k8s.wordpress.wordpress', 'optional' => false]],
             ClusterTool::WINDMILL => [['name' => 'windmill', 'view' => 'k8s.windmill.shared', 'optional' => false]],
             ClusterTool::MATRIX => [
@@ -94,7 +92,6 @@ final class ToolFootprint
                 ['name' => 'mas', 'view' => 'k8s.matrix.mas', 'optional' => true],
                 ['name' => 'admin', 'view' => 'k8s.matrix.admin', 'optional' => true],
             ],
-            ClusterTool::TWENTY => [['name' => 'twenty', 'view' => 'k8s.twenty.shared', 'optional' => false]],
             ClusterTool::LIVEKIT => [['name' => 'livekit', 'view' => 'k8s.livekit.livekit', 'optional' => false]],
             ClusterTool::OPENBAO => [
                 ['name' => 'openbao', 'view' => 'k8s.openbao.openbao', 'optional' => false],
@@ -107,7 +104,6 @@ final class ToolFootprint
             ClusterTool::ZITADEL => [['name' => 'zitadel', 'view' => 'k8s.zitadel.zitadel', 'optional' => false]],
             ClusterTool::GRAFANA => [['name' => 'monitoring', 'view' => 'k8s.grafana.shared', 'optional' => false]],
             ClusterTool::FORGEJO => [['name' => 'forgejo', 'view' => 'k8s.forgejo.forgejo', 'optional' => false]],
-            ClusterTool::GLITCHTIP => [['name' => 'glitchtip', 'view' => 'k8s.glitchtip.shared', 'optional' => false]],
             ClusterTool::OCIS => [['name' => 'ocis', 'view' => 'k8s.ocis.ocis', 'optional' => false]],
             ClusterTool::OUTLINE => [['name' => 'outline', 'view' => 'k8s.outline.shared', 'optional' => false]],
             ClusterTool::TEABLE => [['name' => 'teable', 'view' => 'k8s.teable.teable', 'optional' => false]],

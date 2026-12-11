@@ -4,7 +4,6 @@ namespace App\Commands;
 
 use App\Data\ConfigData;
 use App\Traits\InteractsWithEnvironments;
-use App\Traits\InteractsWithErrors;
 use App\Traits\InteractsWithGitForge;
 use App\Traits\InteractsWithMonitoring;
 use App\Traits\InteractsWithProjectConfig;
@@ -21,7 +20,7 @@ use LaravelZero\Framework\Commands\Command;
 
 class AboutCommand extends Command
 {
-    use InteractsWithEnvironments, InteractsWithErrors, InteractsWithGitForge, InteractsWithMonitoring, InteractsWithProjectConfig, InteractsWithSecrets, InteractsWithVpn, LaraKubeOutput, ManagesCompanions, ReadsPlexCredentials;
+    use InteractsWithEnvironments, InteractsWithGitForge, InteractsWithMonitoring, InteractsWithProjectConfig, InteractsWithSecrets, InteractsWithVpn, LaraKubeOutput, ManagesCompanions, ReadsPlexCredentials;
 
     /**
      * The name and signature of the console command.
@@ -186,9 +185,6 @@ class AboutCommand extends Command
         // 6d. NetBird VPN (cluster-wide, larakube-vpn) — shown only when installed.
         $this->showVpnAccess($environment, $config);
 
-        // 6e. GlitchTip (cluster-wide, larakube-shared) — shown only when installed.
-        $this->showErrorsAccess($environment, $config);
-
         // 6f. OpenBao (cluster-wide, larakube-secrets) — shown only when installed.
         $this->showSecretsAccess($environment, $config);
 
@@ -251,30 +247,6 @@ class AboutCommand extends Command
 
         table(['Component', 'Access'], [
             ['NetBird Admin', $vpnUrl],
-        ]);
-    }
-
-    /**
-     * Render the cluster-wide GlitchTip stack's URL and admin credentials when installed.
-     */
-    protected function showErrorsAccess(string $environment, ConfigData $config): void
-    {
-        $access = $this->errorsAccess($environment, $config);
-
-        if ($access === null) {
-            return;
-        }
-
-        $this->newLine();
-        $this->laraKubeInfo('GlitchTip (Exception Tracker)');
-
-        $errorsUrl = $access['host'] ? "<fg=blue>https://{$access['host']}</>" : '<fg=gray>host not configured</>';
-        $password = $access['password'] !== null ? $access['password'] : '<fg=gray>unknown</>';
-
-        table(['Component', 'Access'], [
-            ['GlitchTip URL', $errorsUrl],
-            ['Admin Email', 'admin@larakube.local'],
-            ['Admin Password', $password],
         ]);
     }
 

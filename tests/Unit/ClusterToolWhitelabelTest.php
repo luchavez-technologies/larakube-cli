@@ -6,7 +6,6 @@ test('whiteLabel() returns non-null schemas for the 4 supported whitelabel tools
     $whitelabeledTools = [
         ClusterTool::MATRIX,
         ClusterTool::FORGEJO,
-        ClusterTool::GLITCHTIP,
         ClusterTool::GRAFANA,
     ];
 

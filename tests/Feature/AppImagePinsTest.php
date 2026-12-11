@@ -15,16 +15,12 @@ test('apps LaraKube Cloud installs declare their images, and each declared image
         expect($templates)->toContain($image);
     }
 })->with([
-    ClusterTool::POCKETBASE,
     ClusterTool::WORDPRESS,
     ClusterTool::ERPNEXT,
     ClusterTool::OUTLINE,
     ClusterTool::TEABLE,
     ClusterTool::DOCUMENSO,
-    ClusterTool::DIRECTUS,
-    ClusterTool::TWENTY,
     ClusterTool::GRAFANA,
-    ClusterTool::GLITCHTIP,
     ClusterTool::PENPOT,
     ClusterTool::SENDREC,
     ClusterTool::STALWART,

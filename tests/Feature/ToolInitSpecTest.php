@@ -94,23 +94,21 @@ test('the form fields leave out the command mechanics and use the new:frameworks
 
 test('a proxied that defaults on is still a checkbox, not a bare text field', function (): void {
     $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE))->keyBy('key')['proxied'];
-    $pocketbase = collect(ToolInitSpec::fields(ClusterTool::POCKETBASE))->keyBy('key')['proxied'];
+    $wordpress = collect(ToolInitSpec::fields(ClusterTool::WORDPRESS))->keyBy('key')['proxied'];
 
     expect($outline['type'])->toBe('confirm')
         ->and($outline['flag'])->toBe('--proxied')
         ->and($outline['default'])->toBeFalse()
-        ->and($pocketbase['type'])->toBe('confirm')
-        ->and($pocketbase['flag'])->toBe('--proxied=')
-        ->and($pocketbase['default'])->toBe('1');
+        ->and($wordpress['type'])->toBe('confirm')
+        ->and($wordpress['flag'])->toBe('--proxied=')
+        ->and($wordpress['default'])->toBe('1');
 });
 
 test('proxied defaults to off for local clusters', function (): void {
     $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE, isLocal: true))->keyBy('key')['proxied'];
-    $pocketbase = collect(ToolInitSpec::fields(ClusterTool::POCKETBASE, isLocal: true))->keyBy('key')['proxied'];
     $wordpress = collect(ToolInitSpec::fields(ClusterTool::WORDPRESS, isLocal: true))->keyBy('key')['proxied'];
 
     expect($outline['default'])->toBeFalse()
-        ->and($pocketbase['default'])->toBe('0')
         ->and($wordpress['default'])->toBe('0');
 });
 

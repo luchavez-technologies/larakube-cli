@@ -21,13 +21,13 @@ test('a bare component name is deliberately NOT matched', function (): void {
 });
 
 test('the longest matching component wins', function (): void {
-    // Otherwise twenty-worker-crm-x resolves to the twenty component with the
-    // instance "worker-crm-x".
-    $hit = ClusterTool::forInstancedDeployment('twenty-worker-crm-luchtech-dev');
+    // Otherwise forgejo-runner-git-x resolves to the forgejo component with the
+    // instance "runner-git-x".
+    $hit = ClusterTool::forInstancedDeployment('forgejo-runner-git-luchtech-dev');
 
-    expect($hit['tool'])->toBe(ClusterTool::TWENTY)
-        ->and($hit['component']->deployment)->toBe('twenty-worker')
-        ->and($hit['instance'])->toBe('crm-luchtech-dev');
+    expect($hit['tool'])->toBe(ClusterTool::FORGEJO)
+        ->and($hit['component']->deployment)->toBe('forgejo-runner')
+        ->and($hit['instance'])->toBe('git-luchtech-dev');
 });
 
 test('components added to close the enum gaps are now discoverable', function (): void {

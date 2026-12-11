@@ -848,13 +848,9 @@ trait GeneratesProjectInfrastructure
             '.infrastructure/k8s/.larakube-sigs.json',
             '# Local TLS leaf cert + PRIVATE KEY, reissued per machine — never commit',
             '.infrastructure/traefik/certificates',
-            // `larakube env` adds `.env.*`, which ignores .env.production but
-            // NOT the base .env — so a file this CLI creates (data:wire) was
-            // committable while its per-env siblings were not. Vite's own
-            // convention is to commit .env because VITE_ vars are public, but
-            // data:wire also writes an UNPREFIXED var that never reaches the
-            // bundle, and every other LaraKube project ignores .env. One rule.
-            '# Environment files — data:wire writes here; keep them local',
+            // `larakube env` adds `.env.*`, which ignores .env.production but not the base .env.
+            // Every LaraKube project ignores .env too: one rule.
+            '# Environment files — keep them local',
             '.env',
         ];
 

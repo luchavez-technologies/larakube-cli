@@ -132,7 +132,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
         public function handle(): int
         {
-            $this->line('Installed pocketbase.');
+            $this->line('Installed wordpress.');
 
             return 0;
         }
@@ -140,7 +140,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     app(Kernel::class)->registerCommand(new class($showCalls) extends Command
     {
-        protected $signature = 'pocketbase:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'wordpress:show {environment=local} {--context=} {--domain=} {--json}';
 
         /** @param  array<int, array<string, mixed>>  $calls */
         public function __construct(private array &$calls)
@@ -157,7 +157,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
             ];
 
             $this->line((string) json_encode([
-                'tool' => 'pocketbase',
+                'tool' => 'wordpress',
                 'instance' => 'pb2',
                 'environment' => 'production',
                 'installed' => true,
@@ -174,7 +174,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     $outerOutput = new BufferedOutput;
     $exit = Artisan::call('cloud:apps:install', [
-        'app' => 'pocketbase',
+        'app' => 'wordpress',
         '--domain' => 'pb2.example.com',
         '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
         '--json' => true,
@@ -209,7 +209,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
     $payload = [];
     app(Kernel::class)->registerCommand(new class($payload) extends Command
     {
-        protected $signature = 'pocketbase:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'wordpress:show {environment=local} {--context=} {--domain=} {--json}';
 
         public function __construct(private mixed &$payload)
         {
@@ -230,7 +230,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ]];
-    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::POCKETBASE, 'ctx', 'pb1.example.com'))->call($command);
+    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::WORDPRESS, 'ctx', 'pb1.example.com'))->call($command);
 
     // Mismatched host must be rejected
     $payload = [
@@ -238,7 +238,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ];
-    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::POCKETBASE, 'ctx', 'pb2.example.com'))->call($command);
+    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::WORDPRESS, 'ctx', 'pb2.example.com'))->call($command);
 
     expect($listResult)->toBeNull()
         ->and($mismatchResult)->toBeNull();
@@ -281,8 +281,8 @@ test('safe install options are forwarded per tool spec and unsupported options a
 
     expect($wordpressOptOut['--proxied'] ?? null)->toBe('0')
         ->and(fn (): array => $buildArgs([
-            'app' => 'pocketbase',
-            '--domain' => 'pb.example.com',
+            'app' => 'outline',
+            '--domain' => 'docs.example.com',
             '--db' => 'sqlite',
         ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
         ->and(fn (): array => $buildArgs([

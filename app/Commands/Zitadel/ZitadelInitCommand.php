@@ -215,7 +215,7 @@ abstract class ZitadelInitCommand extends AbstractToolInitCommand
             $this->newLine();
         }
 
-        $this->line('  <fg=yellow>Wiring a tool to SSO</> (Forgejo, Grafana, NetBird, Vaultwarden, GlitchTip):');
+        $this->line('  <fg=yellow>Wiring a tool to SSO</> (Forgejo, Grafana, NetBird):');
         $this->line('     <fg=blue>larakube sso:wire <tool></>');
         $this->newLine();
         $this->line('  <fg=yellow>Wiring Zitadel outbound email to Stalwart</>:');

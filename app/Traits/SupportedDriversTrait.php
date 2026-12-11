@@ -55,8 +55,8 @@ trait SupportedDriversTrait
             ClusterTool::ERPNEXT => [DatabaseDriver::MARIADB, DatabaseDriver::MYSQL],
             ClusterTool::MATRIX => [DatabaseDriver::POSTGRESQL],
             ClusterTool::OUTLINE,
-            ClusterTool::TWENTY, ClusterTool::DOCUMENSO,
-            ClusterTool::WINDMILL, ClusterTool::TEABLE, ClusterTool::GLITCHTIP,
+            ClusterTool::DOCUMENSO,
+            ClusterTool::WINDMILL, ClusterTool::TEABLE,
             ClusterTool::FORGEJO, ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
             default => DatabaseDriver::cases(),
         };

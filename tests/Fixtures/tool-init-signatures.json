@@ -29,36 +29,6 @@
    "kind": "flag"
   }
  },
- "directus:init": {
-  "admin-email": {
-   "default": null,
-   "kind": "value"
-  },
-  "alias": {
-   "default": [],
-   "kind": "list"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": "1",
-   "kind": "value"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "documenso:init": {
   "context": {
    "default": null,
@@ -82,15 +52,11 @@
   }
  },
  "external-dns:init": {
-  "provider": {
-   "default": "cloudflare",
-   "kind": "select"
-  },
-  "cloudflare-token": {
+  "aws-access-key-id": {
    "default": null,
    "kind": "value"
   },
-  "aws-access-key-id": {
+  "aws-region": {
    "default": null,
    "kind": "value"
   },
@@ -98,7 +64,7 @@
    "default": null,
    "kind": "value"
   },
-  "aws-region": {
+  "cloudflare-token": {
    "default": null,
    "kind": "value"
   },
@@ -122,50 +88,16 @@
    "default": null,
    "kind": "value"
   },
+  "provider": {
+   "default": "cloudflare",
+   "kind": "select"
+  },
   "zone": {
    "default": [],
    "kind": "list"
   }
  },
  "forgejo:init": {
-  "admin-email": {
-   "default": null,
-   "kind": "value"
-  },
-  "app-name": {
-   "default": null,
-   "kind": "value"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "logo-url": {
-   "default": null,
-   "kind": "value"
-  },
-  "no-plex": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
- "glitchtip:init": {
   "admin-email": {
    "default": null,
    "kind": "value"
@@ -489,44 +421,6 @@
    "kind": "flag"
   }
  },
- "pocketbase:init": {
-  "admin-email": {
-   "default": null,
-   "kind": "value"
-  },
-  "alias": {
-   "default": [],
-   "kind": "list"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "custom-env": {
-   "default": [],
-   "kind": "list"
-  },
-  "custom-env-secret": {
-   "default": [],
-   "kind": "list"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": "1",
-   "kind": "value"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "sendrec:init": {
   "allow-registration": {
    "default": false,
@@ -592,28 +486,6 @@
   }
  },
  "teable:init": {
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
- "twenty:init": {
   "context": {
    "default": null,
    "kind": "value"

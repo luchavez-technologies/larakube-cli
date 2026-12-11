@@ -33,7 +33,7 @@ class ToolEnvSetCommand extends Command
 
     protected $signature = 'tool:env:set
         {environment=local : Environment the tool is deployed in}
-        {--tool= : The tool to update (e.g. windmill, pocketbase, wordpress)}
+        {--tool= : The tool to update (e.g. windmill, wordpress)}
         {--domain= : The host identifying which registered instance to target. Omit for the tool\'s sole instance}
         {--context= : Target a specific kube-context}
         {--set=* : A plain KEY=VALUE var to add or update}

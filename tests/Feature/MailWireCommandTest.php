@@ -44,46 +44,6 @@ test('mail:wire --tool=zitadel configures Zitadel SMTP via API', function (): vo
         ->expectsOutputToContain('Wired to Stalwart: Zitadel (Identity Provider & SSO)');
 });
 
-test('mail:wire local --tool=directus configures Directus SMTP via deployment secret', function (): void {
-    Process::fake([
-        '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@luchtech.dev')),
-        '*get deployment directus*' => Process::result(output: 'directus   1/1   1   1   10d'),
-        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/directus*' => Process::result(output: 'updated'),
-        '*rollout restart deployment/directus*' => Process::result(output: 'restarted'),
-    ]);
-
-    $this->artisan('mail:wire local --tool=directus')
-        ->expectsOutputToContain('Wired to Stalwart: Directus (Headless CMS)');
-});
-
-test('mail:wire local --tool=pocketbase configures PocketBase SMTP, not Directus', function (): void {
-    // Each Data engine is now its own real tool — no shared DATA identity
-    // left to default an unresolved engine to Directus's schema regardless
-    // of what's actually installed. --tool=pocketbase can only ever patch
-    // the pocketbase Deployment.
-    Process::fake([
-        '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@luchtech.dev')),
-        '*get deployment pocketbase*' => Process::result(output: 'pocketbase   1/1   1   1   10d'),
-        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/pocketbase*' => Process::result(output: 'updated'),
-        '*rollout restart deployment/pocketbase*' => Process::result(output: 'restarted'),
-    ]);
-
-    $this->artisan('mail:wire local --tool=pocketbase')
-        ->expectsOutputToContain('Wired to Stalwart: PocketBase (Embedded SQLite)');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/pocketbase')
-        && str_contains($process->command, '--from=secret/pocketbase-smtp'));
-    Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'pocketbase-smtp')
-        && isset(appliedSecret($process)['data']['POCKETBASE_SMTP_HOST']));
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'deployment/directus'));
-});
-
 test('mail:wire local --tool=penpot configures Penpot SMTP via deployment secret', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
@@ -104,71 +64,6 @@ test('mail:wire local --tool=penpot configures Penpot SMTP via deployment secret
         ->expectsOutputToContain('Wired to Stalwart: Penpot (Design & Prototyping)');
 
     Process::assertRan(fn ($process) => isset(appliedSecret($process)['data']['PENPOT_SMTP_HOST']));
-});
-
-test('mail:wire local --tool=glitchtip composes GlitchTip EMAIL_URL and patches the worker too', function (string $toolName): void {
-    Process::fake([
-        '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@luchtech.dev')),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
-            ['tool' => 'glitchtip', 'instance' => 'errors-example-com', 'host' => 'errors.example.com'],
-        ]))),
-        '*get deployment glitchtip-errors-example-com*' => Process::result(output: 'glitchtip-errors-example-com   1/1   1   1   10d'),
-        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/glitchtip-errors-example-com*' => Process::result(output: 'updated'),
-        '*set env deployment/glitchtip-worker-errors-example-com*' => Process::result(output: 'updated'),
-        '*rollout restart deployment/glitchtip-errors-example-com*' => Process::result(output: 'restarted'),
-        '*rollout restart deployment/glitchtip-worker-errors-example-com*' => Process::result(output: 'restarted'),
-    ]);
-
-    $this->artisan("mail:wire local --tool={$toolName}")
-        ->expectsOutputToContain('Wired to Stalwart:');
-
-    // GlitchTip reads one composed django-environ URL, not per-host vars —
-    // credentials must be percent-encoded (the sender's @ would break it).
-    Process::assertRan(fn ($process) => (appliedSecret($process)['name'] ?? '') === 'glitchtip-smtp-errors-example-com'
-        && isset(appliedSecret($process)['data']['DEFAULT_FROM_EMAIL'])
-        && str_starts_with(appliedSecret($process)['data']['EMAIL_URL'] ?? '', 'smtp+ssl://noreply%40luchtech.dev:noreply%40luchtech.dev@'));
-
-    // The worker sends the actual alert emails, so it shares the primary's
-    // SMTP secret via also_patch.
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/glitchtip-worker-errors-example-com')
-        && str_contains($process->command, '--from=secret/glitchtip-smtp-errors-example-com'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/glitchtip-worker-errors-example-com'));
-})->with(['glitchtip']);
-
-test('mail:wire local --tool=twenty resolves the real host-derived instance from the registry and patches the worker too', function (): void {
-    // Regression: CRM has no 'main' deployment at all (pure host-derived
-    // instance naming, see ClusterTool::TWENTY->instanceSlugFromHost()) — this
-    // pins that mail:wire finds it via the tool registry instead of probing
-    // the never-existing unsuffixed 'twenty' deployment.
-    Process::fake([
-        '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@luchtech.dev')),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
-            ssoRegistryRow(),
-            ['tool' => 'twenty', 'instance' => 'crm-luchtech-dev', 'host' => 'crm.luchtech.dev'],
-        ]))),
-        '*get deployment twenty-crm-luchtech-dev*' => Process::result(output: 'twenty-crm-luchtech-dev   1/1   1   1   10d'),
-        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/twenty-crm-luchtech-dev*' => Process::result(output: 'updated'),
-        '*set env deployment/twenty-worker-crm-luchtech-dev*' => Process::result(output: 'updated'),
-        '*rollout restart deployment/twenty-crm-luchtech-dev*' => Process::result(output: 'restarted'),
-        '*rollout restart deployment/twenty-worker-crm-luchtech-dev*' => Process::result(output: 'restarted'),
-    ]);
-
-    $this->artisan('mail:wire local --tool=twenty')
-        ->expectsOutputToContain('Wired to Stalwart: Twenty (CRM)');
-
-    Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'twenty-smtp-crm-luchtech-dev')
-        && isset(appliedSecret($process)['data']['EMAIL_SMTP_HOST']));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/twenty-worker-crm-luchtech-dev')
-        && str_contains($process->command, '--from=secret/twenty-smtp-crm-luchtech-dev'));
-
-    // The never-existing unsuffixed name must never be targeted.
-    Process::assertNotRan(fn ($process) => preg_match('#deployment/twenty(-worker)?(\s|$)#', $process->command) === 1);
 });
 
 test('mail:wire --domain targets that host\'s instance, even pasted as a URL', function (): void {

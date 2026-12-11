@@ -93,3 +93,12 @@ test('up skips Forgejo entirely when no labelled Deployment exists', function ()
 
     Process::assertNotRan(fn (PendingProcess $process) => str_contains($process->command, 'apply -f'));
 });
+
+test('up reconciles a WordPress instance with the same Ingress and Service names its install writes', function (): void {
+    $yaml = view(SharedClusterService::DATA->template(), ['host' => 'blog.example.test', 'isLocal' => true])->render();
+    $ingress = Yaml::parse($yaml);
+
+    expect($ingress['metadata']['name'])->toBe('wordpress-blog-example-test')
+        ->and($ingress['metadata']['namespace'])->toBe('larakube-shared')
+        ->and($ingress['spec']['rules'][0]['http']['paths'][0]['backend']['service']['name'])->toBe('wordpress-blog-example-test');
+});

@@ -33,7 +33,6 @@ enum SharedClusterService: string
             self::CONSOLE => 'k8s.console-ingress',
             self::GRAFANA => 'k8s.grafana.ingress',
             self::VPN => 'k8s.netbird.ingress',
-            self::ERRORS => 'k8s.glitchtip.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
             self::FORGEJO => 'k8s.forgejo.ingress',
             self::WINDMILL => 'k8s.windmill.ingress',
@@ -46,8 +45,7 @@ enum SharedClusterService: string
             self::DRIVE => 'k8s.ocis.ingress',
 
             self::SIGN => 'k8s.documenso.ingress',
-            self::CRM => 'k8s.twenty.ingress',
-            self::DATA => 'k8s.directus.ingress',
+            self::DATA => 'k8s.wordpress.ingress',
             self::RECORD => 'k8s.sendrec.ingress',
             self::DASHBOARD => 'k8s.headlamp.ingress',
             self::MEET => 'k8s.livekit.ingress',
@@ -131,7 +129,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::ERRORS, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::CRM, self::DATA, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::DATA, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -151,7 +149,6 @@ enum SharedClusterService: string
             self::CONSOLE => 'LaraKube Console',
             self::GRAFANA => 'Grafana',
             self::VPN => 'NetBird VPN',
-            self::ERRORS => 'GlitchTip',
             self::SECRETS => 'OpenBao',
             self::FORGEJO => 'Forgejo',
             self::WINDMILL => 'Windmill',
@@ -165,8 +162,7 @@ enum SharedClusterService: string
             self::NOTES => 'Outline',
 
             self::SIGN => 'Documenso',
-            self::CRM => 'Twenty',
-            self::DATA => 'Directus',
+            self::DATA => 'WordPress',
             self::RECORD => 'Sendrec',
             self::DASHBOARD => 'Headlamp Dashboard',
             self::MEET => 'LiveKit (Meet)',
@@ -196,7 +192,6 @@ enum SharedClusterService: string
             // By label: NetBird's management Deployment is per-instance
             // (netbird-{instance}), and a bare name matches nothing.
             self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
-            self::ERRORS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::GLITCHTIP, 'glitchtip').' -n larakube-shared',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
             self::FORGEJO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::FORGEJO).' -n larakube-shared',
@@ -217,10 +212,7 @@ enum SharedClusterService: string
             self::NOTES => 'deployment notes-outline -n larakube-shared',
 
             self::SIGN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::DOCUMENSO).' -n larakube-shared',
-            // CRM's Deployments are named per instance, so a probe on a bare
-            // name never matches; select on the identity label instead.
-            self::CRM => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::TWENTY).' -n larakube-shared',
-            self::DATA => 'deployment data-directus -n larakube-shared',
+            self::DATA => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::WORDPRESS).' -n larakube-shared',
             self::RECORD => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::SENDREC).' -n larakube-shared',
             self::DASHBOARD => 'deployment dashboard-headlamp -n larakube-shared',
             // LiveKit's Deployment is named per instance, so a probe on a bare
@@ -316,7 +308,6 @@ enum SharedClusterService: string
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
             self::GRAFANA => 'Refreshing Grafana ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
-            self::ERRORS => 'Refreshing GlitchTip ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
             self::FORGEJO => 'Refreshing Forgejo ingress...',
             self::WINDMILL => 'Refreshing Windmill ingress...',
@@ -330,8 +321,7 @@ enum SharedClusterService: string
             self::NOTES => 'Refreshing Outline (Wiki) ingress...',
 
             self::SIGN => 'Refreshing Documenso (Sign) ingress...',
-            self::CRM => 'Refreshing Twenty (CRM) ingress...',
-            self::DATA => 'Refreshing Directus (Data) ingress...',
+            self::DATA => 'Refreshing WordPress ingress...',
             self::RECORD => 'Refreshing Sendrec (Screen Recording) ingress...',
             self::DASHBOARD => 'Refreshing Headlamp (Dashboard) ingress...',
             self::MEET => 'Refreshing LiveKit (Meet) ingress...',
@@ -352,7 +342,6 @@ enum SharedClusterService: string
     case CONSOLE = 'console';
     case GRAFANA = 'grafana';
     case VPN = 'vpn';
-    case ERRORS = 'errors';
     case SECRETS = 'secrets';
     case FORGEJO = 'forgejo';
     case WINDMILL = 'windmill';
@@ -366,7 +355,6 @@ enum SharedClusterService: string
     case DRIVE = 'drive';
 
     case SIGN = 'sign';
-    case CRM = 'crm';
     case DATA = 'data';
     case RECORD = 'record';
     case DASHBOARD = 'dashboard';

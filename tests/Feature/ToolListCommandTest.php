@@ -203,7 +203,7 @@ test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, 
 test('tool:list --registry-only answers from the registry alone, with no live probes, and marks rows unverified', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'pocketbase', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
+            ['tool' => 'wordpress', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
         ]))),
         // Stalwart is live on the cluster but unregistered: only the full check may find it.
         '*deployment stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart'),
@@ -213,10 +213,10 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
     expect(Artisan::call('tool:list local --registry-only --json'))->toBe(0);
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($rows['pocketbase']['installed'])->toBeTrue()
-        ->and($rows['pocketbase']['host'])->toBe('pocket.example.com')
-        ->and($rows['pocketbase']['verified'])->toBeFalse()
-        ->and($rows['pocketbase']['meet'])->toBe('unverified')
+    expect($rows['wordpress']['installed'])->toBeTrue()
+        ->and($rows['wordpress']['host'])->toBe('pocket.example.com')
+        ->and($rows['wordpress']['verified'])->toBeFalse()
+        ->and($rows['wordpress']['meet'])->toBe('unverified')
         ->and($rows['stalwart']['installed'])->toBeFalse()
         ->and($rows['stalwart']['verified'])->toBeFalse()
         ->and($rows['stalwart']['sso'])->toBe('unverified');
@@ -417,7 +417,7 @@ test('tool:list maps legacy registered tools to canonical tools with multi-categ
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'twenty', 'instance' => 'crm-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'crm.luchtech.dev'],
+                ['tool' => 'outline', 'instance' => 'docs-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'docs.luchtech.dev'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -427,20 +427,16 @@ test('tool:list maps legacy registered tools to canonical tools with multi-categ
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $twentyRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'twenty'))[0] ?? null;
+    $outlineRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'outline'))[0] ?? null;
 
-    expect($twentyRow)->not->toBeNull()
-        ->and($twentyRow['installed'])->toBeTrue()
-        ->and($twentyRow['brand'])->toBe('Twenty [crm-luchtech-dev]')
-        ->and($twentyRow['categories'])->toContain('communication')
-        ->and($twentyRow['categories'])->toContain('productivity')
-        ->and($twentyRow['categories'])->toContain('backend')
-        ->and($twentyRow['tagline'])->toBe('CRM & Customer Management')
-        ->and($twentyRow['stack'])->toBe(['Twenty App', 'Worker'])
-        ->and($twentyRow['name'])->toBe('Twenty')
-        ->and($twentyRow['logo'])->toBe('twenty')
-        ->and($twentyRow['paid'])->toBeFalse()
-        ->and($twentyRow['categories'])->toContain('database');
+    expect($outlineRow)->not->toBeNull()
+        ->and($outlineRow['installed'])->toBeTrue()
+        ->and($outlineRow['brand'])->toBe('Outline [docs-luchtech-dev]')
+        ->and($outlineRow['categories'])->toBe(['productivity', 'communication'])
+        ->and($outlineRow['tagline'])->toBe('Team Wiki & Knowledge Base')
+        ->and($outlineRow['name'])->toBe('Outline')
+        ->and($outlineRow['logo'])->toBe('outline')
+        ->and($outlineRow['paid'])->toBeFalse();
 });
 
 test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and invalid single-instance entries', function (): void {
@@ -552,12 +548,12 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'pocketbase', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
-                ['tool' => 'pocketbase', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
-                ['tool' => 'pocketbase', 'instance' => null, 'host' => null],
+                ['tool' => 'wordpress', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
+                ['tool' => 'wordpress', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
+                ['tool' => 'wordpress', 'instance' => null, 'host' => null],
             ])),
         ),
-        '*get deployment -n larakube-shared*' => Process::result(output: "pocketbase-pocket-test-1\npocketbase-pocket-test-2"),
+        '*get deployment -n larakube-shared*' => Process::result(output: "wordpress-pocket-test-1\nwordpress-pocket-test-2"),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -567,10 +563,10 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
 
     expect($exit)->toBe(0);
 
-    $pocketbaseRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'pocketbase' && $r['installed']));
-    expect($pocketbaseRows)->toHaveCount(2)
-        ->and(array_column($pocketbaseRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
-        ->and(array_column($pocketbaseRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
+    $wordpressRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'wordpress' && $r['installed']));
+    expect($wordpressRows)->toHaveCount(2)
+        ->and(array_column($wordpressRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
+        ->and(array_column($wordpressRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
 });
 
 test('every tool row carries the fields its install form asks, installed or not', function (): void {
@@ -642,7 +638,7 @@ test('app:list command alias executes identically to tool:list', function (): vo
 
     expect($exit)->toBe(0)
         ->and($output)->toBeArray()
-        ->and(collect($output)->pluck('tool'))->toContain('outline', 'pocketbase');
+        ->and(collect($output)->pluck('tool'))->toContain('outline', 'wordpress');
 });
 
 test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (): void {
@@ -659,7 +655,7 @@ test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (
 
     expect($exit)->toBe(0);
     $matrixRow = collect($output)->firstWhere('tool', 'matrix');
-    $pocketRow = collect($output)->firstWhere('tool', 'pocketbase');
+    $pocketRow = collect($output)->firstWhere('tool', 'wordpress');
 
     expect($matrixRow['meet'])->toBe('wired')
         ->and($pocketRow['meet'])->toBe('N/A');
@@ -669,12 +665,12 @@ test('tool:list reports a row paused when its Deployment is scaled to zero with 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'pocketbase', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'wordpress', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
                 ['metadata' => ['name' => 'windmill-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
-                ['metadata' => ['name' => 'pocketbase-data-example-com'], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'wordpress-data-example-com'], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -685,7 +681,7 @@ test('tool:list reports a row paused when its Deployment is scaled to zero with 
 
     expect($exit)->toBe(0);
     $windmillRow = collect($output)->firstWhere('tool', 'windmill');
-    $pocketRow = collect($output)->firstWhere('tool', 'pocketbase');
+    $pocketRow = collect($output)->firstWhere('tool', 'wordpress');
 
     expect($windmillRow['paused'])->toBeTrue()
         ->and($pocketRow['paused'])->toBeFalse();

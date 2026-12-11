@@ -28,7 +28,6 @@ use App\Traits\VerifiesKubernetesRollout;
 use Illuminate\Support\Str;
 
 use function Laravel\Prompts\select;
-use function Laravel\Prompts\text;
 
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -83,35 +82,6 @@ abstract class WordpressInitCommand extends AbstractToolInitCommand
         $oidcSecretName = $names->secret(SecretKind::OIDC);
         $deployName = $names->deployment();
         $labels = $names->labels();
-
-        foreach (['pocketbase', 'directus'] as $otherEngine) {
-            $otherTool = $otherEngine === 'pocketbase' ? ClusterTool::POCKETBASE : ClusterTool::DIRECTUS;
-            $otherNames = ToolInstance::forInstance($otherTool, $instance, $otherEngine);
-            if ($this->deploymentExists($kubectl, $ns, $otherNames->deployment())) {
-                $otherLabel = $otherEngine === 'pocketbase' ? 'PocketBase' : 'Directus';
-                if ($this->cannotPrompt()) {
-                    $this->laraKubeError("Host '{$host}' is already in use by {$otherLabel}. Pass a different --domain or remove {$otherLabel} first with 'larakube {$otherEngine}:remove --domain={$host}'.");
-
-                    return 1;
-                }
-
-                $this->laraKubeWarn("Host '{$host}' is already in use by {$otherLabel}.");
-                $newHost = text(
-                    label: 'What host should WordPress use instead?',
-                    placeholder: 'e.g. data2.example.com',
-                    required: true,
-                );
-                $host = $this->sanitizeDomainInput($newHost);
-                $instance = $this->resolveInstanceForDomain($kubectl, ClusterTool::WORDPRESS, $host);
-                $names = ToolInstance::forInstance(ClusterTool::WORDPRESS, $instance, $engine);
-                $secretName = $names->secret();
-                $smtpSecretName = $names->secret(SecretKind::SMTP);
-                $oidcSecretName = $names->secret(SecretKind::OIDC);
-                $deployName = $names->deployment();
-                $labels = $names->labels();
-                break;
-            }
-        }
 
         $secret = $this->readDataSecret($kubectl, $ns, 'secret', $instance, $engine) ?? Str::uuid()->toString();
         $key = $this->readDataSecret($kubectl, $ns, 'key', $instance, $engine) ?? Str::uuid()->toString();
@@ -256,17 +226,12 @@ abstract class WordpressInitCommand extends AbstractToolInitCommand
         return 0;
     }
 
-    protected function deploymentExists(string $kubectl, string $namespace, string $deployment): bool
-    {
-        return Kubectl::fromPrefix($kubectl)->hasDeployment($namespace, $deployment);
-    }
-
     protected function resolveEnvironment(): string
     {
         return $this->resolveToolEnvironment(ClusterTool::WORDPRESS);
     }
 
-    /** Resolve the admin email for a Data tool (Directus / PocketBase / WordPress) */
+    /** Resolve the admin email for WordPress. */
     protected function resolveAdminEmail(string $host, string $toolLabel): string
     {
         $parts = explode('.', $host);

@@ -1923,7 +1923,7 @@ class ConfigData extends Data
     public function getAllPublicEnvironmentVariables(string $environment = 'local'): array
     {
         // A static site's environment is ONLY what its bundler compiles in —
-        // VITE_/PUBLIC_/NEXT_PUBLIC_ vars, written by data:wire. Everything
+        // VITE_/PUBLIC_/NEXT_PUBLIC_ vars. Everything
         // below is Laravel's: APP_URL, ASSET_URL, MAIL_*, and the APP_ENV /
         // APP_DEBUG safeguards that exist because Laravel keys isProduction()
         // on them. None of it is read by Vite, by Caddy, or by the bundle, so

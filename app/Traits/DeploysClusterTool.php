@@ -565,9 +565,6 @@ trait DeploysClusterTool
 
         $deploymentName = $tool->deploymentName($instance === '' ? null : $instance);
         $ingressName = $instance === '' ? ($service?->value ?? $tool->value) : "{$tool->value}-{$instance}";
-        if ($tool === ClusterTool::POCKETBASE) {
-            $ingressName = "{$deploymentName}-ingress";
-        }
 
         $manifest = view($view, [
             'host' => $primaryHost,

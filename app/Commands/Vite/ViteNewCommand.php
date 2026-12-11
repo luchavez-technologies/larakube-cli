@@ -82,9 +82,7 @@ class ViteNewCommand extends Command
         $config->setIsScaffolding(true);
         $config->hsts = ! $this->option('no-hsts');
 
-        // No PocketBase/Directus variables are seeded. A landing page has no
-        // backend, and `larakube data:wire` exists to add them on demand — a
-        // scaffold must never imply a service the cluster may not be running.
+        // No backend variables are seeded: a scaffold must never imply a service the cluster may not run.
         $this->withSpin('Orchestrating infrastructure manifests...', function () use ($config): void {
             $this->orchestrateProjectScaffolding($config, installFeatures: false, buildImage: false);
         });
@@ -98,8 +96,7 @@ class ViteNewCommand extends Command
         $this->line("  <fg=yellow>cd {$appName} && larakube up</>");
         $this->line("  <fg=gray>Then open</> <fg=blue>https://{$host}</>");
         $this->newLine();
-        $this->line('  <fg=gray>Optional — connect a backend:</>  <fg=yellow>larakube data:wire</>');
-        $this->line('  <fg=gray>Ready to deploy?</>                <fg=yellow>larakube env production</>');
+        $this->line('  <fg=gray>Ready to deploy?</>  <fg=yellow>larakube env production</>');
         $this->newLine();
         $this->renderStarPrompt();
 

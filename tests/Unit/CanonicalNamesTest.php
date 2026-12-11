@@ -42,10 +42,10 @@ test('every Cluster Tool is on the canonical naming, so a new one has to choose 
 });
 
 test('a Cluster Tool manifest pack takes its names from ToolInstance', function (): void {
-    // Hand-built names are how init and remove drift apart. Pocketbase/directus/wordpress (names passed in by
-    // their init) and `external-dns` (keyed by zone group) are the only packs that do not read it.
-    $exempt = ['external-dns', 'pocketbase', 'directus', 'wordpress'];
-    $packs = ['matrix', 'twenty', 'headlamp', 'penpot', 'ocis', 'glitchtip', 'windmill', 'forgejo', 'stalwart',
+    // Hand-built names are how init and remove drift apart. WordPress (names passed in by its init)
+    // and `external-dns` (keyed by zone group) are the only packs that do not read it.
+    $exempt = ['external-dns', 'wordpress'];
+    $packs = ['matrix', 'headlamp', 'penpot', 'ocis', 'windmill', 'forgejo', 'stalwart',
         'livekit', 'grafana', 'outline', 'sendrec', 'openbao', 'teable', 'documenso', 'zitadel',
         'netbird', 'bulwark', ...$exempt];
 

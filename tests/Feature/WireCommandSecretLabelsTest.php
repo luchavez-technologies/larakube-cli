@@ -64,18 +64,18 @@ test('mail:wire labels the cached Stalwart sender Secret and target SMTP Secret'
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
             ['tool' => 'stalwart', 'host' => 'mail.example.com', 'instance' => 'mail-example-com'],
-            ['tool' => 'directus', 'host' => 'cms.example.com', 'instance' => 'cms-example-com'],
+            ['tool' => 'wordpress', 'host' => 'cms.example.com', 'instance' => 'cms-example-com'],
         ]))),
         '*get secret stalwart-sender-mail-example-com*' => Process::result(output: ''),
-        '*get deployment directus-cms-example-com*' => Process::result(output: 'directus-cms-example-com 1/1'),
+        '*get deployment wordpress-cms-example-com*' => Process::result(output: 'wordpress-cms-example-com 1/1'),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart-mail-example-com 1/1'),
         '*exec deploy/stalwart-mail-example-com*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
         '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/directus-cms-example-com*' => Process::result(output: 'updated'),
-        '*rollout restart deployment/directus-cms-example-com*' => Process::result(output: 'restarted'),
+        '*set env deployment/wordpress-cms-example-com*' => Process::result(output: 'updated'),
+        '*rollout restart deployment/wordpress-cms-example-com*' => Process::result(output: 'restarted'),
     ]);
 
-    $this->artisan('mail:wire local --tool=directus --sender=noreply@example.com --app-password=secret')
+    $this->artisan('mail:wire local --tool=wordpress --sender=noreply@example.com --app-password=secret')
         ->assertExitCode(0);
 
     Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
@@ -84,8 +84,8 @@ test('mail:wire labels the cached Stalwart sender Secret and target SMTP Secret'
         && ($secret['labels'][Labels::INSTANCE] ?? null) === 'mail-example-com');
 
     Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
-        && $secret['name'] === 'directus-smtp-cms-example-com'
-        && ($secret['labels'][Labels::TOOL] ?? null) === ClusterTool::DIRECTUS->value
+        && $secret['name'] === 'wordpress-smtp-cms-example-com'
+        && ($secret['labels'][Labels::TOOL] ?? null) === ClusterTool::WORDPRESS->value
         && ($secret['labels'][Labels::INSTANCE] ?? null) === 'cms-example-com');
 });
 
