@@ -185,6 +185,9 @@ Declarative per-app backup declaration (matching `cli/plans/active/backup-per-to
 ### `access`
 What `tool:show` and Cloud display after install (`url`, `username`, `password_secret: { name, key }`, `notes`).
 
+### `license`
+Optional `{ name, url }` naming the app's own licence; `url` must be https. LaraKube Cloud shows it on the app card ("Free to use under …"). The CLI ignores it. Whether Cloud may charge for an app is not set here: apps whose licence forbids it are listed in Cloud's code (`AccessResolver::ALWAYS_FREE`), so no package edit can make them paid.
+
 ### `manifests`
 Ordered list of YAML template files or strategic-merge fragments rendered by `ManifestRenderer`:
 
