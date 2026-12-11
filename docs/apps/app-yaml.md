@@ -89,10 +89,43 @@ Migrating any app to data requires auditing all upstream env vars into Layer 1 (
 Secrets automatically generated and stored in `${name}-credentials` (synced to OpenBao when available):
 
 - `name`: secret key inside `${name}-credentials` (e.g. `encryption-key`, `db-password`).
-- `kind`: `password | hex | base64 | rsa | uuid | argon2id | pkcs12 | random_string`.
-- `length`: byte/char length (applicable to string/random/hex/base64 kinds).
-- `hash_of`: source key when `kind: argon2id`.
+- `kind`: one of the kinds below.
+- `length`: byte/char length (applicable to string/random/hex/base64/prefixed_token kinds).
 - `reuse_existing`: boolean, defaults to `true` (never regenerates existing keys on re-run/adopt).
+- `when`: an expression; the secret is only made when it is true.
+
+**Independent kinds:**
+- `password`, `random_string`, `hex`, `base64`, `uuid`.
+- `rsa`: a 2048-bit RSA private key (PEM).
+- `pkcs12`: a self-signed PKCS#12 bundle.
+- `ec_keypair`: an EC P-256 private key as a JWK (`kty`, `crv`, `x`, `y`, `d`, plus a random `kid`).
+- `prefixed_token`: `prefix` plus `length` (default 22) random base64url characters. With `checksum_salt`, an underscore and a checksum follow: base64url(sha256("<salt>|<prefix><random>")), cut to `checksum_length` (default 8).
+
+**Derived kinds** are made from other secrets of the same app, which must be declared above them. A derived value is remade whenever a secret it comes from is remade, so tokens never stay signed with a key that is gone.
+- `argon2id`: a hash of `hash_of`.
+- `jwt`: a token with `claims` plus `iat` and `exp` (`ttl_days`, default 1825). `alg: HS256` (default) signs with `signed_with` as a plain secret; `alg: ES256` signs with an `ec_keypair` and puts its `kid` in the header.
+- `jwks`: a JSON Web Key set built from the `ec_keypair` secrets in `keys`, plus any plain secrets in `symmetric` as `oct` HS256 keys. `private: true` includes the private part (for the service that signs); otherwise only the public part. `shape: set` (default) gives `{"keys": [...]}`, `shape: list` the bare array.
+
+```yaml
+secrets:
+  - name: jwt-secret
+    kind: base64
+    length: 30
+  - name: anon-key
+    kind: jwt
+    signed_with: jwt-secret
+    claims: { role: anon, iss: supabase }
+  - name: signing-key
+    kind: ec_keypair
+  - name: jwt-jwks
+    kind: jwks
+    keys: [signing-key]
+    symmetric: [jwt-secret]
+  - name: publishable-key
+    kind: prefixed_token
+    prefix: sb_publishable_
+    checksum_salt: supabase-self-hosted
+```
 
 ### `requires`
 Cluster backing services provisioned before applying manifests:
@@ -185,6 +218,26 @@ Declarative per-app backup declaration (matching `cli/plans/active/backup-per-to
 ### `access`
 What `tool:show` and Cloud display after install (`url`, `username`, `password_secret: { name, key }`, `notes`).
 
+### `files`
+Folders people may manage on one of the app's volumes, by set name. LaraKube Cloud's app pages use them (for Supabase's Edge Functions, say), through `app:files:list`, `app:files:push` and `app:files:remove`.
+
+```yaml
+files:
+  functions:
+    component: functions        # whose Deployment holds the folder (default: the primary component)
+    container: functions        # default: the component's name
+    path: /home/deno/functions  # absolute, not /
+    restart: functions          # restarted after each change (default: component)
+    max_size_mb: 20             # default 20; app:files:push --max-size-mb= overrides it
+    protected: [main]           # folders the app owns: never listed, replaced or deleted
+    url: https://${host}/functions/v1/${folder}   # optional, shown next to each folder
+```
+
+- **Folder names** use letters, numbers, `-` and `_`.
+- **A push replaces each folder whole**, so files deleted locally go on the server too.
+- **A push takes** a local folder, a zip or tar archive (gzipped or not), or with `--url` and `--sha256` an https download that must match its checksum.
+- **Archives are refused** if they hold links, absolute paths or `..`, or exceed the size limit. Downloads are cut off as soon as they pass it.
+
 ### `license`
 Optional `{ name, url }` naming the app's own licence; `url` must be https. LaraKube Cloud shows it on the app card ("Free to use under …"). The CLI ignores it. Whether Cloud may charge for an app is not set here: apps whose licence forbids it are listed in Cloud's code (`AccessResolver::ALWAYS_FREE`), so no package edit can make them paid.
 
@@ -242,7 +295,9 @@ All interpolated scalar values are YAML-escaped by `ManifestRenderer`.
    `Deployment`, `StatefulSet`, `Service`, `Ingress`, `ConfigMap`, `Secret`, `PersistentVolumeClaim`, `Job`, `CronJob`, `ServiceAccount`, `Role`, `RoleBinding`, `NetworkPolicy`, `PodDisruptionBudget`, `HorizontalPodAutoscaler`.
 7. Any primary app `Deployment` or `StatefulSet` missing `${custom_env_configmap}` and `${custom_env_secret}` in `envFrom` (ordered after `${defaults_configmap}` when defaults are declared).
 8. Any key declared in `settings` or `env` (Layer 1 tunable defaults) also defined inline in `containers[].env:` (which would silently shadow Layer 2 user overrides in Kubernetes).
-9. Hardcoded Plex cluster hostnames (`*.svc.cluster.local`) in manifests when `requires.<service>` is declared (must use `${requires.<service>.*}` so apps can rebind cleanly to external managed services such as AWS RDS with TLS).
+9. A `secrets:` entry with an unknown kind, a duplicate name, or a derived kind whose sources are missing, declared later, or of the wrong kind (an ES256 `jwt` or a `jwks` key that is not an `ec_keypair`).
+10. A `files:` set naming an unknown component, a path that is not absolute (or is `/`), a size limit under 1, or an invalid folder name.
+11. Hardcoded Plex cluster hostnames (`*.svc.cluster.local`) in manifests when `requires.<service>` is declared (must use `${requires.<service>.*}` so apps can rebind cleanly to external managed services such as AWS RDS with TLS).
 
 ---
 

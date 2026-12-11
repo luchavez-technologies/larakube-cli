@@ -65,9 +65,139 @@ final class AppSchema
 
         $this->validateMetadata($spec, $community, $requireDigests, $errors);
         $this->validateOidcWiring($spec, $errors);
+        $this->validateSecretDeclarations($spec, $errors);
+        $this->validateFileSets($spec, $errors);
         $this->validateManifests($spec, $community, $errors);
 
         return new ValidationResult($errors, $warnings);
+    }
+
+    /**
+     * Each `files:` set names a declared component (and restart component), an absolute path, a
+     * positive size limit and valid protected folder names.
+     *
+     * @param  list<string>  $errors
+     */
+    private function validateFileSets(AppSpec $spec, array &$errors): void
+    {
+        $components = array_map(fn ($c): string => (string) (is_array($c) ? ($c['name'] ?? '') : $c), $spec->components);
+
+        foreach ($spec->files as $name => $def) {
+            $label = "Folder set '{$name}'";
+            if (! is_string($name) || preg_match(AppFileSets::FOLDER_PATTERN, $name) !== 1) {
+                $errors[] = 'Folder set names use letters, numbers, - and _.';
+
+                continue;
+            }
+            if (! is_array($def)) {
+                $errors[] = "{$label} must be a map.";
+
+                continue;
+            }
+
+            foreach (['component', 'restart'] as $key) {
+                $value = $def[$key] ?? null;
+                if ($value !== null && ! in_array((string) $value, $components, true)) {
+                    $errors[] = "{$label} {$key} '{$value}' is not one of the app's components.";
+                }
+            }
+
+            $path = (string) ($def['path'] ?? '');
+            if (! str_starts_with($path, '/') || str_contains($path, '..') || rtrim($path, '/') === '') {
+                $errors[] = "{$label} needs an absolute path inside the container, not '/'.";
+            }
+
+            if (isset($def['max_size_mb']) && (! is_int($def['max_size_mb']) || $def['max_size_mb'] < 1)) {
+                $errors[] = "{$label} max_size_mb must be a whole number of at least 1.";
+            }
+
+            foreach ((array) ($def['protected'] ?? []) as $folder) {
+                if (! is_string($folder) || preg_match(AppFileSets::FOLDER_PATTERN, $folder) !== 1) {
+                    $errors[] = "{$label} protected folders use letters, numbers, - and _.";
+                }
+            }
+
+            if (isset($def['url']) && (! is_string($def['url']) || ! str_starts_with($def['url'], 'https://') || ! str_contains($def['url'], '${folder}'))) {
+                $errors[] = "{$label} url must be an https address containing \${folder}.";
+            }
+        }
+    }
+
+    /**
+     * Every `secrets:` entry names a known kind, and a derived kind (argon2id, jwks, jwt) names
+     * secrets declared before it, of the kind it needs.
+     *
+     * @param  list<string>  $errors
+     */
+    private function validateSecretDeclarations(AppSpec $spec, array &$errors): void
+    {
+        $declared = [];
+        foreach ($spec->secrets as $i => $def) {
+            $name = (string) ($def['name'] ?? $def['key'] ?? '');
+            $kind = (string) ($def['kind'] ?? 'password');
+            $label = $name !== '' ? "Secret '{$name}'" : 'Secret #'.($i + 1);
+
+            if ($name === '') {
+                $errors[] = "{$label} has no name.";
+
+                continue;
+            }
+            if (isset($declared[$name])) {
+                $errors[] = "{$label} is declared twice.";
+            }
+            if (! in_array($kind, AppSecretGenerator::KINDS, true)) {
+                $errors[] = "{$label} has unsupported kind '{$kind}'. Use one of: ".implode(', ', AppSecretGenerator::KINDS).'.';
+
+                continue;
+            }
+
+            foreach (AppSecretGenerator::sourcesOf($def) as $source) {
+                if (! isset($declared[$source])) {
+                    $errors[] = "{$label} ({$kind}) uses '{$source}', which must be declared before it.";
+                }
+            }
+
+            if ($kind === 'prefixed_token' && (! is_string($def['prefix'] ?? null) || $def['prefix'] === '')) {
+                $errors[] = "{$label} (prefixed_token) needs a prefix.";
+            }
+
+            if ($kind === 'argon2id' && AppSecretGenerator::sourcesOf($def) === []) {
+                $errors[] = "{$label} (argon2id) needs hash_of.";
+            }
+
+            if ($kind === 'jwt') {
+                $alg = strtoupper((string) ($def['alg'] ?? 'HS256'));
+                $signer = (string) ($def['signed_with'] ?? '');
+                if (! in_array($alg, ['HS256', 'ES256'], true)) {
+                    $errors[] = "{$label} (jwt) has alg '{$alg}'. Use HS256 or ES256.";
+                }
+                if ($signer === '') {
+                    $errors[] = "{$label} (jwt) needs signed_with.";
+                } elseif (isset($declared[$signer]) && ($declared[$signer] === 'ec_keypair') !== ($alg === 'ES256')) {
+                    $errors[] = "{$label} (jwt): ES256 is signed with an ec_keypair secret, HS256 with any other.";
+                }
+                if (isset($def['claims']) && ! is_array($def['claims'])) {
+                    $errors[] = "{$label} (jwt) claims must be a map.";
+                }
+            }
+
+            if ($kind === 'jwks') {
+                $keys = array_map('strval', (array) ($def['keys'] ?? []));
+                if ($keys === []) {
+                    $errors[] = "{$label} (jwks) needs at least one key in keys.";
+                }
+                foreach ($keys as $key) {
+                    if (isset($declared[$key]) && $declared[$key] !== 'ec_keypair') {
+                        $errors[] = "{$label} (jwks) lists '{$key}' in keys, which is not an ec_keypair.";
+                    }
+                }
+                if (! in_array($def['shape'] ?? 'set', ['set', 'list'], true)) {
+                    $errors[] = "{$label} (jwks) shape must be set or list.";
+                }
+            }
+
+            $declared[$name] = $kind;
+        }
     }
 
     /**

@@ -29,6 +29,7 @@ final readonly class AppSpec
      * @param  array<string, mixed>  $access
      * @param  list<array<string, mixed>>  $manifests
      * @param  list<array<string, mixed>>  $exceptions
+     * @param  array<string, array<string, mixed>>  $files  Folder sets people may manage on a volume, by name.
      */
     public function __construct(
         public int $schema,
@@ -60,6 +61,7 @@ final readonly class AppSpec
         public array $exceptions,
         public string $rawYaml,
         public ?string $directory = null,
+        public array $files = [],
     ) {}
 
     public static function fromDirectory(string $directory): self
@@ -142,6 +144,7 @@ final readonly class AppSpec
             manifests: self::listOfMaps($parsed['manifests'] ?? []),
             exceptions: self::listOfMaps($parsed['exceptions'] ?? []),
             rawYaml: $yaml,
+            files: (array) ($parsed['files'] ?? []),
             directory: $directory !== null ? rtrim($directory, '/') : null,
         );
     }

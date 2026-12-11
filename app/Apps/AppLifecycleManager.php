@@ -207,6 +207,10 @@ final class AppLifecycleManager
                 continue;
             }
             $toDelete[] = new ResourceRef($kind, $ref['name'], $ref['namespace']);
+
+            if (! $keepData && $kind === 'StatefulSet') {
+                array_push($toDelete, ...$this->statefulSetClaims($kubectl, $ref['namespace'], $ref['name']));
+            }
         }
 
         if ($specConfigMap !== null && $specConfigMap !== '') {
@@ -472,6 +476,34 @@ final class AppLifecycleManager
     {
         $kubectl->delete(new ResourceRef('Secret', $spec->tokenName($capability, $instance), $namespace));
         $this->restartComponents($kubectl, $spec, $instance, $namespace);
+    }
+
+    /**
+     * The volumes a StatefulSet's volumeClaimTemplates made (`<template>-<statefulset>-<n>`).
+     * Kubernetes creates them, so they are never among the applied resources and would outlive
+     * the app, leaving old data (and its old passwords) for the next install to trip over.
+     *
+     * @return list<ResourceRef>
+     */
+    private function statefulSetClaims(Kubectl $kubectl, string $namespace, string $name): array
+    {
+        $templates = (array) ($kubectl->get(new ResourceRef('StatefulSet', $name, $namespace))['spec']['volumeClaimTemplates'] ?? []);
+        $prefixes = array_filter(array_map(fn ($t): string => (string) (is_array($t) ? ($t['metadata']['name'] ?? '') : ''), $templates));
+        if ($prefixes === []) {
+            return [];
+        }
+
+        $claims = [];
+        foreach ($kubectl->list('PersistentVolumeClaim', $namespace) as $pvc) {
+            $pvcName = (string) ($pvc['metadata']['name'] ?? '');
+            foreach ($prefixes as $template) {
+                if (preg_match('/^'.preg_quote("{$template}-{$name}-", '/').'\d+$/', $pvcName) === 1) {
+                    $claims[] = new ResourceRef('PersistentVolumeClaim', $pvcName, $namespace);
+                }
+            }
+        }
+
+        return $claims;
     }
 
     /**

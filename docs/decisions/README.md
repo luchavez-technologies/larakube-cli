@@ -66,3 +66,4 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0048](0048-apps-are-data.md) | Apps are data: data-only signed app releases replace per-app PHP enums, vendors, Blade views, and lifecycle commands | Accepted |
 | [0051](0051-laravel-go-and-rust.md) | Laravel applications use PHP, Go, or Rust; the Laravel CLI scaffolds all three | Accepted |
 | [0052](0052-one-owner-per-database-login.md) | Every database login has one owner (OpenBao or a cluster Secret); one service creates, rotates, delivers and checks it | Accepted |
+| [0053](0053-app-specific-features-as-generic-package-blocks.md) | App-specific features become generic package blocks: signing secret kinds (`ec_keypair`, `jwt`, `jwks`, `prefixed_token`) and `files:` with `app:files:*`; app pages live in LaraKube Cloud | Accepted |
