@@ -8,6 +8,7 @@ return [
 
     'trusted_keys' => [
         'production-2026-11' => 'g7nQmcMiT3Gas/+VWnJR2PU6nrU5gtPYGJUUm5VG4JE=',
+        'production-2026-12-11' => 'hyZUuTs0Q7YzdwMckl7X+ITiPQvLX01B0gYACDY3jaI=',
     ],
 
     'staging_keys' => [
