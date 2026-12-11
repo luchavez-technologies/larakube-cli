@@ -351,3 +351,40 @@ test('an optional service is applied only when the Commons gave it to the app', 
     expect(rendererEnginesEnv($spec, ['database' => $database]))->not->toHaveKey('S3_BUCKET')
         ->and(rendererEnginesEnv($spec, ['database' => $database, 's3' => ['source' => 'commons', 'bucket' => 'metrics-storage-bi-example-com']])['S3_BUCKET'])->toBe('metrics-storage-bi-example-com');
 });
+
+test('$${...} renders as a literal ${...} and passes validation, while ${...} placeholders still resolve', function (): void {
+    $appYaml = <<<'YAML'
+schema: 1
+name: Literal
+slug: literal
+version: 1.0.0
+category: devops
+description: Literal escape app
+images:
+  app:
+    repository: example/literal
+    tag: 1.0.0
+components:
+  - name: literal
+manifests:
+  - file: manifests/shared.yaml
+YAML;
+    $config = <<<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${name}-files
+  namespace: ${namespace}
+data:
+  entrypoint.sh: |
+    export URL="https://$${HOST}/x"
+    echo "${host}"
+YAML;
+    $spec = makeRendererTestApp($appYaml, ['manifests/shared.yaml' => $config]);
+
+    $rendered = (new ManifestRenderer)->render($spec, new RenderContext(host: 'lit.example.com', instance: 'lit-example-com', environment: 'production'));
+    $script = collect($rendered->documents)->firstWhere('kind', 'ConfigMap')['data']['entrypoint.sh'];
+
+    expect($script)->toBe("export URL=\"https://\${HOST}/x\"\necho \"lit.example.com\"")
+        ->and(implode("\n", (new App\Apps\AppSchema)->validate($spec, requireDigests: false)->errors))->not->toContain('placeholder');
+});

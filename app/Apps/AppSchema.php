@@ -374,6 +374,8 @@ final class AppSchema
      */
     private function validatePlaceholders(string $raw, string $file, array &$errors): void
     {
+        // `$${...}` is a literal `${...}` in the output, not a placeholder.
+        $raw = str_replace('$${', '', $raw);
         if (preg_match_all('/\$\{([^}]*)\}/', $raw, $matches) === false) {
             return;
         }

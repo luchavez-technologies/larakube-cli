@@ -280,6 +280,8 @@ Only these placeholders are recognized by `ManifestRenderer`; any unknown placeh
 
 All interpolated scalar values are YAML-escaped by `ManifestRenderer`.
 
+**A literal `${`:** write `$${...}`. It renders as `${...}` and is not checked as a placeholder. It's for files shipped inside a ConfigMap that use the same syntax themselves: shell and envsubst variables, JavaScript template strings.
+
 ---
 
 ## 5. Validator Refusals (`AppSchema`)

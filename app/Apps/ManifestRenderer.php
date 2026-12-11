@@ -15,6 +15,9 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class ManifestRenderer
 {
+    /** Stands in for a `$${` (a literal `${` in the output) while placeholders are replaced. */
+    private const string LITERAL_MARK = "\0larakube-literal-dollar-brace\0";
+
     public function __construct(
         private readonly ExpressionEvaluator $evaluator = new ExpressionEvaluator,
     ) {}
@@ -426,11 +429,26 @@ final class ManifestRenderer
     }
 
     /**
+     * `$${...}` is written out as a literal `${...}`, for files shipped inside a ConfigMap that use
+     * the same syntax themselves (shell, envsubst, JavaScript template strings).
+     *
      * @param  array<string, string>  $placeholders
      * @param  array<string, string>  $labels
      * @param  array<string, string>  $annotations
      */
     private function interpolate(string $raw, array $placeholders, array $labels, array $annotations): string
+    {
+        $marked = str_replace('$${', self::LITERAL_MARK, $raw);
+
+        return str_replace(self::LITERAL_MARK, '${', $this->interpolatePlaceholders($marked, $placeholders, $labels, $annotations));
+    }
+
+    /**
+     * @param  array<string, string>  $placeholders
+     * @param  array<string, string>  $labels
+     * @param  array<string, string>  $annotations
+     */
+    private function interpolatePlaceholders(string $raw, array $placeholders, array $labels, array $annotations): string
     {
         $withMaps = preg_replace_callback(
             '/^([ \t]*)\$\{(labels_yaml|ingress\.annotations_yaml)\}[ \t]*$/m',
