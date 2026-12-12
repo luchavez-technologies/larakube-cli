@@ -2,16 +2,15 @@
 
 namespace App\Apps;
 
-use LaraKube\AppSchema\Vocabulary;
-
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use App\Support\Jose;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use RuntimeException;
 use LaraKube\AppSchema\AppSpec;
 use LaraKube\AppSchema\ExpressionEvaluator;
+use LaraKube\AppSchema\Vocabulary;
+use RuntimeException;
 
 /**
  * Idempotently ensures declared `app.yaml` secrets inside `{name}-credentials`,

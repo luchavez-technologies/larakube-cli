@@ -1,9 +1,9 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
+use LaraKube\AppSchema\AppSpec;
 use Tests\Support\FakeKubectl;
 
 test('AppSpecStore saves and loads per-instance spec ConfigMap while stripping secret inputs', function (): void {

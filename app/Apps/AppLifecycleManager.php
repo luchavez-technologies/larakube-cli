@@ -8,9 +8,9 @@ use App\Services\ToolRegistry;
 use App\Support\Labels;
 use Closure;
 use InvalidArgumentException;
-use RuntimeException;
 use LaraKube\AppSchema\AppSchema;
 use LaraKube\AppSchema\AppSpec;
+use RuntimeException;
 
 /**
  * Orchestrates declarative data-app installation, zero-drift live updates,

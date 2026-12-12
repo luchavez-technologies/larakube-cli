@@ -1,10 +1,10 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;
 use App\Services\GuestSpace;
 use App\Support\Labels;
+use LaraKube\AppSchema\AppSpec;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Yaml\Yaml;
 

@@ -2,11 +2,11 @@
 
 namespace App\Apps;
 
-use LaraKube\AppSchema\Vocabulary;
-
 use App\Services\Kubectl;
 use FilesystemIterator;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\Vocabulary;
 use Phar;
 use PharData;
 use PharFileInfo;
@@ -17,7 +17,6 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 use SplFileInfo;
 use Throwable;
 use ZipArchive;
-use LaraKube\AppSchema\AppSpec;
 
 /**
  * The folders an app lets people manage on one of its volumes, declared under `files:` in app.yaml

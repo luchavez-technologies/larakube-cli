@@ -1,9 +1,9 @@
 <?php
 
 use App\Apps\AppLifecycleManager;
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Services\Kubectl;
+use LaraKube\AppSchema\AppSpec;
 use Tests\Support\FakeKubectl;
 use Tests\Support\FakeToolRegistry;
 

@@ -1,8 +1,8 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\InstalledApp;
 use App\Enums\ClusterTool;
+use LaraKube\AppSchema\AppSpec;
 use Tests\Support\FakeToolRegistry;
 
 test('ToolRegistry manages data app rows by slug alongside built-in ClusterTool rows', function (): void {

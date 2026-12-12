@@ -1,10 +1,10 @@
 <?php
 
-use LaraKube\AppSchema\AppSchema;
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\InstalledDataApps;
 use App\Support\RegistryLogin;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 
 function providesValidate(string $yaml): array
 {

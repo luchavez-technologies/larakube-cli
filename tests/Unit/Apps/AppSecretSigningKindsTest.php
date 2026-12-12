@@ -1,11 +1,11 @@
 <?php
 
-use LaraKube\AppSchema\AppSchema;
 use App\Apps\AppSecretGenerator;
-use LaraKube\AppSchema\AppSpec;
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use App\Support\Jose;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 use Tests\Support\FakeKubectl;
 
 /** An app declaring Supabase's full key set, the way upstream's two key scripts make it. */

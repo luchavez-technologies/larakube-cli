@@ -4,8 +4,8 @@ namespace App\Apps;
 
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
-use RuntimeException;
 use LaraKube\AppSchema\AppSpec;
+use RuntimeException;
 
 /**
  * Resolves OIDC Redirect URIs and discovers external provider endpoints

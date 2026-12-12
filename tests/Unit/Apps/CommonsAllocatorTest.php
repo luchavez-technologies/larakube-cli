@@ -1,6 +1,5 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\Commons\DatabaseHandler;
 use App\Apps\Commons\RedisHandler;
 use App\Apps\Commons\StorageHandler;
@@ -17,6 +16,7 @@ use App\Services\Redis\RedisLogin;
 use App\Services\Storage\StorageLogin;
 use App\Support\Labels;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSpec;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 function commonsAllocatorSpec(string $requires, string $slug = 'photon'): AppSpec

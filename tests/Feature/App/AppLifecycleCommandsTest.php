@@ -1,7 +1,6 @@
 <?php
 
 use App\Apps\AppLifecycleManager;
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\Commons\DatabaseHandler;
 use App\Apps\Commons\RedisHandler;
 use App\Apps\Commons\StorageHandler;
@@ -14,6 +13,7 @@ use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSpec;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Tests\Support\FakeKubectl;
 use Tests\Support\FakeToolRegistry;

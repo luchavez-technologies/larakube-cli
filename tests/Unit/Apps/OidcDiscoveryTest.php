@@ -1,8 +1,8 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\OidcDiscovery;
 use Illuminate\Support\Facades\Http;
+use LaraKube\AppSchema\AppSpec;
 
 test('OidcDiscovery computes redirect URI and discovers provider endpoints', function (): void {
     Http::fake([

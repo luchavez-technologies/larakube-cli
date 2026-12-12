@@ -1,9 +1,9 @@
 <?php
 
 use App\Apps\AppFileSets;
+use App\Services\Kubectl;
 use LaraKube\AppSchema\AppSchema;
 use LaraKube\AppSchema\AppSpec;
-use App\Services\Kubectl;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Tests\Support\FakeKubectl;
 

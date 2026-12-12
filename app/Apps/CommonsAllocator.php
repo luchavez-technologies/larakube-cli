@@ -2,8 +2,6 @@
 
 namespace App\Apps;
 
-use LaraKube\AppSchema\Vocabulary;
-
 use App\Apps\Commons\BrowserHandler;
 use App\Apps\Commons\CommonsHandler;
 use App\Apps\Commons\CommonsRequest;
@@ -15,8 +13,9 @@ use App\Enums\StorageDriver;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use Closure;
-use RuntimeException;
 use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\Vocabulary;
+use RuntimeException;
 
 /**
  * Gives a data app what it declares under `requires` on the Plex Commons: for each service its

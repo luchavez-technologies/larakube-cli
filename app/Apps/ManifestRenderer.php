@@ -8,9 +8,9 @@ use App\Support\Labels;
 use App\Support\VpnPeerRanges;
 use ArrayObject;
 use InvalidArgumentException;
-use Symfony\Component\Yaml\Yaml;
 use LaraKube\AppSchema\AppSpec;
 use LaraKube\AppSchema\ExpressionEvaluator;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * Deterministically renders an AppSpec's manifests, strategic-merge

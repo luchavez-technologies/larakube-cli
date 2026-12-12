@@ -26,7 +26,6 @@ parameters:
     level: 0
     paths:
         - app
-        - packages/app-schema/src
 
     # Suppress KNOWN false-positive / best-practice CATEGORIES by identifier
     # (not a per-line baseline — so editing files never churns it):

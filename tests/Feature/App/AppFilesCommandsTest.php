@@ -1,9 +1,9 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Services\Kubectl;
 use Illuminate\Support\Facades\Http;
+use LaraKube\AppSchema\AppSpec;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Tests\Support\FakeKubectl;
 use Tests\Support\FakeToolRegistry;

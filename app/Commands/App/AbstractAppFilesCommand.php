@@ -3,7 +3,6 @@
 namespace App\Commands\App;
 
 use App\Apps\AppFileSets;
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
@@ -11,6 +10,7 @@ use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
 use LaravelZero\Framework\Commands\Command;
 
 /**

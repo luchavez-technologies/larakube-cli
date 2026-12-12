@@ -1,7 +1,5 @@
 <?php
 
-use LaraKube\AppSchema\AppSchema;
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\Commons\CommonsRequest;
 use App\Apps\Commons\DatabaseHandler;
 use App\Services\Databases\LoginOwner;
@@ -9,6 +7,8 @@ use App\Services\Databases\LoginResult;
 use App\Services\PlexService;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 
 function databaseRolesSpec(string $database): AppSpec
 {

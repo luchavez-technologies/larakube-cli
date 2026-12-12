@@ -3,7 +3,6 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
@@ -15,6 +14,7 @@ use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
 

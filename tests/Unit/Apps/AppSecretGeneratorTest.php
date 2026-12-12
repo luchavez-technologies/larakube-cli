@@ -1,9 +1,9 @@
 <?php
 
 use App\Apps\AppSecretGenerator;
-use LaraKube\AppSchema\AppSpec;
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
+use LaraKube\AppSchema\AppSpec;
 use Tests\Support\FakeKubectl;
 
 test('AppSecretGenerator generates requested kinds and preserves existing values when reuse_existing is true', function (): void {

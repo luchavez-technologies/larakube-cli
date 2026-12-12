@@ -1,6 +1,5 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\Commons\CommonsRequest;
 use App\Apps\Commons\StorageHandler;
 use App\Enums\StorageDriver;
@@ -9,6 +8,7 @@ use App\Services\Databases\LoginResult;
 use App\Services\PlexService;
 use App\Services\Storage\StorageLogin;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSpec;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 /** An app that declares a public bucket and a private one, on the Commons object storage. */

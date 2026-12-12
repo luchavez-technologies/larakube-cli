@@ -1,11 +1,11 @@
 <?php
 
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\CommonsAllocator;
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;
 use App\Services\Kubectl;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSpec;
 
 function browserHandlerSpec(): AppSpec
 {

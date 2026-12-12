@@ -2,13 +2,12 @@
 
 namespace App\Data;
 
-use LaraKube\AppSchema\Vocabulary;
-
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\Vocabulary;
 use LogicException;
 
 /**

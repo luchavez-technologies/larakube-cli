@@ -2,9 +2,9 @@
 
 namespace App\Apps\Commons;
 
-use LaraKube\AppSchema\AppSpec;
 use App\Services\Databases\LoginResult;
 use App\Services\PlexService;
+use LaraKube\AppSchema\AppSpec;
 use RuntimeException;
 
 /** One `requires.<key>` of one data app, and the Commons service chosen to meet it. */

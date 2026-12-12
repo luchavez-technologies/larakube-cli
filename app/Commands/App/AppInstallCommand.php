@@ -3,7 +3,6 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
-use LaraKube\AppSchema\AppSpec;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
 use App\Exceptions\MissingFlagException;
@@ -15,6 +14,7 @@ use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\SyncsClusterSecrets;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
 
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;

@@ -15,6 +15,8 @@
 ## Build order
 
 ### 1. One validator for Cloud and the CLI
+- [x] **The package:** the rules live in [`larakube/app-schema`](https://github.com/luchavez-technologies/larakube-app-schema) (`LaraKube\AppSchema`, built on Spatie's Laravel package skeleton), installed from GitHub (no Packagist). The LaraKube CLI requires it; a rule change is a release of that repo, then a version bump here and in Cloud.
+- [ ] **Cloud:** require the package, validate on save in the release form, and swap the `app.yaml` textarea for Filament's code editor (YAML).
 - Move `AppSchema`, `AppSpec` and their helpers into a small Composer package that both the CLI and Cloud require. The CLI is public, so the package can be too.
 - Cloud's release form calls it before saving a draft and shows every error inline. Cloud's own safety checks stay as an extra layer.
 - Cloud tests: every package in `database/data/apps/` validates. This also catches mistakes in seeded packages.
@@ -75,5 +77,4 @@
 3. **Matrix**, **Stalwart** (ports, setup steps, relay on managed clusters), **NetBird** (ports, then its first-account step).
 
 ## Open questions
-- **The shared validator's home:** a new repo, or a folder in `cli/` published from there?
 - **Which providers get firewall calls first:** DigitalOcean is the only one with a VPS path today.
