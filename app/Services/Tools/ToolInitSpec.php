@@ -152,13 +152,6 @@ final class ToolInitSpec
                 InitOption::force(),
                 InitOption::proxied(),
             ],
-            ClusterTool::ERPNEXT => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for ERPNext (example.com → erpnext.example.com)'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::ZITADEL => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Zitadel (example.com → prefix.example.com)'),
@@ -215,7 +208,6 @@ final class ToolInitSpec
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
             ClusterTool::PENPOT => 'Deploy the Penpot design & prototyping suite into larakube-shared',
             ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
-            ClusterTool::ERPNEXT => 'Deploy ERPNext (open-source accounting & ERP) into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',
         };

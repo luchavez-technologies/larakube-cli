@@ -42,7 +42,6 @@ enum SharedClusterService: string
 
             self::MEET => 'k8s.livekit.ingress',
             self::DESIGN => 'k8s.penpot.ingress',
-            self::ERPNEXT => 'k8s.erpnext.ingress',
         };
     }
 
@@ -119,7 +118,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::MEET, self::DESIGN => false,
             default => true,
         };
     }
@@ -140,7 +139,6 @@ enum SharedClusterService: string
             self::GRAFANA => 'Grafana',
             self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
-            self::ERPNEXT => 'ERPNext',
             self::DRIVE => 'Drive',
             self::MAIL => 'Stalwart',
             self::CHAT => 'Team Chat (Matrix)',
@@ -176,7 +174,6 @@ enum SharedClusterService: string
             self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
-            self::ERPNEXT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ERPNEXT).' -n larakube-shared',
             self::DRIVE => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OCIS).' -n larakube-shared',
             // By label: Stalwart's Deployment is named per instance.
             self::MAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::STALWART).' -n larakube-shared',
@@ -282,7 +279,6 @@ enum SharedClusterService: string
             self::GRAFANA => 'Refreshing Grafana ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
-            self::ERPNEXT => 'Refreshing ERPNext ingress...',
             self::DRIVE => 'Refreshing Drive ingress...',
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
             self::CHAT => 'Refreshing Matrix (Chat) ingress...',
@@ -308,7 +304,6 @@ enum SharedClusterService: string
     case GRAFANA = 'grafana';
     case VPN = 'vpn';
     case SECRETS = 'secrets';
-    case ERPNEXT = 'erpnext';
     case MAIL = 'mail';
     case CHAT = 'chat';
     case SSO = 'sso';

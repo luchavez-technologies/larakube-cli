@@ -3,7 +3,6 @@
 namespace App\Services\Tools;
 
 use App\Commands\Bulwark\BulwarkInitCommand;
-use App\Commands\Erpnext\ErpnextInitCommand;
 use App\Commands\ExternalDns\ExternalDnsInitCommand;
 use App\Commands\Grafana\GrafanaInitCommand;
 use App\Commands\LiveKit\LiveKitInitCommand;
@@ -43,7 +42,6 @@ final class ToolInitCommands
             LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
             GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
-            ErpnextInitCommand::class => new class($tool) extends ErpnextInitCommand {},
             ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
             NetBirdInitCommand::class => new class($tool) extends NetBirdInitCommand {},
             BulwarkInitCommand::class => new class($tool) extends BulwarkInitCommand {},
@@ -67,7 +65,6 @@ final class ToolInitCommands
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
             ClusterTool::PENPOT => PenpotInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
-            ClusterTool::ERPNEXT => ErpnextInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),
         };

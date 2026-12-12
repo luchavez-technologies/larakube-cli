@@ -52,7 +52,6 @@ trait SupportedDriversTrait
         }
 
         return match ($subject) {
-            ClusterTool::ERPNEXT => [DatabaseDriver::MARIADB, DatabaseDriver::MYSQL],
             ClusterTool::MATRIX => [DatabaseDriver::POSTGRESQL],
             ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
             default => DatabaseDriver::cases(),

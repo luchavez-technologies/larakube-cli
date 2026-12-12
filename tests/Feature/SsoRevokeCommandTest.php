@@ -196,7 +196,6 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
     // not just the two the old code hardcoded.
     expect($searchedNames)->toContain('openbao')
         ->and($searchedNames)->toContain('grafana')
-        ->and($searchedNames)->toContain('erpnext')
         ->and($searchedNames)->toContain('grafana')
         ->and($searchedNames)->toContain('penpot-backend')
         ->and($searchedNames)->toContain('LaraKube Shared Tools');

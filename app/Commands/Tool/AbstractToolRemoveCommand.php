@@ -485,8 +485,8 @@ abstract class AbstractToolRemoveCommand extends Command
      */
     /**
      * The Commons engine holding this tool's database: the instance's own engine
-     * when it chose one, else the only relational engine the tool supports (ERPNext
-     * runs on MariaDB alone), else Postgres, where every other Commons tenant lives.
+     * when it chose one, else the only relational engine the tool supports, else
+     * Postgres, where most Commons tenants live.
      */
     protected function commonsDatabaseDriver(?string $engine): DatabaseDriver
     {

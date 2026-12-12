@@ -170,7 +170,6 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     $expectedTrue = [
         ClusterTool::PENPOT,
         ClusterTool::OCIS,
-        ClusterTool::ERPNEXT,
     ];
 
     foreach (ClusterTool::cases() as $tool) {

@@ -85,7 +85,6 @@ test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Webmail, Not
             SharedClusterService::DRIVE,
             SharedClusterService::MEET,
             SharedClusterService::DESIGN,
-            SharedClusterService::ERPNEXT,
         ]);
 
         expect($service->isLocalOnly())->toBe($localOnly)

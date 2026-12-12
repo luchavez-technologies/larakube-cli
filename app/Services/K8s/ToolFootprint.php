@@ -102,7 +102,6 @@ final class ToolFootprint
             ClusterTool::ZITADEL => [['name' => 'zitadel', 'view' => 'k8s.zitadel.zitadel', 'optional' => false]],
             ClusterTool::GRAFANA => [['name' => 'monitoring', 'view' => 'k8s.grafana.shared', 'optional' => false]],
             ClusterTool::OCIS => [['name' => 'ocis', 'view' => 'k8s.ocis.ocis', 'optional' => false]],
-            ClusterTool::ERPNEXT => [['name' => 'erpnext', 'view' => 'k8s.erpnext.erpnext', 'optional' => false]],
             ClusterTool::STALWART => [['name' => 'stalwart', 'view' => 'k8s.stalwart.stalwart', 'optional' => false]],
             ClusterTool::BULWARK => [['name' => 'bulwark', 'view' => 'k8s.bulwark.bulwark', 'optional' => false]],
             ClusterTool::PENPOT => [['name' => 'penpot', 'view' => 'k8s.penpot.shared', 'optional' => false]],

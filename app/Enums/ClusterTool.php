@@ -28,7 +28,6 @@ use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
 use App\Vendors\DnsTool;
-use App\Vendors\ErpnextTool;
 use App\Vendors\MailTool;
 use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
@@ -74,7 +73,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => new OcisTool,
             self::ZITADEL => new SsoTool,
             self::BULWARK => new WebmailTool,
-            self::ERPNEXT => new ErpnextTool,
             self::GRAFANA => new MonitorTool,
             self::LIVEKIT => new MeetTool,
             self::EXTERNAL_DNS => new DnsTool,
@@ -93,7 +91,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
-            self::ERPNEXT => 'ERPNext (Accounting & ERP)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::BULWARK => 'Bulwark (Webmail Client)',
             self::PENPOT => 'Penpot (Design & Prototyping)',
@@ -121,7 +118,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => '🪪',
             self::GRAFANA => '📡',
             self::OCIS => '☁️',
-            self::ERPNEXT => '📒',
             self::STALWART => '✉️',
             self::BULWARK => '📬',
             self::PENPOT => '🎨',
@@ -145,7 +141,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Zitadel',
             self::GRAFANA => 'Grafana',
             self::OCIS => 'oCIS',
-            self::ERPNEXT => 'ERPNext',
             self::STALWART => 'Stalwart',
             self::BULWARK => 'Bulwark',
             self::PENPOT => 'Penpot',
@@ -188,7 +183,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => SharedClusterService::SSO,
             self::GRAFANA => SharedClusterService::GRAFANA,
             self::OCIS => SharedClusterService::DRIVE,
-            self::ERPNEXT => SharedClusterService::ERPNEXT,
             self::STALWART => SharedClusterService::MAIL,
             self::BULWARK => SharedClusterService::WEBMAIL,
             self::PENPOT => SharedClusterService::DESIGN,
@@ -560,7 +554,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'sso',
             self::GRAFANA => 'monitor',
             self::OCIS => 'drive',
-            self::ERPNEXT => null,
             self::STALWART => 'mail',
             self::BULWARK => 'webmail',
             self::PENPOT => 'design',
@@ -594,7 +587,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Identity Provider & SSO',
             self::GRAFANA => 'Metrics & Observability Dashboards',
             self::OCIS => 'Cloud Storage & File Sync',
-            self::ERPNEXT => 'Double-Entry Accounting, Invoicing & ERP',
             self::STALWART => 'All-in-One Mail Server',
             self::BULWARK => 'Webmail Client',
             self::PENPOT => 'Design & Prototyping',
@@ -617,7 +609,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
             self::PENPOT => ['Backend', 'Frontend', 'Exporter'],
             self::LIVEKIT => ['LiveKit Server', 'JWT Auth'],
-            self::ERPNEXT => ['Frontend', 'Backend', 'WebSocket', 'Worker', 'Scheduler'],
             default => [],
         };
     }
@@ -637,7 +628,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
-            self::ERPNEXT => [ToolCategory::PRODUCTIVITY],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
             self::PENPOT => [ToolCategory::PRODUCTIVITY],
@@ -675,13 +665,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'databases' => ['postgresql'],
                 'cache' => ['redis'],
                 'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::ERPNEXT => [
-                'databases' => ['mariadb'],
-                'cache' => ['redis'],
-                'storage' => [],
                 'auth' => ['oidc'],
                 'mail' => ['smtp'],
             ],
@@ -973,7 +956,7 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'grafana-user' => 'Can log in to Grafana (Viewer role)',
             ],
             // Single login-gate role, not admin/viewer tiers: confirmed none
-            // of these six apps' native OIDC consumes a Zitadel role/group
+            // of these apps' native OIDC consumes a Zitadel role/group
             // claim to set in-app permission tiers (unlike oCIS's
             // ocisRoles-driven admin/user split) — a second Zitadel-level
             // tier would be purely decorative. Each app's own admin panel is
@@ -982,7 +965,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // sso:org) could read internal Outline docs — every SSO-wired
             // tool without a rbacRoles() entry admits ANY authenticated
             // Zitadel user, regardless of which org they belong to.
-            self::ERPNEXT => ['erpnext-user' => 'Can log in to ERPNext'],
             // Confirmed live 2026-08-21: admin@ourfridays.com (a partner-org
             // identity, same one Outline's incident involved) hit Penpot's
             // auto-provision-on-first-login prompt via plain Zitadel SSO —
@@ -1202,7 +1184,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::PENPOT,
-            self::ERPNEXT,
             self::OCIS => true,
             default => false,
         };
@@ -1494,7 +1475,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA,
-            self::ERPNEXT,
             self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
             self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
@@ -1726,7 +1706,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case ZITADEL = 'zitadel';
     case GRAFANA = 'grafana';
     case OCIS = 'ocis';
-    case ERPNEXT = 'erpnext';
     case STALWART = 'stalwart';
     case BULWARK = 'bulwark';
     case PENPOT = 'penpot';
