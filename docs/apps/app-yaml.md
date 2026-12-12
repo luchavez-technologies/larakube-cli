@@ -208,6 +208,8 @@ Apps normally omit `manifests/ingress.yaml` because the engine generates the sta
 ### `env`
 Static Layer 1 key/value environment entries written into the defaults ConfigMap (`${defaults_configmap}`), overridable by `${custom_env_configmap}` / `${custom_env_secret}` (Layer 2). Keep LaraKube-managed invariants (`URL`, `PORT`, DB/Redis/S3 connections, generated Secret refs, and wired `smtp`/`oidc` Secret refs) inline in the container's `env:` block (Layer 3), and never duplicate a `settings` or `env` key inline. Custom env key classification in Cloud and CLI follows ADR 0042.
 
+Pods read their environment only when they start, so every pod template that mounts `${defaults_configmap}` gets a `larakube.app/defaults-checksum` annotation. When a new package version changes a default, the checksum changes and the pods restart.
+
 ### `wiring`
 What `mail:wire`, `sso:wire` and `vpn:wire` (and their `:unwire`) need to wire a data app, the same commands built-in tools use. The command does the provider side (Zitadel client, mail sender, VPN middleware); this section says the app side:
 
@@ -215,6 +217,8 @@ What `mail:wire`, `sso:wire` and `vpn:wire` (and their `:unwire`) need to wire a
 - `oidc`: `{ required, redirect_path, mode: oidc | forwardauth, deployment, secret, public_client, string_cast, post_logout_redirect_uris, vars, rbac_roles }`:
   - `required`: boolean (default `false`). When `true` (e.g. `outline`, which cannot boot without an identity provider), `app:install` provisions `${name}-oidc` *before* applying manifests.
   - `redirect_path`: required for OIDC apps (e.g. `/auth/oidc.callback`). Cloud, Desktop, and CLI compute `https://<host><redirect_path>` and show it with a copy action *before* external OIDC inputs so users can register the callback URL in Okta/Auth0/Keycloak first.
+  - `vars`: maps the values the provider gives to the app's env names: `client_id`, `client_secret`, `issuer`, `auth_url`, `token_url`, `userinfo_url`, `end_session_url`, `well_known` (the full discovery URL, for apps such as Documenso that take it) and `callback_url` (the full redirect URL).
+  - `rbac_roles`: role key => label, each key starting with `<slug>-`. When an app declares roles, `sso:wire` gives each installed instance its own Zitadel project (named after the app's main Deployment) with the role check on, so **nobody can sign in until `sso:grant --tool=<slug> --role=<role> --email=<user>` gives them a role**. Without roles, every user in the Zitadel organisation can sign in. Declare a role for any app that holds private data or grants power (a vault, documents, a cluster dashboard). `sso:revoke` and `sso:org-grant` find these roles too, and the flattened `groups` claim carries them for apps that read it.
   - Provider sources supported by `app:install` and `sso:wire`:
     - `zitadel` (default when Zitadel is installed on the cluster): auto-registers the OIDC app via Zitadel's API.
     - `external` (Okta, Auth0, Keycloak, Authentik, Google Workspace, etc.): configured via `issuer_url` (auto-discovering `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, and `end_session_endpoint` from `/.well-known/openid-configuration`, with optional explicit endpoint overrides) plus `client_id` and `client_secret`, supplied through `--inputs-file` or Cloud/Desktop forms. Runner Jobs mount `--inputs-file` from a short-lived Secret/`tmpfs`, never echo it in logs, and delete it on Job completion.

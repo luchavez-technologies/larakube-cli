@@ -25,6 +25,7 @@ function makeLifecycleApp(array $opts = []): string
     mkdir("{$base}/manifests", 0755, true);
 
     $version = $opts['version'] ?? '1.0.0';
+    $rbac = ($opts['rbac'] ?? false) ? "    rbac_roles:\n      widget-user: Can log in to Widget\n" : '';
     $breaking = ($opts['breaking'] ?? false) ? "breaking: true\nupgrade_notes: Back up before upgrading to 2.0.\n" : '';
     $extraDeployment = ($opts['extraWorker'] ?? false)
         ? <<<'YAML'
@@ -105,7 +106,9 @@ wiring:
       auth_url: OIDC_AUTH_URL
       token_url: OIDC_TOKEN_URL
       userinfo_url: OIDC_USERINFO_URL
-  smtp:
+      well_known: OIDC_WELL_KNOWN
+      callback_url: OIDC_CALLBACK_URL
+{$rbac}  smtp:
     mode: env
 backup:
   volumes:
@@ -543,5 +546,106 @@ test('sso:wire registers a data app in Zitadel with its package redirect path an
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($request) => $request instanceof App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest
         && $request->body()->get('redirectUris') === ['https://widget.example.com/auth/callback']);
     expect($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_CLIENT_ID'))->toBe('cid-1')
+        ->and($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_WELL_KNOWN'))->toBe('https://sso.test/.well-known/openid-configuration')
+        ->and($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_CALLBACK_URL'))->toBe('https://widget.example.com/auth/callback')
         ->and($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'app-id'))->toBe('app-1');
+});
+
+/** Zitadel fakes for wiring a role-gated data app: its own project, the role check, the claim Action and its roles. */
+function lifecycleGatedZitadelFakes(array $overrides = []): void
+{
+    Saloon\Laravel\Facades\Saloon::fake($overrides + [
+        App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-widget']),
+        App\Http\Integrations\Zitadel\Requests\GetProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['project' => ['id' => 'proj-widget', 'name' => 'widget-widget-example-com', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
+        App\Http\Integrations\Zitadel\Requests\UpdateProjectRequest::class => Saloon\Http\Faking\MockResponse::make([]),
+        App\Http\Integrations\Zitadel\Requests\SearchActionsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateActionRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'action-1']),
+        App\Http\Integrations\Zitadel\Requests\GetFlowRequest::class => Saloon\Http\Faking\MockResponse::make(['flow' => ['triggerActions' => []]]),
+        App\Http\Integrations\Zitadel\Requests\SetFlowTriggerActionsRequest::class => Saloon\Http\Faking\MockResponse::make([]),
+        App\Http\Integrations\Zitadel\Requests\SearchProjectRolesRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateProjectRoleRequest::class => Saloon\Http\Faking\MockResponse::make([]),
+        App\Http\Integrations\Zitadel\Requests\SearchProjectAppsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\GetProjectAppRequest::class => Saloon\Http\Faking\MockResponse::make(['app' => ['oidcConfig' => ['redirectUris' => ['https://widget.example.com/auth/callback']]]]),
+        App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest::class => Saloon\Http\Faking\MockResponse::make(['appId' => 'app-2', 'clientId' => 'cid-2', 'clientSecret' => 'csecret-2']),
+        App\Http\Integrations\Zitadel\Requests\SearchUsersRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => [['userId' => 'uid-1']]]),
+        App\Http\Integrations\Zitadel\Requests\SearchUserGrantsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['widget-user']]]]),
+        App\Http\Integrations\Zitadel\Requests\CreateUserGrantRequest::class => Saloon\Http\Faking\MockResponse::make([]),
+        App\Http\Integrations\Zitadel\Requests\UpdateUserGrantRequest::class => Saloon\Http\Faking\MockResponse::make([]),
+        App\Http\Integrations\Zitadel\Requests\DeleteUserGrantRequest::class => Saloon\Http\Faking\MockResponse::make([]),
+    ]);
+}
+
+/** Installs the widget app with rbac_roles and Zitadel, returning the fake cluster. */
+function lifecycleInstallGatedWidget(?FakeKubectl $fake = null): FakeKubectl
+{
+    lifecycleCommonsFake();
+    ssoRegistered();
+    $fake ??= FakeKubectl::install();
+    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+    $appDir = makeLifecycleApp(['rbac' => true]);
+    test()->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    return $fake;
+}
+
+test('sso:wire gives an app with rbac_roles its own Zitadel project, with the role check on and its roles made', function (): void {
+    $fake = lifecycleInstallGatedWidget();
+    lifecycleGatedZitadelFakes();
+
+    $this->artisan('sso:wire local --tool=widget --force --no-interaction')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('login is denied until you grant a role')
+        ->expectsOutputToContain('larakube sso:grant --tool=widget');
+
+    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    Saloon\Laravel\Facades\Saloon::assertSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\CreateProjectRequest && $r->body()->get('name') === 'widget-widget-example-com');
+    Saloon\Laravel\Facades\Saloon::assertSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\CreateProjectRoleRequest && $r->body()->get('roleKey') === 'widget-user');
+    Saloon\Laravel\Facades\Saloon::assertSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest && str_contains($r->resolveEndpoint(), 'proj-widget'));
+    expect($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'project-id'))->toBe('proj-widget')
+        ->and($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'owns-project'))->toBe('true');
+});
+
+test('sso:wire never adopts the shared project an app was wired to before it had roles', function (): void {
+    $fake = lifecycleInstallGatedWidget();
+    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $fake->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'widget-sso-widget-example-com', 'namespace' => $zitadelNs], 'data' => [
+        'project-id' => base64_encode('proj-shared'), 'app-id' => base64_encode('app-1'),
+        'client-id' => base64_encode('cid-1'), 'client-secret' => base64_encode('csecret-1'),
+    ]]);
+    lifecycleGatedZitadelFakes();
+
+    $this->artisan('sso:wire local --tool=widget --force --no-interaction')->assertExitCode(0);
+
+    Saloon\Laravel\Facades\Saloon::assertNotSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\UpdateProjectRequest && str_contains($r->resolveEndpoint(), 'proj-shared'));
+    Saloon\Laravel\Facades\Saloon::assertNotSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\GetProjectRequest && str_contains($r->resolveEndpoint(), 'proj-shared'));
+    expect($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'project-id'))->toBe('proj-widget')
+        ->and($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'client-id'))->toBe('cid-2');
+});
+
+test('sso:grant and sso:revoke act on an installed app\'s own project', function (): void {
+    lifecycleInstallGatedWidget();
+    lifecycleGatedZitadelFakes();
+
+    $this->artisan('sso:grant local --tool=widget --role=widget-user --email=ops@example.com --no-interaction')
+        ->assertExitCode(0)
+        ->expectsOutputToContain("Granted 'widget-user' to ops@example.com");
+    Saloon\Laravel\Facades\Saloon::assertSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest
+        && str_contains(json_encode($r->body()->all()) ?: '', 'widget-widget-example-com'));
+
+    $this->artisan('sso:revoke local --role=widget-user --email=ops@example.com --force --no-interaction')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('Revoked [widget-user]');
+});
+
+test('sso:grant refuses an app role the package does not define', function (): void {
+    lifecycleInstallGatedWidget();
+    lifecycleGatedZitadelFakes();
+
+    $this->artisan('sso:grant local --tool=widget --role=widget-admin --email=ops@example.com --no-interaction')
+        ->assertExitCode(1)
+        ->expectsOutputToContain("'widget-admin' isn't a role Widget defines");
 });

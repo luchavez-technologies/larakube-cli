@@ -17,7 +17,7 @@ class SsoGrantCommand extends Command
     protected $signature = 'sso:grant
         {environment=local : Environment whose Zitadel to target}
         {--email= : Email of the Zitadel user to grant a role to}
-        {--tool= : The grantable tool (secrets, monitor, drive)}
+        {--tool= : The grantable tool or installed app (secrets, monitor, drive, outline...)}
         {--domain= : The instance to target for a multi-instance tool (e.g. --domain=blog.example.com) — required whenever that tool has no single unnamed instance, e.g. notes}
         {--role= : The role key to grant}
         {--context= : Target a specific kube-context}';
@@ -33,6 +33,21 @@ class SsoGrantCommand extends Command
             return 1;
         }
         [$ssoHost, $pat, $kubectl] = $connection;
+
+        $this->pickGrantToolWhenMissing($kubectl);
+        $dataApp = $this->resolveGatedDataApp($kubectl);
+        if ($dataApp === false) {
+            return 1;
+        }
+        if ($dataApp !== null) {
+            $projectId = $this->dataAppProject($dataApp, $ssoHost, $pat);
+            $roleKey = $projectId === null ? null : $this->pickRole((array) $dataApp->appSpec()?->oidcRbacRoles(), $dataApp->label());
+            if ($projectId === null || $roleKey === null) {
+                return 1;
+            }
+
+            return $this->grant($ssoHost, $pat, $projectId, $roleKey, (string) $dataApp->appSpec()?->rbacProjectName($dataApp->instance()));
+        }
 
         $tool = $this->resolveGatedTool($ssoHost, $pat, $kubectl);
         if ($tool === null) {
@@ -59,6 +74,11 @@ class SsoGrantCommand extends Command
             return 1;
         }
 
+        return $this->grant($ssoHost, $pat, $projectId, $roleKey, $tool->requiresRbacGating() ? $tool->rbacProjectName($instance) : ClusterTool::ssoAdminProjectName());
+    }
+
+    private function grant(string $ssoHost, string $pat, string $projectId, string $roleKey, string $projectName): int
+    {
         $email = trim((string) ($this->option('email') ?: text('Email of the Zitadel user')));
         if ($email === '') {
             $this->laraKubeError('An email is required.');
@@ -81,8 +101,6 @@ class SsoGrantCommand extends Command
 
         $grant = $this->zitadelFindUserGrant($ssoHost, $pat, $userId, $projectId);
         $current = $grant['roleKeys'] ?? [];
-
-        $projectName = $tool->requiresRbacGating() ? $tool->rbacProjectName($instance) : ClusterTool::ssoAdminProjectName();
 
         $this->laraKubeInfo("✅ Granted '{$roleKey}' to {$email}.");
         $this->newLine();

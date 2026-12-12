@@ -60,8 +60,20 @@ class SsoOrgGrantCommand extends Command
         $projectOption = (string) ($this->option('project') ?: '');
         $instance = null;
 
+        $dataApp = null;
+        if ($projectOption === '') {
+            $this->pickGrantToolWhenMissing($kubectl);
+            $dataApp = $this->resolveGatedDataApp($kubectl);
+        }
+        if ($dataApp === false) {
+            return 1;
+        }
+
         if ($projectOption !== '') {
             $projectName = $projectOption;
+        } elseif ($dataApp !== null) {
+            $projectName = (string) $dataApp->appSpec()?->rbacProjectName($dataApp->instance());
+            $instance = $dataApp->instance() !== '' ? $dataApp->host() : null;
         } else {
             $tool = $this->resolveGatedTool($ssoHost, $pat, $kubectl);
             if ($tool === null) {

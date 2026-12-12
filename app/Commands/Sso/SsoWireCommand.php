@@ -181,18 +181,30 @@ class SsoWireCommand extends Command
         $appSecret = $spec->tokenName('sso', $instance);
         $clientId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-id');
         $clientSecret = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-secret');
-        $projectName = (string) ($this->option('project') ?: 'LaraKube Shared Tools');
-        $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $projectName);
+        // An app with rbac_roles owns its project, so the login check applies to it alone.
+        $roles = $spec->oidcRbacRoles();
+        $gated = $roles !== [];
+        $projectName = (string) ($this->option('project') ?: ($gated ? $spec->rbacProjectName($instance) : 'LaraKube Shared Tools'));
+        $storedProjectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
+        // Only an id this app recorded as its own: one wired before gating points at the shared
+        // project, and adopting that would rename it and lock every other tool in it.
+        $ownsStoredProject = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'owns-project') === 'true';
+        $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $projectName, $gated && $ownsStoredProject ? $storedProjectId : null);
         if ($projectId === null) {
             $this->laraKubeError("Could not create or find the '{$projectName}' project in Zitadel.");
 
             return 1;
         }
+        if ($gated && ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $app->label(), $roles, $spec->slug, $instance !== '' ? $host : null)) {
+            $this->laraKubeError("Could not set up role-gated access for {$app->label()}: the claim Action, the project roles or the role check failed to apply, so nothing was wired.");
 
-        // Reuse the registered client only while it still has this app's redirect URI.
+            return 1;
+        }
+
+        // Reuse the registered client only while it is in this project and still has this app's redirect URI.
         $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
         $reusable = false;
-        if ($clientId !== null && $clientSecret !== null && $appId !== null && $appId !== '') {
+        if ($clientId !== null && $clientSecret !== null && $appId !== null && $appId !== '' && $storedProjectId === $projectId) {
             $existing = ZitadelConnector::make($ssoHost, $pat)->send(GetProjectAppRequest::make($projectId, $appId));
             $reusable = $existing->successful() && (array) $existing->json('app.oidcConfig.redirectUris') === [$redirectUri];
         }
@@ -211,6 +223,7 @@ class SsoWireCommand extends Command
             Kubectl::fromPrefix($kubectl)->putSecret($ssoNs, $appSecret, [
                 'project-id' => $projectId, 'app-id' => $registered['appId'],
                 'client-id' => $registered['clientId'], 'client-secret' => $registered['clientSecret'],
+                'owns-project' => $gated ? 'true' : 'false',
             ]);
             if ($this->secretsBackendAvailable($kubectl)) {
                 $prefix = strtoupper(str_replace('-', '_', $spec->slug));
@@ -266,7 +279,7 @@ class SsoWireCommand extends Command
         $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $projectName, $ownedProject);
 
         if ($tool->requiresRbacGating()) {
-            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool, $instance !== null ? $toolHost : null)) {
+            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool->getLabel(), $tool->rbacRoles(), $tool->value, $instance !== null ? $toolHost : null)) {
                 $this->laraKubeError(
                     "Could not set up role-gated access for {$tool->getLabel()} — the claim-flattening Action, ".
                     'project roles, or role assertion failed to apply. Wiring bound_claims/role_attribute_path '.
@@ -489,20 +502,23 @@ class SsoWireCommand extends Command
      * being per-instance now means omitting it there would target a
      * DIFFERENT (empty) project than the one just configured here.
      */
-    protected function ensureRbacGating(string $ssoHost, string $pat, string $projectId, ClusterTool $tool, ?string $domainHint = null): bool
+    /**
+     * @param  array<string, string>  $roles  role key => label
+     */
+    protected function ensureRbacGating(string $ssoHost, string $pat, string $projectId, string $label, array $roles, string $toolSlug, ?string $domainHint = null): bool
     {
         $ok = true;
-        $this->withSpin("Configuring role-gated access for {$tool->getLabel()}...", function () use ($ssoHost, $pat, $projectId, $tool, &$ok): void {
+        $this->withSpin("Configuring role-gated access for {$label}...", function () use ($ssoHost, $pat, $projectId, $roles, &$ok): void {
             $ok = $this->zitadelEnsureRbacProjectSettings($ssoHost, $pat, $projectId);
             if ($ok) {
                 $ok = $this->zitadelEnsureRbacAction($ssoHost, $pat);
             }
 
-            foreach ($tool->rbacRoles() as $roleKey => $label) {
+            foreach ($roles as $roleKey => $roleLabel) {
                 if (! $ok) {
                     break;
                 }
-                $ok = $this->zitadelEnsureProjectRole($ssoHost, $pat, $projectId, $roleKey, $label);
+                $ok = $this->zitadelEnsureProjectRole($ssoHost, $pat, $projectId, $roleKey, $roleLabel);
             }
         });
 
@@ -514,11 +530,11 @@ class SsoWireCommand extends Command
 
         $this->newLine();
         $this->line('  <fg=yellow>⚠ Role-gated tool — login is denied until you grant a role:</>');
-        foreach ($tool->rbacRoles() as $roleKey => $label) {
-            $this->line("    <fg=blue>{$roleKey}</> — {$label}");
+        foreach ($roles as $roleKey => $roleLabel) {
+            $this->line("    <fg=blue>{$roleKey}</> — {$roleLabel}");
         }
-        $this->line("  <fg=gray>larakube sso:grant --tool={$tool->value}{$domainFlag} --role=<role> --email=<user></>");
-        $this->line("  <fg=gray>Nobody, including you, can SSO into {$tool->getLabel()} until then — its own non-SSO admin access (if any) is unaffected.</>");
+        $this->line("  <fg=gray>larakube sso:grant --tool={$toolSlug}{$domainFlag} --role=<role> --email=<user></>");
+        $this->line("  <fg=gray>Nobody, including you, can SSO into {$label} until then — its own non-SSO admin access (if any) is unaffected.</>");
         $this->newLine();
 
         return true;
@@ -737,7 +753,7 @@ class SsoWireCommand extends Command
         $rbacRole = null;
         if ($tool->requiresRbacGating()) {
             $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $tool->rbacProjectName($instance));
-            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool, $instance !== null ? $toolHost : null)) {
+            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool->getLabel(), $tool->rbacRoles(), $tool->value, $instance !== null ? $toolHost : null)) {
                 $this->laraKubeError(
                     "Could not set up role-gated access for {$tool->getLabel()} — the claim-flattening Action, ".
                     'project roles, or role assertion failed to apply. Gating the shared SSO proxy without '.

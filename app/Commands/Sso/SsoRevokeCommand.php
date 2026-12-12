@@ -2,6 +2,8 @@
 
 namespace App\Commands\Sso;
 
+use App\Apps\InstalledApp;
+use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Traits\InteractsWithSsoGrants;
 use App\Traits\LaraKubeOutput;
@@ -62,7 +64,21 @@ class SsoRevokeCommand extends Command
         $explicitRole = (string) ($this->option('role') ?: '');
         $toRevoke = null;
 
-        if ($explicitRole !== '') {
+        $dataAppRole = $explicitRole !== '' && ClusterTool::forGrantableRoleKey($explicitRole) === null
+            ? $this->dataAppHoldingRole($kubectl, $explicitRole)
+            : null;
+
+        if ($dataAppRole === false) {
+            return 1;
+        }
+
+        if ($dataAppRole !== null) {
+            $projectId = $this->dataAppProject($dataAppRole, $ssoHost, $pat);
+            if ($projectId === null) {
+                return 1;
+            }
+            $toRevoke = [['role' => $explicitRole, 'projectId' => $projectId, 'projectName' => (string) $dataAppRole->appSpec()?->rbacProjectName($dataAppRole->instance())]];
+        } elseif ($explicitRole !== '') {
             $tool = ClusterTool::forGrantableRoleKey($explicitRole);
             if ($tool === null) {
                 $this->laraKubeError("'{$explicitRole}' isn't a role any wired tool defines.");
@@ -176,6 +192,24 @@ class SsoRevokeCommand extends Command
             }
         }
 
+        $dataAppRoles = []; // project name => role key => "App — role" label
+        foreach ($this->gatedDataApps($kubectl) as $app) {
+            $spec = $app->appSpec();
+            if ($spec === null) {
+                continue;
+            }
+            $projectName = $spec->rbacProjectName($app->instance());
+            foreach ($spec->oidcRbacRoles() as $roleKey => $roleLabel) {
+                $dataAppRoles[$projectName][$roleKey] = "{$app->label()} ({$app->host()}) — {$roleLabel}";
+            }
+            if (! array_key_exists($projectName, $projects)) {
+                $id = $this->zitadelEnsureProject($ssoHost, $pat, $projectName);
+                if ($id !== null) {
+                    $projects[$projectName] = $id;
+                }
+            }
+        }
+
         $sharedId = $this->zitadelEnsureProject($ssoHost, $pat, ClusterTool::ssoAdminProjectName());
         if ($sharedId !== null) {
             $projects[ClusterTool::ssoAdminProjectName()] = $sharedId;
@@ -187,16 +221,23 @@ class SsoRevokeCommand extends Command
             return null;
         }
 
+        // Keyed by role; a data app's role is keyed by project too once it repeats (two instances).
         $options = [];
-        $found = []; // role key => owning ['projectName', 'projectId']
+        $found = []; // option key => ['role', 'projectName', 'projectId']
         foreach ($projects as $projectName => $projectId) {
             $grant = $this->zitadelFindUserGrant($ssoHost, $pat, $userId, $projectId);
             foreach ($grant['roleKeys'] ?? [] as $roleKey) {
-                $found[$roleKey] = ['projectName' => $projectName, 'projectId' => $projectId];
+                $key = isset($dataAppRoles[$projectName][$roleKey]) && array_key_exists($roleKey, $found) ? "{$projectName}:{$roleKey}" : $roleKey;
+                $found[$key] = ['role' => $roleKey, 'projectName' => $projectName, 'projectId' => $projectId];
+                if (isset($dataAppRoles[$projectName][$roleKey])) {
+                    $options[$key] = $dataAppRoles[$projectName][$roleKey];
+
+                    continue;
+                }
                 $tool = ClusterTool::forGrantableRoleKey($roleKey);
                 $toolLabel = $tool?->getLabel() ?? 'Unknown tool';
                 $roleLabel = $tool?->grantableRoles()[$roleKey] ?? $roleKey;
-                $options[$roleKey] = "{$toolLabel} — {$roleLabel}";
+                $options[$key] = "{$toolLabel} — {$roleLabel}";
             }
         }
 
@@ -212,13 +253,27 @@ class SsoRevokeCommand extends Command
             default: [],
         );
 
-        return array_map(
-            fn (string $roleKey) => [
-                'role' => $roleKey,
-                'projectId' => $found[$roleKey]['projectId'],
-                'projectName' => $found[$roleKey]['projectName'],
-            ],
-            $selected,
-        );
+        return array_values(array_map(fn (string $key): array => $found[$key], $selected));
+    }
+
+    /**
+     * The installed data app whose package defines $roleKey, narrowed by --domain when several
+     * instances do. False (error printed) when it's ambiguous, null when no data app defines it.
+     */
+    private function dataAppHoldingRole(string $kubectl, string $roleKey): InstalledApp|false|null
+    {
+        $domain = ToolInstance::normalizeHost((string) ($this->option('domain') ?: ''));
+        $matches = array_values(array_filter(
+            $this->gatedDataApps($kubectl),
+            static fn (InstalledApp $app): bool => array_key_exists($roleKey, $app->appSpec()?->oidcRbacRoles() ?? [])
+                && ($domain === '' || $app->host() === $domain || $app->instance() === $domain),
+        ));
+        if (count($matches) > 1) {
+            $this->laraKubeError("Several installed apps define '{$roleKey}'; pass --domain=<host> to pick one.");
+
+            return false;
+        }
+
+        return $matches[0] ?? null;
     }
 }

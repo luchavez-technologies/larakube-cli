@@ -337,6 +337,24 @@ final class AppSchema
         if ($redirectPath === null || ! str_starts_with($redirectPath, '/')) {
             $errors[] = 'OIDC apps must declare wiring.oidc.redirect_path starting with "/" (for pre-credential Redirect URI display).';
         }
+
+        $roles = $spec->wiring['oidc']['rbac_roles'] ?? null;
+        if ($roles === null) {
+            return;
+        }
+        if (! is_array($roles) || $roles === [] || array_is_list($roles)) {
+            $errors[] = 'wiring.oidc.rbac_roles must map each role key to a label.';
+
+            return;
+        }
+        foreach ($roles as $key => $label) {
+            if (! is_string($key) || preg_match('/^[a-z][a-z0-9-]{0,62}$/', $key) !== 1 || ! str_starts_with($key, "{$spec->slug}-")) {
+                $errors[] = "wiring.oidc.rbac_roles key '{$key}' must be lowercase letters, digits and dashes, starting with '{$spec->slug}-'.";
+            }
+            if (! is_string($label) || trim($label) === '') {
+                $errors[] = "wiring.oidc.rbac_roles '{$key}' needs a label.";
+            }
+        }
     }
 
     /**

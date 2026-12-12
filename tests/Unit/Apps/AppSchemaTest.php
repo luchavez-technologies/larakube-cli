@@ -459,3 +459,24 @@ YAML;
 
     expect(array_filter($errors, fn (string $e): bool => str_contains($e, 'private')))->toBeEmpty();
 });
+
+test('wiring.oidc.rbac_roles maps keys prefixed with the slug to labels', function (string $roles, ?string $error): void {
+    $yaml = minimalValidAppYaml(['extra' => "wiring:\n  oidc:\n    redirect_path: /auth/callback\n    rbac_roles:\n{$roles}\n"]);
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => minimalValidManifest()]);
+    $result = (new AppSchema)->validate(AppSpec::fromDirectory($dir));
+    $roleErrors = array_values(array_filter($result->errors, fn (string $e): bool => str_contains($e, 'rbac_roles')));
+
+    if ($error === null) {
+        expect($roleErrors)->toBeEmpty()
+            ->and(AppSpec::fromDirectory($dir)->oidcRbacRoles())->toBe(['sample-user' => 'Can sign in']);
+
+        return;
+    }
+    expect(implode("\n", $roleErrors))->toContain($error);
+})->with([
+    'valid' => ['      sample-user: Can sign in', null],
+    'another app\'s role' => ['      grafana-admin: Admin', "must be lowercase letters, digits and dashes, starting with 'sample-'"],
+    'uppercase' => ['      sample-Admin: Admin', 'starting with'],
+    'no label' => ["      sample-user: ''", 'needs a label'],
+    'a list' => ['      - sample-user', 'must map each role key to a label'],
+]);

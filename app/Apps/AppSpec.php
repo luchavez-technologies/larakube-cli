@@ -354,6 +354,35 @@ final readonly class AppSpec
     }
 
     /**
+     * `wiring.oidc.rbac_roles`: role key => label. When an app declares any, only people holding
+     * one of them on the app's own Zitadel project can sign in.
+     *
+     * @return array<string, string>
+     */
+    public function oidcRbacRoles(): array
+    {
+        $roles = $this->wiring['oidc']['rbac_roles'] ?? [];
+        if (! is_array($roles)) {
+            return [];
+        }
+
+        $map = [];
+        foreach ($roles as $key => $label) {
+            if (is_string($key) && $key !== '') {
+                $map[$key] = is_scalar($label) ? (string) $label : $key;
+            }
+        }
+
+        return $map;
+    }
+
+    /** The Zitadel project that holds a role-gated app's roles: one per installed instance. */
+    public function rbacProjectName(string $instance): string
+    {
+        return $this->resourceStem($instance);
+    }
+
+    /**
      * @return list<array{file: string, when: ?string, patch: bool}>
      */
     public function manifestFiles(): array
