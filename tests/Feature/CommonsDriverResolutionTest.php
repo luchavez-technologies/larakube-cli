@@ -24,7 +24,7 @@ test('SupportedDriversTrait resolves database driver for single supported tool',
 
 test('SupportedDriversTrait respects explicit database driver option', function (): void {
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::FORGEJO, 'mysql');
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::GRAFANA, 'mysql');
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 
@@ -39,7 +39,7 @@ test('SupportedDriversTrait resolves active database driver from cluster probe',
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::FORGEJO);
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::GRAFANA);
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 
@@ -50,7 +50,7 @@ test('SupportedDriversTrait resolves cache driver for tool', function (): void {
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::FORGEJO);
+    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::MATRIX);
     expect($driver)->toBe(CacheDriver::REDIS);
 });
 

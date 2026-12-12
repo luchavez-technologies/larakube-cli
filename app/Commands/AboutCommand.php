@@ -272,7 +272,7 @@ class AboutCommand extends Command
     }
 
     /**
-     * Render the cluster-wide Forgejo stack's URL when installed.
+     * Render the git forge's URL when an installed app provides one.
      */
     protected function showGitAccess(string $environment, ConfigData $config): void
     {
@@ -283,12 +283,12 @@ class AboutCommand extends Command
         }
 
         $this->newLine();
-        $this->laraKubeInfo('Forgejo (Forge & Registry)');
+        $this->laraKubeInfo("{$access['label']} (Forge & Registry)");
 
         $gitUrl = $access['host'] ? "<fg=blue>https://{$access['host']}</>" : '<fg=gray>host not configured</>';
 
         table(['Component', 'Access'], [
-            ['Forgejo Web', $gitUrl],
+            ["{$access['label']} Web", $gitUrl],
         ]);
     }
 

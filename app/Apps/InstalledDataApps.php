@@ -78,6 +78,33 @@ final class InstalledDataApps
         return $apps;
     }
 
+    /**
+     * Every installed data app whose package declares $capability under `provides:`
+     * (container_registry, git_forge), only the one at $host when given.
+     *
+     * @return list<InstalledApp>
+     */
+    public function providing(string $kubectl, string $capability, ?string $host = null): array
+    {
+        $host = $host !== null && $host !== '' ? ToolInstance::normalizeHost($host) : null;
+        $apps = [];
+        foreach (ToolRegistry::on($kubectl)->rows() as $row) {
+            $slug = (string) ($row['tool'] ?? '');
+            if ($slug === '' || ClusterTool::tryFrom($slug) !== null || (string) ($row['spec_configmap'] ?? '') === '') {
+                continue;
+            }
+            if ($host !== null && ($row['host'] ?? null) !== $host) {
+                continue;
+            }
+            $app = $this->load($kubectl, $slug, $row);
+            if ($app?->appSpec()?->provides($capability) !== null) {
+                $apps[] = $app;
+            }
+        }
+
+        return $apps;
+    }
+
     /** @param  array<string, mixed>  $row */
     private function load(string $kubectl, string $slug, array $row): ?InstalledApp
     {

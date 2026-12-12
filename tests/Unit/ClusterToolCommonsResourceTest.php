@@ -10,7 +10,6 @@ test('forCommonsResource resolves a tool from its Commons DB name', function ():
 
 test('forCommonsResource resolves a tool from its Commons bucket name', function (): void {
     expect(ClusterTool::forCommonsResource('documenso-storage'))->toBe(ClusterTool::DOCUMENSO)
-        ->and(ClusterTool::forCommonsResource('forgejo-lfs'))->toBe(ClusterTool::FORGEJO)
         ->and(ClusterTool::forCommonsResource('ocis-storage'))->toBe(ClusterTool::OCIS);
 });
 
@@ -22,9 +21,7 @@ test('forCommonsResource returns null for a genuine Application Tenant', functio
 test('resolveCommonsResource names the tool and the instance an instanced tenant or bucket belongs to', function (): void {
     $cases = [
         'sendrec_record_example_com' => [ClusterTool::SENDREC, 'record-example-com'],
-        'forgejo_git_luchtech_dev' => [ClusterTool::FORGEJO, 'git-luchtech-dev'],
         'outline-storage-docs-example-com' => [ClusterTool::OUTLINE, 'docs-example-com'],
-        'forgejo-lfs-git-luchtech-dev' => [ClusterTool::FORGEJO, 'git-luchtech-dev'],
         'stalwart-storage-send-luchtech-dev' => [ClusterTool::STALWART, 'send-luchtech-dev'],
         'notes-storage-notes-luchtech-dev' => [ClusterTool::OUTLINE, 'notes-luchtech-dev'],
     ];

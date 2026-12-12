@@ -268,30 +268,6 @@ test('tool:list never advertises unshipped tools (analytics, uptime)', function 
         ->not->toContain('uptime');
 });
 
-test('tool:list reports SSO as wired for a CLI-OIDC tool once sso:wire records its forgejo-oidc secret', function (): void {
-    // Regression guard (live 2026-08-12): Forgejo's OIDC wiring lives in its
-    // DB (`forgejo admin auth add-oauth`), so the sso:wire CLI-OIDC path is
-    // what writes the `forgejo-oidc` secret — tool:list's probe depends on it.
-    Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(
-            output: base64_encode((string) json_encode([
-                ['tool' => 'forgejo', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'git.luchtech.dev'],
-            ])),
-        ),
-        '*get secret -n * -o name*' => Process::result(output: "secret/forgejo-oidc-main\n"),
-        '*' => Process::result(output: ''),
-    ]);
-
-    $exit = Artisan::call('tool:list local --json');
-    $output = json_decode(Artisan::output(), true);
-
-    expect($exit)->toBe(0);
-    $gitRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'forgejo'))[0] ?? null;
-
-    expect($gitRow)->not->toBeNull()
-        ->and($gitRow['sso'])->toBe('wired');
-});
-
 /**
  * Deployments as they actually appear on a real cluster: a mix of
  * convention-following names, deliberately unsuffixed components, a headless
@@ -447,7 +423,7 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
                 ['tool' => 'netbird', 'instance' => 'client-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
                 ['tool' => 'netbird', 'instance' => 'dashboard-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
                 ['tool' => 'gitea', 'instance' => 'git-luchtech-dev', 'host' => 'git.luchtech.dev'],
-                ['tool' => 'forgejo', 'instance' => 'git-luchtech-dev', 'host' => 'git.luchtech.dev'],
+                ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'host' => 'docs.luchtech.dev'],
                 ['tool' => 'grafana', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
                 ['tool' => 'grafana', 'instance' => 'matrix-forwarder'],
             ])),
@@ -474,8 +450,8 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
     $giteaRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'gitea' && $r['installed']));
     expect($giteaRows)->toBeEmpty();
 
-    $forgejoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'forgejo' && $r['installed']));
-    expect($forgejoRows)->toHaveCount(1);
+    $outlineRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'outline' && $r['installed']));
+    expect($outlineRows)->toHaveCount(1);
 });
 
 test('discoverConventionTools only discovers primary components and ignores subcomponents and forwarders', function (): void {

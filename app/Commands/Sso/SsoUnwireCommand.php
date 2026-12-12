@@ -234,18 +234,6 @@ class SsoUnwireCommand extends Command
             $unset = array_merge($unset, array_keys($schema['sso_only_vars']));
         }
 
-        if ($tool->usesCliOidc()) {
-            $exec = "{$kubectl} exec deploy/{$schema['deployment']} -n {$schema['namespace']} -- su-exec git forgejo --config /data/gitea/conf/app.ini admin auth";
-            $sourceId = $this->findForgejoOidcSourceId($exec);
-            if ($sourceId !== null) {
-                $this->withSpin("Removing the Zitadel login source from {$tool->getLabel()}...", fn () => Process::run("{$exec} delete --id {$sourceId}")->successful());
-            }
-
-            $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
-
-            return 0;
-        }
-
         $pairs = implode(' ', array_map(fn (string $key) => $key.'-', $unset));
 
         $ok = true;

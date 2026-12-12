@@ -438,9 +438,7 @@ class SsoWireCommand extends Command
         } elseif ($tool === ClusterTool::NETBIRD) {
             $ok = $this->wireNetbirdOidc($kubectl, $schema['namespace'], $toolHost, $ssoHost, $clientId, $clientSecret);
         } else {
-            $ok = $tool->usesCliOidc()
-                ? $this->applyCliOidc($kubectl, $schema, $ssoHost, $clientId, $clientSecret)
-                : $this->applyToolEnv($kubectl, $schema, $logical);
+            $ok = $this->applyToolEnv($kubectl, $schema, $logical);
         }
 
         if (! $ok) {
@@ -656,20 +654,6 @@ class SsoWireCommand extends Command
             $unset = array_merge($unset, array_keys($schema['sso_only_vars']));
         }
 
-        // CLI-wired tools hold the login source in their own DB — there is no env
-        // to unset, so delete it the same way it was created.
-        if ($tool->usesCliOidc()) {
-            $exec = "{$kubectl} exec deploy/{$schema['deployment']} -n {$schema['namespace']} -- su-exec git forgejo --config /data/gitea/conf/app.ini admin auth";
-            $sourceId = $this->findForgejoOidcSourceId($exec);
-            if ($sourceId !== null) {
-                $this->withSpin("Removing the Zitadel login source from {$tool->getLabel()}...", fn () => Process::run("{$exec} delete --id {$sourceId}")->successful());
-            }
-
-            $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
-
-            return 0;
-        }
-
         $pairs = implode(' ', array_map(fn (string $key) => $key.'-', $unset));
 
         $ok = true;
@@ -689,76 +673,6 @@ class SsoWireCommand extends Command
         $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
 
         return 0;
-    }
-
-    /**
-     * Register the OIDC login source inside the tool itself (Forgejo keeps them in
-     * its database, not in env). Idempotent: updates the existing source in
-     * place when one is already present — matching the canonical `zitadel` name
-     * as well as the legacy `Login with SSO` label, and renaming any legacy
-     * source to `zitadel` so the callback path agrees with the redirect URI
-     * registered in Zitadel. Mirrors how tool:init --tool=forgejo checks `admin user list`
-     * before creating its admin.
-     *
-     * @param  array{deployment: string, namespace: string, secret: string, vars: array<string, string>, redirect_path: string}  $schema
-     */
-    protected function applyCliOidc(string $kubectl, array $schema, string $ssoHost, string $clientId, string $clientSecret): bool
-    {
-        $ns = $schema['namespace'];
-        $exec = "{$kubectl} exec deploy/{$schema['deployment']} -n {$ns} -- su-exec git forgejo --config /data/gitea/conf/app.ini admin auth";
-
-        $existingId = $this->findForgejoOidcSourceId($exec);
-
-        $args = '--name '.escapeshellarg('zitadel').' --provider openidConnect '
-            .'--key '.escapeshellarg($clientId).' '
-            .'--secret '.escapeshellarg($clientSecret).' '
-            .'--auto-discover-url '.escapeshellarg("https://{$ssoHost}/.well-known/openid-configuration")
-            // Without explicit scopes the login source requests only the
-            // implicit `openid` scope, so Zitadel's userinfo response carries
-            // nothing but `sub` — no email claim. Forgejo's auto-link path
-            // requires an email (it falls back from username lookup to email
-            // lookup), so every login silently landed on the "Link to an
-            // existing account" screen instead (live incident 2026-08-24).
-            // `openid` itself is added implicitly by the forgejo CLI.
-            .' --scopes profile --scopes email';
-
-        $ok = false;
-        $this->withSpin('Registering the Zitadel login source in Forgejo...', function () use ($exec, $args, $existingId, &$ok) {
-            $result = $existingId === null
-                ? Process::run("{$exec} add-oauth {$args}")
-                : Process::run("{$exec} update-oauth --id {$existingId} {$args}");
-
-            $ok = $result->successful();
-            if (! $ok) {
-                $this->laraKubeLine('    '.trim($result->errorOutput() ?: $result->output()));
-            }
-
-            return $ok;
-        });
-
-        if ($ok) {
-            // tool:list marks an OIDC tool as SSO-wired by probing for the
-            // `{tool}-oidc` Secret (e.g. grafana-oidc) — every env-var-wired
-            // tool gets one via applyToolEnv(). Forgejo's config lives in its
-            // DB, so this CLI path was the only wiring that never wrote it,
-            // and tool:list permanently reported a wired Forgejo as unwired.
-            // Record the registration the same way, idempotently.
-            Kubectl::fromPrefix($kubectl)->putSecret($ns, $schema['secret'], ['client-id' => $clientId, 'client-secret' => $clientSecret], $schema['labels'] ?? []);
-
-            // Forgejo/Forgejo caches login sources in memory (a periodic
-            // background sync, not an immediate reload) — update-oauth/
-            // add-oauth only writes the DB row. Confirmed live 2026-08-21:
-            // a freshly-rotated client-id 400'd with Zitadel's
-            // "Errors.App.NotFound" for a real, unknown stretch of time
-            // after the CLI reported success, because the running process
-            // kept authorizing against the OLD client id it already had
-            // cached. Every other OIDC-wired tool in this codebase restarts
-            // after a config change for exactly this reason — this path
-            // was the one exception.
-            Process::run("{$kubectl} rollout restart deployment/{$schema['deployment']} -n {$ns}");
-        }
-
-        return $ok;
     }
 
     /** Namespace that hosts the one shared OAuth2-Proxy. */

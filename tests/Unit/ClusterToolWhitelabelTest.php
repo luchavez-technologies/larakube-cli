@@ -2,10 +2,9 @@
 
 use App\Enums\ClusterTool;
 
-test('whiteLabel() returns non-null schemas for the 4 supported whitelabel tools', function (): void {
+test('whiteLabel() returns non-null schemas for the supported whitelabel tools', function (): void {
     $whitelabeledTools = [
         ClusterTool::MATRIX,
-        ClusterTool::FORGEJO,
         ClusterTool::GRAFANA,
     ];
 

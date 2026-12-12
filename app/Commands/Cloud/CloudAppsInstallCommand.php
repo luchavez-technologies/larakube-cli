@@ -40,7 +40,6 @@ class CloudAppsInstallCommand extends Command
         'documenso',
         'windmill',
         'grafana',
-        'forgejo',
         'penpot',
         'sendrec',
         'zitadel',

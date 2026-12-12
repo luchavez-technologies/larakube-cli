@@ -65,28 +65,6 @@ test('sso:unwire delegates to sso:wire --remove', function (): void {
         ->expectsOutputToContain('no longer uses Zitadel SSO');
 });
 
-test('sso:unwire deletes a legacy "Login with SSO" Forgejo source', function (): void {
-    ssoRegistered();
-    // The unwire matcher used to look for the canonical `zitadel` name only,
-    // so a source left behind by an older wiring (named after the display
-    // label) was never deleted — `sso:unwire` silently did nothing.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment forgejo*' => Process::result(output: 'forgejo   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*admin auth list*' => Process::result(output: "ID\tName\tType\tEnabled\n".'4'."\t"."Login with SSO\t".'OpenID Connect'."\t".'true'),
-        '*admin auth delete*' => Process::result(output: 'source deleted'),
-    ]);
-
-    Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
-
-    $this->artisan('sso:unwire', ['--tool' => 'forgejo', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'admin auth delete --id 4'));
-});
-
 test('sso:unwire deregisters NetBird\'s Zitadel identity provider via its own REST API', function (): void {
     ssoRegistered();
     Process::fake([

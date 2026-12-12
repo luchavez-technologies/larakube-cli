@@ -98,7 +98,7 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
     );
 
     expect($noPlex)->toEqualCanonicalizing([
-        'matrix', 'ocis', 'windmill', 'forgejo', 'zitadel',
+        'matrix', 'ocis', 'windmill', 'zitadel',
         'grafana', 'netbird',
     ]);
 
@@ -139,15 +139,14 @@ test('deploymentName() matches the actual Deployment name each tool\'s own manif
 test('supportsMultipleInstances() pins the 2026-08 multi-instance capability audit', function (): void {
     ssoRegistered();
     // MATRIX/MEET bind hostPort (TURN, LiveKit SFU) — a second instance
-    // collides on the same node. GIT exposes SSH via a fixed-port
-    // LoadBalancer — same collision risk. MAIL/SSO/SECRETS/MONITOR/NETBIRD/
+    // collides on the same node. MAIL/SSO/SECRETS/MONITOR/NETBIRD/
     // WEBMAIL/DASHBOARD are architectural singletons every other tool's
     // wiring assumes exists exactly once. DNS has its own --zone-based
     // multi-tenancy, not this generic mechanism. A tool moving in or out of
     // this list is a deliberate capability change, not drift — this test
     // exists so that change has to touch this file too.
     $expectedFalse = [
-        ClusterTool::MATRIX, ClusterTool::LIVEKIT, ClusterTool::FORGEJO, ClusterTool::FORGEJO,
+        ClusterTool::MATRIX, ClusterTool::LIVEKIT,
         ClusterTool::STALWART, ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::ZITADEL, ClusterTool::OPENBAO, ClusterTool::OPENBAO,
         ClusterTool::GRAFANA, ClusterTool::NETBIRD,
         ClusterTool::BULWARK, ClusterTool::HEADLAMP, ClusterTool::EXTERNAL_DNS,
@@ -254,7 +253,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::FORGEJO, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -267,7 +266,6 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
         'zitadel' => [null, 'zitadel-secrets-inst'],
         // Canonical ({component}-{token}-{instance}) once a tool has migrated,
         // otherwise the shape its manifests still write.
-        'forgejo' => ['forgejo-secrets-inst', 'forgejo-secrets-inst'],
         'outline' => ['outline-secrets-inst', 'outline-secrets-inst'],
         'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
         'documenso' => [null, 'documenso-secrets-inst'],

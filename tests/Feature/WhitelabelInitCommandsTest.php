@@ -31,11 +31,6 @@ test('tool:init --tool=matrix --app-name sets Element Web brand in config.json',
         ->assertExitCode(0);
 });
 
-test('tool:init --tool=forgejo --app-name sets FORGEJO__ui__APP_NAME', function (): void {
-    $this->artisan('tool:init --tool=forgejo local --no-plex --app-name="Acme Forge" --admin-email=admin@example.com --no-interaction')
-        ->assertExitCode(0);
-});
-
 test('tool:init --tool=grafana --app-name sets Grafana GF_BRANDING_APP_TITLE', function (): void {
     $this->artisan('tool:init --tool=grafana local --app-name="Acme Monitor" --no-interaction')
         ->assertExitCode(0);

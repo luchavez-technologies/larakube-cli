@@ -74,4 +74,4 @@ The CLI looks up installed apps (`InstalledDataApps`) that provide `container_re
 
 1. Engine: `provides:` + lookup; move the project features to it.
 2. ~~Package + live test on the local cluster (Kiri).~~ Done.
-3. Remove the built-in, together with committing the package.
+3. ~~Remove the built-in, together with committing the package.~~ Done; `provides:` landed with it (step 1).

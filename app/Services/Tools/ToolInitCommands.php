@@ -6,7 +6,6 @@ use App\Commands\Bulwark\BulwarkInitCommand;
 use App\Commands\Documenso\DocumensoInitCommand;
 use App\Commands\Erpnext\ErpnextInitCommand;
 use App\Commands\ExternalDns\ExternalDnsInitCommand;
-use App\Commands\Forgejo\ForgejoInitCommand;
 use App\Commands\Grafana\GrafanaInitCommand;
 use App\Commands\Headlamp\HeadlampInitCommand;
 use App\Commands\LiveKit\LiveKitInitCommand;
@@ -48,7 +47,6 @@ final class ToolInitCommands
                 }
             },
             WindmillInitCommand::class => new class($tool) extends WindmillInitCommand {},
-            ForgejoInitCommand::class => new class($tool) extends ForgejoInitCommand {},
             StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
             LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
             GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
@@ -72,7 +70,6 @@ final class ToolInitCommands
             ClusterTool::BULWARK => BulwarkInitCommand::class,
             ClusterTool::DOCUMENSO => DocumensoInitCommand::class,
             ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
-            ClusterTool::FORGEJO => ForgejoInitCommand::class,
             ClusterTool::GRAFANA => GrafanaInitCommand::class,
             ClusterTool::HEADLAMP => HeadlampInitCommand::class,
             ClusterTool::LIVEKIT => LiveKitInitCommand::class,

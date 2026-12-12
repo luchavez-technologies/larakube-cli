@@ -22,7 +22,7 @@ function resolvesToolHostRunner(): object
 
         public function host(string $env): string
         {
-            return $this->resolveToolHost(SharedClusterService::FORGEJO, ClusterTool::FORGEJO, $env, 'kubectl');
+            return $this->resolveToolHost(SharedClusterService::WINDMILL, ClusterTool::WINDMILL, $env, 'kubectl');
         }
 
         public function option(string $key): mixed
@@ -46,28 +46,28 @@ function resolvesToolHostRegistry(array $rows): array
 
 test('a tool recorded under its host-derived slug is found without asking for the host again', function (): void {
     Process::fake(resolvesToolHostRegistry([
-        ['tool' => 'forgejo', 'instance' => 'git-example-com', 'host' => 'git.example.com'],
+        ['tool' => 'windmill', 'instance' => 'windmill-example-com', 'host' => 'windmill.example.com'],
     ]));
 
-    expect(resolvesToolHostRunner()->host('production'))->toBe('git.example.com');
+    expect(resolvesToolHostRunner()->host('production'))->toBe('windmill.example.com');
 });
 
 test('several different recorded hosts are ambiguous, so the host is asked for', function (): void {
-    Prompt::fake(['g', 'i', 't', '.', 'n', 'e', 'w', Laravel\Prompts\Key::ENTER]);
+    Prompt::fake(['w', 'i', 'n', 'd', 'm', 'i', 'l', 'l', '.', 'n', 'e', 'w', Laravel\Prompts\Key::ENTER]);
     Process::fake([
         ...resolvesToolHostRegistry([
-            ['tool' => 'forgejo', 'instance' => 'git-one-example', 'host' => 'git.one.example'],
-            ['tool' => 'forgejo', 'instance' => 'git-two-example', 'host' => 'git.two.example'],
+            ['tool' => 'windmill', 'instance' => 'windmill-one-example', 'host' => 'windmill.one.example'],
+            ['tool' => 'windmill', 'instance' => 'windmill-two-example', 'host' => 'windmill.two.example'],
         ]),
         '*' => Process::result(),
     ]);
 
-    expect(resolvesToolHostRunner()->host('production'))->toBe('git.new');
+    expect(resolvesToolHostRunner()->host('production'))->toBe('windmill.new');
 });
 
 test('a prompted host is recorded on its host-derived slug, never an instance-less row', function (): void {
     $saved = null;
-    Prompt::fake(['g', 'i', 't', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm', Laravel\Prompts\Key::ENTER]);
+    Prompt::fake(['w', 'i', 'n', 'd', 'm', 'i', 'l', 'l', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm', Laravel\Prompts\Key::ENTER]);
     Process::fake([
         '*get secret larakube-tools-registry*' => '',
         '*create secret generic larakube-tools-registry*' => function (PendingProcess $process) use (&$saved) {
@@ -79,8 +79,8 @@ test('a prompted host is recorded on its host-derived slug, never an instance-le
         '*' => Process::result(),
     ]);
 
-    expect(resolvesToolHostRunner()->host('production'))->toBe('git.example.com')
+    expect(resolvesToolHostRunner()->host('production'))->toBe('windmill.example.com')
         ->and($saved)->toHaveCount(1)
-        ->and($saved[0]['instance'])->toBe('git-example-com')
-        ->and($saved[0]['host'])->toBe('git.example.com');
+        ->and($saved[0]['instance'])->toBe('windmill-example-com')
+        ->and($saved[0]['host'])->toBe('windmill.example.com');
 });

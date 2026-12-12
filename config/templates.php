@@ -29,7 +29,6 @@ return [
         'documenso',
         'windmill',
         'grafana',
-        'forgejo',
         'penpot',
         'sendrec',
         'zitadel',

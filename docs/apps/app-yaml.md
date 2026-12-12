@@ -257,6 +257,21 @@ files:
 - **A push takes** a local folder, a zip or tar archive (gzipped or not), or with `--url` and `--sha256` an https download that must match its checksum.
 - **Archives are refused** if they hold links, absolute paths or `..`, or exceed the size limit. Downloads are cut off as soon as they pass it.
 
+### `provides`
+What an installed app offers other LaraKube CLI features. Two capabilities exist:
+
+```yaml
+provides:
+  container_registry:          # a registry at the app's host
+    username: larakube-registry
+    password_secret:
+      key: registry-password   # a key in the app's credentials Secret; must be a declared secret
+  git_forge:                   # a git forge at the app's host
+    api: forgejo               # its API dialect
+```
+
+Deploys use `container_registry` to create the project's pull secret, and `cloud:configure` uses it for the CI login. Both look for the app at the environment's registry host, on the environment's cluster first and then on every other server the LaraKube CLI manages. `git:login` and `about` find forges through `git_forge`.
+
 ### `license`
 Optional `{ name, url }` naming the app's own licence; `url` must be https. LaraKube Cloud shows it on the app card ("Free to use under …"). The CLI ignores it. Whether Cloud may charge for an app is not set here: apps whose licence forbids it are listed in Cloud's code (`AccessResolver::ALWAYS_FREE`), so no package edit can make them paid.
 

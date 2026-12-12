@@ -123,31 +123,41 @@ test('Forgejo secrets are piped to tea on stdin, never placed in its arguments',
     expect($piped)->toBe('super-secret');
 });
 
-test('CI registry credentials come from the Secret of the Forgejo serving the registry host', function (): void {
+/** The tool registry of a cluster with the `forge` app at git.example.com. */
+function cloudConfigureForgeRegistry(): string
+{
+    return base64_encode((string) json_encode([
+        ['tool' => 'forge', 'instance' => 'git-example-com', 'host' => 'git.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'forge-app-spec-git-example-com'],
+    ]));
+}
+
+test('CI registry credentials come from the app that provides the registry host', function (): void {
     $config = ConfigData::from(['name' => 'portal']);
     $config->environments['production'] = EnvironmentData::from([]);
     $config->environments['production']->cloud = new CloudData(context: 'prod-cluster');
 
     Process::fake([
-        "*get secret forgejo-secrets-git-example-com -n larakube-shared -o jsonpath='{.data.username}'" => base64_encode('larakube'),
-        "*get secret forgejo-secrets-git-example-com -n larakube-shared -o jsonpath='{.data.registry-token}'" => base64_encode('tok-123'),
+        '*get secret larakube-tools-registry*' => cloudConfigureForgeRegistry(),
+        '*get configmap/forge-app-spec-git-example-com*' => providesSpecConfigMap(),
+        '*get secret forge-credentials-git-example-com -n larakube-shared*registry-password*' => base64_encode('tok-123'),
+        '*' => '',
     ]);
 
     expect(cloudConfigureForgejoRunner()->credentials($config, 'production', 'git.example.com'))
-        ->toBe(['username' => 'larakube', 'token' => 'tok-123']);
+        ->toBe(['username' => 'larakube-registry', 'token' => 'tok-123']);
 });
 
-test('a registry host with no LaraKube-managed Forgejo behind it yields no credentials', function (): void {
+test('a registry host no installed app provides yields no credentials', function (): void {
     $config = ConfigData::from(['name' => 'portal']);
     $config->environments['production'] = EnvironmentData::from([]);
     $config->environments['production']->cloud = new CloudData(context: 'prod-cluster');
 
-    Process::fake(['*get secret forgejo-secrets-*' => '']);
+    Process::fake(['*' => '']);
 
     expect(cloudConfigureForgejoRunner()->credentials($config, 'production', 'git.example.com'))->toBeNull();
 });
 
-test('registry credentials are found on whichever managed server runs the Forgejo, not only the deploy target', function (): void {
+test('registry credentials are found on whichever managed server runs the forge, not only the deploy target', function (): void {
     $global = GlobalConfigData::load();
     $global->putStack(StackData::from(['name' => 'forge-server', 'type' => 'vps', 'context' => 'forge-cluster']));
     $global->save();
@@ -157,11 +167,13 @@ test('registry credentials are found on whichever managed server runs the Forgej
     $config->environments['staging']->cloud = new CloudData(context: 'staging-cluster');
 
     Process::fake([
-        "*--context 'staging-cluster'*get secret forgejo-secrets-git-example-com*" => Process::result(exitCode: 1),
-        "*--context 'forge-cluster'*get secret forgejo-secrets-git-example-com -n larakube-shared -o jsonpath='{.data.username}'" => base64_encode('larakube'),
-        "*--context 'forge-cluster'*get secret forgejo-secrets-git-example-com -n larakube-shared -o jsonpath='{.data.registry-token}'" => base64_encode('tok-999'),
+        "*--context 'staging-cluster'*get secret larakube-tools-registry*" => '',
+        "*--context 'forge-cluster'*get secret larakube-tools-registry*" => cloudConfigureForgeRegistry(),
+        "*--context 'forge-cluster'*get configmap/forge-app-spec-git-example-com*" => providesSpecConfigMap(),
+        "*--context 'forge-cluster'*get secret forge-credentials-git-example-com -n larakube-shared*registry-password*" => base64_encode('tok-999'),
+        '*' => '',
     ]);
 
     expect(cloudConfigureForgejoRunner()->credentials($config, 'staging', 'git.example.com'))
-        ->toBe(['username' => 'larakube', 'token' => 'tok-999']);
+        ->toBe(['username' => 'larakube-registry', 'token' => 'tok-999']);
 });

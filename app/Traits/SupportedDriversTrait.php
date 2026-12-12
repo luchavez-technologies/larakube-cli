@@ -57,7 +57,7 @@ trait SupportedDriversTrait
             ClusterTool::OUTLINE,
             ClusterTool::DOCUMENSO,
             ClusterTool::WINDMILL,
-            ClusterTool::FORGEJO, ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
+            ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
             default => DatabaseDriver::cases(),
         };
     }
@@ -83,8 +83,7 @@ trait SupportedDriversTrait
 
         return match ($subject) {
             ClusterTool::OUTLINE,
-            ClusterTool::WINDMILL,
-            ClusterTool::FORGEJO => [CacheDriver::REDIS],
+            ClusterTool::WINDMILL => [CacheDriver::REDIS],
             default => CacheDriver::cases(),
         };
     }

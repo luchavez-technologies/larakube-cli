@@ -32,7 +32,6 @@ trait ChecksCloudflareProxy
     public static function proxyRefusal(ClusterTool $tool, bool $vpnOnly): ?string
     {
         return match (true) {
-            $tool === ClusterTool::FORGEJO => 'Git serves SSH (port 2222) and large pushes, which Cloudflare\'s proxy doesn\'t carry.',
             $tool === ClusterTool::STALWART => 'Mail serves SMTP and IMAP, which Cloudflare\'s proxy doesn\'t carry.',
             $tool === ClusterTool::NETBIRD => 'NetBird\'s WireGuard and gRPC traffic can\'t go through Cloudflare\'s proxy.',
             $tool === ClusterTool::LIVEKIT => 'LiveKit\'s media ports can\'t go through Cloudflare\'s proxy.',

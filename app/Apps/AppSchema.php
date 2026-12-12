@@ -12,6 +12,12 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class AppSchema
 {
+    /** Capabilities an app may declare under `provides:`. */
+    public const array PROVIDED_CAPABILITIES = ['container_registry', 'git_forge'];
+
+    /** API dialects a `git_forge` may speak. */
+    public const array GIT_FORGE_APIS = ['forgejo'];
+
     /** @var list<string> */
     public const array ALLOWED_KINDS = [
         'Deployment',
@@ -67,9 +73,51 @@ final class AppSchema
         $this->validateOidcWiring($spec, $errors);
         $this->validateSecretDeclarations($spec, $errors);
         $this->validateFileSets($spec, $errors);
+        $this->validateProvides($spec, $errors);
         $this->validateManifests($spec, $community, $errors);
 
         return new ValidationResult($errors, $warnings);
+    }
+
+    /**
+     * `provides:` tells other LaraKube CLI features what an installed app offers:
+     *
+     * - `container_registry`: a registry at the app's host. `username` is fixed; the password is
+     *   `password_secret.key` in the app's credentials Secret.
+     * - `git_forge`: a forge at the app's host; `api` names its API dialect.
+     *
+     * @param  list<string>  $errors
+     */
+    private function validateProvides(AppSpec $spec, array &$errors): void
+    {
+        foreach ($spec->provides as $capability => $def) {
+            if (! in_array($capability, self::PROVIDED_CAPABILITIES, true)) {
+                $errors[] = "provides.{$capability} is not a known capability (".implode(', ', self::PROVIDED_CAPABILITIES).').';
+
+                continue;
+            }
+            if (! is_array($def)) {
+                $errors[] = "provides.{$capability} must be a map.";
+
+                continue;
+            }
+
+            if ($capability === 'container_registry') {
+                if (! is_string($def['username'] ?? null) || trim($def['username']) === '') {
+                    $errors[] = 'provides.container_registry.username must be a non-empty string.';
+                }
+                $secret = $def['password_secret'] ?? null;
+                if (! is_array($secret) || ! is_string($secret['key'] ?? null) || $secret['key'] === '') {
+                    $errors[] = 'provides.container_registry.password_secret.key must name a key in the app\'s credentials Secret.';
+                } elseif (! in_array($secret['key'], array_map(static fn (array $s): string => (string) ($s['name'] ?? ''), $spec->secrets), true)) {
+                    $errors[] = "provides.container_registry.password_secret.key '{$secret['key']}' is not one of the app's secrets.";
+                }
+            }
+
+            if ($capability === 'git_forge' && ! in_array($def['api'] ?? null, self::GIT_FORGE_APIS, true)) {
+                $errors[] = 'provides.git_forge.api must be one of: '.implode(', ', self::GIT_FORGE_APIS).'.';
+            }
+        }
     }
 
     /**

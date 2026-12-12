@@ -34,7 +34,6 @@ enum SharedClusterService: string
             self::GRAFANA => 'k8s.grafana.ingress',
             self::VPN => 'k8s.netbird.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
-            self::FORGEJO => 'k8s.forgejo.ingress',
             self::WINDMILL => 'k8s.windmill.ingress',
             self::MAIL => 'k8s.stalwart.ingress',
             self::CHAT => 'k8s.matrix.ingress',
@@ -81,7 +80,6 @@ enum SharedClusterService: string
     {
         return match ($this) {
             self::TRAEFIK_DASHBOARD => 'traefik',
-            self::FORGEJO => 'git',
             self::DRIVE => 'drive',
             self::MAIL => 'send',
             default => $this->value,
@@ -126,7 +124,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::FORGEJO, self::WINDMILL, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::WINDMILL, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -147,7 +145,6 @@ enum SharedClusterService: string
             self::GRAFANA => 'Grafana',
             self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
-            self::FORGEJO => 'Forgejo',
             self::WINDMILL => 'Windmill',
             self::ERPNEXT => 'ERPNext',
             self::DRIVE => 'Drive',
@@ -189,7 +186,6 @@ enum SharedClusterService: string
             self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
-            self::FORGEJO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::FORGEJO).' -n larakube-shared',
             self::WINDMILL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::WINDMILL).' -n larakube-shared',
             self::ERPNEXT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ERPNEXT).' -n larakube-shared',
             self::DRIVE => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OCIS).' -n larakube-shared',
@@ -236,7 +232,6 @@ enum SharedClusterService: string
             // Forgejo's SSH listener, for `git clone ssh://git@<host>:2222/…`.
             // Deliberately not 22: that's the node's own sshd, and the LaraKube
             // hardening step allows it for admin access only.
-            self::FORGEJO => [2222],
             // Coturn's STUN/TURN listener (both transports) + its relay range,
             // backing Synapse's legacy 1:1 turn_uris. Keep this in lockstep with
             // turnserver.conf's min-port/max-port in
@@ -302,7 +297,6 @@ enum SharedClusterService: string
             self::GRAFANA => 'Refreshing Grafana ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
-            self::FORGEJO => 'Refreshing Forgejo ingress...',
             self::WINDMILL => 'Refreshing Windmill ingress...',
             self::ERPNEXT => 'Refreshing ERPNext ingress...',
             self::DRIVE => 'Refreshing Drive ingress...',
@@ -334,7 +328,6 @@ enum SharedClusterService: string
     case GRAFANA = 'grafana';
     case VPN = 'vpn';
     case SECRETS = 'secrets';
-    case FORGEJO = 'forgejo';
     case WINDMILL = 'windmill';
     case ERPNEXT = 'erpnext';
     case MAIL = 'mail';

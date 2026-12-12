@@ -192,11 +192,3 @@ test('ensureStandaloneGarageSecret creates garage-rpc-secret idempotently only w
         ->and($applied[0]['metadata']['name'])->toBe('garage-rpc-secret')
         ->and(base64_decode((string) $applied[0]['data']['GARAGE_RPC_SECRET']))->toHaveLength(64);
 });
-
-test('Forgejo template preserves its minio S3 driver strings per V2', function (): void {
-    $blade = (string) file_get_contents(resource_path('views/k8s/forgejo/forgejo.blade.php'));
-
-    expect($blade)
-        ->toContain('value: minio')
-        ->toContain('FORGEJO__storage__MINIO_');
-});

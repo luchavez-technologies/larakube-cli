@@ -355,9 +355,9 @@ test('secrets:wire --tool=stalwart does not restart the deployment when the forc
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart'));
 });
 
-test('secrets:wire supports git, notes, and matrix tools', function (): void {
+test('secrets:wire supports notes and matrix tools', function (): void {
     openBaoRegistered();
-    foreach (['forgejo' => 'forgejo', 'outline' => 'outline-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
+    foreach (['outline' => 'outline-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
         expect(App\Enums\ClusterTool::from($toolSlug)->dbSecretRef())->not->toBeNull();
     }
 });

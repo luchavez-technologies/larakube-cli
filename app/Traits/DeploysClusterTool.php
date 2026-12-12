@@ -26,7 +26,7 @@ use Symfony\Component\Process\Exception\ProcessTimedOutException;
  * the env/context boilerplate was hand-copied into every command instead of
  * shared:
  *
- *   - tool:init --tool=grafana, tool:init --tool=openbao, tool:init --tool=glitchtip, and tool:init --tool=forgejo built
+ *   - tool:init --tool=grafana and tool:init --tool=openbao built
  *     their kubectl from the raw --context option ONLY, on both deploy and
  *     remove — never resolving it from the {environment} argument at all. So
  *     `tool:init --tool=grafana production` (no explicit --context) silently applied

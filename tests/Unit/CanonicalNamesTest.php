@@ -45,7 +45,7 @@ test('a Cluster Tool manifest pack takes its names from ToolInstance', function 
     // Hand-built names are how init and remove drift apart. WordPress (names passed in by its init)
     // and `external-dns` (keyed by zone group) are the only packs that do not read it.
     $exempt = ['external-dns', 'wordpress'];
-    $packs = ['matrix', 'headlamp', 'penpot', 'ocis', 'windmill', 'forgejo', 'stalwart',
+    $packs = ['matrix', 'headlamp', 'penpot', 'ocis', 'windmill', 'stalwart',
         'livekit', 'grafana', 'outline', 'sendrec', 'openbao', 'documenso', 'zitadel',
         'netbird', 'bulwark', ...$exempt];
 

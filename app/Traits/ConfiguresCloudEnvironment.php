@@ -13,7 +13,7 @@ use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
 use App\Services\Project\BackingServices;
 use App\Support\EnvKeyClassifier;
-use App\Support\ForgejoRegistryLogin;
+use App\Support\RegistryLogin;
 use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\confirm;
@@ -997,14 +997,14 @@ trait ConfiguresCloudEnvironment
     }
 
     /**
-     * The package-registry credentials `tool:init --tool=forgejo` minted for a LaraKube-managed
-     * Forgejo, read from the env's cluster. Null when that forge isn't one.
+     * The registry login of an installed app that provides a container registry at this host
+     * (Forgejo, say), from whichever managed server runs it. Null when no such app is found.
      *
      * @return array{username: string, token: string}|null
      */
     protected function forgejoRegistryCredentials(ConfigData $config, string $environment, string $registryHost): ?array
     {
-        $login = ForgejoRegistryLogin::find(
+        $login = RegistryLogin::find(
             $registryHost,
             $this->environmentContextOrCurrent($config, $environment),
             fn (string $kubectl, string $namespace, string $secret, string $key): ?string => $this->readClusterSecretKey($kubectl, $namespace, $secret, $key),
@@ -1015,7 +1015,7 @@ trait ConfiguresCloudEnvironment
         }
 
         $this->registerSecret($login['token']);
-        $this->info("  🔑 Using the registry token LaraKube created for {$registryHost}.");
+        $this->info("  🔑 Using the registry login of the app at {$registryHost}.");
 
         return ['username' => $login['username'], 'token' => $login['token']];
     }

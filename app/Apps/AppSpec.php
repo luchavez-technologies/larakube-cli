@@ -30,6 +30,7 @@ final readonly class AppSpec
      * @param  list<array<string, mixed>>  $manifests
      * @param  list<array<string, mixed>>  $exceptions
      * @param  array<string, array<string, mixed>>  $files  Folder sets people may manage on a volume, by name.
+     * @param  array<string, array<string, mixed>>  $provides  What the app offers other LaraKube CLI features, by capability.
      */
     public function __construct(
         public int $schema,
@@ -62,6 +63,7 @@ final readonly class AppSpec
         public string $rawYaml,
         public ?string $directory = null,
         public array $files = [],
+        public array $provides = [],
     ) {}
 
     public static function fromDirectory(string $directory): self
@@ -145,8 +147,22 @@ final readonly class AppSpec
             exceptions: self::listOfMaps($parsed['exceptions'] ?? []),
             rawYaml: $yaml,
             files: (array) ($parsed['files'] ?? []),
+            provides: (array) ($parsed['provides'] ?? []),
             directory: $directory !== null ? rtrim($directory, '/') : null,
         );
+    }
+
+    /**
+     * The app's declaration for a capability under `provides:` (container_registry, git_forge), or
+     * null when it doesn't offer it.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function provides(string $capability): ?array
+    {
+        $declaration = $this->provides[$capability] ?? null;
+
+        return is_array($declaration) ? $declaration : null;
     }
 
     public function defaultNamespace(): string

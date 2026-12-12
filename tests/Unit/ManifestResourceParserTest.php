@@ -3,24 +3,6 @@
 use App\Data\WorkloadResourceProfile;
 use App\Services\K8s\ManifestResourceParser;
 
-function forgejoRenderedManifest(): string
-{
-    return view('k8s.forgejo.forgejo', [
-        'host' => 'git.luchtech.dev',
-        'instance' => 'git-luchtech-dev',
-        'tenant' => 'forgejo_git_luchtech_dev',
-        'buckets' => ['forgejo-storage-git-luchtech-dev', 'forgejo-packages-git-luchtech-dev', 'forgejo-lfs-git-luchtech-dev'],
-        'plexNamespace' => 'larakube-plex',
-        'redisIndex' => 3,
-        's3Host' => 'files.luchtech.dev',
-        's3AccessKey' => 'ak',
-        's3SecretKey' => 'sk',
-        'forgejoVersion' => '16.0.4',
-        'runnerVersion' => '13.1.0',
-        'appName' => null,
-    ])->render();
-}
-
 function monitoringRenderedManifest(): string
 {
     return view('k8s.grafana.shared', [
@@ -75,23 +57,6 @@ test('memory quantity parsing handles binary and decimal suffixes, distinct from
         ->and(ManifestResourceParser::memoryQuantityToBytes('128ki'))->toBeNull()
         ->and(ManifestResourceParser::memoryQuantityToBytes('1Ti'))->toBe(1024 ** 4)
         ->and(ManifestResourceParser::memoryQuantityToBytes('garbage'))->toBeNull();
-});
-
-test('forgejo manifest parses a declared resources block on its server Deployment', function (): void {
-    $profiles = parseManifest(forgejoRenderedManifest());
-
-    $server = collect($profiles)->first(fn (WorkloadResourceProfile $p) => str_contains($p->name, 'git-luchtech-dev') && $p->kind === 'Deployment');
-
-    expect($server)->not->toBeNull();
-
-    $container = collect($server->containers)->first(fn ($c) => $c->name === 'forgejo');
-
-    expect($container)->not->toBeNull()
-        ->and($container->declared)->toBeTrue()
-        ->and($container->requestsCpuMillicores)->toBe(100)
-        ->and($container->requestsMemoryBytes)->toBe(ManifestResourceParser::memoryQuantityToBytes('512Mi'))
-        ->and($container->limitsCpuMillicores)->toBe(1000)
-        ->and($container->limitsMemoryBytes)->toBe(ManifestResourceParser::memoryQuantityToBytes('1Gi'));
 });
 
 test('monitoring stack parses declared resources across all six components, including the promtail DaemonSet', function (): void {

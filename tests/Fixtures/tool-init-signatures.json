@@ -97,44 +97,6 @@
    "kind": "list"
   }
  },
- "forgejo:init": {
-  "admin-email": {
-   "default": null,
-   "kind": "value"
-  },
-  "app-name": {
-   "default": null,
-   "kind": "value"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "logo-url": {
-   "default": null,
-   "kind": "value"
-  },
-  "no-plex": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "grafana:init": {
   "app-name": {
    "default": null,

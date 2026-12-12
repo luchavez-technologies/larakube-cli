@@ -20,7 +20,6 @@ use App\Contracts\HasToolSettings;
 use App\Contracts\HasVpnWiring;
 use App\Contracts\HasWhiteLabel;
 use App\Contracts\HasWorkloadComponents;
-use App\Contracts\UsesCliOidc;
 use App\Contracts\UsesForwardAuth;
 use App\Data\ClusterToolComponentData;
 use App\Data\ToolInstance;
@@ -74,7 +73,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
         return match ($this) {
             self::WINDMILL => new Windmill,
-            self::FORGEJO => GitForgeTool::FORGEJO,
             self::MATRIX => ChatTool::MATRIX,
             self::PENPOT => DesignTool::PENPOT,
             self::STALWART => new MailTool,
@@ -105,7 +103,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
-            self::FORGEJO => 'Forgejo (Git Forge & CI/CD)',
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
             self::OUTLINE => 'Outline (Team Knowledge Base)',
             self::ERPNEXT => 'ERPNext (Accounting & ERP)',
@@ -139,7 +136,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
             self::GRAFANA => '📡',
-            self::FORGEJO => '🦊',
             self::OCIS => '☁️',
             self::OUTLINE => '📝',
             self::ERPNEXT => '📒',
@@ -169,7 +165,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
             self::GRAFANA => 'Grafana',
-            self::FORGEJO => 'Forgejo',
             self::OCIS => 'oCIS',
             self::OUTLINE => 'Outline',
             self::ERPNEXT => 'ERPNext',
@@ -212,7 +207,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::WINDMILL => SharedClusterService::WINDMILL,
-            self::FORGEJO => SharedClusterService::FORGEJO,
             self::MATRIX => SharedClusterService::CHAT,
             self::LIVEKIT => SharedClusterService::MEET,
             self::OPENBAO => SharedClusterService::SECRETS,
@@ -536,7 +530,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX, self::OCIS,
-            self::WINDMILL, self::FORGEJO,
+            self::WINDMILL,
             self::ZITADEL,
             self::GRAFANA, self::NETBIRD => true,
             default => false,
@@ -591,7 +585,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::WINDMILL => null,
-            self::FORGEJO => 'git',
             self::MATRIX => 'chat',
             self::LIVEKIT => 'meet',
             self::OPENBAO => 'secrets',
@@ -637,7 +630,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
             self::GRAFANA => 'Metrics & Observability Dashboards',
-            self::FORGEJO => 'Self-Hosted Git & CI/CD',
             self::OCIS => 'Cloud Storage & File Sync',
             self::OUTLINE => 'Team Wiki & Knowledge Base',
             self::ERPNEXT => 'Double-Entry Accounting, Invoicing & ERP',
@@ -664,7 +656,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => ['Grafana', 'Prometheus', 'Loki'],
             self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
             self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
-            self::FORGEJO => ['Forgejo Server', 'Actions Runner'],
             self::PENPOT => ['Backend', 'Frontend', 'Exporter'],
             self::LIVEKIT => ['LiveKit Server', 'JWT Auth'],
             self::ERPNEXT => ['Frontend', 'Backend', 'WebSocket', 'Worker', 'Scheduler'],
@@ -687,7 +678,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
-            self::FORGEJO => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY],
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
             self::OUTLINE => [ToolCategory::PRODUCTIVITY, ToolCategory::COMMUNICATION],
             self::ERPNEXT => [ToolCategory::PRODUCTIVITY],
@@ -723,13 +713,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::WINDMILL => [
                 'databases' => ['postgresql'],
                 'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::FORGEJO => [
-                'databases' => ['postgresql', 'mysql', 'mariadb', 'sqlite'],
-                'cache' => ['redis'],
                 'storage' => ['s3'],
                 'auth' => ['oidc'],
                 'mail' => ['smtp'],
@@ -1106,7 +1089,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // Added 2026-08-20 at the user's explicit request — a git forge
             // holding real source/CI credentials must not be reachable by
             // every org member (a future partner-org identity included).
-            self::FORGEJO => ['git-user' => 'Can log in to Forgejo'],
             // DRIVE keeps its ssoAdminRoles() (ocisAdmin/ocisSpaceAdmin) —
             // this base role is the ONLY thing that changes: it's what an
             // operator grants for plain "can log in, no admin tier" access.
@@ -1274,7 +1256,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsMultipleInstances(): bool
     {
         return match ($this) {
-            self::MATRIX, self::LIVEKIT, self::FORGEJO,
+            self::MATRIX, self::LIVEKIT,
             self::STALWART, self::ZITADEL, self::OPENBAO,
             self::GRAFANA, self::NETBIRD, self::BULWARK,
             self::HEADLAMP, self::EXTERNAL_DNS => false,
@@ -1291,8 +1273,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL,
             self::STALWART,
             self::PENPOT,
-            self::OUTLINE,
-            self::FORGEJO => true,
+            self::OUTLINE => true,
             default => false,
         };
     }
@@ -1348,17 +1329,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function configuresViaConfigFile(?string $engine = null): bool
     {
         return $this->vendor($engine) instanceof ConfiguresViaConfigFile;
-    }
-
-    /**
-     * OIDC that is registered by running a command INSIDE the tool's pod rather
-     * than by setting env vars, because the tool stores login sources in its own
-     * database. Forgejo is the case: `forgejo admin auth add-oauth`. The Zitadel side
-     * is identical — only the tool-side application differs.
-     */
-    public function usesCliOidc(): bool
-    {
-        return $this->vendor() instanceof UsesCliOidc;
     }
 
     /**
@@ -1627,7 +1597,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::GRAFANA, self::FORGEJO, self::OUTLINE,
+            self::GRAFANA, self::OUTLINE,
             self::WINDMILL, self::DOCUMENSO,
             self::HEADLAMP,
             self::ERPNEXT,
@@ -1862,7 +1832,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
     case GRAFANA = 'grafana';
-    case FORGEJO = 'forgejo';
     case OCIS = 'ocis';
     case OUTLINE = 'outline';
     case ERPNEXT = 'erpnext';

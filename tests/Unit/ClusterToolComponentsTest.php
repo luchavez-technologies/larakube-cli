@@ -6,7 +6,7 @@ use App\Enums\ClusterToolComponentRole;
 
 /**
  * Pins the component representation introduced to formalize compound-tool
- * topology (Forgejo server+runner, Matrix synapse+cinny+coturn+bundled-db,
+ * topology (Matrix synapse+cinny+coturn+bundled-db,
  * Penpot backend+frontend+exporter), which used to live only as a hand-copied
  * `kubectl delete` string in each {Tool}RemoveCommand — independent of, and
  * liable to drift from, the Blade manifest that actually deploys them.
@@ -56,14 +56,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
         ->and(ClusterTool::WINDMILL->deploymentName())->toBe('windmill');
 });
 
-test('GIT always requires a real instance — there is no bare/default deployment name', function (): void {
-    openBaoRegistered();
-    // Unlike every other tool, GIT's server component was rebuilt with the
-    // Postgres/OpenBao rename (2026-08-23) to have zero bare-name fallback:
-    // the instance is always the host-derived slug, never null/''.
-    expect(ClusterTool::FORGEJO->deploymentName('git-luchtech-dev'))->toBe('forgejo-git-luchtech-dev');
-});
-
 test('MATRIX names every component per instance, with the product as the stem', function (): void {
     openBaoRegistered();
     // Synapse holds the server's signing key, which is a reason to copy its
@@ -96,13 +88,10 @@ test('MATRIX names every component per instance, with the product as the stem', 
         ->and($synapseResources)->toContain('synapse-media-prune-chat-luchtech-dev');
 });
 
-test('MATRIX/FORGEJO/PENPOT component lists match today\'s hand-written Blade/teardown deployment names exactly', function (): void {
+test('MATRIX/PENPOT component lists match today\'s hand-written Blade/teardown deployment names exactly', function (): void {
     openBaoRegistered();
     $chatDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::MATRIX->components());
     expect($chatDeployments)->toBe(['synapse', 'element-web', 'coturn', 'synapse-db', 'mas', 'mas-db', 'element-admin']);
-
-    $gitDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::FORGEJO->components('git-luchtech-dev'));
-    expect($gitDeployments)->toBe(['forgejo-git-luchtech-dev', 'forgejo-runner-git-luchtech-dev']);
 
     $designDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::PENPOT->components());
     expect($designDeployments)->toBe(['penpot-backend', 'penpot-frontend', 'penpot-exporter']);
@@ -132,8 +121,6 @@ test('backupVolume is only true for the components InteractsWithBackup already c
     $expected = [
         'openbao' => ['app' => ['/openbao']],
         'openbao' => ['app' => ['/openbao']],
-        'git' => ['server' => ['/data']],
-        'forgejo' => ['server' => ['/data']],
         'ocis' => ['app' => ['/var/lib/ocis']],
         'ocis' => ['app' => ['/var/lib/ocis']],
         'stalwart' => ['app' => ['/var/lib/stalwart']],
