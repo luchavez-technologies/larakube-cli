@@ -61,7 +61,7 @@ test('SupportedDriversTrait resolves storage driver for tool', function (): void
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::OCIS);
+    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::STALWART);
     expect($driver)->toBe(StorageDriver::SEAWEEDFS);
 });
 

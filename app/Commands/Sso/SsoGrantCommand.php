@@ -22,7 +22,7 @@ class SsoGrantCommand extends Command
         {--role= : The role key to grant}
         {--context= : Target a specific kube-context}';
 
-    protected $description = 'Grant a tool\'s Zitadel role to a user — role-gated tools (secrets, monitor) or open-to-org admin roles (drive\'s ocisAdmin) — see sso:revoke to take one away';
+    protected $description = 'Grant a role-gated tool\'s Zitadel role to a user (e.g. secrets, monitor) — see sso:revoke to take one away';
 
     public function handle(): int
     {
@@ -74,7 +74,7 @@ class SsoGrantCommand extends Command
             return 1;
         }
 
-        return $this->grant($ssoHost, $pat, $projectId, $roleKey, $tool->requiresRbacGating() ? $tool->rbacProjectName($instance) : ClusterTool::ssoAdminProjectName());
+        return $this->grant($ssoHost, $pat, $projectId, $roleKey, $tool->requiresRbacGating() ? $tool->rbacProjectName($instance) : ClusterTool::sharedProjectName());
     }
 
     private function grant(string $ssoHost, string $pat, string $projectId, string $roleKey, string $projectName): int

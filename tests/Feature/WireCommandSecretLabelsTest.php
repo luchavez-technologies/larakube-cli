@@ -139,16 +139,16 @@ test('secrets:wire labels VaultDynamicSecret, ExternalSecret, and target Secret 
     $rendered = view('k8s.openbao.eso-db-static', [
         'namespace' => 'larakube-shared',
         'openbaoServer' => 'http://openbao.larakube-secrets.svc.cluster.local:8200',
-        'secretName' => 'ocis-backend-secrets-design-example-com',
-        'roleName' => 'ocis_design_example_com',
+        'secretName' => 'grafana-secrets-design-example-com',
+        'roleName' => 'grafana_design_example_com',
         'passwordKey' => 'db-password',
         'labels' => [
-            Labels::TOOL => ClusterTool::OCIS->value,
+            Labels::TOOL => ClusterTool::GRAFANA->value,
             Labels::INSTANCE => 'design-example-com',
         ],
     ])->render();
 
-    $expected = [Labels::TOOL => 'ocis', Labels::INSTANCE => 'design-example-com'];
+    $expected = [Labels::TOOL => 'grafana', Labels::INSTANCE => 'design-example-com'];
     [$generator, $externalSecret] = array_map(
         fn (string $doc): array => Symfony\Component\Yaml\Yaml::parse($doc),
         preg_split('/^---$/m', $rendered) ?: [],

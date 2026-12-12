@@ -8,7 +8,6 @@ use App\Commands\Grafana\GrafanaInitCommand;
 use App\Commands\LiveKit\LiveKitInitCommand;
 use App\Commands\Matrix\MatrixInitCommand;
 use App\Commands\NetBird\NetBirdInitCommand;
-use App\Commands\Ocis\OcisInitCommand;
 use App\Commands\OpenBao\OpenBaoInitCommand;
 use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
@@ -29,13 +28,6 @@ final class ToolInitCommands
         return match ($base) {
             MatrixInitCommand::class => new class($tool) extends MatrixInitCommand {},
             ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
-            OcisInitCommand::class => new class($tool) extends OcisInitCommand
-            {
-                protected function resolveEngine(): string
-                {
-                    return $this->tool()->value;
-                }
-            },
             StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
             LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
             GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
@@ -59,7 +51,6 @@ final class ToolInitCommands
             ClusterTool::LIVEKIT => LiveKitInitCommand::class,
             ClusterTool::MATRIX => MatrixInitCommand::class,
             ClusterTool::NETBIRD => NetBirdInitCommand::class,
-            ClusterTool::OCIS => OcisInitCommand::class,
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,

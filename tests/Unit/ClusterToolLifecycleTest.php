@@ -94,17 +94,13 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
     );
 
     expect($noPlex)->toEqualCanonicalizing([
-        'matrix', 'ocis', 'zitadel',
+        'matrix', 'zitadel',
         'grafana', 'netbird',
     ]);
 
-    // A tool that leases no Commons tenant has nothing to bypass. Drive and OCIS are the
-    // exceptions: their `--no-plex` bundles their own storage, and their Commons
-    // lease is the SeaweedFS S3 bucket — never a Postgres tenant — so they have no
-    // commonsDatabases to assert.
-    $storageLeaseOnly = [ClusterTool::OCIS];
+    // A tool that leases no Commons tenant has nothing to bypass.
     foreach (ClusterTool::cases() as $tool) {
-        if ($tool->supportsNoPlex() && ! in_array($tool, $storageLeaseOnly, true)) {
+        if ($tool->supportsNoPlex()) {
             expect($tool->commonsDatabases())->not->toBeEmpty();
         }
     }
@@ -167,10 +163,7 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     // passed. A tool moving in or out of this list means its :remove
     // command grew (or lost) real per-instance teardown — a deliberate
     // capability change, not drift.
-    $expectedTrue = [
-        ClusterTool::OCIS,
-        ClusterTool::OCIS,
-    ];
+    $expectedTrue = [];
 
     foreach (ClusterTool::cases() as $tool) {
         $expected = in_array($tool, $expectedTrue, true);

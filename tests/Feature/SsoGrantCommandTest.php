@@ -36,62 +36,11 @@ test('sso:grant rejects a tool with no role-gated access', function (): void {
         SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
     ]);
 
-    // mail has neither rbacRoles() nor ssoAdminRoles() — genuinely open,
+    // mail has no rbacRoles() — genuinely open,
     // unlike passwords (gated 2026-08-20 after the Grafana incident).
     $this->artisan('sso:grant', ['--tool' => 'stalwart', '--role' => 'whatever', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain('has no role-gated access to grant');
-});
-
-test('sso:grant auto-resolves --domain= when a multi-instance tool has exactly one registered instance', function (): void {
-    // rbacProjectName() is per (tool, instance) now — Notes' only real
-    // instance is already named ('notes-luchtech-dev'), not the default, so
-    // omitting --domain= must not silently target a DIFFERENT (empty)
-    // project. With exactly one registered instance there's nothing
-    // genuinely ambiguous, so this resolves it automatically instead of
-    // forcing the operator to already know and type the domain.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret larakube-tools-registry*' => Process::result(
-            output: base64_encode((string) json_encode([
-                ssoRegistryRow(),
-                ['tool' => 'ocis', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-            ])),
-        ),
-    ]);
-
-    Saloon::fake([
-        SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'proj-notes-instance']),
-        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['ocisUser']]]]),
-        CreateUserGrantRequest::class => MockResponse::make([]),
-    ]);
-
-    $this->artisan('sso:grant', ['--tool' => 'ocis', '--role' => 'ocisUser', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
-        ->assertExitCode(0);
-
-    Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === 'ocis-notes-luchtech-dev');
-});
-
-test('sso:grant refuses to guess when a multi-instance tool has more than one registered instance and no --domain', function (): void {
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret larakube-tools-registry*' => Process::result(
-            output: base64_encode((string) json_encode([
-                ssoRegistryRow(),
-                ['tool' => 'ocis', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'ocis', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
-            ])),
-        ),
-    ]);
-
-    $this->artisan('sso:grant', ['--tool' => 'ocis', '--role' => 'ocisUser', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
-        ->assertExitCode(1)
-        ->expectsOutputToContain('has multiple instances — pass --domain=');
 });
 
 test('sso:grant --domain= resolves the exact named instance\'s project', function (): void {
@@ -101,8 +50,8 @@ test('sso:grant --domain= resolves the exact named instance\'s project', functio
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 ssoRegistryRow(),
-                ['tool' => 'ocis', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'ocis', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
+                ['tool' => 'grafana', 'instance' => 'monitor-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'monitor.luchtech.dev'],
+                ['tool' => 'grafana', 'instance' => 'reports-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'reports.example.com'],
             ])),
         ),
     ]);
@@ -111,15 +60,15 @@ test('sso:grant --domain= resolves the exact named instance\'s project', functio
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-blog-instance']),
-        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['ocisUser']]]]),
+        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-user']]]]),
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'ocis', '--domain' => 'blog.example.com', '--role' => 'ocisUser', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'grafana', '--domain' => 'reports.example.com', '--role' => 'grafana-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0);
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === 'ocis-blog-example-com');
+        && $request->body()->get('name') === 'grafana-reports-example-com');
 });
 
 test('sso:grant rejects an unknown tool', function (): void {
@@ -138,7 +87,7 @@ test('sso:grant rejects an unknown tool', function (): void {
         ->expectsOutputToContain("Unknown tool 'not-a-real-tool'");
 });
 
-test('sso:grant\'s picker offers every role-bearing tool — Drive included — without a live-role probe', function (): void {
+test('sso:grant\'s picker offers every role-bearing tool without a live-role probe', function (): void {
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
@@ -148,35 +97,35 @@ test('sso:grant\'s picker offers every role-bearing tool — Drive included — 
     $grantSearchCallCount = 0;
     Saloon::fake([
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'drive-proj-1']]]),
+        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'grafana-proj-1']]]),
         SearchUserGrantsRequest::class => function () use (&$grantSearchCallCount) {
             $grantSearchCallCount++;
 
             return $grantSearchCallCount === 1
                 ? MockResponse::make(['result' => []])
-                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['ocisAdmin']]]]);
+                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-admin']]]]);
         },
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
     $expectedTools = [];
-    foreach (array_filter(ClusterTool::cases(), fn (ClusterTool $t) => $t->grantableRoles() !== []) as $t) {
+    foreach (array_filter(ClusterTool::cases(), fn (ClusterTool $t) => $t->rbacRoles() !== []) as $t) {
         $expectedTools[$t->value] = $t->getLabel();
     }
 
-    // No --tool: the picker resolves oCIS from the enum's role schema — the grant
+    // No --tool: the picker resolves Grafana from the enum's role schema — the grant
     // succeeds even though Zitadel here knows nothing about any roles yet.
-    $this->artisan('sso:grant', ['--role' => 'ocisAdmin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
-        ->expectsChoice('Which tool?', 'ocis', $expectedTools)
+    $this->artisan('sso:grant', ['--role' => 'grafana-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
+        ->expectsChoice('Which tool?', 'grafana', $expectedTools)
         ->assertExitCode(0)
-        ->expectsOutputToContain("Granted 'ocisAdmin' to admin@luchtech.dev");
+        ->expectsOutputToContain("Granted 'grafana-admin' to admin@luchtech.dev");
 
-    // The grant targets Drive's own project (found by name, requiresRbacGating()
+    // The grant targets the tool's own project (found by name, requiresRbacGating()
     // resolves it — no sso-app-drive secret read) — and the picker never
     // consulted the live role lists at all.
     Saloon::assertSent(fn ($request) => $request instanceof CreateUserGrantRequest
-        && $request->body()->get('projectId') === 'drive-proj-1'
-        && $request->body()->get('roleKeys') === ['ocisAdmin']);
+        && $request->body()->get('projectId') === 'grafana-proj-1'
+        && $request->body()->get('roleKeys') === ['grafana-admin']);
     Saloon::assertNotSent(SearchProjectRolesRequest::class);
 });
 
@@ -286,15 +235,11 @@ test('sso:grant merges a new role into an existing UserGrant instead of clobberi
         && $request->body()->get('roleKeys') === ['openbao-admin', 'grafana-user']);
 });
 
-test('sso:grant grants Drive\'s ocisAdmin on Drive\'s own project, found by name', function (): void {
+test('sso:grant grants a role on the tool\'s own project, found by name', function (): void {
     ssoRegistered();
-    // Drive moved to rbacRoles() alongside ssoAdminRoles() 2026-08-20 (at the
-    // user's explicit request) — requiresRbacGating() is now checked FIRST
-    // in resolveSsoProject(), so every Drive grant resolves via
-    // zitadelEnsureProject(rbacProjectName()) (search-or-create by name),
-    // never the sso-app-drive secret's cached project-id (that path is only
-    // reachable for a tool with ssoAdminRoles() and no rbacRoles() at all —
-    // Drive no longer qualifies).
+    // requiresRbacGating() is checked first in resolveSsoProject(), so a
+    // role-gated tool's grant resolves via zitadelEnsureProject(rbacProjectName())
+    // (search-or-create by name), never a cached project-id from a secret.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
@@ -303,30 +248,30 @@ test('sso:grant grants Drive\'s ocisAdmin on Drive\'s own project, found by name
     $grantSearchCallCount = 0;
     Saloon::fake([
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'drive-proj-1']]]),
+        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'grafana-proj-1']]]),
         SearchUserGrantsRequest::class => function () use (&$grantSearchCallCount) {
             $grantSearchCallCount++;
 
             return $grantSearchCallCount === 1
                 ? MockResponse::make(['result' => []])
-                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['ocisAdmin']]]]);
+                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-admin']]]]);
         },
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'ocis', '--role' => 'ocisAdmin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'grafana', '--role' => 'grafana-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain("Granted 'ocisAdmin' to admin@luchtech.dev")
-        ->expectsOutputToContain('ocis');
+        ->expectsOutputToContain("Granted 'grafana-admin' to admin@luchtech.dev")
+        ->expectsOutputToContain('grafana');
 
     Saloon::assertSent(fn ($request) => $request instanceof SearchProjectsRequest
-        && $request->body()->get('queries')[0]['nameQuery']['name'] === 'ocis');
+        && $request->body()->get('queries')[0]['nameQuery']['name'] === 'grafana');
     Saloon::assertSent(fn ($request) => $request instanceof CreateUserGrantRequest
-        && $request->body()->get('projectId') === 'drive-proj-1'
-        && $request->body()->get('roleKeys') === ['ocisAdmin']);
+        && $request->body()->get('projectId') === 'grafana-proj-1'
+        && $request->body()->get('roleKeys') === ['grafana-admin']);
 });
 
-test('sso:grant for Drive creates its own project when none exists yet', function (): void {
+test('sso:grant creates the tool\'s own project when none exists yet', function (): void {
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
@@ -337,23 +282,24 @@ test('sso:grant for Drive creates its own project when none exists yet', functio
     Saloon::fake([
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'drive-proj-1']),
+        CreateProjectRequest::class => MockResponse::make(['id' => 'grafana-proj-1']),
         SearchUserGrantsRequest::class => function () use (&$grantSearchCallCount) {
             $grantSearchCallCount++;
 
             return $grantSearchCallCount === 1
                 ? MockResponse::make(['result' => []])
-                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['ocisAdmin']]]]);
+                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-admin']]]]);
         },
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'ocis', '--role' => 'ocisAdmin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'grafana', '--role' => 'grafana-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain("Granted 'ocisAdmin' to admin@luchtech.dev");
+        ->expectsOutputToContain("Granted 'grafana-admin' to admin@luchtech.dev");
 
-    // The fallback created Drive's own project by name before granting —
+    // The fallback created the tool's own project by name before granting —
+
     // not the shared LaraKube Shared Tools project.
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === 'ocis');
+        && $request->body()->get('name') === 'grafana');
 });

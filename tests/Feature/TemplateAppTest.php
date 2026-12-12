@@ -51,10 +51,10 @@ test('Cluster Tool release manifests include Cloud-safe install options schema',
 
     $builder = app(ReleaseManifestBuilder::class);
 
-    $ocis = $builder->build(TemplateApp::find('ocis'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
-    $ocisKeys = array_column($ocis, 'key');
-    expect($ocisKeys)->toContain('db', 'proxied', 'vpnOnly')
-        ->and($ocisKeys)->not->toContain('noPlex');
+    $netbird = $builder->build(TemplateApp::find('netbird'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
+    $netbirdKeys = array_column($netbird, 'key');
+    expect($netbirdKeys)->toContain('db')
+        ->and($netbirdKeys)->not->toContain('noPlex');
 
     $grafana = collect($builder->build(TemplateApp::find('grafana'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [])->keyBy('key');
     expect($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)

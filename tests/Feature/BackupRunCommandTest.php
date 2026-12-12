@@ -34,7 +34,7 @@ function backupRunFakes(array $overrides = []): array
         // excluded, Synapse signing key included, etc.) still hold under the
         // new discovery mechanism, not the old hardcoded array.
         '*get namespace -o jsonpath*' => Process::result(output: 'larakube-shared larakube-vault larakube-secrets larakube-sso larakube-vpn larakube-plex'),
-        '*get deployment -n larakube-shared -o jsonpath*' => Process::result(output: 'ocis-drive-luchtech-dev ocis-drive-example-com stalwart synapse-chat-luchtech-dev element-web-chat-luchtech-dev coturn-chat-luchtech-dev synapse-db-chat-luchtech-dev webmail-bulwark grafana-monitor-luchtech-dev prometheus-server loki'),
+        '*get deployment -n larakube-shared -o jsonpath*' => Process::result(output: 'stalwart-mail-luchtech-dev stalwart-mail-example-com stalwart synapse-chat-luchtech-dev element-web-chat-luchtech-dev coturn-chat-luchtech-dev synapse-db-chat-luchtech-dev webmail-bulwark grafana-monitor-luchtech-dev prometheus-server loki'),
         '*get deployment -n larakube-vault -o jsonpath*' => Process::result(output: 'vaultwarden-vault-luchtech-dev'),
         '*get deployment -n larakube-secrets -o jsonpath*' => Process::result(output: 'openbao-secrets-example-com'),
         '*get deployment -n larakube-sso -o jsonpath*' => Process::result(output: 'zitadel-sso-example-com'),
@@ -100,15 +100,15 @@ test('the inventory excludes Prometheus and includes the Synapse signing key', f
         // existing device session.
         ->and($names)->toContain('synapse-chat-luchtech-dev')
         ->and($paths)->toContain('/data/chat.luchtech.dev.signing.key')
-        // The object store holds chat media, git LFS, notes, signed documents.
+        // The object store holds chat media and mail blobs.
         // Plex Commons infrastructure, so it keeps its explicit name.
         ->and($names)->toContain('seaweedfs')
         // The Deployment's own name, which already IS {category}-{app}-{instance}
         // under ADR 0021. The hand-maintained legacy-name map is gone — archives
         // predating it were disposable and keeping a fallback would be exactly
         // the temporary compatibility code this repo refuses elsewhere.
-        ->and($names)->toContain('ocis-drive-example-com')
-        ->and($names)->toContain('ocis-drive-luchtech-dev')
+        ->and($names)->toContain('stalwart-mail-example-com')
+        ->and($names)->toContain('stalwart-mail-luchtech-dev')
         // Still the unmigrated Deployment name; it becomes
         // secrets-openbao-{instance} the moment SecretTool adopts the
         // convention, with no separate rename here.
@@ -146,8 +146,8 @@ test('archive names are the Deployment name, so they cannot collide', function (
     expect($names)->toContain('openbao-secrets-example-com')
         ->and($names)->not->toContain('openbao')
         // A Deployment carrying an instance carries it into the archive name.
-        ->and($names)->toContain('ocis-drive-luchtech-dev')
-        ->and($names)->not->toContain('ocis-drive');
+        ->and($names)->toContain('stalwart-mail-luchtech-dev')
+        ->and($names)->not->toContain('stalwart-mail');
 
     // The whole point: no two targets can collide on a name.
     expect($names)->toHaveSameSize(array_unique($names));

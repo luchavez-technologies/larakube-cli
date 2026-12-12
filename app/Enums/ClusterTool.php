@@ -30,7 +30,6 @@ use App\Vendors\DnsTool;
 use App\Vendors\MailTool;
 use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
-use App\Vendors\OcisTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
 use App\Vendors\VpnTool;
@@ -68,7 +67,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::MATRIX => ChatTool::MATRIX,
             self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
-            self::OCIS => new OcisTool,
             self::ZITADEL => new SsoTool,
             self::BULWARK => new WebmailTool,
             self::GRAFANA => new MonitorTool,
@@ -88,7 +86,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
-            self::OCIS => 'ownCloud Infinite Scale (oCIS)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::BULWARK => 'Bulwark (Webmail Client)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
@@ -114,7 +111,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
             self::GRAFANA => '📡',
-            self::OCIS => '☁️',
             self::STALWART => '✉️',
             self::BULWARK => '📬',
             self::EXTERNAL_DNS => '🌐',
@@ -136,7 +132,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
             self::GRAFANA => 'Grafana',
-            self::OCIS => 'oCIS',
             self::STALWART => 'Stalwart',
             self::BULWARK => 'Bulwark',
             self::EXTERNAL_DNS => 'ExternalDNS',
@@ -177,7 +172,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
             self::GRAFANA => SharedClusterService::GRAFANA,
-            self::OCIS => SharedClusterService::DRIVE,
             self::STALWART => SharedClusterService::MAIL,
             self::BULWARK => SharedClusterService::WEBMAIL,
             self::EXTERNAL_DNS => null,
@@ -337,7 +331,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     /**
-     * The tool that owns a given grantableRoles() key, or null if none claims
+     * The tool that owns a given rbacRoles() key, or null if none claims
      * it. Per-app secrets grants (secrets:grant) mint dynamic role keys
      * ("secrets-{app}-{environment}-{role}") that can't appear in SECRETS's
      * static rbacRoles() map — the app name is arbitrary — but they live on
@@ -353,7 +347,7 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         foreach (self::cases() as $tool) {
-            if (array_key_exists($roleKey, $tool->grantableRoles())) {
+            if (array_key_exists($roleKey, $tool->rbacRoles())) {
                 return $tool;
             }
         }
@@ -445,7 +439,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX => ['matrix' => 'Matrix (Synapse + Element)'],
-            self::OCIS => ['ocis' => 'oCIS'],
             default => [],
         };
     }
@@ -487,8 +480,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsNoPlex(): bool
     {
         return match ($this) {
-            self::MATRIX, self::OCIS,
-            self::ZITADEL,
+            self::MATRIX, self::ZITADEL,
             self::GRAFANA, self::NETBIRD => true,
             default => false,
         };
@@ -547,7 +539,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
             self::GRAFANA => 'monitor',
-            self::OCIS => 'drive',
             self::STALWART => 'mail',
             self::BULWARK => 'webmail',
             self::EXTERNAL_DNS => 'dns',
@@ -579,7 +570,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
             self::GRAFANA => 'Metrics & Observability Dashboards',
-            self::OCIS => 'Cloud Storage & File Sync',
             self::STALWART => 'All-in-One Mail Server',
             self::BULWARK => 'Webmail Client',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
@@ -618,7 +608,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
-            self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
@@ -678,13 +667,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'cache' => [],
                 'storage' => [],
                 'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::OCIS => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
                 'mail' => ['smtp'],
             ],
             self::BULWARK => [
@@ -921,35 +903,8 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'grafana-editor' => 'Can create/edit dashboards and alerts',
                 'grafana-user' => 'Can log in to Grafana (Viewer role)',
             ],
-            // Single login-gate role, not admin/viewer tiers: confirmed none
-            // of these apps' native OIDC consumes a Zitadel role/group
-            // claim to set in-app permission tiers (unlike oCIS's
-            // ocisRoles-driven admin/user split) — a second Zitadel-level
-            // tier would be purely decorative. Each app's own admin panel is
-            // where finer-grained in-app roles get set once someone's in.
-            // Added 2026-08-20 after a partner org's ORG_OWNER (created by
-            // sso:org) could read internal Outline docs — every SSO-wired
-            // tool without a rbacRoles() entry admits ANY authenticated
-            // Zitadel user, regardless of which org they belong to.
-            // DRIVE keeps its ssoAdminRoles() (ocisAdmin/ocisSpaceAdmin) —
-            // this base role is the ONLY thing that changes: it's what an
-            // operator grants for plain "can log in, no admin tier" access.
-            // Genuinely coexists with ssoAdminRoles() here (see that
-            // method's docblock) — requiresRbacGating() becoming true
-            // routes BOTH sets of roles onto Drive's own rbacProjectName()
-            // project; flattenOcisRoles() (OCIS_ROLES_SCRIPT) scans a
-            // user's grants by role NAME across every project they hold,
-            // not by project id, so moving ocisAdmin/ocisSpaceAdmin here
-            // doesn't change how that Action finds them. Added 2026-08-20
-            // at the user's request — a future partner given Drive access
-            // (their stated plan) must not thereby get default access to
-            // every other open-to-org tool sharing LaraKube Shared Tools.
-            self::OCIS => ['ocisUser' => 'Can log in to oCIS (regular access, no admin)'],
             // VPN grants private NETWORK access (reach cluster-internal-only
-            // services), not just a web login — a materially higher-stakes
-            // gap than the open-to-org tools above if left ungated, so this
-            // is gated from the moment sso:wire vpn ships, not added
-            // reactively after an incident like the others above were.
+            // services), not just a web login, so it is always gated.
             self::NETBIRD => ['vpn-user' => 'Can join the VPN via SSO'],
             default => [],
         };
@@ -961,56 +916,10 @@ enum ClusterTool: string implements HasWorkloadComponents
         return $this->rbacRoles() !== [];
     }
 
-    /**
-     * Roles that gate ADMIN privileges (not login) for open-to-org tools —
-     * the counterpart to rbacRoles(). A tool with rbacRoles() keeps its
-     * login itself gated: un-granted users are denied at the door. A tool
-     * with only ssoAdminRoles() is open to every org member and merely
-     * distinguishes elevated privileges (e.g. oCIS admin vs. regular user).
-     *
-     * sso:wire creates these on the tool's OWN project — the shared
-     * LaraKube Shared Tools project for a tool with only ssoAdminRoles(),
-     * or the tool's own rbacProjectName() project when requiresRbacGating()
-     * is also true (DRIVE) — and, unlike rbacRoles(), whose grants are a manual
-     * `sso:grant` step — accepts an --admin-email= to grant the first one
-     * right away. The claim-flattening Action (flattenOcisRoles) turns these
-     * grants into the ocisRoles claim oCIS's PROXY_ROLE_ASSIGNMENT_DRIVER=oidc
-     * re-asserts on every login.
-     *
-     * @return array<string, string>
-     */
-    public function ssoAdminRoles(): array
-    {
-        return match ($this) {
-            self::OCIS => [
-                'ocisAdmin' => 'oCIS administrator — can create and manage Spaces',
-                'ocisSpaceAdmin' => 'oCIS space administrator — create and manage Spaces, no system admin',
-            ],
-            default => [],
-        };
-    }
-
-    /** The Zitadel project open-to-org tools with ssoAdminRoles() register under, instead of the RBAC project. */
-    public static function ssoAdminProjectName(): string
+    /** The Zitadel project tools that aren't role-gated share, instead of a project of their own. */
+    public static function sharedProjectName(): string
     {
         return 'LaraKube Shared Tools';
-    }
-
-    /**
-     * Every role key this tool supports granting — rbacRoles() plus
-     * ssoAdminRoles(). Disjoint for most tools (a tool is either gated by
-     * rbacRoles or open-to-org via ssoAdminRoles) — DRIVE is the one
-     * deliberate exception (2026-08-20): it needs both simultaneously,
-     * rbacRoles() gating login itself while ssoAdminRoles() still
-     * distinguishes admin tiers once someone's granted in. requiresRbacGating()
-     * only checks rbacRoles() !== [], so this combination routes correctly:
-     * both role sets land on the tool's own rbacProjectName() project.
-     *
-     * @return array<string, string>
-     */
-    public function grantableRoles(): array
-    {
-        return $this->rbacRoles() + $this->ssoAdminRoles();
     }
 
     /**
@@ -1142,7 +1051,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function hasInstanceAwareRemoval(): bool
     {
         return match ($this) {
-            self::OCIS => true,
             default => false,
         };
     }
@@ -1216,9 +1124,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             if ($this === self::OPENBAO) {
                 $uris[] = "https://{$h}{$basePath}";
                 $uris[] = "https://{$h}/ui/vault/auth/oidc/oidc/callback";
-            } elseif ($this === self::OCIS) {
-                $uris[] = "https://{$h}/oidc-callback.html";
-                $uris[] = "https://{$h}/oidc-silent-redirect.html";
             } else {
                 $uris[] = "https://{$h}{$basePath}";
             }
@@ -1232,20 +1137,12 @@ enum ClusterTool: string implements HasWorkloadComponents
      * accepts the OIDC RP-initiated logout redirect (post_logout_redirect_uri
      * must be pre-registered or end_session 400s with "post_logout_redirect_uri
      * invalid"). Empty for tools that don't use RP-initiated logout.
-     *
-     * oCIS web always sends its own origin root — the bundled UserManager
-     * defaults `post_logout_redirect_uri` to the site root (verified in the
-     * served web-runtime bundle: `post_logout_redirect_uri: br(Ze, "/")`, and
-     * live 2026-08-01: logout from drive 400'd exactly because
-     * https://drive.<host>/ was not registered). The tool root is IdP-agnostic,
-     * so this stays correct no matter which provider sso:wire points at.
      */
     public function oidcPostLogoutRedirectUris(string $toolHost): array
     {
         return match ($this) {
-            self::OCIS => ["https://{$toolHost}/"],
             // Fixed NetBird dashboard-frontend path (IdentityProviderModal.tsx),
-            // not derived from redirect_path — same reasoning as DRIVE above.
+            // not derived from redirect_path.
             self::NETBIRD => ["https://{$toolHost}/oauth2/logout/callback"],
             default => [],
         };
@@ -1432,7 +1329,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA,
-            self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
+            self::LIVEKIT, self::BULWARK, self::NETBIRD,
             self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
@@ -1662,7 +1559,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
     case GRAFANA = 'grafana';
-    case OCIS = 'ocis';
     case STALWART = 'stalwart';
     case BULWARK = 'bulwark';
     case EXTERNAL_DNS = 'external-dns';

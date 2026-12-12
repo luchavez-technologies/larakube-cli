@@ -61,7 +61,7 @@ final class VpnTool implements ClusterToolVendor, HasCommonsDatabases, HasDeploy
         $name = fn (string $n) => ($instance === null || $instance === '') ? $n : "{$n}-{$instance}";
 
         // `netbird`, not `management`: the stem names the product, the way
-        // every other migrated tool's does (grafana, forgejo, ocis, outline).
+        // every other tool's does (grafana, forgejo).
         // NetBird's own compose calls these services management/signal/relay,
         // but those are role words — without the category in front of them
         // they would be the only names in the fleet that do not say what the

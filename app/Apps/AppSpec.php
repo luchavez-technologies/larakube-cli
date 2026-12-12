@@ -190,6 +190,44 @@ final readonly class AppSpec
     }
 
     /**
+     * Each host's name, keyed by its prefix. The first host is the one installed on; a later host
+     * with `subdomain: true` is `<prefix>.<first host>`, and any other is the first host. Names the
+     * caller gives (`$given`) win.
+     *
+     * @param  array<string, string>  $given
+     * @return array<string, string>
+     */
+    public function hostNames(string $mainHost, array $given = []): array
+    {
+        $names = [];
+        foreach ($this->hosts as $index => $host) {
+            $prefix = (string) ($host['prefix'] ?? $this->slug);
+            if ($prefix === '' || isset($names[$prefix])) {
+                continue;
+            }
+            $names[$prefix] = $given[$prefix]
+                ?? ($index > 0 && ($host['subdomain'] ?? false) === true ? "{$prefix}.{$mainHost}" : $mainHost);
+        }
+
+        return $names;
+    }
+
+    /**
+     * Hosts besides the first that only this instance may serve: its subdomain hosts, whether or not
+     * their `when:` holds today, so switching one on later can't collide.
+     *
+     * @param  array<string, string>  $given
+     * @return list<string>
+     */
+    public function reservedExtraHosts(string $mainHost, array $given = []): array
+    {
+        return array_values(array_filter(
+            $this->hostNames($mainHost, $given),
+            static fn (string $name): bool => $name !== $mainHost,
+        ));
+    }
+
+    /**
      * ADR 0021 deployment/service/resource stem (`{component}` or `{component}-{instance}`).
      */
     public function resourceStem(string $instance, ?string $component = null): string
@@ -351,6 +389,42 @@ final readonly class AppSpec
         $path = $this->wiring['oidc']['redirect_path'] ?? null;
 
         return is_string($path) && $path !== '' ? $path : null;
+    }
+
+    /**
+     * Every redirect path the provider must accept: `redirect_path` first, then
+     * `extra_redirect_paths` (e.g. a single-page app's silent token renewal page).
+     *
+     * @return list<string>
+     */
+    public function oidcRedirectPaths(): array
+    {
+        $main = $this->oidcRedirectPath();
+        $extra = $this->wiring['oidc']['extra_redirect_paths'] ?? [];
+
+        return array_values(array_unique(array_merge(
+            $main === null ? [] : [$main],
+            is_array($extra) ? array_values(array_filter($extra, is_string(...))) : [],
+        )));
+    }
+
+    /**
+     * `wiring.oidc.post_logout_redirect_paths`: where the provider may send people after signing
+     * out. Apps that sign out through the provider need these, or it refuses the sign-out.
+     *
+     * @return list<string>
+     */
+    public function oidcPostLogoutPaths(): array
+    {
+        $paths = $this->wiring['oidc']['post_logout_redirect_paths'] ?? [];
+
+        return is_array($paths) ? array_values(array_filter($paths, is_string(...))) : [];
+    }
+
+    /** A browser app that signs in without a client secret (PKCE), registered as a public client. */
+    public function oidcPublicClient(): bool
+    {
+        return (bool) ($this->wiring['oidc']['public_client'] ?? false);
     }
 
     /**

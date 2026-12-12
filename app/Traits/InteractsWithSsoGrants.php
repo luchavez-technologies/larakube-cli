@@ -75,11 +75,7 @@ trait InteractsWithSsoGrants
      * for role-gated tools, the instance) is known. RBAC-gated tools live on
      * their OWN rbacProjectName($instance) — one project per (tool,
      * instance), not one shared project, see ClusterTool::rbacProjectName()'s
-     * docblock — open-to-org tools with ssoAdminRoles() live on their OWN
-     * project — resolved from the sso-app-<tool> secret sso:wire writes at
-     * registration time (so a `--project=` override on the wire is honoured
-     * too), falling back to ensuring the default shared project when the
-     * secret has no id yet.
+     * docblock. Tools that aren't role-gated have no roles to grant.
      */
     protected function resolveSsoProject(ClusterTool $tool, string $ssoHost, string $pat, string $kubectl, ?string $instance = null): ?string
     {
@@ -92,33 +88,16 @@ trait InteractsWithSsoGrants
             return $projectId;
         }
 
-        if ($tool->ssoAdminRoles() !== []) {
-            $projectId = $instance === null || $instance === ''
-                ? null
-                : $this->readClusterSecretKey($kubectl, $this->ssoNamespace(), $this->ssoAppSecretName($tool, $instance), 'project-id');
-            if ($projectId !== null) {
-                return $projectId;
-            }
-
-            $projectId = $this->zitadelEnsureProject($ssoHost, $pat, ClusterTool::ssoAdminProjectName());
-            if ($projectId === null) {
-                $this->laraKubeError('Could not reach the '.ClusterTool::ssoAdminProjectName().' Zitadel project.');
-            }
-
-            return $projectId;
-        }
-
         $this->laraKubeError("'{$tool->value}' has no grantable roles.");
 
         return null;
     }
 
     /**
-     * Only tools with a grantableRoles() schema make sense here — reject
-     * anything else up front. The interactive picker (no --tool given)
-     * offers EVERY tool that declares roles — role-gated tools (secrets,
-     * monitor) and open-to-org admin tools (drive's ocisAdmin) alike — so a
-     * new operator can discover them without knowing the --tool flag. A
+     * Only tools with rbacRoles() make sense here — reject anything else
+     * up front. The interactive picker (no --tool given) offers every
+     * role-gated tool (secrets, monitor), so a new operator can discover
+     * them without knowing the --tool flag. A
      * grant for a role the cluster hasn't been wired for yet simply fails
      * against Zitadel with a clear message rather than being hidden.
      */
@@ -179,7 +158,7 @@ trait InteractsWithSsoGrants
 
         $options = [];
         foreach (ClusterTool::cases() as $tool) {
-            if ($tool->grantableRoles() !== []) {
+            if ($tool->rbacRoles() !== []) {
                 $options[$tool->value] = $tool->getLabel();
             }
         }
@@ -234,7 +213,7 @@ trait InteractsWithSsoGrants
 
                 return null;
             }
-            if (! $tool->requiresRbacGating() && $tool->ssoAdminRoles() === []) {
+            if (! $tool->requiresRbacGating()) {
                 $this->laraKubeError("'{$tool->value}' has no role-gated access to grant — every authenticated user already gets in.");
 
                 return null;
@@ -245,7 +224,7 @@ trait InteractsWithSsoGrants
 
         $gated = array_values(array_filter(
             ClusterTool::cases(),
-            fn (ClusterTool $t) => $t->grantableRoles() !== [],
+            fn (ClusterTool $t) => $t->rbacRoles() !== [],
         ));
         if ($gated === []) {
             $this->laraKubeError('No tools define grantable roles.');
@@ -291,7 +270,7 @@ trait InteractsWithSsoGrants
 
     protected function resolveRole(ClusterTool $tool): ?string
     {
-        return $this->pickRole($tool->grantableRoles(), $tool->getLabel());
+        return $this->pickRole($tool->rbacRoles(), $tool->getLabel());
     }
 
     /**

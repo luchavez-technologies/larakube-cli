@@ -442,7 +442,7 @@ class ToolListCommand extends Command
      *
      * Discovery is STRICTLY by naming convention: only `{component}-{instance}`
      * Deployments are recognised, because only those carry a recoverable
-     * identity. A bare name like `stalwart` or `drive-ocis` is deliberately
+     * identity. A bare name like `stalwart` is deliberately
      * skipped — the tool it belongs to is still found through any sibling
      * component that IS suffixed (chat via element-web, meet via livekit),
      * so an intentionally-unsuffixed component never hides its tool.

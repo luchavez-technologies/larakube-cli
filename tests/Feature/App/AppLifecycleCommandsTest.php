@@ -26,6 +26,9 @@ function makeLifecycleApp(array $opts = []): string
 
     $version = $opts['version'] ?? '1.0.0';
     $rbac = ($opts['rbac'] ?? false) ? "    rbac_roles:\n      widget-user: Can log in to Widget\n" : '';
+    $spa = ($opts['spa'] ?? false)
+        ? "    public_client: true\n    extra_redirect_paths: [/silent-renew.html]\n    post_logout_redirect_paths: [/]\n"
+        : '';
     $breaking = ($opts['breaking'] ?? false) ? "breaking: true\nupgrade_notes: Back up before upgrading to 2.0.\n" : '';
     $extraDeployment = ($opts['extraWorker'] ?? false)
         ? <<<'YAML'
@@ -108,7 +111,7 @@ wiring:
       userinfo_url: OIDC_USERINFO_URL
       well_known: OIDC_WELL_KNOWN
       callback_url: OIDC_CALLBACK_URL
-{$rbac}  smtp:
+{$rbac}{$spa}  smtp:
     mode: env
 backup:
   volumes:
@@ -549,6 +552,32 @@ test('sso:wire registers a data app in Zitadel with its package redirect path an
         ->and($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_WELL_KNOWN'))->toBe('https://sso.test/.well-known/openid-configuration')
         ->and($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_CALLBACK_URL'))->toBe('https://widget.example.com/auth/callback')
         ->and($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'app-id'))->toBe('app-1');
+});
+
+test('sso:wire registers a browser app as a public client with its extra redirect and sign-out paths', function (): void {
+    lifecycleCommonsFake();
+    ssoRegistered();
+    $fake = FakeKubectl::install();
+    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+    Saloon\Laravel\Facades\Saloon::fake([
+        App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-1']),
+        App\Http\Integrations\Zitadel\Requests\SearchProjectAppsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest::class => Saloon\Http\Faking\MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1']),
+    ]);
+    $appDir = makeLifecycleApp(['spa' => true]);
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+    $this->artisan('sso:wire local --tool=widget --force --no-interaction')->assertExitCode(0);
+
+    Saloon\Laravel\Facades\Saloon::assertSent(fn ($request) => $request instanceof App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest
+        && $request->body()->get('redirectUris') === ['https://widget.example.com/auth/callback', 'https://widget.example.com/silent-renew.html']
+        && $request->body()->get('postLogoutRedirectUris') === ['https://widget.example.com/']
+        && $request->body()->get('authMethodType') === 'OIDC_AUTH_METHOD_TYPE_NONE');
+    expect($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_CLIENT_ID'))->toBe('cid-1');
 });
 
 /** Zitadel fakes for wiring a role-gated data app: its own project, the role check, the claim Action and its roles. */

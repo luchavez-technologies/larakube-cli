@@ -611,3 +611,76 @@ test('a pod that mounts the defaults carries their checksum, so changing a defau
         ->and($same['spec']['template']['metadata']['annotations'][$key])->toBe($mounting['spec']['template']['metadata']['annotations'][$key])
         ->and($other['spec']['template']['metadata']['annotations'][$key] ?? null)->toBeNull();
 });
+
+function rendererOfficeHostApp(string $officeHost = "    subdomain: true\n    service: suite-office\n    when: inputs.office"): AppSpec
+{
+    $digest = 'sha256:'.str_repeat('e', 64);
+
+    return makeRendererTestApp(<<<YAML
+schema: 1
+name: Suite
+slug: suite
+version: 1.0.0
+category: productivity
+description: Two web hosts
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+    digest: {$digest}
+inputs:
+  - key: office
+    label: Office
+    type: toggle
+    default: false
+components:
+  - name: suite
+  - name: suite-office
+hosts:
+  - prefix: drive
+    port: 80
+  - prefix: office
+    port: 9980
+{$officeHost}
+manifests:
+  - file: manifests/app.yaml
+YAML, ['manifests/app.yaml' => <<<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${name}-csp
+data:
+  frame-src: "https://${hosts.office}"
+YAML]);
+}
+
+test('a subdomain host is named after the main host, served by its own component, and only given an Ingress while its condition holds', function (): void {
+    $render = fn (bool $office): array => app(ManifestRenderer::class)->render(
+        rendererOfficeHostApp(),
+        new RenderContext(host: 'drive.example.com', instance: 'drive-example-com', inputs: ['office' => $office]),
+    )->documents;
+
+    $ingresses = fn (array $docs): array => array_values(array_filter($docs, fn (array $d): bool => $d['kind'] === 'Ingress'));
+    $csp = fn (array $docs): array => array_values(array_filter($docs, fn (array $d): bool => $d['kind'] === 'ConfigMap' && $d['metadata']['name'] === 'suite-drive-example-com-csp'))[0];
+
+    $off = $render(false);
+    expect($ingresses($off))->toHaveCount(1)
+        ->and($csp($off)['data']['frame-src'])->toBe('https://office.drive.example.com');
+
+    $on = $ingresses($render(true));
+    expect($on)->toHaveCount(2);
+    $office = $on[1];
+    expect($office['metadata']['name'])->toBe('suite-drive-example-com-office')
+        ->and($office['spec']['rules'][0]['host'])->toBe('office.drive.example.com')
+        ->and($office['spec']['tls'][0]['hosts'])->toBe(['office.drive.example.com'])
+        ->and($office['spec']['rules'][0]['http']['paths'][0]['backend']['service'])->toBe(['name' => 'suite-office-drive-example-com', 'port' => ['number' => 9980]])
+        ->and($on[0]['spec']['rules'][0]['http']['paths'][0]['backend']['service']['name'])->toBe('suite-drive-example-com');
+});
+
+test('a host the caller names wins over the subdomain rule, and a host without it shares the main host', function (): void {
+    $spec = rendererOfficeHostApp();
+    expect($spec->hostNames('drive.example.com'))->toBe(['drive' => 'drive.example.com', 'office' => 'office.drive.example.com'])
+        ->and($spec->hostNames('drive.example.com', ['office' => 'docs.example.com']))->toBe(['drive' => 'drive.example.com', 'office' => 'docs.example.com'])
+        ->and($spec->reservedExtraHosts('drive.example.com'))->toBe(['office.drive.example.com'])
+        ->and(rendererOfficeHostApp('')->reservedExtraHosts('drive.example.com'))->toBeEmpty();
+});

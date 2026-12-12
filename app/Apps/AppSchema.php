@@ -74,6 +74,7 @@ final class AppSchema
         $this->validateSecretDeclarations($spec, $errors);
         $this->validateFileSets($spec, $errors);
         $this->validateProvides($spec, $errors);
+        $this->validateHosts($spec, $errors);
         foreach ($spec->requires as $key => $requirement) {
             if (array_key_exists('roles', $requirement)) {
                 $this->validateRoles($spec, (string) $key, $requirement, $errors);
@@ -82,6 +83,64 @@ final class AppSchema
         $this->validateManifests($spec, $community, $errors);
 
         return new ValidationResult($errors, $warnings);
+    }
+
+    /**
+     * The first host is the one the app is installed on. A later host can be:
+     *
+     * - `subdomain: true`: `<prefix>.<first host>`, reserved for this instance.
+     * - `service: <component>`: served by that component's Service instead of the first one's.
+     * - `when: <expression>`: given an Ingress only while the expression holds.
+     *
+     * @param  list<string>  $errors
+     */
+    private function validateHosts(AppSpec $spec, array &$errors): void
+    {
+        $components = array_values(array_filter(array_map(
+            static fn (array $component): string => (string) ($component['name'] ?? ''),
+            $spec->components,
+        )));
+        $prefixes = [];
+
+        foreach ($spec->hosts as $index => $host) {
+            $prefix = (string) ($host['prefix'] ?? '');
+            $label = $prefix !== '' ? "hosts.{$prefix}" : "hosts[{$index}]";
+
+            if ($prefix !== '' && in_array($prefix, $prefixes, true)) {
+                $errors[] = "{$label} is declared twice.";
+            }
+            $prefixes[] = $prefix;
+
+            if (array_key_exists('subdomain', $host) && ! is_bool($host['subdomain'])) {
+                $errors[] = "{$label}.subdomain must be true or false.";
+            }
+            if ($index === 0 && (($host['subdomain'] ?? false) === true || array_key_exists('when', $host))) {
+                $errors[] = "{$label} is the host the app is installed on, so it can't be a subdomain or have a when: condition.";
+            }
+            if (($host['subdomain'] ?? false) === true && preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/', $prefix) !== 1) {
+                $errors[] = "{$label} needs a prefix that is a valid DNS label to be a subdomain.";
+            }
+
+            if (array_key_exists('service', $host)) {
+                $service = $host['service'];
+                if (! is_string($service) || ! in_array($service, $components, true)) {
+                    $errors[] = "{$label}.service must name one of the app's components (".implode(', ', $components).').';
+                }
+            }
+
+            if (array_key_exists('when', $host)) {
+                if (! is_string($host['when']) || $host['when'] === '') {
+                    $errors[] = "{$label}.when must be a condition.";
+
+                    continue;
+                }
+                try {
+                    $this->evaluator->validate($host['when']);
+                } catch (InvalidArgumentException $e) {
+                    $errors[] = "{$label}.when: {$e->getMessage()}";
+                }
+            }
+        }
     }
 
     /**
@@ -336,6 +395,22 @@ final class AppSchema
         $redirectPath = $spec->oidcRedirectPath();
         if ($redirectPath === null || ! str_starts_with($redirectPath, '/')) {
             $errors[] = 'OIDC apps must declare wiring.oidc.redirect_path starting with "/" (for pre-credential Redirect URI display).';
+        }
+        foreach (['extra_redirect_paths', 'post_logout_redirect_paths'] as $key) {
+            $paths = $spec->wiring['oidc'][$key] ?? [];
+            if (! is_array($paths) || ! array_is_list($paths)) {
+                $errors[] = "wiring.oidc.{$key} must be a list of paths.";
+
+                continue;
+            }
+            foreach ($paths as $path) {
+                if (! is_string($path) || ! str_starts_with($path, '/')) {
+                    $errors[] = "wiring.oidc.{$key} entries must be paths starting with \"/\".";
+                }
+            }
+        }
+        if (array_key_exists('public_client', $spec->wiring['oidc']) && ! is_bool($spec->wiring['oidc']['public_client'])) {
+            $errors[] = 'wiring.oidc.public_client must be true or false.';
         }
 
         $roles = $spec->wiring['oidc']['rbac_roles'] ?? null;

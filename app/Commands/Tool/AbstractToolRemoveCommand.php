@@ -276,7 +276,7 @@ abstract class AbstractToolRemoveCommand extends Command
         ];
 
         $databases = $tool->commonsDatabases();
-        $buckets = $this->preservesBucketsOnPurge() ? [] : $tool->commonsBuckets();
+        $buckets = $tool->commonsBuckets();
 
         if ($isPurging && ($databases !== [] || $buckets !== [])) {
             if ($databases !== []) {
@@ -350,10 +350,6 @@ abstract class AbstractToolRemoveCommand extends Command
 
         if (($databases === [] && $buckets === [] && $redisTenants === []) || $this->usesBundledStorage($kubectl, $tool->namespace())) {
             return true;
-        }
-
-        if ($this->preservesBucketsOnPurge()) {
-            $buckets = [];
         }
 
         $ok = true;
@@ -518,21 +514,6 @@ abstract class AbstractToolRemoveCommand extends Command
      * old remove path used (looking for the bundled DB Deployment / a secret).
      */
     protected function usesBundledStorage(string $kubectl, string $namespace): bool
-    {
-        return false;
-    }
-
-    /**
-     * True when this tool's bucket contents must survive `--purge` even
-     * though it genuinely uses the Commons (unlike usesBundledStorage(),
-     * which means "there's nothing here to drop" — this means "there is,
-     * but dropping it would be unsafe"). Exists for Drive: oCIS wraps each
-     * file's encryption key with drive-secrets' rekey key, so deleting the
-     * bucket without also handling per-file re-encryption would orphan data
-     * no re-init could recover — a mistyped `ocis:remove --purge` must not
-     * be able to destroy files. Default: buckets purge normally.
-     */
-    protected function preservesBucketsOnPurge(): bool
     {
         return false;
     }

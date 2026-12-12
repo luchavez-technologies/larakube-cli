@@ -2,7 +2,6 @@
 
 namespace App\Commands\Cloud;
 
-use App\Enums\ClusterTool;
 use App\Facades\State;
 use App\Services\Kubectl;
 use App\Support\Console\MaskedLogOutput;
@@ -10,7 +9,6 @@ use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InstallsForLaraKubeCloud;
 use App\Traits\InteractsWithBackup;
-use App\Traits\InteractsWithOcisExtensions;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ReadsClusterSecrets;
 use Illuminate\Support\Facades\Process;
@@ -32,11 +30,10 @@ use Throwable;
  */
 class CloudSuiteRunCommand extends Command
 {
-    use DeploysClusterTool, EmitsJsonOutput, InstallsForLaraKubeCloud, InteractsWithBackup, InteractsWithOcisExtensions, LaraKubeOutput, ReadsClusterSecrets;
+    use DeploysClusterTool, EmitsJsonOutput, InstallsForLaraKubeCloud, InteractsWithBackup, LaraKubeOutput, ReadsClusterSecrets;
 
     /** @var array<string, list<string>> */
     public const ACTIONS = [
-        'drive' => ['status', 'office-deploy', 'ext-add', 'ext-remove', 'restart'],
         'backups' => ['status', 'init', 'schedule', 'unschedule', 'run', 'check', 'restore', 'prune-preview', 'prune'],
         'mail' => ['status', 'create-account', 'reset-password', 'delete-account', 'sync-sso', 'add-domain', 'remove-domain', 'configure-relay', 'send-test', 'check-dns', 'restart'],
         'sso' => ['status', 'wire', 'unwire', 'grant', 'revoke', 'create-user', 'reset-password', 'create-org', 'org-grant', 'delete-org', 'prune'],
@@ -44,7 +41,7 @@ class CloudSuiteRunCommand extends Command
     ];
 
     protected $signature = 'cloud:suite:run
-        {suite : Suite name (drive|backups|mail|sso|openbao)}
+        {suite : Suite name (backups|mail|sso|openbao)}
         {--action= : Allow-listed action for the suite}
         {--kubeconfig= : Kubeconfig with a short-lived token for this cluster}
         {--payload-file= : Optional JSON file with action parameters and ephemeral secrets}
@@ -73,7 +70,6 @@ class CloudSuiteRunCommand extends Command
             $payload = $this->readPayloadFile((string) $this->option('payload-file'));
 
             $outcome = match ($suite) {
-                'drive' => $this->runDriveAction($action, $context, $payload),
                 'backups' => $this->runBackupsAction($action, $context, $payload),
                 'mail' => $this->runMailAction($action, $context, $payload),
                 'sso' => $this->runSsoAction($action, $context, $payload),
@@ -124,149 +120,6 @@ class CloudSuiteRunCommand extends Command
         $decoded = json_decode($raw, true);
 
         return is_array($decoded) ? $decoded : [];
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     * @return array<string, mixed>
-     */
-    private function runDriveAction(string $action, string $context, array $payload): array
-    {
-        if ($action === 'status') {
-            return ['success' => true, 'snapshot' => $this->driveSnapshot($context)];
-        }
-
-        $output = new MaskedLogOutput($this->output);
-        $error = null;
-        $ok = false;
-
-        if ($action === 'office-deploy') {
-            $args = ['environment' => 'production', '--context' => $context, '--force' => true, '--no-interaction' => true];
-            $domain = strtolower(trim((string) ($payload['domain'] ?? '')));
-            if ($domain !== '') {
-                $this->assertValidHost($domain);
-                $args['--domain'] = $domain;
-            }
-            $exit = $this->runSubcommand('drive:office:init', $args, $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Collabora Office deployment failed.');
-        } elseif ($action === 'ext-add') {
-            $id = $this->requireExtensionId($payload['id'] ?? null);
-            $exit = $this->runSubcommand('drive:ext:add', [
-                'environment' => 'production',
-                '--context' => $context,
-                '--extension' => $id,
-                '--no-interaction' => true,
-            ], $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to install Drive extension.');
-        } elseif ($action === 'ext-remove') {
-            $id = $this->requireExtensionId($payload['id'] ?? null);
-            $exit = $this->runSubcommand('drive:ext:remove', [
-                'environment' => 'production',
-                '--context' => $context,
-                '--extension' => $id,
-                '--no-interaction' => true,
-            ], $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to remove Drive extension.');
-        } elseif ($action === 'restart') {
-            $kubectl = Kubectl::forContext($context)->prefix();
-            $ns = ClusterTool::OCIS->namespace();
-            $deployment = $this->driveDeployment($kubectl);
-            $res = Process::timeout(120)->run("{$kubectl} rollout restart deploy/{$deployment} -n {$ns}");
-            $ok = $res->successful();
-            $error = $ok ? null : $this->lastLines($res->errorOutput().$res->output(), 'Failed to restart Drive.');
-
-            if ($ok) {
-                Process::timeout(120)->run("{$kubectl} rollout restart deploy -l app.kubernetes.io/part-of=larakube,app.kubernetes.io/component=code -n {$ns} --ignore-not-found");
-            }
-        }
-
-        $result = ['success' => $ok, 'error' => $error];
-        if ($ok) {
-            $result['snapshot'] = $this->driveSnapshot($context);
-        }
-
-        return $result;
-    }
-
-    /**
-     * Collects non-secret Drive status + installed extensions for caching in Cloud.
-     *
-     * @return array<string, mixed>
-     */
-    private function driveSnapshot(string $context): array
-    {
-        $detail = $this->callJsonSubcommand('ocis:show', [
-            'environment' => 'production',
-            '--context' => $context,
-            '--json' => true,
-            '--no-interaction' => true,
-        ]) ?? [];
-
-        $installed = (bool) ($detail['installed'] ?? false);
-        $host = is_string($detail['host'] ?? null) ? $detail['host'] : null;
-        $url = is_string($detail['url'] ?? null) ? $detail['url'] : ($host !== null ? "https://{$host}" : null);
-
-        $rawComponents = is_array($detail['components'] ?? null) ? $detail['components'] : [];
-        $components = [];
-        $officeComponent = null;
-
-        foreach ($rawComponents as $comp) {
-            if (! is_array($comp)) {
-                continue;
-            }
-            $key = (string) ($comp['key'] ?? '');
-            $name = (string) ($comp['deployment'] ?? $comp['name'] ?? $key);
-            $ready = (bool) ($comp['ready'] ?? false);
-            $deployed = ! empty($comp['deployed']) || $ready;
-
-            if ($key === 'code' || str_contains($name, 'code')) {
-                $officeComponent = ['deployed' => $deployed, 'ready' => $ready];
-                if (! $deployed) {
-                    continue;
-                }
-            }
-
-            $components[] = [
-                'key' => $key !== '' ? $key : $name,
-                'name' => $name,
-                'role' => (string) ($comp['role'] ?? 'worker'),
-                'ready' => $ready,
-                'deployed' => $deployed,
-                'replicas' => (string) ($comp['replicas'] ?? ($ready ? '1/1' : '0/1')),
-            ];
-        }
-
-        $officeHost = $host !== null && ($officeComponent['deployed'] ?? false) ? "office.{$host}" : null;
-
-        $extensions = [];
-        if ($installed) {
-            $extResult = $this->callJsonSubcommand('drive:ext:show', [
-                'environment' => 'production',
-                '--context' => $context,
-                '--json' => true,
-                '--no-interaction' => true,
-            ]);
-            if (is_array($extResult['extensions'] ?? null)) {
-                $extensions = array_values($extResult['extensions']);
-            }
-        }
-
-        return [
-            'installed' => $installed,
-            'host' => $host,
-            'url' => $url,
-            'components' => $components,
-            'office' => [
-                'installed' => (bool) ($officeComponent['deployed'] ?? false),
-                'ready' => (bool) ($officeComponent['ready'] ?? false),
-                'host' => $officeHost,
-                'url' => $officeHost !== null ? "https://{$officeHost}" : null,
-            ],
-            'extensions' => $extensions,
-        ];
     }
 
     /**
@@ -1389,16 +1242,6 @@ class CloudSuiteRunCommand extends Command
         }
 
         return $role;
-    }
-
-    private function requireExtensionId(mixed $value): string
-    {
-        $id = trim((string) $value);
-        if ($id === '' || preg_match('/^[a-zA-Z0-9._-]+$/', $id) !== 1) {
-            throw new InvalidArgumentException('A valid Drive extension ID is required.');
-        }
-
-        return $id;
     }
 
     private function requireNonEmptyString(mixed $value, string $message): string

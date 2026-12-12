@@ -22,16 +22,6 @@ test('every shared service renders its manifest with the resolved host', functio
     foreach (SharedClusterService::cases() as $service) {
         $host = $service->hostFor('example.test');
         $params = ['host' => $host];
-        if (in_array($service, [SharedClusterService::DRIVE])) {
-            $params = array_merge($params, [
-                'noPlex' => true,
-                'plexNamespace' => 'larakube-system',
-                'vpnOnly' => false,
-                'dbPassword' => 'secret',
-                'redisIndex' => 1,
-                's3Creds' => null,
-            ]);
-        }
 
         if (method_exists($service, 'templatePayload')) {
             $params = array_merge($params, $service->templatePayload());
@@ -71,7 +61,7 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     expect(SharedClusterService::GRAFANA->hostFor('grafana-blog.example.com', 'blog'))->toBe('grafana-blog.example.com');
 });
 
-test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Webmail, Notes, Drive, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
+test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Webmail, Notes, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
             SharedClusterService::GRAFANA,
@@ -82,7 +72,6 @@ test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Webmail, Not
             SharedClusterService::CHAT,
             SharedClusterService::SSO,
             SharedClusterService::WEBMAIL,
-            SharedClusterService::DRIVE,
             SharedClusterService::MEET,
         ]);
 

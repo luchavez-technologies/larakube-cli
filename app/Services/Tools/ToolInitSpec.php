@@ -107,25 +107,6 @@ final class ToolInitSpec
                 InitOption::flag('no-plex', 'Keep NetBird on its own SQLite file instead of Commons Postgres')->hiddenFromForm(),
                 InitOption::force(),
             ],
-            ClusterTool::OCIS => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for oCIS (example.com → prefix.example.com)'),
-                InitOption::select(
-                    'db',
-                    'Choose storage backend for oCIS files and metadata',
-                    [
-                        'postgres' => 'Plex Commons S3 (Shared storage)',
-                        'sqlite' => 'Local PVC Storage (Standalone, lightweight)',
-                    ],
-                    default: 'postgres',
-                    label: 'Storage Backend',
-                ),
-                InitOption::flag('no-plex', 'Bypass Plex Commons (SQLite/Local PVC instead of Postgres/S3)')->hiddenFromForm(),
-                InitOption::vpnOnly(),
-                InitOption::value('extensions', 'Comma-separated web extensions to pre-install (e.g. "drawio,excalidraw")'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::OPENBAO => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for OpenBao (example.com → secrets.example.com; secrets.example.com used as-is)'),
@@ -195,7 +176,6 @@ final class ToolInitSpec
             ClusterTool::LIVEKIT => 'Deploy the shared LiveKit SFU (Meet) into larakube-shared',
             ClusterTool::MATRIX => 'Deploy the Matrix / Synapse chat stack into larakube-shared',
             ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',
-            ClusterTool::OCIS => 'Deploy the oCIS cloud storage and sync stack into larakube-shared',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
             ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',

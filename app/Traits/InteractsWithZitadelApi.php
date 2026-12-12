@@ -63,32 +63,6 @@ use Throwable;
 trait InteractsWithZitadelApi
 {
     /**
-     * The org-wide Action script that flattens a user's project-role grants
-     * into a flat `ocisRoles` claim for oCIS Drive. The claim value is the
-     * HIGHEST privilege the user holds — ocisAdmin outranks ocisSpaceAdmin,
-     * which outranks the unconditional ocisUser fallback — because oCIS
-     * assigns exactly ONE role per user. Exposed as a constant so tests can
-     * model a matching/stale remote script without duplicating the JS.
-     */
-    public const OCIS_ROLES_SCRIPT = <<<'JS'
-    function flattenOcisRoles(ctx, api) {
-      let roles = ["ocisUser"];
-      if (ctx.v1.user.grants != undefined && ctx.v1.user.grants.count > 0) {
-        ctx.v1.user.grants.grants.forEach(grant => {
-          grant.roles.forEach(role => {
-            if (role === "ocisAdmin") {
-              roles = ["ocisAdmin"];
-            } else if (role === "ocisSpaceAdmin" && roles[0] !== "ocisAdmin") {
-              roles = ["ocisSpaceAdmin"];
-            }
-          });
-        });
-      }
-      api.v1.claims.setClaim("ocisRoles", roles);
-    }
-    JS;
-
-    /**
      * Create a human user with the given email, matching the account
      * mail:create just made in Stalwart. Returns the new user's ID, or null
      * on failure (network error, or Zitadel rejected the request).
@@ -440,49 +414,6 @@ trait InteractsWithZitadelApi
     }
 
     /**
-     * Enable projectRoleAssertion on an open-to-org tool's project so the
-     * org-wide flattenOcisRoles Action can see user grants in its context.
-     *
-     * Zitadel only populates ctx.v1.user.grants for projects that are part
-     * of the token/userinfo "role audience" — which is built from the
-     * project's project_role_assertion flag when the client's scope does not
-     * explicitly request project roles (oCIS web requests plain
-     * openid/profile/email). Without the flag the Action's grants list
-     * resolves empty at runtime, the ocisUser fallback fires, and every
-     * grantee is silently demoted to the plain "user" role — the live
-     * "no + New Space button" bug on Drive (2026-08-02).
-     *
-     * Unlike zitadelEnsureRbacProjectSettings() this deliberately does NOT
-     * enable projectRoleCheck: the Action's ocisUser fallback is what keeps
-     * zero-role org members able to log in. GETs the current settings first
-     * and only flips the one flag — Zitadel's UpdateProject replaces the
-     * whole settings object, so blindly resending hardcoded values would
-     * silently clobber projectRoleCheck/hasProjectCheck if an operator had
-     * set them manually.
-     */
-    protected function zitadelEnsureSsoAdminProjectSettings(string $host, string $pat, string $projectId): bool
-    {
-        $connector = ZitadelConnector::make($host, $pat);
-        $get = $connector->send(GetProjectRequest::make($projectId));
-        if ($get->failed()) {
-            return false;
-        }
-
-        $project = $get->json('project', []);
-        if (($project['projectRoleAssertion'] ?? false) === true) {
-            return true;
-        }
-
-        return $connector->send(UpdateProjectRequest::make(
-            $projectId,
-            $project['name'],
-            true,
-            $project['projectRoleCheck'] ?? false,
-            $project['hasProjectCheck'] ?? false,
-        ))->successful();
-    }
-
-    /**
      * Idempotently create a project role. Zitadel has no "get by key"
      * lookup, so this searches first — POSTing blind and swallowing the
      * AlreadyExists error would also work, but would mask a real failure
@@ -591,10 +522,8 @@ trait InteractsWithZitadelApi
             }
             $actionId = $create->json('id');
         } elseif ($foundScript !== $script) {
-            // The Action already exists but predates the groups claim
-            // (added 2026-08-06) — push the new script instead of silently
-            // leaving the old one in place, same self-heal as
-            // zitadelEnsureOcisRolesAction().
+            // The Action already exists with an older script: push the
+            // current one instead of leaving the old one in place.
             $update = $connector->send(UpdateActionRequest::make($actionId, $name, $script, $orgId));
             if ($update->failed() && ! str_contains($update->body(), 'No Changes')) {
                 return false;
@@ -649,89 +578,6 @@ trait InteractsWithZitadelApi
         $set = $connector->send(SetFlowTriggerActionsRequest::make($flowType, $triggerType, $allActionIds, $orgId));
 
         return $set->successful() || str_contains($set->body(), 'No Changes');
-    }
-
-    /**
-     * Ensure the org-wide Action that flattens a user's project-role grants
-     * into a flat `ocisRoles` claim for oCIS Drive. oCIS's
-     * PROXY_ROLE_ASSIGNMENT_DRIVER=oidc re-asserts a user's role from this
-     * claim on EVERY login, and — unlike the larakube_roles Action — DENIES
-     * a login whose token carries no matching claim at all. Zitadel's native
-     * roles claim is a nested object, so driver=oidc needs this Action, and
-     * the Action must be UNCONDITIONALLY SAFE: it always emits ["ocisUser"]
-     * as a fallback and only upgrades to ["ocisAdmin"] or ["ocisSpaceAdmin"]
-     * when the user holds the corresponding drive role on the shared project.
-     * That no-match-guarantee is what lets sso:wire ship driver=oidc to every
-     * org member without locking anyone out (see the ssoAdminRoles() docblock
-     * on the ClusterTool enum).
-     *
-     * A separate Action/claim from flattenLaraKubeRoles on purpose — the two
-     * serve different contracts (REST permissioning vs. oCIS role mapping),
-     * and tools that read `larakube_roles` must not start seeing oCIS roles.
-     * Both are org-WIDE, but not cluster-wide — Actions/Flows are scoped to
-     * ONE org each (Zitadel has no cross-org Action), so $orgId matters here
-     * exactly like it does for zitadelEnsureRbacAction(): omitted (null), it
-     * installs into the connector's own default org — sso:wire's case, since
-     * a tool's project/roles are configured once, centrally. A partner org
-     * granted Drive access via sso:org-grant needs this Action installed
-     * INSIDE THEIR OWN org too, or oCIS denies every login from that org
-     * outright (PROXY_ROLE_ASSIGNMENT_DRIVER=oidc has no fallback claim to
-     * fall back to) even though the user's role grant is otherwise correct.
-     * Confirmed live 2026-08-24: sso:org only ever installed
-     * flattenLaraKubeRoles per-org, never this one — every partner org that
-     * needs Drive access hit this wall until sso:org-grant started calling
-     * this with the granted org's id.
-     *
-     * Same search/create/flow-attach mechanics as zitadelEnsureRbacAction(),
-     * plus an idempotent script refresh: re-running sso:wire after a role
-     * (e.g. ocisSpaceAdmin) was added must push the new script onto an
-     * already-existing Action instead of silently skipping it (AGENTS.md
-     * Idempotency standard).
-     */
-    protected function zitadelEnsureOcisRolesAction(string $host, string $pat, ?string $orgId = null): bool
-    {
-        $name = 'flattenOcisRoles';
-        $script = self::OCIS_ROLES_SCRIPT;
-
-        $connector = ZitadelConnector::make($host, $pat);
-
-        $search = $connector->send(SearchActionsRequest::make($orgId));
-        $actionId = null;
-        $foundScript = null;
-        if ($search->successful()) {
-            foreach ($search->json('result', []) as $action) {
-                if (($action['name'] ?? null) === $name) {
-                    $actionId = $action['id'];
-                    $foundScript = $action['script'] ?? null;
-                    break;
-                }
-            }
-        }
-
-        if ($actionId === null) {
-            $create = $connector->send(CreateActionRequest::make($name, $script, $orgId));
-            if ($create->failed()) {
-                return false;
-            }
-            $actionId = $create->json('id');
-        } elseif ($foundScript !== $script) {
-            // The Action already exists but its script predates the current
-            // schema (e.g. the ocisSpaceAdmin upgrade) — push the new script
-            // via PUT /management/v1/actions/{id} with a fieldMask instead of
-            // silently leaving the stale claim emitter in place.
-            $update = $connector->send(UpdateActionRequest::make($actionId, $name, $script, $orgId));
-            if ($update->failed() && ! str_contains($update->body(), 'No Changes')) {
-                return false;
-            }
-        }
-
-        foreach ([4, 5] as $trigger) {
-            if (! $this->zitadelAttachActionToFlowTrigger($host, $pat, 2, $trigger, $actionId, $orgId)) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /**

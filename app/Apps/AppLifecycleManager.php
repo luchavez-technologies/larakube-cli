@@ -54,7 +54,12 @@ final class AppLifecycleManager
         $labels = $this->labels($spec, $instance);
 
         // Before anything is created: a host another app or project serves stops the install.
-        $this->hostClaims->assertFree($kubectl, $spec, $instance, [$context->host, ...array_values($context->hosts), ...$context->aliasHosts]);
+        $this->hostClaims->assertFree($kubectl, $spec, $instance, [
+            $context->host,
+            ...array_values($context->hosts),
+            ...$spec->reservedExtraHosts($context->host, $context->hosts),
+            ...$context->aliasHosts,
+        ]);
 
         $kubectl->apply(json_encode([
             'apiVersion' => 'v1',

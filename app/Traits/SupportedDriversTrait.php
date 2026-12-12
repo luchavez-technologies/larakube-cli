@@ -98,10 +98,6 @@ trait SupportedDriversTrait
         }
 
         return match ($subject) {
-            ClusterTool::OCIS => [
-                StorageDriver::SEAWEEDFS,
-                StorageDriver::GARAGE,
-            ],
             default => StorageDriver::cases(),
         };
     }

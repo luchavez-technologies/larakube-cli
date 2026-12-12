@@ -36,7 +36,7 @@ test('secrets:wire fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:wire local --tool=ocis --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -53,7 +53,7 @@ test('secrets:wire fails when the database engine is not mounted', function (): 
         MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=ocis --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -73,7 +73,7 @@ test('secrets:wire fails when Vault Kubernetes auth is not configured', function
         MockResponse::make(['data' => ['token/' => ['type' => 'token']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=ocis --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('Vault Kubernetes auth is not configured');
 });
@@ -224,7 +224,7 @@ test('secrets:wire rejects Drive (oCIS has no Commons database password to rotat
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
         '*get deployment drive-ocis*' => Process::result(output: 'drive-ocis'),
-        '*get secret drive-secrets*' => Process::result(output: '', exitCode: 1),
+        '*get secret bulwark-secrets*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -234,9 +234,9 @@ test('secrets:wire rejects Drive (oCIS has no Commons database password to rotat
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=ocis --force')
+    $this->artisan('secrets:wire local --tool=bulwark --force')
         ->assertExitCode(1)
-        ->expectsOutputToContain("'ocis' does not have a Commons database password OpenBao can rotate.");
+        ->expectsOutputToContain("'bulwark' does not have a Commons database password OpenBao can rotate.");
 
     Saloon::assertNotSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/static-roles/drive'));
 });

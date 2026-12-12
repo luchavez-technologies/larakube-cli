@@ -10,8 +10,8 @@ function toolRegistryRows(): array
 {
     return [
         ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
-        ['tool' => 'ocis', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
-        ['tool' => 'ocis', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
+        ['tool' => 'netbird', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
+        ['tool' => 'netbird', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
     ];
 }
 
@@ -21,7 +21,7 @@ test('reads the registry Secret and parses its list', function (): void {
     $registry = ToolRegistry::on('kubectl');
 
     expect($registry->rows())->toHaveCount(3)
-        ->and($registry->hosts(ClusterTool::OCIS))->toBe(['data.example.com', 'cms.example.com']);
+        ->and($registry->hosts(ClusterTool::NETBIRD))->toBe(['data.example.com', 'cms.example.com']);
     Process::assertRan(fn (PendingProcess $p) => $p->command === "kubectl get secret larakube-tools-registry -n larakube-shared -o jsonpath='{.data.registry\\.json}'");
 });
 
@@ -35,16 +35,16 @@ test('no instance given means the tool\'s sole row, never a guess between severa
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
     expect($registry->host(ClusterTool::GRAFANA))->toBe('jobs.example.com')
-        ->and($registry->entry(ClusterTool::OCIS))->toBeNull()
-        ->and($registry->host(ClusterTool::OCIS, 'cms-example-com'))->toBe('cms.example.com');
+        ->and($registry->entry(ClusterTool::NETBIRD))->toBeNull()
+        ->and($registry->host(ClusterTool::NETBIRD, 'cms-example-com'))->toBe('cms.example.com');
 });
 
 test('a host resolves to its registered instance, or derives one when unregistered', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    expect($registry->instanceForHost(ClusterTool::OCIS, 'https://CMS.example.com/'))->toBe('cms-example-com')
-        ->and($registry->instanceForHost(ClusterTool::OCIS, 'new.example.com'))->toBe('new-example-com')
-        ->and($registry->targetsForHost(ClusterTool::OCIS, ''))->toBe(['data-example-com', 'cms-example-com'])
+    expect($registry->instanceForHost(ClusterTool::NETBIRD, 'https://CMS.example.com/'))->toBe('cms-example-com')
+        ->and($registry->instanceForHost(ClusterTool::NETBIRD, 'new.example.com'))->toBe('new-example-com')
+        ->and($registry->targetsForHost(ClusterTool::NETBIRD, ''))->toBe(['data-example-com', 'cms-example-com'])
         ->and($registry->targetsForHost(ClusterTool::ZITADEL, ''))->toBe(['']);
 });
 
@@ -64,10 +64,10 @@ test('aliases and unregistering change only the matched row', function (): void 
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
     $registry->addAlias(ClusterTool::GRAFANA, 'grafana.example.com');
-    $registry->unregister(ClusterTool::OCIS, 'cms-example-com');
+    $registry->unregister(ClusterTool::NETBIRD, 'cms-example-com');
 
     expect($registry->aliases(ClusterTool::GRAFANA))->toBe(['grafana.example.com'])
-        ->and($registry->instanceSlugs(ClusterTool::OCIS))->toBe(['data-example-com'])
+        ->and($registry->instanceSlugs(ClusterTool::NETBIRD))->toBe(['data-example-com'])
         ->and($registry->writes)->toHaveCount(2);
 });
 
@@ -102,7 +102,7 @@ test('register compares resourceVersion and retries when a concurrent write conf
         },
     ]);
 
-    $ok = ToolRegistry::on('kubectl')->register(ClusterTool::OCIS, ['host' => 'docs.example.com'], 'docs-example-com');
+    $ok = ToolRegistry::on('kubectl')->register(ClusterTool::NETBIRD, ['host' => 'docs.example.com'], 'docs-example-com');
 
     expect($ok)->toBeTrue()
         ->and($writes)->toBe(2);
@@ -139,9 +139,9 @@ test('a write never saves rows read before another process changed the registry'
     $registry = ToolRegistry::on('kubectl');
     expect($registry->rows())->toHaveCount(1);
 
-    $registry->register(ClusterTool::OCIS, ['host' => 'docs.example.com'], 'docs-example-com');
+    $registry->register(ClusterTool::NETBIRD, ['host' => 'docs.example.com'], 'docs-example-com');
 
-    expect(array_column($written, 'tool'))->toBe(['grafana', 'grafana', 'ocis']);
+    expect(array_column($written, 'tool'))->toBe(['grafana', 'grafana', 'netbird']);
 });
 
 test('nothing is written when the registry cannot be read', function (): void {
@@ -150,6 +150,6 @@ test('nothing is written when the registry cannot be read', function (): void {
         '*' => Process::result(),
     ]);
 
-    expect(ToolRegistry::on('kubectl')->register(ClusterTool::OCIS, ['host' => 'docs.example.com'], 'docs-example-com'))->toBeFalse();
+    expect(ToolRegistry::on('kubectl')->register(ClusterTool::NETBIRD, ['host' => 'docs.example.com'], 'docs-example-com'))->toBeFalse();
     Process::assertNotRan(fn (PendingProcess $p): bool => str_contains((string) $p->command, 'create secret generic'));
 });

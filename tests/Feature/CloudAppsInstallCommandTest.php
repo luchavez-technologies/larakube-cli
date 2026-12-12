@@ -54,7 +54,7 @@ test('hosts, emails, storage choices and Commons services are checked before any
 })->with([
     'bad host' => [['app' => 'openbao', '--domain' => 'not a host'], 'not a valid host'],
     'bad email' => [['app' => 'zitadel', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
-    'unknown storage choice' => [['app' => 'ocis', '--domain' => 'blog.example.com', '--db' => 'oracle'], 'storage choice'],
+    'unknown storage choice' => [['app' => 'netbird', '--domain' => 'vpn.example.com', '--db' => 'oracle'], 'storage choice'],
     'no Commons services' => [['app' => 'plex'], 'Commons services'],
     'unknown Commons service' => [['app' => 'plex', '--plex-services' => 'postgres,mongodb'], 'Commons services'],
 ]);
@@ -261,17 +261,21 @@ test('safe install options are forwarded per tool spec and unsupported options a
         return (fn (): array => $this->initArguments((string) $argv['app'], 'larakube-cloud-installer'))->call($command);
     };
 
-    $ocisSqlite = $buildArgs([
-        'app' => 'ocis',
-        '--domain' => 'drive.example.com',
+    $netbirdSqlite = $buildArgs([
+        'app' => 'netbird',
+        '--domain' => 'vpn.example.com',
         '--db' => 'sqlite',
+    ]);
+    $grafanaPrivate = $buildArgs([
+        'app' => 'grafana',
+        '--domain' => 'monitor.example.com',
         '--vpn-only' => true,
         '--proxied' => '1',
     ]);
 
-    expect($ocisSqlite['--db'] ?? null)->toBe('sqlite')
-        ->and($ocisSqlite['--vpn-only'] ?? null)->toBeTrue()
-        ->and($ocisSqlite['--proxied'] ?? null)->toBeTrue();
+    expect($netbirdSqlite['--db'] ?? null)->toBe('sqlite')
+        ->and($grafanaPrivate['--vpn-only'] ?? null)->toBeTrue()
+        ->and($grafanaPrivate['--proxied'] ?? null)->toBeTrue();
 
     $optOut = $buildArgs([
         'app' => 'grafana',

@@ -1,21 +1,16 @@
 <?php
 
-use App\Commands\Sso\SsoRevokeCommand;
 use App\Http\Integrations\Zitadel\Requests\DeleteUserGrantRequest;
 use App\Http\Integrations\Zitadel\Requests\SearchProjectRolesRequest;
 use App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest;
 use App\Http\Integrations\Zitadel\Requests\SearchUserGrantsRequest;
 use App\Http\Integrations\Zitadel\Requests\SearchUsersRequest;
 use App\Http\Integrations\Zitadel\Requests\UpdateUserGrantRequest;
-use Illuminate\Console\OutputStyle;
 use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Key;
-use Laravel\Prompts\Prompt;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
-use Symfony\Component\Console\Input\ArrayInput;
-use Symfony\Component\Console\Output\BufferedOutput;
 
 afterEach(function (): void {
     MockClient::destroyGlobal();
@@ -149,8 +144,7 @@ test('sso:revoke reports nothing to do when the user holds no role-gated access'
 
 test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project, not two fixed ones', function (): void {
     ssoRegistered();
-    // The actual point of the 2026-08-20 per-tool-project change, proven
-    // precisely: unlike the other discovery tests in this file (which use
+    // Unlike the other discovery tests in this file (which use
     // static/uniform fakes that happen to tolerate the sweep querying the
     // same fake data repeatedly), this gives each tool project a genuinely
     // DIFFERENT id and DIFFERENT grant, so the test fails outright if any
@@ -196,8 +190,7 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
     // not just the two the old code hardcoded.
     expect($searchedNames)->toContain('openbao')
         ->and($searchedNames)->toContain('grafana')
-        ->and($searchedNames)->toContain('grafana')
-        ->and($searchedNames)->toContain('ocis')
+        ->and($searchedNames)->toContain('netbird')
         ->and($searchedNames)->toContain('LaraKube Shared Tools');
 });
 
@@ -233,122 +226,4 @@ test('sso:revoke\'s discovery picker defaults to an empty selection under non-in
         ->assertExitCode(0);
 
     Saloon::assertNotSent(fn ($request) => ($request instanceof UpdateUserGrantRequest || $request instanceof DeleteUserGrantRequest));
-});
-
-test('sso:revoke --role=ocisAdmin pulls Drive\'s admin role on Drive\'s own project', function (): void {
-    ssoRegistered();
-    // Drive moved to rbacRoles() alongside ssoAdminRoles() 2026-08-20 (at the
-    // user's explicit request) — requiresRbacGating() is now checked FIRST
-    // in resolveSsoProject(), so this resolves via zitadelEnsureProject(the
-    // 'ocis' name), never the sso-app-drive secret's cached project-id.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-    ]);
-
-    $grantSearchCallCount = 0;
-    Saloon::fake([
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'drive-proj-1']]]),
-        SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchUserGrantsRequest::class => function () use (&$grantSearchCallCount) {
-            $grantSearchCallCount++;
-
-            return $grantSearchCallCount === 1
-                ? MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['ocisAdmin']]]])
-                : MockResponse::make(['result' => []]);
-        },
-        DeleteUserGrantRequest::class => MockResponse::make([]),
-    ]);
-
-    $this->artisan('sso:revoke', ['--role' => 'ocisAdmin', '--email' => 'admin@luchtech.dev', '--force' => true, '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('Revoked [ocisAdmin] from admin@luchtech.dev')
-        ->expectsOutputToContain('ocis');
-
-    // The ocisAdmin grant was the user's last one on Drive's project, so
-    // the grant is deleted outright.
-    Saloon::assertSent(DeleteUserGrantRequest::class);
-    Saloon::assertSent(fn ($request) => $request instanceof SearchProjectsRequest
-        && $request->body()->get('queries')[0]['nameQuery']['name'] === 'ocis');
-});
-
-test("sso:revoke's discovery picker surfaces Drive's ocisAdmin on Drive's own project beside another tool's RBAC role", function (): void {
-    ssoRegistered();
-    // Drive moved to rbacRoles() alongside ssoAdminRoles() 2026-08-20 — the
-    // sweep now walks every RBAC-gated tool's OWN project (a dozen of them,
-    // not "the one RBAC project" vs "the one shared project" as before), so
-    // this routes by EXACT project name: ocis holds ocisAdmin,
-    // openbao holds openbao-admin, everything else (every other
-    // role-bearing tool's project, plus the shared LaraKube Shared Tools
-    // project) is empty. DRIVE is declared before SECRETS in ClusterTool's
-    // case order, so ocisAdmin surfaces FIRST in the picker now, not second.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-    ]);
-
-    $driveGrantLookups = 0;
-    Saloon::fake([
-        SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchProjectsRequest::class => function ($pendingRequest) {
-            $name = $pendingRequest->getRequest()->body()->get('queries')[0]['nameQuery']['name'] ?? '';
-
-            return MockResponse::make(['result' => [['id' => "proj-{$name}"]]]);
-        },
-        SearchUserGrantsRequest::class => function ($pendingRequest) use (&$driveGrantLookups) {
-            $queries = $pendingRequest->getRequest()->body()->get('queries');
-            $projectId = $queries[1]['projectIdQuery']['projectId'] ?? '';
-
-            if ($projectId === 'proj-ocis') {
-                $driveGrantLookups++;
-
-                // Three lookups happen before this grant is truly gone:
-                // (1) discovery's own sweep, (2) zitadelRevokeRole()'s
-                // internal zitadelFindUserGrant() check (decides DELETE vs
-                // PUT), (3) the post-revoke summary readback. Only the
-                // third should see it gone.
-                return MockResponse::make(['result' => $driveGrantLookups >= 3
-                    ? []
-                    : [['id' => 'grant-1', 'roleKeys' => ['ocisAdmin']]]]);
-            }
-
-            if ($projectId === 'proj-openbao') {
-                return MockResponse::make(['result' => [['id' => 'grant-2', 'roleKeys' => ['openbao-admin']]]]);
-            }
-
-            return MockResponse::make(['result' => []]);
-        },
-        DeleteUserGrantRequest::class => MockResponse::make([]),
-    ]);
-
-    // OpenBao precedes oCIS in ClusterTool's canonical declaration order —
-    // DOWN moves to ocisAdmin, SPACE selects it, ENTER submits.
-    Prompt::fake([Key::DOWN, Key::SPACE, Key::ENTER]);
-
-    $command = app(SsoRevokeCommand::class);
-    $input = new ArrayInput(['--email' => 'admin@luchtech.dev', '--force' => true]);
-    $input->bind($command->getDefinition());
-    $input->setInteractive(true);
-    $output = new BufferedOutput;
-    $command->setInput($input);
-    $command->setOutput(new OutputStyle($input, $output));
-    \Termwind\renderUsing($output);
-
-    $exitCode = $command->handle();
-
-    expect($exitCode)->toBe(0)
-        ->and($output->fetch())->toContain('Revoked [ocisAdmin] from admin@luchtech.dev')
-        ->toContain('now holds no roles on ocis');
-
-    // Both tools' roles were offered in ONE picker — the old single-project
-    // discovery never even saw ocisAdmin, which is the bug this locks in.
-    Prompt::assertStrippedOutputContains('ownCloud Infinite Scale (oCIS) — oCIS administrator');
-    Prompt::assertStrippedOutputContains('OpenBao (Secrets & Encryption)');
-
-    // ocisAdmin was the user's last role on Drive's project → the grant is
-    // deleted outright, and the revoke never touched Secrets' grant.
-    Saloon::assertSent(fn ($request) => $request instanceof DeleteUserGrantRequest
-        && $request->resolveEndpoint() === 'management/v1/users/uid-1/grants/grant-1');
-    Saloon::assertNotSent(fn ($request) => $request instanceof DeleteUserGrantRequest
-        && $request->resolveEndpoint() === 'management/v1/users/uid-1/grants/grant-2');
 });

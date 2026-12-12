@@ -201,6 +201,14 @@ Engine-generated Ingress definitions (supporting `--vpn-only`, `--proxied`, `--a
 - `websocket`: boolean (default `false`).
 - `promptable`: boolean (default `true`).
 
+The first host is the one the app is installed on. A later host (a second web UI, such as an office suite beside a file server) can also take:
+
+- `subdomain: true`: its name is `<prefix>.<first host>`, for example `office.drive.example.com`. The install reserves it for this instance even while it's switched off, so switching it on later can't collide. Without it, a later host shares the first host's name.
+- `service: <component>`: its Ingress points at that component's Service (`<component>-<instance>`) instead of the first component's.
+- `when: <condition>`: it gets an Ingress only while the condition holds, using the same conditions as manifests (for example `inputs.office`).
+
+`${hosts.<prefix>}` gives each host's name in manifests, whether or not its Ingress exists.
+
 Apps normally omit `manifests/ingress.yaml` because the engine generates the standard Traefik/K8s `Ingress` directly from `hosts:`.
 
 **One host, one app.** Before creating anything, `app:install` checks every Ingress on the cluster. If any of the app's hosts (main, extra or alias) is served by another app, another instance or a project, the install stops and names who holds it. The same app and instance re-installing is not a clash. No package needs its own collision check.
@@ -214,9 +222,12 @@ Pods read their environment only when they start, so every pod template that mou
 What `mail:wire`, `sso:wire` and `vpn:wire` (and their `:unwire`) need to wire a data app, the same commands built-in tools use. The command does the provider side (Zitadel client, mail sender, VPN middleware); this section says the app side:
 
 - `smtp`: `{ mode: env | email_url, deployment, secret, static, vars }` (written cleanly to `${name}-smtp` Secret + rollout restart).
-- `oidc`: `{ required, redirect_path, mode: oidc | forwardauth, deployment, secret, public_client, string_cast, post_logout_redirect_uris, vars, rbac_roles }`:
+- `oidc`: `{ required, redirect_path, mode: oidc | forwardauth, deployment, secret, public_client, string_cast, extra_redirect_paths, post_logout_redirect_paths, vars, rbac_roles }`:
   - `required`: boolean (default `false`). When `true` (e.g. `outline`, which cannot boot without an identity provider), `app:install` provisions `${name}-oidc` *before* applying manifests.
   - `redirect_path`: required for OIDC apps (e.g. `/auth/oidc.callback`). Cloud, Desktop, and CLI compute `https://<host><redirect_path>` and show it with a copy action *before* external OIDC inputs so users can register the callback URL in Okta/Auth0/Keycloak first.
+  - `public_client`: `true` for a browser app that signs in without a client secret (PKCE), such as oCIS's web app. Zitadel registers it as a public client and no secret is stored.
+  - `extra_redirect_paths`: more redirect paths the provider must accept besides `redirect_path`, such as a page a browser app uses to renew its token silently.
+  - `post_logout_redirect_paths`: where the provider may send people after signing out (e.g. `[/]`). An app that signs out through the provider needs these, or the provider refuses the sign-out.
   - `vars`: maps the values the provider gives to the app's env names: `client_id`, `client_secret`, `issuer`, `auth_url`, `token_url`, `userinfo_url`, `end_session_url`, `well_known` (the full discovery URL, for apps such as Documenso that take it) and `callback_url` (the full redirect URL).
   - `rbac_roles`: role key => label, each key starting with `<slug>-`. When an app declares roles, `sso:wire` gives each installed instance its own Zitadel project (named after the app's main Deployment) with the role check on, so **nobody can sign in until `sso:grant --tool=<slug> --role=<role> --email=<user>` gives them a role**. Without roles, every user in the Zitadel organisation can sign in. Declare a role for any app that holds private data or grants power (a vault, documents, a cluster dashboard). `sso:revoke` and `sso:org-grant` find these roles too, and the flattened `groups` claim carries them for apps that read it.
   - Provider sources supported by `app:install` and `sso:wire`:

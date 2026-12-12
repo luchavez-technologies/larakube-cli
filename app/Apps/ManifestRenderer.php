@@ -78,7 +78,7 @@ final class ManifestRenderer
 
         $documents = $this->ensureDefaultsConfigMap($documents, $spec, $context->instance, $namespace, $labels);
         $documents = $this->stampDefaultsChecksum($documents, $spec->tokenName('defaults', $context->instance));
-        $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations);
+        $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations, $effectiveInputs, $cluster, $requires);
         $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
 
         $yamlParts = array_map(
@@ -264,11 +264,8 @@ final class ManifestRenderer
             $map["hosts.{$prefix}"] = $hostValue;
         }
 
-        foreach ($spec->hosts as $hostSpec) {
-            $prefix = (string) ($hostSpec['prefix'] ?? '');
-            if ($prefix !== '' && ! isset($map["hosts.{$prefix}"])) {
-                $map["hosts.{$prefix}"] = $context->host;
-            }
+        foreach ($spec->hostNames($context->host, $context->hosts) as $prefix => $hostValue) {
+            $map["hosts.{$prefix}"] = $hostValue;
         }
 
         foreach ($spec->components as $component) {
@@ -744,6 +741,9 @@ final class ManifestRenderer
      * @param  list<array<string, mixed>>  $documents
      * @param  array<string, string>  $labels
      * @param  array<string, string>  $annotations
+     * @param  array<string, mixed>  $inputs
+     * @param  array<string, mixed>  $cluster
+     * @param  array<string, array{enabled: bool, engine: string, source: string}>  $requires
      * @return list<array<string, mixed>>
      */
     private function ensureIngresses(
@@ -754,6 +754,9 @@ final class ManifestRenderer
         string $namespace,
         array $labels,
         array $annotations,
+        array $inputs = [],
+        array $cluster = [],
+        array $requires = [],
     ): array {
         if ($spec->hosts === []) {
             return $documents;
@@ -765,12 +768,22 @@ final class ManifestRenderer
             }
         }
 
+        $hostNames = $spec->hostNames($context->host, $context->hosts);
+
         foreach ($spec->hosts as $idx => $hostDef) {
+            $when = $hostDef['when'] ?? null;
+            if (is_string($when) && $when !== '' && ! $this->evaluator->evaluate($when, $inputs, $cluster, $requires)) {
+                continue;
+            }
+
             $prefix = (string) ($hostDef['prefix'] ?? $spec->slug);
-            $hostName = $context->hosts[$prefix] ?? $context->host;
+            $hostName = $hostNames[$prefix] ?? $context->host;
             $port = (int) ($hostDef['port'] ?? 80);
             $paths = (array) ($hostDef['paths'] ?? ['/']);
             $ingressName = $idx === 0 ? $stem : "{$stem}-{$prefix}";
+            $service = is_string($hostDef['service'] ?? null) && $hostDef['service'] !== ''
+                ? $spec->resourceStem($context->instance, $hostDef['service'])
+                : $stem;
 
             $allHosts = array_values(array_unique([$hostName, ...($idx === 0 ? $context->aliasHosts : [])]));
             $rules = [];
@@ -783,7 +796,7 @@ final class ManifestRenderer
                         'pathType' => 'Prefix',
                         'backend' => [
                             'service' => [
-                                'name' => $stem,
+                                'name' => $service,
                                 'port' => [
                                     'number' => is_array($path) && isset($path['port']) ? (int) $path['port'] : $port,
                                 ],

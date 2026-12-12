@@ -33,7 +33,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // is excluded for the OPPOSITE reason — see its own dedicated test:
     // chat-synapse never gains an instance suffix, even when one is given.
     $expected = [
-        'ocis' => 'ocis',
         'stalwart' => 'stalwart', 'grafana' => 'grafana',
         'openbao' => 'openbao',
         'zitadel' => 'zitadel', 'bulwark' => 'bulwark',
@@ -99,8 +98,6 @@ test('backupVolume is only true for the components InteractsWithBackup already c
     $expected = [
         'openbao' => ['app' => ['/openbao']],
         'openbao' => ['app' => ['/openbao']],
-        'ocis' => ['app' => ['/var/lib/ocis']],
-        'ocis' => ['app' => ['/var/lib/ocis']],
         'stalwart' => ['app' => ['/var/lib/stalwart']],
         'stalwart' => ['app' => ['/var/lib/stalwart']],
         'chat' => ['synapse' => ['/data/chat.luchtech.dev.signing.key']],

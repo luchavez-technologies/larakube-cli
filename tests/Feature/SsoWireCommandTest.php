@@ -1,6 +1,5 @@
 <?php
 
-use App\Commands\Sso\SsoWireCommand;
 use App\Data\GlobalConfigData;
 use App\Enums\ClusterTool;
 use App\Http\Integrations\Netbird\Requests\CreateIdentityProviderRequest;
@@ -13,7 +12,6 @@ use App\Http\Integrations\Zitadel\Requests\CreateActionRequest;
 use App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest;
 use App\Http\Integrations\Zitadel\Requests\CreateProjectRequest;
 use App\Http\Integrations\Zitadel\Requests\CreateProjectRoleRequest;
-use App\Http\Integrations\Zitadel\Requests\CreateUserGrantRequest;
 use App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest;
 use App\Http\Integrations\Zitadel\Requests\GetFlowRequest;
 use App\Http\Integrations\Zitadel\Requests\GetProjectAppRequest;
@@ -22,8 +20,6 @@ use App\Http\Integrations\Zitadel\Requests\SearchActionsRequest;
 use App\Http\Integrations\Zitadel\Requests\SearchProjectAppsRequest;
 use App\Http\Integrations\Zitadel\Requests\SearchProjectRolesRequest;
 use App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest;
-use App\Http\Integrations\Zitadel\Requests\SearchUserGrantsRequest;
-use App\Http\Integrations\Zitadel\Requests\SearchUsersRequest;
 use App\Http\Integrations\Zitadel\Requests\SetFlowTriggerActionsRequest;
 use App\Http\Integrations\Zitadel\Requests\UpdateActionRequest;
 use App\Http\Integrations\Zitadel\Requests\UpdateProjectRequest;
@@ -279,348 +275,11 @@ test('sso:wire without --sso-only unsets a previously-written sso_only_var inste
         && str_contains($process->command, "GF_AUTH_DISABLE_LOGIN_FORM='true'"));
 });
 
-test('sso:wire registers oCIS Drive as a public PKCE client with its real callback URIs', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment ocis-*' => Process::result(output: 'ocis-drive-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret ocis-sso-*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/ocis-*' => Process::result(output: 'deployment.apps/ocis-drive-example-com env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/ocis-drive-example-com restarted'),
-    ]);
-
-    // Public SPA clients have no clientSecret — Zitadel omits it from the
-    // create response. The wire must accept that and not choke.
-    //
-    // Drive moved to rbacRoles() alongside ssoAdminRoles() 2026-08-20 (at
-    // the user's explicit request — a future partner given Drive access
-    // must not thereby get default access to every other open-to-org tool)
-    // — both ensureRbacGating() and ensureSsoAdminGating() now run against
-    // Drive's own project, so this fakes both: the flattenLaraKubeRoles AND
-    // flattenOcisRoles Actions, and all three roles (ocisUser from
-    // rbacRoles(), ocisAdmin/ocisSpaceAdmin from ssoAdminRoles()).
-    Saloon::fake([
-        SearchActionsRequest::class => MockResponse::make(['result' => []]),
-        CreateActionRequest::class => MockResponse::make(['id' => 'action-1']),
-        GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
-        SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        SearchProjectAppsRequest::class => MockResponse::make(['result' => []]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-drive', 'clientId' => 'cid-drive']),
-        // Already asserted (both flags true) — this test isn't about the
-        // projectRoleAssertion/projectRoleCheck state-transition dance,
-        // that has its own dedicated coverage below.
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'ocis', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRoleRequest::class => MockResponse::make([]),
-    ]);
-
-    $tld = GlobalConfigData::load()->getLocalTld();
-
-    $this->artisan('sso:wire', ['--tool' => 'ocis', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('wired to Zitadel SSO');
-
-    // oCIS web is an SPA: no client secret (authMethodType NONE, PKCE) and the
-    // redirect URIs must be the callback pages the browser actually hits —
-    // the tool root would make Zitadel 400 every authorize request. oCIS web's
-    // RP-initiated logout also sends its origin root to end_session, so that
-    // root is registered as the post-logout redirect URI (missing it 400s every
-    // logout — the live bug fixed 2026-08-01).
-    Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
-        && $request->body()->get('authMethodType') === 'OIDC_AUTH_METHOD_TYPE_NONE'
-        && $request->body()->get('redirectUris') === [
-            "https://drive.{$tld}/oidc-callback.html",
-            "https://drive.{$tld}/oidc-silent-redirect.html",
-        ]
-        && ($request->body()->get('postLogoutRedirectUris') ?? null) === ["https://drive.{$tld}/"]);
-
-    // No client secret is stored for the public client, so nothing stale leaks
-    // onto the deployment when applyToolEnv rewrites the secret.
-    Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'ocis-sso-')
-        && array_key_exists('client-secret', appliedSecret($process)['data'])
-        && appliedSecret($process)['data']['client-secret'] !== 'cid-drive');
-});
-
-test('sso:wire re-registers a Drive app whose Zitadel registration is stale (confidential, wrong redirect URI)', function (): void {
-    ssoRegistered();
-    $tld = GlobalConfigData::load()->getLocalTld();
-
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment ocis-*' => Process::result(output: 'ocis-drive-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        // A previous sso:wire run cached creds for a confidential client whose
-        // only redirect URI was the tool root — the state found live on
-        // production 2026-07-31, where the pod already ran the corrected env.
-        '*ocis-sso-*client-id*' => Process::result(output: base64_encode('cid-stale')),
-        '*ocis-sso-*client-secret*' => Process::result(output: base64_encode('secret-stale')),
-        '*ocis-sso-*app-id*' => Process::result(output: base64_encode('app-stale')),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/ocis-*' => Process::result(output: 'deployment.apps/ocis-drive-example-com env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/ocis-drive-example-com restarted'),
-    ]);
-
-    Saloon::fake([
-        // The ocisRoles Action must be ensured (and found already attached),
-        // and the ocisAdmin role must already exist on the tool's own
-        // project — Drive is rbacRoles()+ssoAdminRoles() together
-        // (2026-08-20), so flattenLaraKubeRoles must also be ensured
-        // (falls through to a fresh create, not found in this fake).
-        SearchActionsRequest::class => MockResponse::make(['result' => [['id' => 'action-ocis', 'name' => 'flattenOcisRoles', 'script' => SsoWireCommand::OCIS_ROLES_SCRIPT]]]),
-        CreateActionRequest::class => MockResponse::make(['id' => 'action-larakube']),
-        GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
-        SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        // SsoWireCommand's own staleness pre-check GET (by the CACHED app-id).
-        GetProjectAppRequest::class => MockResponse::make(['app' => ['id' => 'app-stale', 'oidcConfig' => ['redirectUris' => ["https://drive.{$tld}/"]]]]),
-        SearchProjectAppsRequest::class => MockResponse::make(['result' => [['id' => 'app-stale']]]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
-        DeleteProjectAppRequest::class => MockResponse::make([]),
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-drive', 'clientId' => 'cid-drive']),
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'ocis', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        SearchProjectRolesRequest::class => function ($pendingRequest) {
-            $key = $pendingRequest->getRequest()->body()->get('queries')[0]['keyQuery']['key'] ?? '';
-
-            return MockResponse::make(['result' => [['key' => $key]]]);
-        },
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'ocis', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('wired to Zitadel SSO');
-
-    // The stale confidential registration is deleted and replaced by a public
-    // PKCE client with the real callback pages, not silently reused.
-    Saloon::assertSent(fn ($request) => $request instanceof DeleteProjectAppRequest
-        && $request->resolveEndpoint() === 'management/v1/projects/proj-1/apps/app-stale');
-    Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
-        && $request->body()->get('authMethodType') === 'OIDC_AUTH_METHOD_TYPE_NONE'
-        && $request->body()->get('redirectUris') === [
-            "https://drive.{$tld}/oidc-callback.html",
-            "https://drive.{$tld}/oidc-silent-redirect.html",
-        ]);
-    Saloon::assertNotSent(fn ($request) => $request instanceof CreateOidcAppRequest
-        && $request->body()->get('authMethodType') !== 'OIDC_AUTH_METHOD_TYPE_NONE');
-});
-
-test('sso:wire re-registers a Drive app whose redirect URIs match but post-logout URIs are missing', function (): void {
-    ssoRegistered();
-    $tld = GlobalConfigData::load()->getLocalTld();
-
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment ocis-*' => Process::result(output: 'ocis-drive-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*ocis-sso-*client-id*' => Process::result(output: base64_encode('cid-live')),
-        '*ocis-sso-*client-secret*' => Process::result(output: base64_encode('')),
-        '*ocis-sso-*app-id*' => Process::result(output: base64_encode('app-live')),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/ocis-*' => Process::result(output: 'deployment.apps/ocis-drive-example-com env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/ocis-drive-example-com restarted'),
-    ]);
-
-    // This is the exact production state found live 2026-08-01: the public app
-    // has the correct authorize/silent-redirect URIs, but was registered before
-    // post_logout_redirect_uri support, so it carries NO postLogoutRedirectUris
-    // and every logout 400s with "post_logout_redirect_uri invalid". Matching
-    // redirect URIs alone must NOT gate reuse — the post-logout set has to be
-    // compared too, or re-wiring silently leaves logout broken.
-    Saloon::fake([
-        SearchActionsRequest::class => MockResponse::make(['result' => [['id' => 'action-ocis', 'name' => 'flattenOcisRoles', 'script' => SsoWireCommand::OCIS_ROLES_SCRIPT]]]),
-        CreateActionRequest::class => MockResponse::make(['id' => 'action-larakube']),
-        GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
-        SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        GetProjectAppRequest::class => MockResponse::make(['app' => ['id' => 'app-live', 'oidcConfig' => ['redirectUris' => [
-            "https://drive.{$tld}/oidc-callback.html",
-            "https://drive.{$tld}/oidc-silent-redirect.html",
-        ]]]]),
-        // The name-keyed search inside zitadelCreateOidcApp finds the old app
-        // and deletes it, then the fresh registration is created below.
-        SearchProjectAppsRequest::class => MockResponse::make(['result' => [['id' => 'app-live']]]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
-        DeleteProjectAppRequest::class => MockResponse::make([]),
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-drive', 'clientId' => 'cid-drive']),
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'ocis', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        SearchProjectRolesRequest::class => function ($pendingRequest) {
-            $key = $pendingRequest->getRequest()->body()->get('queries')[0]['keyQuery']['key'] ?? '';
-
-            return MockResponse::make(['result' => [['key' => $key]]]);
-        },
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'ocis', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('wired to Zitadel SSO');
-
-    // The old app is replaced (delete + re-register) and the new registration
-    // carries the origin root as a post-logout redirect URI.
-    Saloon::assertSent(fn ($request) => $request instanceof DeleteProjectAppRequest
-        && $request->resolveEndpoint() === 'management/v1/projects/proj-1/apps/app-live');
-    Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
-        && ($request->body()->get('postLogoutRedirectUris') ?? null) === ["https://drive.{$tld}/"]);
-});
-
-test('sso:wire for Drive installs the ocisRoles claim Action, gates login via rbacRoles(), and grants ocisAdmin via --admin-email', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment ocis-*' => Process::result(output: 'ocis-drive-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret ocis-sso-*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/ocis-*' => Process::result(output: 'deployment.apps/ocis-drive-example-com env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/ocis-drive-example-com restarted'),
-    ]);
-
-    // Drive moved to rbacRoles() alongside ssoAdminRoles() 2026-08-20 (at
-    // the user's explicit request) — ensureRbacGating() runs FIRST and sets
-    // projectRoleAssertion+projectRoleCheck both true; ensureSsoAdminGating()
-    // runs second and, seeing assertion already true, does NOT re-PUT (its
-    // own check is satisfied by the first step alone) — this stateful fake
-    // mirrors that real sequential dependency instead of a static snapshot.
-    $projectGated = false;
-    Saloon::fake([
-        // Neither Action exists yet — both must be created.
-        SearchActionsRequest::class => MockResponse::make(['result' => []]),
-        CreateActionRequest::class => MockResponse::make(['id' => 'action-ocis']),
-        GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
-        SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        SearchProjectAppsRequest::class => MockResponse::make(['result' => []]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-drive', 'clientId' => 'cid-drive']),
-        GetProjectRequest::class => function () use (&$projectGated) {
-            return MockResponse::make(['project' => [
-                'id' => 'proj-1',
-                'name' => 'ocis',
-                'projectRoleAssertion' => $projectGated,
-                'projectRoleCheck' => $projectGated,
-            ]]);
-        },
-        UpdateProjectRequest::class => function () use (&$projectGated) {
-            $projectGated = true;
-
-            return MockResponse::make(['details' => []]);
-        },
-        SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRoleRequest::class => MockResponse::make([]),
-        SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchUserGrantsRequest::class => MockResponse::make(['result' => []]),
-        CreateUserGrantRequest::class => MockResponse::make([]),
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'ocis', '--admin-email' => 'admin@luchtech.dev', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('wired to Zitadel SSO')
-        // rbacRoles() now gates Drive's login itself — the same warning
-        // every other RBAC-gated tool prints.
-        ->expectsOutputToContain('Role-gated tool — login is denied until you grant a role')
-        ->expectsOutputToContain('ocisUser')
-        // The admin-tier section must NOT claim the tool is open-to-org —
-        // that was true before Drive also had rbacRoles(), and printing it
-        // now would directly contradict the role-gated warning above.
-        ->expectsOutputToContain('Admin tiers on top of the role-gated login above')
-        ->doesntExpectOutputToContain('Open-to-org tool')
-        ->expectsOutputToContain("Granted 'ocisAdmin', 'ocisSpaceAdmin' to admin@luchtech.dev");
-
-    // The ocisUser role (rbacRoles()) is created on Drive's own project —
-    // the base gate an operator grants for plain "can log in" access.
-    Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRoleRequest
-        && $request->body()->get('roleKey') === 'ocisUser');
-
-    // The org-wide flattenOcisRoles Action was created with the ocisUser
-    // fallback so nobody gets locked out under PROXY_ROLE_ASSIGNMENT_DRIVER=
-    // oidc — and with the ocisSpaceAdmin upgrade path beside ocisAdmin
-    // (admin outranks spaceadmin).
-    Saloon::assertSent(fn ($request) => $request instanceof CreateActionRequest
-        && str_contains($request->body()->get('script'), '"ocisUser"')
-        && str_contains($request->body()->get('script'), '"ocisAdmin"')
-        && str_contains($request->body()->get('script'), '"ocisSpaceAdmin"')
-        && str_contains($request->body()->get('script'), 'roles[0] !== "ocisAdmin"')
-        && str_contains($request->body()->get('script'), 'setClaim("ocisRoles"'));
-
-    // Drive's own project gains BOTH flags — projectRoleCheck is the actual
-    // login gate, unlike a plain ssoAdminRoles()-only tool (e.g. a future
-    // one) where it must stay off so zero-role members can still log in.
-    Saloon::assertSent(fn ($request) => $request instanceof UpdateProjectRequest
-        && $request->body()->get('projectRoleAssertion') === true
-        && $request->body()->get('projectRoleCheck') === true);
-
-    // Both drive admin roles were granted to the --admin-email user on
-    // Drive's own project.
-    foreach (['ocisAdmin', 'ocisSpaceAdmin'] as $roleKey) {
-        Saloon::assertSent(fn ($request) => $request instanceof CreateUserGrantRequest
-            && $request->body()->get('roleKeys') === [$roleKey]);
-    }
-});
-
-test('sso:wire refreshes a stale flattenOcisRoles script instead of skipping the existing Action', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment ocis-*' => Process::result(output: 'ocis-drive-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret ocis-sso-*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/ocis-*' => Process::result(output: 'deployment.apps/ocis-drive-example-com env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/ocis-drive-example-com restarted'),
-    ]);
-
-    // The Action exists but carries the pre-ocisSpaceAdmin script — the exact
-    // live state this upgrade ships over. sso:wire must PUT the new script
-    // rather than treating the name match as "already done" (the old bug would
-    // have left the claim emitter permanently stuck on ocisAdmin/ocisUser).
-    Saloon::fake([
-        // Only flattenOcisRoles exists (stale script) — flattenLaraKubeRoles
-        // (needed now that Drive also has rbacRoles()) doesn't, so it gets
-        // freshly created via the generic CreateActionRequest.
-        SearchActionsRequest::class => MockResponse::make(['result' => [['id' => 'action-ocis', 'name' => 'flattenOcisRoles', 'script' => 'function flattenOcisRoles(ctx, api) { let roles = ["ocisUser"]; }']]]),
-        UpdateActionRequest::class => MockResponse::make([]),
-        CreateActionRequest::class => MockResponse::make(['id' => 'action-larakube']),
-        GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
-        SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        SearchProjectAppsRequest::class => MockResponse::make(['result' => []]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-drive', 'clientId' => 'cid-drive']),
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'ocis', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        SearchProjectRolesRequest::class => function ($pendingRequest) {
-            $key = $pendingRequest->getRequest()->body()->get('queries')[0]['keyQuery']['key'] ?? '';
-
-            return MockResponse::make(['result' => [['key' => $key]]]);
-        },
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'ocis', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('wired to Zitadel SSO');
-
-    // The stale script is updated in place with the new ocisSpaceAdmin-aware
-    // emitter — never recreated, never silently left behind.
-    Saloon::assertSent(fn ($request) => $request instanceof UpdateActionRequest
-        && $request->resolveEndpoint() === 'management/v1/actions/action-ocis'
-        && str_contains($request->body()->get('script'), '"ocisSpaceAdmin"')
-        && $request->body()->get('fieldMask') === ['paths' => ['name', 'script']]);
-    // flattenOcisRoles specifically is never recreated — the create that does
-    // happen (flattenLaraKubeRoles, since it didn't exist yet) is for a
-    // different Action and carries a different script entirely.
-    Saloon::assertNotSent(fn ($request) => $request instanceof CreateActionRequest
-        && str_contains($request->body()->get('script') ?? '', 'flattenOcisRoles'));
-});
-
 test('sso:wire refreshes a stale flattenLaraKubeRoles script to add the groups claim', function (): void {
     ssoRegistered();
     // Regression: flattenLaraKubeRoles only ever emitted larakube_roles, never
     // the `groups` claim. This asserts an EXISTING (pre-groups) Action gets its
-    // script updated in place, same self-heal as flattenOcisRoles above.
+    // script updated in place, same self-heal as the flattenLaraKubeRoles refresh above.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get deployment*grafana*' => Process::result(output: 'grafana   1/1   1   1   10d'),
@@ -806,8 +465,9 @@ test('sso:wire reuses an already-registered OIDC client', function (): void {
         SetFlowTriggerActionsRequest::class => MockResponse::make([]),
         // The GET returns the registered app's current redirect URIs — the wire
         // command compares them against the tool's desired set and only reuses
-        // when they still match (a stale registration, like drive's old
-        // confidential root-only app, must be re-registered instead).
+        // when they still match (a stale registration, such as a confidential root-only app, must be
+        // re-registered instead).
+
         GetProjectAppRequest::class => MockResponse::make(['app' => ['id' => 'cached-appid', 'oidcConfig' => ['redirectUris' => ["https://grafana.{$tld}/login/generic_oauth"]]]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
         // Grafana is RBAC-gated — see the equivalent fakes in the "registers
@@ -1120,17 +780,17 @@ test('a tool installed twice is selectable per instance', function (): void {
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
-            ['tool' => 'ocis', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
-            ['tool' => 'ocis', 'instance' => 'wiki-luchtech-dev', 'host' => 'wiki.luchtech.dev'],
+            ['tool' => 'grafana', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
+            ['tool' => 'grafana', 'instance' => 'reports-luchtech-dev', 'host' => 'reports.luchtech.dev'],
         ]))),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*' => Process::result(output: ''),
     ]);
 
     $this->artisan('sso:wire', ['--no-interaction' => false])
-        ->expectsChoice('Wire which tool to Zitadel SSO?', 'ocis|wiki.luchtech.dev', [
-            'ocis|notes.luchtech.dev' => 'ownCloud Infinite Scale (oCIS) (notes.luchtech.dev)',
-            'ocis|wiki.luchtech.dev' => 'ownCloud Infinite Scale (oCIS) (wiki.luchtech.dev)',
+        ->expectsChoice('Wire which tool to Zitadel SSO?', 'grafana|reports.luchtech.dev', [
+            'grafana|monitor.luchtech.dev' => 'Grafana (Metrics & Dashboards) (monitor.luchtech.dev)',
+            'grafana|reports.luchtech.dev' => 'Grafana (Metrics & Dashboards) (reports.luchtech.dev)',
         ]);
 });
 

@@ -38,7 +38,6 @@ enum SharedClusterService: string
             self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
             self::WEBMAIL => 'k8s.bulwark.ingress',
-            self::DRIVE => 'k8s.ocis.ingress',
 
             self::MEET => 'k8s.livekit.ingress',
         };
@@ -47,7 +46,6 @@ enum SharedClusterService: string
     public function templatePayload(): array
     {
         return match ($this) {
-            self::DRIVE => ['engine' => 'ocis'],
             // The Matrix bridge is a wiring artifact, not part of Meet itself —
             // it only exists once `meet:wire --tool=chat` has run. Probe for it
             // so a plain `up` reconcile re-renders the /jwt route it needs
@@ -73,7 +71,6 @@ enum SharedClusterService: string
     {
         return match ($this) {
             self::TRAEFIK_DASHBOARD => 'traefik',
-            self::DRIVE => 'drive',
             self::MAIL => 'send',
             default => $this->value,
         };
@@ -117,7 +114,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::MEET => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::MEET => false,
             default => true,
         };
     }
@@ -138,7 +135,6 @@ enum SharedClusterService: string
             self::GRAFANA => 'Grafana',
             self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
-            self::DRIVE => 'Drive',
             self::MAIL => 'Stalwart',
             self::CHAT => 'Team Chat (Matrix)',
             self::SSO => 'Zitadel',
@@ -172,7 +168,6 @@ enum SharedClusterService: string
             self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
-            self::DRIVE => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OCIS).' -n larakube-shared',
             // By label: Stalwart's Deployment is named per instance.
             self::MAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::STALWART).' -n larakube-shared',
             // Synapse is named per instance, so a probe on a bare name never
@@ -276,7 +271,6 @@ enum SharedClusterService: string
             self::GRAFANA => 'Refreshing Grafana ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
-            self::DRIVE => 'Refreshing Drive ingress...',
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
             self::CHAT => 'Refreshing Matrix (Chat) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
@@ -304,7 +298,6 @@ enum SharedClusterService: string
     case CHAT = 'chat';
     case SSO = 'sso';
     case WEBMAIL = 'webmail';
-    case DRIVE = 'drive';
 
     case MEET = 'meet';
 }

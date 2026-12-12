@@ -41,7 +41,6 @@ class CloudAppsInstallCommand extends Command
         'bulwark',
         'netbird',
         'livekit',
-        'ocis',
         'matrix',
     ];
 

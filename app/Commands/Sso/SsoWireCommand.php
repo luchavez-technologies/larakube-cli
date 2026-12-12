@@ -45,7 +45,6 @@ class SsoWireCommand extends Command
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance}
         {--context= : Target a specific kube-context}
         {--project= : Zitadel project name to register the OIDC app under (default: LaraKube Shared Tools)}
-        {--admin-email= : Email of the user to grant the tool\'s admin role to (tools with ssoAdminRoles(), e.g. drive)}
         {--sso-only : Enforce SSO-only login and disable local password authentication}
         {--force : Skip confirmation prompt}';
 
@@ -200,18 +199,25 @@ class SsoWireCommand extends Command
             return 1;
         }
 
-        // Reuse the registered client only while it is in this project and still has this app's redirect URI.
+        $redirectUris = app(OidcDiscovery::class)->redirectUris($host, $spec);
+        $postLogoutUris = app(OidcDiscovery::class)->postLogoutRedirectUris($host, $spec);
+        $publicClient = $spec->oidcPublicClient();
+
+        // Reuse the registered client only while it is in this project and still has the package's redirect URIs.
         $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
         $reusable = false;
         if ($clientId !== null && $clientSecret !== null && $appId !== null && $appId !== '' && $storedProjectId === $projectId) {
             $existing = ZitadelConnector::make($ssoHost, $pat)->send(GetProjectAppRequest::make($projectId, $appId));
-            $reusable = $existing->successful() && (array) $existing->json('app.oidcConfig.redirectUris') === [$redirectUri];
+            $sameSet = fn (array $a, array $b): bool => count($a) === count($b) && array_diff($a, $b) === [];
+            $reusable = $existing->successful()
+                && $sameSet((array) $existing->json('app.oidcConfig.redirectUris'), $redirectUris)
+                && $sameSet((array) ($existing->json('app.oidcConfig.postLogoutRedirectUris') ?? []), $postLogoutUris);
         }
 
         if (! $reusable) {
             $registered = null;
-            $this->withSpin("Registering {$app->label()} as an OIDC client in Zitadel...", function () use (&$registered, $ssoHost, $pat, $projectId, $app, $redirectUri): void {
-                $registered = $this->zitadelCreateOidcApp($ssoHost, $pat, $projectId, $app->label(), [$redirectUri]);
+            $this->withSpin("Registering {$app->label()} as an OIDC client in Zitadel...", function () use (&$registered, $ssoHost, $pat, $projectId, $app, $redirectUris, $postLogoutUris, $publicClient): void {
+                $registered = $this->zitadelCreateOidcApp($ssoHost, $pat, $projectId, $app->label(), $redirectUris, $publicClient, $postLogoutUris);
             });
             if ($registered === null) {
                 $this->laraKubeError("Could not register {$app->label()} in Zitadel — check the automation credentials and Zitadel's own logs.");
@@ -228,7 +234,9 @@ class SsoWireCommand extends Command
                 $prefix = strtoupper(str_replace('-', '_', $spec->slug));
                 $clusterEnv = $env === 'local' ? 'dev' : $env;
                 $this->pushClusterSecret($kubectl, "{$prefix}_OIDC_CLIENT_ID", $registered['clientId'], $clusterEnv);
-                $this->pushClusterSecret($kubectl, "{$prefix}_OIDC_CLIENT_SECRET", $registered['clientSecret'], $clusterEnv);
+                if (! $publicClient) {
+                    $this->pushClusterSecret($kubectl, "{$prefix}_OIDC_CLIENT_SECRET", $registered['clientSecret'], $clusterEnv);
+                }
             }
             $clientId = $registered['clientId'];
             $clientSecret = $registered['clientSecret'];
@@ -250,7 +258,9 @@ class SsoWireCommand extends Command
         }
 
         $this->laraKubeInfo("✅ {$app->label()} now signs in through Zitadel.");
-        $this->line("  <fg=gray>Redirect URI registered:</> <fg=blue>{$redirectUri}</>");
+        foreach ($redirectUris as $uri) {
+            $this->line("  <fg=gray>Redirect URI registered:</> <fg=blue>{$uri}</>");
+        }
 
         return 0;
     }
@@ -285,31 +295,6 @@ class SsoWireCommand extends Command
                     'against unconfirmed infrastructure would risk denying every login, so this stops here.',
                 );
 
-                return 1;
-            }
-        }
-
-        // Open-to-org tools with ssoAdminRoles() (e.g. drive's ocisAdmin)
-        // ship PROXY_ROLE_ASSIGNMENT_DRIVER=oidc, which re-asserts the role
-        // from the `ocisRoles` claim on every login and DENIES a token with
-        // no such claim. Installing the claim-flattening Action + the admin
-        // role is therefore NOT optional — it's the safety precondition that
-        // makes driver=oidc safe, exactly like ensureRbacGating() for
-        // RBAC-gated tools. Without it, sso:wire would turn off the only
-        // thing that keeps open-to-org logins working.
-        if ($tool->ssoAdminRoles() !== []) {
-            if ($projectId === null || ! $this->ensureSsoAdminGating($ssoHost, $pat, $projectId, $tool)) {
-                $this->laraKubeError(
-                    "Could not set up admin-role claims for {$tool->getLabel()} — the claim-flattening Action or ".
-                    'project role failed to apply. PROXY_ROLE_ASSIGNMENT_DRIVER=oidc depends on the ocisRoles '.
-                    'claim, so this stops here rather than deny every login.',
-                );
-
-                return 1;
-            }
-
-            $adminEmail = trim((string) ($this->option('admin-email') ?: ''));
-            if ($adminEmail !== '' && ! $this->ensureSsoAdminGrant($ssoHost, $pat, $projectId, $tool, $adminEmail)) {
                 return 1;
             }
         }
@@ -535,92 +520,6 @@ class SsoWireCommand extends Command
         $this->line("  <fg=gray>larakube sso:grant --tool={$toolSlug}{$domainFlag} --role=<role> --email=<user></>");
         $this->line("  <fg=gray>Nobody, including you, can SSO into {$label} until then — its own non-SSO admin access (if any) is unaffected.</>");
         $this->newLine();
-
-        return true;
-    }
-
-    /**
-     * Safety precondition for open-to-org tools that ship
-     * PROXY_ROLE_ASSIGNMENT_DRIVER=oidc: the org-wide flattenOcisRoles
-     * Action (always-emit ocisRoles claim) plus every ssoAdminRoles() role
-     * on the tool's own project. Unlike ensureRbacGating() this does NOT
-     * deny anyone login — the Action's ocisUser fallback keeps every org
-     * member in — but without it driver=oidc would lock everyone out, so a
-     * failure must stop the wire before the statics are applied.
-     *
-     * The tool's project must also carry projectRoleAssertion: Zitadel only
-     * populates the Action's ctx.v1.user.grants for projects in the role
-     * audience, and without the flag the grants resolve empty at runtime —
-     * the Action falls back to ocisUser and every grantee silently lands on
-     * the plain "user" role (the live "no + New Space button" bug on Drive,
-     * 2026-08-02).
-     *
-     * Prints the admin roles and the sso:grant incantation for the operator.
-     */
-    protected function ensureSsoAdminGating(string $ssoHost, string $pat, string $projectId, ClusterTool $tool): bool
-    {
-        $ok = true;
-        $this->withSpin("Configuring admin-role claims for {$tool->getLabel()}...", function () use ($ssoHost, $pat, $projectId, $tool, &$ok): void {
-            $ok = $this->zitadelEnsureSsoAdminProjectSettings($ssoHost, $pat, $projectId);
-
-            if ($ok) {
-                $ok = $this->zitadelEnsureOcisRolesAction($ssoHost, $pat);
-            }
-
-            foreach ($tool->ssoAdminRoles() as $roleKey => $label) {
-                if (! $ok) {
-                    break;
-                }
-                $ok = $this->zitadelEnsureProjectRole($ssoHost, $pat, $projectId, $roleKey, $label);
-            }
-        });
-
-        if (! $ok) {
-            return false;
-        }
-
-        // "Open to org" is only true when this tool has NO rbacRoles() of its
-        // own — Drive (2026-08-20) is the exception that has both: login
-        // itself is already closed by the rbacRoles() gate printed above,
-        // these are just the elevated tiers on top of it.
-        $this->newLine();
-        $this->line($tool->requiresRbacGating()
-            ? '  <fg=blue>Admin tiers on top of the role-gated login above:</>'
-            : '  <fg=blue>Open-to-org tool — every org member can log in. Admin roles:</>');
-        foreach ($tool->ssoAdminRoles() as $roleKey => $label) {
-            $this->line("    <fg=blue>{$roleKey}</> — {$label}");
-        }
-        $this->line("  <fg=gray>larakube sso:grant --tool={$tool->value} --role=<role> --email=<user> — or re-wire with --admin-email=</>");
-        $this->newLine();
-
-        return true;
-    }
-
-    /**
-     * Grant --admin-email every ssoAdminRoles() role on the tool's own
-     * project. Hard-fails (instead of warning and continuing) when the
-     * email resolves to no Zitadel user — the whole point of --admin-email
-     * is that this person IS the admin, so a typo'd address must surface.
-     */
-    protected function ensureSsoAdminGrant(string $ssoHost, string $pat, string $projectId, ClusterTool $tool, string $adminEmail): bool
-    {
-        $userId = $this->zitadelFindUserByEmail($ssoHost, $pat, $adminEmail);
-        if ($userId === null) {
-            $this->laraKubeError("No Zitadel user found for '{$adminEmail}' — create the user in Zitadel or fix --admin-email, then re-run.");
-
-            return false;
-        }
-
-        foreach (array_keys($tool->ssoAdminRoles()) as $roleKey) {
-            if (! $this->zitadelGrantRole($ssoHost, $pat, $userId, $projectId, $roleKey)) {
-                $this->laraKubeError("Failed to grant '{$roleKey}' to {$adminEmail}.");
-
-                return false;
-            }
-        }
-
-        $granted = implode(', ', array_map(fn (string $k) => "'{$k}'", array_keys($tool->ssoAdminRoles())));
-        $this->laraKubeInfo("✅ Granted {$granted} to {$adminEmail}.");
 
         return true;
     }

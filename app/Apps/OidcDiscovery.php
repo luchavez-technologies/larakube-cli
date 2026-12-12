@@ -23,6 +23,18 @@ final class OidcDiscovery
         return 'https://'.trim($host, '/').$path;
     }
 
+    /** @return list<string> */
+    public function redirectUris(string $host, AppSpec $spec): array
+    {
+        return array_map(fn (string $path): string => 'https://'.trim($host, '/').$path, $spec->oidcRedirectPaths());
+    }
+
+    /** @return list<string> */
+    public function postLogoutRedirectUris(string $host, AppSpec $spec): array
+    {
+        return array_map(fn (string $path): string => 'https://'.trim($host, '/').$path, $spec->oidcPostLogoutPaths());
+    }
+
     /**
      * @param  array<string, string>  $overrides  Optional manual auth_url/token_url/userinfo_url/end_session_url
      * @return array{issuer: string, auth_url: string, token_url: string, userinfo_url: string, end_session_url: string}

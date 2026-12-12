@@ -22,7 +22,7 @@ test('registering several instances of one tool keeps every one of them', functi
         ['data-second-test', 'data-second.test'],
         ['data-third-test', 'data-third.test'],
     ] as [$instance, $host]) {
-        $holder->register(ClusterTool::OCIS, ['host' => $host], $instance);
+        $holder->register(ClusterTool::GRAFANA, ['host' => $host], $instance);
     }
 
     expect($holder->stored)->toHaveCount(3)
@@ -45,11 +45,11 @@ test('a legacy sentinel row is still healed in place, not duplicated', function 
 
 test('re-registering the same instance updates in place', function (): void {
     $holder = registryHolder([
-        ['tool' => 'ocis', 'instance' => 'data-test', 'host' => 'data.test'],
+        ['tool' => 'grafana', 'instance' => 'data-test', 'host' => 'data.test'],
     ]);
 
-    $holder->register(ClusterTool::OCIS, ['host' => 'data.test', 'engine' => 'ocis'], 'data-test');
+    $holder->register(ClusterTool::GRAFANA, ['host' => 'data.test', 'engine' => 'grafana'], 'data-test');
 
     expect($holder->stored)->toHaveCount(1)
-        ->and($holder->stored[0]['engine'])->toBe('ocis');
+        ->and($holder->stored[0]['engine'])->toBe('grafana');
 });

@@ -30,7 +30,6 @@ return [
         'bulwark',
         'netbird',
         'livekit',
-        'ocis',
         'matrix',
     ],
 

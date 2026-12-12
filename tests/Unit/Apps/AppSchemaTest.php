@@ -480,3 +480,28 @@ test('wiring.oidc.rbac_roles maps keys prefixed with the slug to labels', functi
     'no label' => ["      sample-user: ''", 'needs a label'],
     'a list' => ['      - sample-user', 'must map each role key to a label'],
 ]);
+
+test('a later host may be a subdomain served by another component while a condition holds', function (string $hosts, ?string $error): void {
+    $yaml = minimalValidAppYaml(['extra' => "hosts:\n{$hosts}\n"]);
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => minimalValidManifest()]);
+    $hostErrors = array_values(array_filter(
+        (new AppSchema)->validate(AppSpec::fromDirectory($dir))->errors,
+        fn (string $e): bool => str_starts_with($e, 'hosts'),
+    ));
+
+    if ($error === null) {
+        expect($hostErrors)->toBeEmpty();
+
+        return;
+    }
+    expect(implode("\n", $hostErrors))->toContain($error);
+})->with([
+    'valid' => ["  - prefix: app\n    port: 80\n  - prefix: office\n    port: 9980\n    subdomain: true\n    service: sample\n    when: inputs.office", null],
+    'first host as subdomain' => ["  - prefix: app\n    port: 80\n    subdomain: true", 'is the host the app is installed on'],
+    'first host with when' => ["  - prefix: app\n    port: 80\n    when: inputs.office", 'is the host the app is installed on'],
+    'unknown component' => ["  - prefix: app\n    port: 80\n  - prefix: office\n    service: nope", 'must name one of the app\'s components (sample)'],
+    'bad condition' => ["  - prefix: app\n    port: 80\n  - prefix: office\n    when: rm -rf", 'hosts.office.when:'],
+    'subdomain not a boolean' => ["  - prefix: app\n    port: 80\n  - prefix: office\n    subdomain: yes-please", 'subdomain must be true or false'],
+    'not a DNS label' => ["  - prefix: app\n    port: 80\n  - prefix: Office_Docs\n    subdomain: true", 'valid DNS label'],
+    'declared twice' => ["  - prefix: app\n    port: 80\n  - prefix: app\n    port: 81", 'hosts.app is declared twice'],
+]);

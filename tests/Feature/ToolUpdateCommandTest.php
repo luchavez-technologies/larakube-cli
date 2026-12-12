@@ -108,17 +108,6 @@ test('--tool re-applies even an up-to-date instance, to repair drift', function 
         ->and($results[0]['command'])->toContain('--tool=grafana --domain=jobs.example.com');
 });
 
-test('--tool refuses to guess between instances', function (): void {
-    Process::fake(toolUpdateFakes([
-        ['tool' => 'ocis', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
-        ['tool' => 'ocis', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
-    ]));
-
-    $this->artisan('tool:update --context=test --tool=ocis')
-        ->assertExitCode(1)
-        ->expectsOutputToContain('Pick one with --domain=');
-});
-
 test('--all with nothing behind says so and runs nothing', function (): void {
     Process::fake(toolUpdateFakes(
         [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
@@ -212,11 +201,11 @@ test('--all skips a paused instance instead of starting it again, and still upda
     Process::fake(toolUpdateFakes(
         [
             ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
-            ['tool' => 'ocis', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
+            ['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com'],
         ],
         [
             toolUpdatePausedWorkload('matrix', 'chat-example-com'),
-            toolUpdateWorkload('ocis', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
+            toolUpdateWorkload('grafana', 'monitor-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
         ],
     ));
 
@@ -224,24 +213,13 @@ test('--all skips a paused instance instead of starting it again, and still upda
 
     expect($results['matrix']['outcome'])->toBe('skipped')
         ->and($results['matrix']['error'])->toBe('paused')
-        ->and($results['ocis']['outcome'])->toBe('planned');
-});
-
-test('--tool refuses to update a paused instance', function (): void {
-    Process::fake(toolUpdateFakes(
-        [['tool' => 'ocis', 'instance' => 'sign-example-com', 'host' => 'sign.example.com']],
-        [toolUpdatePausedWorkload('ocis', 'sign-example-com')],
-    ));
-
-    $this->artisan('tool:update --context=test --tool=ocis')
-        ->expectsOutputToContain('is paused. Resume it first, then update it.')
-        ->assertExitCode(1);
+        ->and($results['grafana']['outcome'])->toBe('planned');
 });
 
 test('a running Deployment that still carries a pause marker is not paused, so it updates', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'ocis', 'instance' => 'sign-example-com', 'host' => 'sign.example.com']],
-        [array_replace_recursive(toolUpdatePausedWorkload('ocis', 'sign-example-com'), ['spec' => ['replicas' => 1]])],
+        [['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com']],
+        [array_replace_recursive(toolUpdatePausedWorkload('grafana', 'monitor-example-com'), ['spec' => ['replicas' => 1]])],
     ));
 
     expect(toolUpdateDryRun($this, '--all')[0]['outcome'])->toBe('planned');

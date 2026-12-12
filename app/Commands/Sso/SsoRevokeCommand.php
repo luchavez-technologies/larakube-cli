@@ -54,7 +54,7 @@ class SsoRevokeCommand extends Command
 
         // The fast/scripted path: --role names the exact role key, and the
         // owning tool resolves from the key itself — no --tool needed,
-        // grantableRoles() keys are globally unique TODAY (no tool has 2+
+        // rbacRoles() keys are globally unique TODAY (no tool has 2+
         // live instances yet — see ClusterTool::forGrantableRoleKey()'s
         // docblock for the deliberate limitation this carries once one
         // does). The PROJECT that role lives under is no longer derivable
@@ -95,7 +95,7 @@ class SsoRevokeCommand extends Command
             if ($projectId === null) {
                 return 1;
             }
-            $projectName = $tool->requiresRbacGating() ? $tool->rbacProjectName($instance) : ClusterTool::ssoAdminProjectName();
+            $projectName = $tool->requiresRbacGating() ? $tool->rbacProjectName($instance) : ClusterTool::sharedProjectName();
             $toRevoke = [['role' => $explicitRole, 'projectId' => $projectId, 'projectName' => $projectName]];
         } else {
             $toRevoke = $this->resolveRolesFromCurrentAccess($ssoHost, $pat, $kubectl, $userId, $email);
@@ -210,9 +210,9 @@ class SsoRevokeCommand extends Command
             }
         }
 
-        $sharedId = $this->zitadelEnsureProject($ssoHost, $pat, ClusterTool::ssoAdminProjectName());
+        $sharedId = $this->zitadelEnsureProject($ssoHost, $pat, ClusterTool::sharedProjectName());
         if ($sharedId !== null) {
-            $projects[ClusterTool::ssoAdminProjectName()] = $sharedId;
+            $projects[ClusterTool::sharedProjectName()] = $sharedId;
         }
 
         if ($projects === []) {
@@ -236,7 +236,7 @@ class SsoRevokeCommand extends Command
                 }
                 $tool = ClusterTool::forGrantableRoleKey($roleKey);
                 $toolLabel = $tool?->getLabel() ?? 'Unknown tool';
-                $roleLabel = $tool?->grantableRoles()[$roleKey] ?? $roleKey;
+                $roleLabel = $tool?->rbacRoles()[$roleKey] ?? $roleKey;
                 $options[$key] = "{$toolLabel} — {$roleLabel}";
             }
         }

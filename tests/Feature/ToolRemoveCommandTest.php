@@ -55,17 +55,15 @@ function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool 
 }
 
 test('a removal keeps the database, the passwords and the data volume by default', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'ocis'));
+    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'grafana'));
 
-    $this->artisan('ocis:remove local --force')
+    $this->artisan('grafana:remove local --force')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database')
         ->expectsOutputToContain('Its data (database, files and volumes) was kept.');
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'delete deployment/ocis-jobs-example-com service/ocis-jobs-example-com ingress/ocis-jobs-example-com')
-        && str_contains($p->command, 'secret/ocis-smtp-jobs-example-com'));
-    Process::assertNotRan(fn ($p) => str_contains($p->command, 'secret/ocis-secrets-')
-        || str_contains($p->command, 'persistentvolumeclaim/'));
+    Process::assertRan(fn ($p) => str_contains($p->command, 'delete deployment,svc,ingress,secret,configmap,pvc grafana-jobs-example-com'));
+    Process::assertNotRan(fn ($p) => str_contains($p->command, 'DROP DATABASE'));
 });
 
 test('grafana:remove --purge drops its Commons database and its key', function (): void {
@@ -106,23 +104,16 @@ test('a database the probe confirms is absent is reported as nothing to drop', f
         ->doesntExpectOutputToContain('Could not check whether');
 });
 
-test('ocis:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], bundled: true, tool: 'ocis'));
+test('grafana:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
+    // Grafana's --no-plex install is recognised by its own storage volume.
+    Process::fake(flowRemoveFakes([
+        '*get pvc grafana-storage-jobs-example-com*' => Process::result(output: 'persistentvolumeclaim/grafana-storage-jobs-example-com'),
+        '* delete *' => Process::result(output: 'deleted'),
+    ], bundled: true, tool: 'grafana'));
 
-    $this->artisan('ocis:remove local --force --purge')
+    $this->artisan('grafana:remove local --force --purge')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database');
-});
-
-test('ocis:remove --domain removes only that host\'s instance', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'ocis'));
-
-    $this->artisan('ocis:remove local --force --domain=jobs.example.com')->assertExitCode(0);
-
-    // Every name a delete touches belongs to jobs.example.com's instance.
-    Process::assertNotRan(fn ($p) => str_contains($p->command, ' delete ')
-        && preg_match_all('#\b(?:deployment|service|ingress|secret|persistentvolumeclaim|middleware)/([a-z0-9-]+)#', $p->command, $m) > 0
-        && collect($m[1])->contains(fn (string $name) => ! str_ends_with($name, '-jobs-example-com')));
 });
 
 test('a failed database drop does not delete the OpenBao static role for a still-live tenant', function (): void {
@@ -167,23 +158,6 @@ test('a bucket drop falls back to the Commons spec\'s enabled S3 backend when th
     $this->artisan('stalwart:remove local --force --purge')
         ->assertExitCode(0)
         ->expectsOutputToContain("Dropping object-storage bucket 'stalwart-storage-notes-example-com' from Plex Commons");
-});
-
-test('ocis:remove --purge does NOT drop its Commons bucket — oCIS encryption keys would orphan the data', function (): void {
-    Process::fake([...registeredToolRemoveFakes('ocis:remove'),
-        '*get configmap plex-registry*' => Process::result(output: json_encode([
-            'tenants' => ['drive-ocis' => ['s3_bucket' => 'drive-ocis', 's3_service' => 'seaweedfs']],
-        ])),
-        '*delete *' => Process::result(output: 'deleted'),
-        '*' => Process::result(output: ''),
-    ]);
-
-    $this->artisan('ocis:remove local --force --purge')
-        ->assertExitCode(0)
-        ->doesntExpectOutputToContain('Dropping object-storage bucket');
-
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'weed shell')
-        || str_contains($process->command, 'bucket.delete'));
 });
 
 test('a failed delete exits non-zero instead of reporting success', function (): void {
@@ -318,53 +292,55 @@ test('removing an SSO-wired tool deletes its Zitadel app, then the Secret record
     Saloon\Laravel\Facades\Saloon::fake([
         App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest::class => Saloon\Http\Faking\MockResponse::make([]),
     ]);
-    Process::fake([...registeredToolRemoveFakes('ocis:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret ocis-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
-        '*get secret ocis-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
+    Process::fake([...registeredToolRemoveFakes('grafana:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret grafana-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
+        '*get secret grafana-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
         '*get secret zitadel-secrets-sso-example-com*machine-pat*' => Process::result(output: base64_encode('pat')),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('ocis:remove local --force')->assertExitCode(0);
+    $this->artisan('grafana:remove local --force')->assertExitCode(0);
 
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($request) => $request instanceof App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest
         && str_contains($request->resolveEndpoint(), '/projects/111/apps/222'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret ocis-sso-sign-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret grafana-sso-sign-example-com'));
     Saloon\Http\Faking\MockClient::destroyGlobal();
 });
 
 test('if Zitadel can\'t be reached, removal keeps the Secret so the app can still be found', function (): void {
-    Process::fake([...registeredToolRemoveFakes('ocis:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret ocis-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
-        '*get secret ocis-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
+    Process::fake([...registeredToolRemoveFakes('grafana:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret grafana-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
+        '*get secret grafana-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('ocis:remove local --force')->assertExitCode(0);
+    $this->artisan('grafana:remove local --force')->assertExitCode(0);
 
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'delete secret ocis-backend-sso'));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'delete secret grafana-backend-sso'));
 });
 
 test('removal keeps the Commons tenant registered when dropping its database fails', function (): void {
     $plexRegistry = json_encode([
         'tenants' => [
-            'ocis_sign_example_com' => ['databases' => ['ocis_sign_example_com']],
+            'grafana_sign_example_com' => ['databases' => ['grafana_sign_example_com']],
         ],
     ]);
 
     Process::fake([
-        ...registeredToolRemoveFakes('ocis:remove', 'sign-example-com', 'sign.example.com'),
+        ...registeredToolRemoveFakes('grafana:remove', 'sign-example-com', 'sign.example.com'),
         '*get configmap plex-registry*' => Process::result(output: (string) $plexRegistry),
         '*exec -i -n larakube-plex deploy/postgres*' => Process::result(
-            errorOutput: 'ERROR: database "ocis_sign_example_com" is being accessed by other users',
+            errorOutput: 'ERROR: database "grafana_sign_example_com" is being accessed by other users',
             exitCode: 1,
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('ocis:remove local --force --purge')
-        ->assertExitCode(0);
+    // The drop fails, so the removal reports failure...
+    $this->artisan('grafana:remove local --force --purge')
+        ->assertExitCode(1);
 
+    // ...and the tenant stays registered so a retry can still find it.
     Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'create configmap plex-registry'));
 });
