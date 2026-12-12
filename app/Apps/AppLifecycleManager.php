@@ -304,6 +304,10 @@ final class AppLifecycleManager
             'client_id' => (string) ($credentials['client_id'] ?? ''),
             'client_secret' => (string) ($credentials['client_secret'] ?? ''),
             ...$endpoints,
+            // For apps that take the discovery document's URL (Documenso) or their own full
+            // callback URL rather than building them.
+            'well_known' => ($endpoints['issuer'] ?? '') !== '' ? rtrim((string) $endpoints['issuer'], '/').'/.well-known/openid-configuration' : '',
+            'callback_url' => (string) $this->oidcDiscovery->redirectUri($host, $spec),
         ];
 
         $data = [];

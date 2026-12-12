@@ -544,3 +544,70 @@ YAML]);
     expect(array_map(fn (array $p): array => [$p['path'], $p['backend']['service']['port']['number']], $ingress['spec']['rules'][0]['http']['paths']))
         ->toBe([['/', 80], ['/ws/', 3001]]);
 });
+
+/** A package with one default setting, and two Deployments: one mounts the defaults, one doesn't. */
+function rendererDefaultsChecksumApp(string $value): App\Apps\AppSpec
+{
+    $digest = 'sha256:'.str_repeat('f', 64);
+
+    return makeRendererTestApp(<<<YAML
+schema: 1
+name: Defaults
+slug: defaults
+version: 1.0.0
+category: productivity
+description: Defaults checksum
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+    digest: {$digest}
+env:
+  TELEMETRY_OFF: "{$value}"
+manifests:
+  - file: manifests/app.yaml
+YAML, ['manifests/app.yaml' => <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${defaults_configmap}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}-other
+spec:
+  template:
+    spec:
+      containers:
+        - name: other
+          image: ${image:app}
+YAML]);
+}
+
+test('a pod that mounts the defaults carries their checksum, so changing a default restarts it', function (): void {
+    $render = function (string $value): array {
+        $docs = app(ManifestRenderer::class)->render(rendererDefaultsChecksumApp($value), new RenderContext(host: 'app.example.com', instance: 'app-example-com'))->documents;
+
+        return array_values(array_filter($docs, fn (array $doc): bool => $doc['kind'] === 'Deployment'));
+    };
+
+    [$mounting, $other] = $render('true');
+    [$changed] = $render('false');
+    [$same] = $render('true');
+    $key = ManifestRenderer::DEFAULTS_CHECKSUM_ANNOTATION;
+
+    expect($mounting['spec']['template']['metadata']['annotations'][$key])->toBeString()->toHaveLength(64)
+        ->and($changed['spec']['template']['metadata']['annotations'][$key])->not->toBe($mounting['spec']['template']['metadata']['annotations'][$key])
+        ->and($same['spec']['template']['metadata']['annotations'][$key])->toBe($mounting['spec']['template']['metadata']['annotations'][$key])
+        ->and($other['spec']['template']['metadata']['annotations'][$key] ?? null)->toBeNull();
+});

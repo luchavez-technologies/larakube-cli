@@ -17,6 +17,9 @@ use Symfony\Component\Yaml\Yaml;
 final class ManifestRenderer
 {
     /** Kubernetes fields that are always objects, never lists. */
+    /** On pod templates that mount the defaults ConfigMap: a checksum of its data. */
+    public const string DEFAULTS_CHECKSUM_ANNOTATION = 'larakube.app/defaults-checksum';
+
     private const array OBJECT_KEYS = [
         'emptyDir', 'podSelector', 'namespaceSelector', 'selector', 'matchLabels', 'nodeSelector',
         'securityContext', 'labels', 'annotations', 'data', 'stringData', 'requests', 'limits',
@@ -74,6 +77,7 @@ final class ManifestRenderer
         }
 
         $documents = $this->ensureDefaultsConfigMap($documents, $spec, $context->instance, $namespace, $labels);
+        $documents = $this->stampDefaultsChecksum($documents, $spec->tokenName('defaults', $context->instance));
         $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations);
         $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
 
@@ -687,6 +691,51 @@ final class ManifestRenderer
         ];
 
         array_unshift($documents, $defaultsDoc);
+
+        return $documents;
+    }
+
+    /**
+     * Pods read their environment only when they start, so a pod that mounts the defaults
+     * ConfigMap carries a checksum of it: when a new package version changes a default, the
+     * checksum changes and the rollout restarts the pods, as for any other manifest change.
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @return list<array<string, mixed>>
+     */
+    private function stampDefaultsChecksum(array $documents, string $cmName): array
+    {
+        $data = null;
+        foreach ($documents as $doc) {
+            if (($doc['kind'] ?? '') === 'ConfigMap' && ($doc['metadata']['name'] ?? '') === $cmName) {
+                $data = (array) ($doc['data'] ?? []);
+            }
+        }
+        if ($data === null) {
+            return $documents;
+        }
+
+        ksort($data);
+        $checksum = hash('sha256', (string) json_encode($data));
+
+        foreach ($documents as $i => $doc) {
+            if (! in_array($doc['kind'] ?? '', ['Deployment', 'StatefulSet', 'DaemonSet'], true)) {
+                continue;
+            }
+
+            $mounts = false;
+            foreach ([...(array) ($doc['spec']['template']['spec']['containers'] ?? []), ...(array) ($doc['spec']['template']['spec']['initContainers'] ?? [])] as $container) {
+                foreach ((array) ($container['envFrom'] ?? []) as $source) {
+                    if (($source['configMapRef']['name'] ?? null) === $cmName) {
+                        $mounts = true;
+                    }
+                }
+            }
+
+            if ($mounts) {
+                $documents[$i]['spec']['template']['metadata']['annotations'][self::DEFAULTS_CHECKSUM_ANNOTATION] = $checksum;
+            }
+        }
 
         return $documents;
     }
