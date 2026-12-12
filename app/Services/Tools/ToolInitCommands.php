@@ -6,7 +6,6 @@ use App\Commands\Bulwark\BulwarkInitCommand;
 use App\Commands\Erpnext\ErpnextInitCommand;
 use App\Commands\ExternalDns\ExternalDnsInitCommand;
 use App\Commands\Grafana\GrafanaInitCommand;
-use App\Commands\Headlamp\HeadlampInitCommand;
 use App\Commands\LiveKit\LiveKitInitCommand;
 use App\Commands\Matrix\MatrixInitCommand;
 use App\Commands\NetBird\NetBirdInitCommand;
@@ -31,7 +30,6 @@ final class ToolInitCommands
 
         return match ($base) {
             MatrixInitCommand::class => new class($tool) extends MatrixInitCommand {},
-            HeadlampInitCommand::class => new class($tool) extends HeadlampInitCommand {},
             PenpotInitCommand::class => new class($tool) extends PenpotInitCommand {},
             ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
             OcisInitCommand::class => new class($tool) extends OcisInitCommand
@@ -62,7 +60,6 @@ final class ToolInitCommands
             ClusterTool::BULWARK => BulwarkInitCommand::class,
             ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
             ClusterTool::GRAFANA => GrafanaInitCommand::class,
-            ClusterTool::HEADLAMP => HeadlampInitCommand::class,
             ClusterTool::LIVEKIT => LiveKitInitCommand::class,
             ClusterTool::MATRIX => MatrixInitCommand::class,
             ClusterTool::NETBIRD => NetBirdInitCommand::class,

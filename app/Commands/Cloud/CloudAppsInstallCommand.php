@@ -42,7 +42,6 @@ class CloudAppsInstallCommand extends Command
         'stalwart',
         'bulwark',
         'netbird',
-        'headlamp',
         'livekit',
         'ocis',
         'matrix',

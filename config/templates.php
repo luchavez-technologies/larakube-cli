@@ -31,7 +31,6 @@ return [
         'stalwart',
         'bulwark',
         'netbird',
-        'headlamp',
         'livekit',
         'ocis',
         'matrix',

@@ -38,7 +38,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
         'stalwart' => 'stalwart', 'grafana' => 'grafana',
         'openbao' => 'openbao',
         'zitadel' => 'zitadel', 'bulwark' => 'bulwark',
-        'external-dns' => 'external-dns', 'headlamp' => 'headlamp', 'livekit' => 'livekit',
+        'external-dns' => 'external-dns', 'livekit' => 'livekit',
         'penpot' => 'penpot-backend',
     ];
 

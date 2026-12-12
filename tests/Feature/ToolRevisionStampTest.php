@@ -43,14 +43,14 @@ function toolRevisionStampCommand(): ?string
 test('an install stamps its workloads with the revision that rendered them and the options it ran with', function (): void {
     Process::fake(toolRevisionStampFakes());
 
-    $this->artisan('tool:init --tool=headlamp local --vpn-only --no-interaction')->assertExitCode(0);
+    $this->artisan('tool:init --tool=grafana local --vpn-only --no-plex --no-interaction')->assertExitCode(0);
 
     $stamp = toolRevisionStampCommand();
 
     expect($stamp)->not->toBeNull()
         ->and($stamp)->toContain('deployment,statefulset,daemonset')
-        ->and($stamp)->toContain(Labels::TOOL.'=headlamp')
-        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::HEADLAMP))
+        ->and($stamp)->toContain(Labels::TOOL.'=grafana')
+        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::GRAFANA))
         ->and($stamp)->toContain('"vpn-only":true')
         ->and($stamp)->toContain('--overwrite')
         // Mechanics are never replayed.
@@ -59,11 +59,11 @@ test('an install stamps its workloads with the revision that rendered them and t
 });
 
 test('a revision changes when the tool\'s templates or pins would render differently, and only then', function (): void {
-    $headlamp = ToolRevision::for(ClusterTool::HEADLAMP);
+    $grafana = ToolRevision::for(ClusterTool::GRAFANA);
 
-    expect($headlamp)->toMatch('/^[0-9a-f]{12}$/')
-        ->and(ToolRevision::for(ClusterTool::HEADLAMP))->toBe($headlamp)
-        ->and(ToolRevision::for(ClusterTool::GRAFANA))->not->toBe($headlamp);
+    expect($grafana)->toMatch('/^[0-9a-f]{12}$/')
+        ->and(ToolRevision::for(ClusterTool::GRAFANA))->toBe($grafana)
+        ->and(ToolRevision::for(ClusterTool::PENPOT))->not->toBe($grafana);
 });
 
 test('credentials passed at install are never recorded in the install-options annotation', function (): void {

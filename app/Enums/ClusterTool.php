@@ -27,7 +27,6 @@ use App\Data\ToolSetting;
 use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
-use App\Vendors\DashboardTool;
 use App\Vendors\DnsTool;
 use App\Vendors\ErpnextTool;
 use App\Vendors\MailTool;
@@ -80,7 +79,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::LIVEKIT => new MeetTool,
             self::EXTERNAL_DNS => new DnsTool,
             self::NETBIRD => new VpnTool,
-            self::HEADLAMP => new DashboardTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
         };
     }
@@ -96,7 +94,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
             self::ERPNEXT => 'ERPNext (Accounting & ERP)',
-            self::HEADLAMP => 'Headlamp (Kubernetes Dashboard)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::BULWARK => 'Bulwark (Webmail Client)',
             self::PENPOT => 'Penpot (Design & Prototyping)',
@@ -125,7 +122,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => '📡',
             self::OCIS => '☁️',
             self::ERPNEXT => '📒',
-            self::HEADLAMP => '☸️',
             self::STALWART => '✉️',
             self::BULWARK => '📬',
             self::PENPOT => '🎨',
@@ -150,7 +146,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'Grafana',
             self::OCIS => 'oCIS',
             self::ERPNEXT => 'ERPNext',
-            self::HEADLAMP => 'Headlamp',
             self::STALWART => 'Stalwart',
             self::BULWARK => 'Bulwark',
             self::PENPOT => 'Penpot',
@@ -194,7 +189,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => SharedClusterService::GRAFANA,
             self::OCIS => SharedClusterService::DRIVE,
             self::ERPNEXT => SharedClusterService::ERPNEXT,
-            self::HEADLAMP => SharedClusterService::DASHBOARD,
             self::STALWART => SharedClusterService::MAIL,
             self::BULWARK => SharedClusterService::WEBMAIL,
             self::PENPOT => SharedClusterService::DESIGN,
@@ -567,7 +561,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'monitor',
             self::OCIS => 'drive',
             self::ERPNEXT => null,
-            self::HEADLAMP => 'dashboard',
             self::STALWART => 'mail',
             self::BULWARK => 'webmail',
             self::PENPOT => 'design',
@@ -602,7 +595,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'Metrics & Observability Dashboards',
             self::OCIS => 'Cloud Storage & File Sync',
             self::ERPNEXT => 'Double-Entry Accounting, Invoicing & ERP',
-            self::HEADLAMP => 'Kubernetes Control Plane Dashboard',
             self::STALWART => 'All-in-One Mail Server',
             self::BULWARK => 'Webmail Client',
             self::PENPOT => 'Design & Prototyping',
@@ -646,7 +638,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
             self::ERPNEXT => [ToolCategory::PRODUCTIVITY],
-            self::HEADLAMP => [ToolCategory::DEVOPS],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
             self::PENPOT => [ToolCategory::PRODUCTIVITY],
@@ -729,13 +720,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => ['s3'],
                 'auth' => ['oidc'],
                 'mail' => ['smtp'],
-            ],
-            self::HEADLAMP => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => [],
             ],
             self::BULWARK => [
                 'databases' => [],
@@ -988,16 +972,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'grafana-editor' => 'Can create/edit dashboards and alerts',
                 'grafana-user' => 'Can log in to Grafana (Viewer role)',
             ],
-            // Single tier, not admin/viewer like the others above: Headlamp's
-            // ServiceAccount is bound to cluster-admin with no lesser role to
-            // offer (k8s.dashboard.headlamp.blade.php's ClusterRoleBinding),
-            // and it runs -in-cluster — every logged-in session shares that
-            // one ServiceAccount's token, so OIDC login is the ONLY gate
-            // between "authenticated Zitadel user" and full cluster-admin.
-            // Must never be open-to-org.
-            self::HEADLAMP => [
-                'dashboard-admin' => 'Full cluster-admin access via the Headlamp Kubernetes dashboard',
-            ],
             // Single login-gate role, not admin/viewer tiers: confirmed none
             // of these six apps' native OIDC consumes a Zitadel role/group
             // claim to set in-app permission tiers (unlike oCIS's
@@ -1185,7 +1159,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::MATRIX, self::LIVEKIT,
             self::STALWART, self::ZITADEL, self::OPENBAO,
             self::GRAFANA, self::NETBIRD, self::BULWARK,
-            self::HEADLAMP, self::EXTERNAL_DNS => false,
+            self::EXTERNAL_DNS => false,
             default => true,
         };
     }
@@ -1520,7 +1494,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA,
-            self::HEADLAMP,
             self::ERPNEXT,
             self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
             self::MATRIX, self::STALWART,
@@ -1754,7 +1727,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case GRAFANA = 'grafana';
     case OCIS = 'ocis';
     case ERPNEXT = 'erpnext';
-    case HEADLAMP = 'headlamp';
     case STALWART = 'stalwart';
     case BULWARK = 'bulwark';
     case PENPOT = 'penpot';

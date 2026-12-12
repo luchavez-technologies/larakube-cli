@@ -70,15 +70,6 @@ final class ToolInitSpec
                 InitOption::force(),
                 InitOption::proxied(),
             ],
-            ClusterTool::HEADLAMP => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Headlamp (example.com → dashboard.example.com)'),
-                InitOption::value('app-name', 'Custom branding name for Headlamp'),
-                InitOption::value('logo-url', 'Custom logo URL for Headlamp'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::LIVEKIT => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for LiveKit (example.com → meet.example.com)'),
@@ -217,7 +208,6 @@ final class ToolInitSpec
             ClusterTool::BULWARK => 'Deploy Bulwark — a JMAP webmail UI for Stalwart — into larakube-shared',
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
             ClusterTool::GRAFANA => 'Deploy the cluster-wide monitoring stack (Grafana, Prometheus, Loki, Tempo) into larakube-shared',
-            ClusterTool::HEADLAMP => 'Deploy the CNCF Headlamp Kubernetes web control plane into larakube-shared',
             ClusterTool::LIVEKIT => 'Deploy the shared LiveKit SFU (Meet) into larakube-shared',
             ClusterTool::MATRIX => 'Deploy the Matrix / Synapse chat stack into larakube-shared',
             ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',

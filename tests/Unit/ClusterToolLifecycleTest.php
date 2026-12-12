@@ -20,17 +20,13 @@ test('every tool declares a namespace', function (): void {
     }
 });
 
-test('dashboard requires RBAC gating — its ServiceAccount is bound to cluster-admin with no lesser tier', function (): void {
+test('grafana requires RBAC gating — every login role is declared, so sso:wire never falls back to the open-to-org project', function (): void {
     ssoRegistered();
-    // Regression guard for a real near-miss (2026-08-06): DASHBOARD had no
-    // rbacRoles(), so sso:wire would have registered it on the open-to-org
-    // "LaraKube Shared Tools" project instead of "LaraKube RBAC" — meaning
-    // ANY authenticated Zitadel org member could log into Headlamp and get
-    // full cluster-admin (it runs -in-cluster, sharing one ServiceAccount's
-    // token regardless of which user is logged in). Caught before sso:wire
-    // was ever run against it, not after.
-    expect(ClusterTool::HEADLAMP->requiresRbacGating())->toBeTrue()
-        ->and(ClusterTool::HEADLAMP->rbacRoles())->not->toBeEmpty();
+    // Regression guard: a tool with no rbacRoles() would be registered on the
+    // open-to-org "LaraKube Shared Tools" project, letting any authenticated
+    // Zitadel org member log in. A tool that gates login must declare roles.
+    expect(ClusterTool::GRAFANA->requiresRbacGating())->toBeTrue()
+        ->and(ClusterTool::GRAFANA->rbacRoles())->not->toBeEmpty();
 });
 
 test('only tools that own their namespace outright are torn down namespace-wide', function (): void {
@@ -149,7 +145,7 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
         ClusterTool::MATRIX, ClusterTool::LIVEKIT,
         ClusterTool::STALWART, ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::ZITADEL, ClusterTool::OPENBAO, ClusterTool::OPENBAO,
         ClusterTool::GRAFANA, ClusterTool::NETBIRD,
-        ClusterTool::BULWARK, ClusterTool::HEADLAMP, ClusterTool::EXTERNAL_DNS,
+        ClusterTool::BULWARK, ClusterTool::EXTERNAL_DNS,
     ];
 
     foreach (ClusterTool::cases() as $tool) {
@@ -361,6 +357,5 @@ test('every tool describes itself for its card', function (): void {
             ->and($tool->categories())->not->toBe([], "{$tool->value} has no category");
     }
 
-    expect(ClusterTool::MATRIX->stack())->toContain('Synapse')
-        ->and(ClusterTool::HEADLAMP->stack())->toBeEmpty();
+    expect(ClusterTool::MATRIX->stack())->toContain('Synapse');
 });

@@ -71,16 +71,16 @@ test('sso:wire errors when Zitadel is not installed', function (): void {
 });
 
 test('sso:wire resolves a cloud tool host from the cluster registry when .larakube.json has none', function (): void {
-    // Regression for a real live failure 2026-08-06: tool:init --tool=headlamp records
-    // Headlamp's host via ResolvesToolHost::promptForCloudHost(), which
+    // Regression for a real live failure 2026-08-06: tool:init --tool=grafana records
+    // Grafana's host via ResolvesToolHost::promptForCloudHost(), which
     // persists to the CLUSTER REGISTRY, not .larakube.json — the project
-    // file's `hosts` map never gets a `dashboard` entry at all. sso:wire's
+    // file's `hosts` map never gets a `metrics` entry at all. sso:wire's
     // targetHost() only ever read .larakube.json, so it reported "No host is
-    // configured for Headlamp (Kubernetes Dashboard) or Zitadel" even
+    // configured for Grafana or Zitadel" even
     // though both :init commands had clearly already run. This fixture
     // mirrors that exact state: .larakube.json knows about `sso` (an older
     // tool, wired before the registry migration) but nothing about
-    // `dashboard`, whose host lives only in the registry.
+    // `metrics`, whose host lives only in the registry.
     $temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $dir = $temporaryDirectory->path();
     $cwd = getcwd();
@@ -98,20 +98,20 @@ test('sso:wire resolves a cloud tool host from the cluster registry when .laraku
 
         Process::fake([
             '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-            '*get deployment headlamp*' => Process::result(output: 'headlamp   1/1   1   1   10d'),
+            '*get deployment*grafana*' => Process::result(output: 'grafana   1/1   1   1   10d'),
             '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-            '*get secret headlamp-sso*' => Process::result(output: ''),
+            '*get secret grafana-sso*' => Process::result(output: ''),
             '*get secret larakube-tools-registry*' => Process::result(
                 output: base64_encode((string) json_encode([
                     ssoRegistryRow(),
-                    ['tool' => 'headlamp', 'instance' => 'main', 'installed_at' => '2026-08-01T00:00:00+00:00', 'host' => 'dashboard.luchtech.dev'],
+                    ['tool' => 'grafana', 'instance' => 'main', 'installed_at' => '2026-08-01T00:00:00+00:00', 'host' => 'metrics.luchtech.dev'],
                 ])),
             ),
             '*create secret generic*' => Process::result(output: 'secret created'),
             '*apply -f -*' => Process::result(output: 'applied'),
             '*apply -f*' => Process::result(output: 'ingress applied'),
-            '*set env deployment/headlamp*' => Process::result(output: 'deployment.apps/headlamp env updated'),
-            '*rollout restart*' => Process::result(output: 'deployment.apps/headlamp restarted'),
+            '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
+            '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
         ]);
 
         Saloon::fake([
@@ -128,13 +128,13 @@ test('sso:wire resolves a cloud tool host from the cluster registry when .laraku
             CreateProjectRoleRequest::class => MockResponse::make([]),
         ]);
 
-        $this->artisan('sso:wire', ['environment' => 'production', '--context' => 'ctx', '--tool' => 'headlamp', '--no-interaction' => true])
+        $this->artisan('sso:wire', ['environment' => 'production', '--context' => 'ctx', '--tool' => 'grafana', '--no-interaction' => true])
             ->assertExitCode(0)
             ->doesntExpectOutputToContain('No host is configured')
             ->expectsOutputToContain('wired to Zitadel SSO');
 
         Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
-            && str_contains($request->body()->get('redirectUris')[0] ?? '', 'dashboard.luchtech.dev'));
+            && str_contains($request->body()->get('redirectUris')[0] ?? '', 'metrics.luchtech.dev'));
     } finally {
         chdir($cwd);
         $temporaryDirectory->delete();
@@ -618,22 +618,18 @@ test('sso:wire refreshes a stale flattenOcisRoles script instead of skipping the
 
 test('sso:wire refreshes a stale flattenLaraKubeRoles script to add the groups claim', function (): void {
     ssoRegistered();
-    // Regression for a real live gap (2026-08-06): granting dashboard-admin
-    // in Zitadel did nothing on the cluster, because Headlamp authorizes via
-    // Kubernetes impersonation (Impersonate-User/-Group), not its own OIDC
-    // role check — and flattenLaraKubeRoles only ever emitted larakube_roles,
-    // never the `groups` claim Headlamp forwards as Impersonate-Group. This
-    // asserts an EXISTING (pre-groups) Action gets its script updated in
-    // place, same self-heal as flattenOcisRoles above.
+    // Regression: flattenLaraKubeRoles only ever emitted larakube_roles, never
+    // the `groups` claim. This asserts an EXISTING (pre-groups) Action gets its
+    // script updated in place, same self-heal as flattenOcisRoles above.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment headlamp*' => Process::result(output: 'headlamp   1/1   1   1   10d'),
+        '*get deployment*grafana*' => Process::result(output: 'grafana   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret headlamp-sso*' => Process::result(output: ''),
+        '*get secret grafana-sso*' => Process::result(output: ''),
         '*create secret generic*' => Process::result(output: 'secret created'),
         '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/headlamp*' => Process::result(output: 'deployment.apps/headlamp env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/headlamp restarted'),
+        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
+        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
     ]);
 
     Saloon::fake([
@@ -655,7 +651,7 @@ test('sso:wire refreshes a stale flattenLaraKubeRoles script to add the groups c
         },
     ]);
 
-    $this->artisan('sso:wire', ['--tool' => 'headlamp', '--no-interaction' => true])
+    $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true])
         ->assertExitCode(0)
         ->expectsOutputToContain('wired to Zitadel SSO');
 

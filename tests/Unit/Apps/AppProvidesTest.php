@@ -31,7 +31,7 @@ provides:
     api: gitlab
 YAML));
 
-    expect($errors)->toContain('provides.chat is not a known capability (container_registry, git_forge).')
+    expect($errors)->toContain('provides.chat is not a known capability (container_registry, git_forge, kubernetes_login).')
         ->toContain('provides.container_registry.username must be a non-empty string.')
         ->toContain("provides.container_registry.password_secret.key 'not-a-secret' is not one of the app's secrets.")
         ->toContain('provides.git_forge.api must be one of: forgejo.');

@@ -13,7 +13,7 @@ use Symfony\Component\Yaml\Yaml;
 final class AppSchema
 {
     /** Capabilities an app may declare under `provides:`. */
-    public const array PROVIDED_CAPABILITIES = ['container_registry', 'git_forge'];
+    public const array PROVIDED_CAPABILITIES = ['container_registry', 'git_forge', 'kubernetes_login'];
 
     /** API dialects a `git_forge` may speak. */
     public const array GIT_FORGE_APIS = ['forgejo'];

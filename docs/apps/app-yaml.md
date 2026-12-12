@@ -266,7 +266,7 @@ files:
 - **Archives are refused** if they hold links, absolute paths or `..`, or exceed the size limit. Downloads are cut off as soon as they pass it.
 
 ### `provides`
-What an installed app offers other LaraKube CLI features. Two capabilities exist:
+What an installed app offers other LaraKube CLI features. Three capabilities exist:
 
 ```yaml
 provides:
@@ -276,9 +276,10 @@ provides:
       key: registry-password   # a key in the app's credentials Secret; must be a declared secret
   git_forge:                   # a git forge at the app's host
     api: forgejo               # its API dialect
+  kubernetes_login: {}         # signs people in to the Kubernetes API with its Zitadel client
 ```
 
-Deploys use `container_registry` to create the project's pull secret, and `cloud:configure` uses it for the CI login. Both look for the app at the environment's registry host, on the environment's cluster first and then on every other server the LaraKube CLI manages. `git:login` and `about` find forges through `git_forge`.
+Deploys use `container_registry` to create the project's pull secret, and `cloud:configure` uses it for the CI login. Both look for the app at the environment's registry host, on the environment's cluster first and then on every other server the LaraKube CLI manages. `git:login` and `about` find forges through `git_forge`. `dashboard:trust` makes the k3s API server trust the Zitadel client of the one app that declares `kubernetes_login` (Headlamp), so the token it forwards carries the signed-in person's own permissions; the app's package binds its role, as a group, to what that role may do.
 
 ### `license`
 Optional `{ name, url }` naming the app's own licence; `url` must be https. LaraKube Cloud shows it on the app card ("Free to use under …"). The CLI ignores it. Whether Cloud may charge for an app is not set here: apps whose licence forbids it are listed in Cloud's code (`AccessResolver::ALWAYS_FREE`), so no package edit can make them paid.

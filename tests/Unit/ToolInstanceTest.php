@@ -44,5 +44,5 @@ test('every other resource shares the component\'s stem (ADR 0021)', function ()
 });
 
 test('the single-tenant helpers refuse a tool that has none, instead of guessing', function (): void {
-    ToolInstance::forHost(ClusterTool::HEADLAMP, 'docs.example.com')->database();
+    ToolInstance::forHost(ClusterTool::OCIS, 'docs.example.com')->database();
 })->throws(LogicException::class, 'uses no Commons database');

@@ -52,11 +52,11 @@ test('tool:update needs exactly one of --tool or --all', function (string $argum
 test('--all re-runs every instance that is behind with the options it was installed with, and skips current ones', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
+            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
             ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
         [
-            toolUpdateWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
+            toolUpdateWorkload('matrix', 'chat-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
             toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)]),
         ],
     ));
@@ -64,9 +64,9 @@ test('--all re-runs every instance that is behind with the options it was instal
     $results = toolUpdateDryRun($this, '--all');
 
     expect($results)->toHaveCount(1)
-        ->and($results[0]['tool'])->toBe('headlamp')
+        ->and($results[0]['tool'])->toBe('matrix')
         ->and($results[0]['outcome'])->toBe('planned')
-        ->and($results[0]['command'])->toBe('larakube tool:init --tool=headlamp --app-name=Ops --vpn-only --domain=dash.example.com --context=test --force');
+        ->and($results[0]['command'])->toBe('larakube tool:init --tool=matrix --app-name=Ops --vpn-only --domain=chat.example.com --context=test --force');
 });
 
 test('an untracked install keeps its VPN restriction, Commons choice and admin email from what the cluster still knows', function (): void {
@@ -211,20 +211,20 @@ function toolUpdatePausedWorkload(string $tool, string $instance): array
 test('--all skips a paused instance instead of starting it again, and still updates the rest', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'penpot', 'instance' => 'sign-example-com', 'host' => 'sign.example.com'],
-            ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
+            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
+            ['tool' => 'penpot', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
         ],
         [
-            toolUpdatePausedWorkload('penpot', 'sign-example-com'),
-            toolUpdateWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
+            toolUpdatePausedWorkload('matrix', 'chat-example-com'),
+            toolUpdateWorkload('penpot', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
         ],
     ));
 
     $results = collect(toolUpdateDryRun($this, '--all'))->keyBy('tool');
 
-    expect($results['penpot']['outcome'])->toBe('skipped')
-        ->and($results['penpot']['error'])->toBe('paused')
-        ->and($results['headlamp']['outcome'])->toBe('planned');
+    expect($results['matrix']['outcome'])->toBe('skipped')
+        ->and($results['matrix']['error'])->toBe('paused')
+        ->and($results['penpot']['outcome'])->toBe('planned');
 });
 
 test('--tool refuses to update a paused instance', function (): void {

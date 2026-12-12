@@ -1,9 +1,10 @@
 <?php
 
-namespace App\Commands\Headlamp;
+namespace App\Commands\Dashboard;
 
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
-use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Support\CloudInstallerTrust;
 use App\Traits\DeploysClusterTool;
@@ -14,24 +15,25 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
 use LaravelZero\Framework\Commands\Command;
 
-class HeadlampTrustCommand extends Command
+class DashboardTrustCommand extends Command
 {
     use DeploysClusterTool, InteractsWithRemoteSsh, InteractsWithSso, LaraKubeOutput;
 
     protected $signature = 'dashboard:trust
         {environment : Environment whose k3s API server to configure (not "local" — OrbStack has no SSH access and needs no OIDC trust)}
-        {--context= : Kube-context to read Zitadel/Headlamp credentials from, if different from the environment default}';
+        {--context= : Kube-context to read the Zitadel credentials from, if different from the environment default}
+        {--domain= : The dashboard to trust, when several installed apps sign people in to Kubernetes}';
 
-    protected $description = 'Configure the k3s API server to trust Zitadel, so a Headlamp OIDC login actually carries real Kubernetes permissions';
+    protected $description = 'Configure the k3s API server to trust Zitadel, so signing in to the cluster dashboard (Headlamp) carries real Kubernetes permissions';
 
     /**
      * Kubernetes' built-in OIDC authenticator supports exactly ONE
      * (issuer, client-id) pair per API server — there is no per-tool config
-     * here, unlike everything else sso:wire touches. Headlamp is the only
-     * tool that needs it today (it forwards its OIDC token straight through
-     * to the API server — see the `groups` claim wiring in
-     * zitadelEnsureRbacAction() and dashboard-oidc-admins in
-     * headlamp.blade.php), so its Zitadel app is what gets trusted. A second
+     * here, unlike everything else sso:wire touches. The app that provides
+     * `kubernetes_login` (Headlamp) forwards its OIDC token straight through
+     * to the API server — see the `groups` claim from
+     * zitadelEnsureRbacAction() and the oidc-admins binding in its package —
+     * so its Zitadel app is what gets trusted. A second
      * K8s-native tool would need to reuse the SAME client, not add a second
      * trust anchor — the API server can't hold two.
      */
@@ -78,13 +80,17 @@ class HeadlampTrustCommand extends Command
         }
 
         $ssoHost = $this->resolveSsoHostReadOnly($environment, $config, $kubectl);
-        $instance = $this->resolveInstanceForDomain($kubectl, ClusterTool::HEADLAMP, (string) $this->getToolHost($kubectl, ClusterTool::HEADLAMP));
-        $clientId = $instance === ''
+        $dashboard = $this->resolveDashboard($kubectl);
+        if ($dashboard === null) {
+            return 1;
+        }
+        $spec = $dashboard->appSpec();
+        $clientId = $spec === null
             ? null
-            : $this->readClusterSecretKey($kubectl, $ssoNs, $this->ssoAppSecretName(ClusterTool::HEADLAMP, $instance), 'client-id');
+            : $this->readClusterSecretKey($kubectl, $ssoNs, $spec->tokenName('sso', $dashboard->instance()), 'client-id');
 
         if ($ssoHost === null || $clientId === null) {
-            $this->laraKubeError('Headlamp is not wired to Zitadel yet — run `larakube sso:wire '.$environment.' --tool=headlamp` first.');
+            $this->laraKubeError("{$dashboard->label()} is not wired to Zitadel yet — run `larakube sso:wire {$environment} --tool={$dashboard->slug()}` first.");
 
             return 1;
         }
@@ -155,11 +161,35 @@ class HeadlampTrustCommand extends Command
         $this->line("  <fg=gray>Client ID:</> <fg=blue>{$clientId}</>");
         $this->line('  <fg=gray>Username claim:</> <fg=blue>email</>  <fg=gray>Groups claim:</> <fg=blue>groups</> <fg=gray>(both unprefixed)</>');
         $this->newLine();
-        $this->line('  <fg=gray>A team member granted a dashboard role (`sso:grant --tool=headlamp`) now gets real cluster');
-        $this->line('  access through Headlamp\'s "Login with Zitadel" — no CLI or kubeconfig needed on their end.</>');
+        $this->line('  <fg=gray>A team member granted the dashboard\'s role (`sso:grant`) now gets real cluster');
+        $this->line('  access through the dashboard\'s "Login with Zitadel" — no CLI or kubeconfig needed on their end.</>');
         $this->newLine();
 
         return 0;
+    }
+
+    /**
+     * The installed app that signs people in to Kubernetes (`provides: kubernetes_login`): the
+     * API server trusts exactly one OIDC client, and it is this app's.
+     */
+    protected function resolveDashboard(string $kubectl): ?InstalledApp
+    {
+        $domain = (string) ($this->option('domain') ?: '');
+        $apps = app(InstalledDataApps::class)->providing($kubectl, 'kubernetes_login', $domain !== '' ? $domain : null);
+        if ($apps === []) {
+            $this->laraKubeError($domain !== ''
+                ? "No installed app at '{$domain}' signs people in to Kubernetes."
+                : 'No cluster dashboard is installed. Install Headlamp from LaraKube Cloud, then `sso:wire` it.');
+
+            return null;
+        }
+        if (count($apps) > 1) {
+            $this->laraKubeError('Several installed apps sign people in to Kubernetes, and the API server can trust only one. Pass --domain=<host> to pick it.');
+
+            return null;
+        }
+
+        return $apps[0];
     }
 
     protected function confirmRestart(): bool
@@ -174,8 +204,8 @@ class HeadlampTrustCommand extends Command
      * literal "-" to every group in the token's `groups` claim instead of
      * disabling prefixing, confirmed live 2026-08-06 via SelfSubjectReview
      * (a real token resolved to groups ["-openbao-admin", "-dashboard-admin",
-     * ...], not the bare role keys). dashboard-oidc-admins
-     * (headlamp.blade.php) binds "-dashboard-admin" to match that reality,
+     * ...], not the bare role keys). Headlamp's package binds
+     * "-headlamp-admin" to match that reality,
      * not the docs — if this flag's behavior is ever fixed upstream, that
      * binding needs to drop the leading "-" in lockstep with whatever change
      * lands here.

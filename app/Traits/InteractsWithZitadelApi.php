@@ -518,12 +518,12 @@ trait InteractsWithZitadelApi
      * headers), which means the K8s API server itself, not Headlamp,
      * authorizes each request against whatever ClusterRoleBindings name the
      * impersonated user or group. `groups` is the claim Headlamp reads (it
-     * requests the `groups` scope — the DASHBOARD tool's oidcEnv()
-     * static block) to build Impersonate-Group. A static ClusterRoleBinding
-     * naming Group "dashboard-admin" (dashboard.headlamp.blade.php) is what
+     * requests the `groups` scope in its package's OIDC wiring) to build
+     * Impersonate-Group. A ClusterRoleBinding naming Group "-headlamp-admin"
+     * (in Headlamp's package; see dashboard:trust for the "-") is what
      * actually turns that into cluster-admin — this Action only has to get
      * the role key into the token. Root-caused live 2026-08-06: granting
-     * dashboard-admin in Zitadel alone did nothing, because no K8s-level
+     * the dashboard role in Zitadel alone did nothing, because no K8s-level
      * binding existed for the impersonated identity at all — see
      * project_larakube... memory / this session for the "Lost connection to
      * the cluster" symptom that led here.

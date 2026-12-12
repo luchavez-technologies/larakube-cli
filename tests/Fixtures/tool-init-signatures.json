@@ -125,36 +125,6 @@
    "kind": "flag"
   }
  },
- "headlamp:init": {
-  "app-name": {
-   "default": null,
-   "kind": "value"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "logo-url": {
-   "default": null,
-   "kind": "value"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "livekit:init": {
   "context": {
    "default": null,

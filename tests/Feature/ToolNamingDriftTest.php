@@ -35,9 +35,7 @@ function toolNamingKnownDrift(): array
         'zitadel' => $refusesDomain,
         'vpn' => $refusesDomain,
         'netbird' => $refusesDomain,
-        'dashboard' => $refusesDomain,
-        'headlamp' => $refusesDomain,
-    ];
+            ];
 }
 
 /** Tools the harness can't drive yet, and why. */

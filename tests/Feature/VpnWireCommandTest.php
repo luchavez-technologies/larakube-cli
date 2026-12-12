@@ -109,7 +109,7 @@ test('vpn:wire --domain= passes the domain through to the re-applied {tool}:init
 });
 
 test('vpn:wire rejects --domain on a tool that does not support multiple instances', function (): void {
-    $this->artisan('vpn:wire', ['--tool' => 'headlamp', '--domain' => 'blog.example.com'])
+    $this->artisan('vpn:wire', ['--tool' => 'grafana', '--domain' => 'blog.example.com'])
         ->assertExitCode(1)
         ->expectsOutputToContain('does not support multiple instances');
 });

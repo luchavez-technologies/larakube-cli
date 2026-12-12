@@ -1,6 +1,6 @@
 <?php
 
-use App\Commands\Headlamp\HeadlampTrustCommand;
+use App\Commands\Dashboard\DashboardTrustCommand;
 use App\Data\CloudData;
 use App\Data\ConfigData;
 use Illuminate\Console\OutputStyle;
@@ -57,13 +57,21 @@ function withDashboardTrustProject(array $cloud, callable $fn, string $env = 'pr
     }
 }
 
-/** dashboard:trust resolves its instance from the registry to name the SSO Secret. */
+/** dashboard:trust finds the installed app that provides kubernetes_login, then its SSO Secret. */
 function dashboardTrustRegistryJson(): string
 {
     return (string) json_encode([
         [...ssoRegistryRow(), 'host' => 'sso.luchtech.dev'],
-        ['tool' => 'headlamp', 'instance' => 'dashboard-luchtech-dev', 'host' => 'dashboard.luchtech.dev'],
+        ['tool' => 'dash', 'instance' => 'dashboard-luchtech-dev', 'host' => 'dashboard.luchtech.dev', 'namespace' => 'larakube-shared', 'spec_configmap' => 'dash-app-spec-dashboard-luchtech-dev'],
     ]);
+}
+
+/** The stand-in dashboard app's stored spec: it signs people in to Kubernetes. */
+function dashboardTrustSpecConfigMap(): string
+{
+    $spec = str_replace(['Forge', 'forge'], ['Dash', 'dash'], providesSpecYaml("provides:\n  kubernetes_login: {}"));
+
+    return (string) json_encode(['data' => ['spec.yaml' => $spec]]);
 }
 
 test('dashboard:trust rejects local', function (): void {
@@ -100,17 +108,18 @@ test('dashboard:trust errors when Zitadel is not installed', function (): void {
     });
 });
 
-test('dashboard:trust errors when Headlamp has not been wired to Zitadel yet', function (): void {
+test('dashboard:trust errors when the dashboard has not been wired to Zitadel yet', function (): void {
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(dashboardTrustRegistryJson())),
-        '*get secret headlamp-sso*' => Process::result(output: '', exitCode: 1),
+        '*get configmap/dash-app-spec-dashboard-luchtech-dev*' => Process::result(output: dashboardTrustSpecConfigMap()),
+        '*get secret dash-sso-dashboard-luchtech-dev*' => Process::result(output: '', exitCode: 1),
     ]);
 
     withDashboardTrustProject(['ip' => '1.2.3.4', 'user' => 'larakube', 'port' => 22], function (): void {
         $this->artisan('dashboard:trust', ['environment' => 'production'])
             ->assertExitCode(1)
-            ->expectsOutputToContain('sso:wire production --tool=headlamp');
+            ->expectsOutputToContain('sso:wire production --tool=dash');
     });
 });
 
@@ -128,7 +137,8 @@ test('dashboard:trust is a no-op when the API server already trusts Zitadel', fu
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(dashboardTrustRegistryJson())),
-        '*get secret headlamp-sso*' => Process::result(output: base64_encode('cid-1')),
+        '*get configmap/dash-app-spec-dashboard-luchtech-dev*' => Process::result(output: dashboardTrustSpecConfigMap()),
+        '*get secret dash-sso-dashboard-luchtech-dev*' => Process::result(output: base64_encode('cid-1')),
         "*'echo success'" => Process::result(output: "success\n"),
         '*larakube@1.2.3.4*cat /etc/rancher/k3s/config.yaml*' => Process::result(output: $desired),
     ]);
@@ -146,7 +156,8 @@ test('dashboard:trust writes the config and restarts k3s when the OIDC trust is 
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(dashboardTrustRegistryJson())),
-        '*get secret headlamp-sso*' => Process::result(output: base64_encode('cid-1')),
+        '*get configmap/dash-app-spec-dashboard-luchtech-dev*' => Process::result(output: dashboardTrustSpecConfigMap()),
+        '*get secret dash-sso-dashboard-luchtech-dev*' => Process::result(output: base64_encode('cid-1')),
         '*get ingress -n*' => Process::result(output: ''),
         "*'echo success'" => Process::result(output: "success\n"),
         '*cat /etc/rancher/k3s/config.yaml*' => Process::result(output: ''),
@@ -185,7 +196,8 @@ test('dashboard:trust cancels cleanly when the operator declines the restart', f
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(dashboardTrustRegistryJson())),
-        '*get secret headlamp-sso*' => Process::result(output: base64_encode('cid-1')),
+        '*get configmap/dash-app-spec-dashboard-luchtech-dev*' => Process::result(output: dashboardTrustSpecConfigMap()),
+        '*get secret dash-sso-dashboard-luchtech-dev*' => Process::result(output: base64_encode('cid-1')),
         "*'echo success'" => Process::result(output: "success\n"),
         '*cat /etc/rancher/k3s/config.yaml*' => Process::result(output: ''),
     ]);
@@ -201,7 +213,7 @@ test('dashboard:trust cancels cleanly when the operator declines the restart', f
         // not through artisan()'s Kernel::configurePrompts() fallbacks.
         Prompt::fake(['n', Key::ENTER]);
 
-        $command = app(HeadlampTrustCommand::class);
+        $command = app(DashboardTrustCommand::class);
         $input = new ArrayInput(['environment' => 'production']);
         $input->bind($command->getDefinition());
         $input->setInteractive(true);
@@ -220,4 +232,17 @@ test('dashboard:trust cancels cleanly when the operator declines the restart', f
     }
 
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'systemctl restart k3s'));
+});
+
+test('dashboard:trust says to install a dashboard when no installed app signs people in to Kubernetes', function (): void {
+    Process::fake([
+        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([[...ssoRegistryRow(), 'host' => 'sso.luchtech.dev']]))),
+    ]);
+
+    withDashboardTrustProject(['ip' => '1.2.3.4', 'user' => 'larakube'], function (): void {
+        $this->artisan('dashboard:trust', ['environment' => 'production'])
+            ->assertExitCode(1)
+            ->expectsOutputToContain('No cluster dashboard is installed');
+    });
 });
