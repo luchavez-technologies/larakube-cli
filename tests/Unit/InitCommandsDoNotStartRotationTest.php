@@ -12,7 +12,6 @@
  */
 dataset('tool inits that must not start rotation', [
     'sign' => 'Documenso/DocumensoInitCommand.php',
-    'record' => 'Sendrec/SendrecInitCommand.php',
     'design' => 'Penpot/PenpotInitCommand.php',
 ]);
 

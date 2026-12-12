@@ -3,8 +3,7 @@
 use App\Enums\ClusterTool;
 
 test('forCommonsResource resolves a tool from its Commons DB name', function (): void {
-    expect(ClusterTool::forCommonsResource('sendrec'))->toBe(ClusterTool::SENDREC)
-        ->and(ClusterTool::forCommonsResource('documenso'))->toBe(ClusterTool::DOCUMENSO)
+    expect(ClusterTool::forCommonsResource('documenso'))->toBe(ClusterTool::DOCUMENSO)
         ->and(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
 });
 
@@ -20,10 +19,9 @@ test('forCommonsResource returns null for a genuine Application Tenant', functio
 
 test('resolveCommonsResource names the tool and the instance an instanced tenant or bucket belongs to', function (): void {
     $cases = [
-        'sendrec_record_example_com' => [ClusterTool::SENDREC, 'record-example-com'],
-        'outline-storage-docs-example-com' => [ClusterTool::OUTLINE, 'docs-example-com'],
+        'stalwart_docs_example_com' => [ClusterTool::STALWART, 'docs-example-com'],
         'stalwart-storage-send-luchtech-dev' => [ClusterTool::STALWART, 'send-luchtech-dev'],
-        'notes-storage-notes-luchtech-dev' => [ClusterTool::OUTLINE, 'notes-luchtech-dev'],
+        'stalwart-storage-notes-luchtech-dev' => [ClusterTool::STALWART, 'notes-luchtech-dev'],
     ];
 
     foreach ($cases as $name => [$tool, $instance]) {
@@ -34,6 +32,6 @@ test('resolveCommonsResource names the tool and the instance an instanced tenant
     }
 
     // A bare name is the tool itself, and an application tenant is nobody's.
-    expect(ClusterTool::resolveCommonsResource('sendrec'))->toBe(['tool' => ClusterTool::SENDREC, 'instance' => null])
+    expect(ClusterTool::resolveCommonsResource('zitadel'))->toBe(['tool' => ClusterTool::ZITADEL, 'instance' => null])
         ->and(ClusterTool::resolveCommonsResource('luchtech_local'))->toBeNull();
 });

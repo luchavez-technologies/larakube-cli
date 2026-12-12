@@ -106,14 +106,14 @@ test('GuestSpace::ensure is idempotent and applies PSA/guest labels out-of-band 
 test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shared namespaces without mutating owner scope', function (): void {
     expect(ClusterTool::GRAFANA->namespace())->toBe('larakube-shared')
         ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
-        ->and(ClusterTool::OUTLINE->removesNamespace())->toBeFalse()
+        ->and(ClusterTool::GRAFANA->removesNamespace())->toBeFalse()
         ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
 
     GuestSpace::runAs('team99aa', function (): void {
         expect(GuestSpace::activeToken())->toBe('team99aa')
             ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::OUTLINE->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::STALWART->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::NETBIRD->removesNamespace())->toBeFalse();
@@ -173,8 +173,7 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
             ->not->toContain('namespace: larakube-shared');
     });
 })->with([
-    'sendrec shared' => ['sendrec', 'k8s.sendrec.shared'],
-    'sendrec ingress' => ['sendrec', 'k8s.sendrec.ingress'],
+    'openbao' => ['openbao', 'k8s.openbao.openbao'],
 ]);
 
 test('ToolRegistry tracks guest metadata and unregisters all entries for a departed guest', function (): void {
@@ -195,8 +194,8 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
             'installed_at' => '2026-12-02T00:00:00Z',
         ],
         [
-            'tool' => 'outline',
-            'host' => 'outline-guest.example.com',
+            'tool' => 'stalwart',
+            'host' => 'stalwart-guest.example.com',
             'namespace' => 'larakube-guest-guest01',
             'guest' => 'guest01',
             'storage' => 'sqlite',
@@ -212,7 +211,7 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
         ],
     ]);
 
-    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['grafana', 'outline'])
+    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['grafana', 'stalwart'])
         ->and($registry->unregisterGuest('guest01'))->toBeTrue()
         ->and($registry->entriesForGuest('guest01'))->toBeEmpty()
         ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'grafana-other.example.com']);
@@ -334,7 +333,7 @@ test('guest:remove requires --force when non-interactive and deletes the guest n
             'installed_at' => '2026-12-01T00:00:00Z',
         ],
         [
-            'tool' => 'outline',
+            'tool' => 'stalwart',
             'host' => 'notes-guest.example.com',
             'namespace' => 'larakube-guest-departed1',
             'guest' => 'departed1',

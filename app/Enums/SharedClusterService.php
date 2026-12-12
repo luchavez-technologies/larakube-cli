@@ -38,11 +38,9 @@ enum SharedClusterService: string
             self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
             self::WEBMAIL => 'k8s.bulwark.ingress',
-            self::NOTES => 'k8s.outline.ingress',
             self::DRIVE => 'k8s.ocis.ingress',
 
             self::SIGN => 'k8s.documenso.ingress',
-            self::RECORD => 'k8s.sendrec.ingress',
             self::DASHBOARD => 'k8s.headlamp.ingress',
             self::MEET => 'k8s.livekit.ingress',
             self::DESIGN => 'k8s.penpot.ingress',
@@ -123,7 +121,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::SIGN, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -150,10 +148,8 @@ enum SharedClusterService: string
             self::CHAT => 'Team Chat (Matrix)',
             self::SSO => 'Zitadel',
             self::WEBMAIL => 'Bulwark',
-            self::NOTES => 'Outline',
 
             self::SIGN => 'Documenso',
-            self::RECORD => 'Sendrec',
             self::DASHBOARD => 'Headlamp Dashboard',
             self::MEET => 'LiveKit (Meet)',
             self::DESIGN => 'Penpot (Design)',
@@ -196,10 +192,8 @@ enum SharedClusterService: string
             // Bulwark's Deployment is named per instance, so a probe on a bare
             // name never matches — select on the identity label instead.
             self::WEBMAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::BULWARK).' -n larakube-shared',
-            self::NOTES => 'deployment notes-outline -n larakube-shared',
 
             self::SIGN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::DOCUMENSO).' -n larakube-shared',
-            self::RECORD => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::SENDREC).' -n larakube-shared',
             self::DASHBOARD => 'deployment dashboard-headlamp -n larakube-shared',
             // LiveKit's Deployment is named per instance, so a probe on a bare
             // name never matches — select on the identity label instead.
@@ -300,10 +294,8 @@ enum SharedClusterService: string
             self::CHAT => 'Refreshing Matrix (Chat) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
             self::WEBMAIL => 'Refreshing Bulwark (Webmail) ingress...',
-            self::NOTES => 'Refreshing Outline (Wiki) ingress...',
 
             self::SIGN => 'Refreshing Documenso (Sign) ingress...',
-            self::RECORD => 'Refreshing Sendrec (Screen Recording) ingress...',
             self::DASHBOARD => 'Refreshing Headlamp (Dashboard) ingress...',
             self::MEET => 'Refreshing LiveKit (Meet) ingress...',
             self::DESIGN => 'Refreshing Penpot (Design) ingress...',
@@ -329,11 +321,9 @@ enum SharedClusterService: string
     case CHAT = 'chat';
     case SSO = 'sso';
     case WEBMAIL = 'webmail';
-    case NOTES = 'notes';
     case DRIVE = 'drive';
 
     case SIGN = 'sign';
-    case RECORD = 'record';
     case DASHBOARD = 'dashboard';
     case MEET = 'meet';
     case DESIGN = 'design';

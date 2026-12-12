@@ -79,7 +79,10 @@ class AppInstallCommand extends Command
             return $this->failOut($json, $e->getMessage());
         }
 
-        $fileInputs = is_array($filePayload['inputs'] ?? null) ? $filePayload['inputs'] : $filePayload;
+        // A file without an `inputs:` section is all inputs, except the `bindings` and `oidc` sections.
+        $fileInputs = is_array($filePayload['inputs'] ?? null)
+            ? $filePayload['inputs']
+            : array_diff_key($filePayload, ['bindings' => true, 'oidc' => true]);
         $inputs = array_merge($spec->defaultInputs(), $fileInputs, $cliInputs);
         $inputs = $this->resolveRequiredInputs($spec, $inputs);
         // The flags are saved as inputs, so app:update and vpn:wire see what the install chose.

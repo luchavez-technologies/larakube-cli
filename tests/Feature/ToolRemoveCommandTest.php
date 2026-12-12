@@ -35,10 +35,10 @@ test('every tool has a remove command and none of them still accept --remove on 
 });
 
 /**
- * A registered outline instance at jobs.example.com, as the live cluster reports
+ * A registered grafana instance at jobs.example.com, as the live cluster reports
  * it to App\Services\Kubectl (quoted arguments).
  */
-function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool = 'outline'): array
+function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool = 'grafana'): array
 {
     $deployment = "{$tool}-jobs-example-com";
 
@@ -69,18 +69,18 @@ test('erpnext:remove keeps the database, the encryption key and the data volume 
         || str_contains($p->command, 'persistentvolumeclaim/'));
 });
 
-test('outline:remove --purge drops only the engine it ran, and its key', function (): void {
+test('grafana:remove --purge drops its Commons database and its key', function (): void {
     Process::fake(flowRemoveFakes([
         '*exec *' => Process::result(output: 'dropped'),
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('outline:remove local --force --purge')
+    $this->artisan('grafana:remove local --force --purge')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Dropping database 'outline_jobs_example_com' from Plex Commons")
+        ->expectsOutputToContain("Dropping database 'grafana_jobs_example_com' from Plex Commons")
         ->doesntExpectOutputToContain("Dropping database 'other");
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'secret/outline-secrets-jobs-example-com'));
+    Process::assertRan(fn ($p) => str_contains($p->command, 'grafana-secrets-jobs-example-com'));
 });
 
 test('an unreachable Postgres is reported as unreachable, not as a missing database', function (): void {
@@ -90,8 +90,8 @@ test('an unreachable Postgres is reported as unreachable, not as a missing datab
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('outline:remove local --force --purge')
-        ->expectsOutputToContain("Could not check whether Commons database 'outline_jobs_example_com' exists")
+    $this->artisan('grafana:remove local --force --purge')
+        ->expectsOutputToContain("Could not check whether Commons database 'grafana_jobs_example_com' exists")
         ->doesntExpectOutputToContain('nothing to drop');
 });
 
@@ -102,8 +102,8 @@ test('a database the probe confirms is absent is reported as nothing to drop', f
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('outline:remove local --force --purge')
-        ->expectsOutputToContain("No Commons database named 'outline_jobs_example_com' — nothing to drop.")
+    $this->artisan('grafana:remove local --force --purge')
+        ->expectsOutputToContain("No Commons database named 'grafana_jobs_example_com' — nothing to drop.")
         ->doesntExpectOutputToContain('Could not check whether');
 });
 
@@ -115,10 +115,10 @@ test('ocis:remove --purge leaves the Commons alone for a --no-plex install', fun
         ->doesntExpectOutputToContain('Dropping database');
 });
 
-test('outline:remove --domain removes only that host\'s instance', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')]));
+test('documenso:remove --domain removes only that host\'s instance', function (): void {
+    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'documenso'));
 
-    $this->artisan('outline:remove local --force --domain=jobs.example.com')->assertExitCode(0);
+    $this->artisan('documenso:remove local --force --domain=jobs.example.com')->assertExitCode(0);
 
     // Every name a delete touches belongs to jobs.example.com's instance.
     Process::assertNotRan(fn ($p) => str_contains($p->command, ' delete ')
@@ -143,7 +143,7 @@ test('a failed database drop does not delete the OpenBao static role for a still
         '*' => Process::result(output: ''),
     ]));
 
-    $this->artisan('outline:remove local --force --purge');
+    $this->artisan('grafana:remove local --force --purge');
 
     // deleteStaticRole() only ever reaches OpenBao via a port-forward — none
     // should have been attempted for either database once their drops failed.
@@ -155,7 +155,7 @@ test('a bucket drop falls back to the Commons spec\'s enabled S3 backend when th
     // tracked s3_service) has nothing to read the backend from — fall back
     // to whichever S3 service the live Commons spec has enabled, the same
     // discovery order every {tool}:init uses to pick one in the first place.
-    Process::fake([...registeredToolRemoveFakes('outline:remove', 'notes-example-com', 'notes.example.com'),
+    Process::fake([...registeredToolRemoveFakes('stalwart:remove', 'notes-example-com', 'notes.example.com'),
         '*get configmap plex-registry*' => Process::result(output: json_encode(['tenants' => []])),
         '*get configmap plex-commons*' => Process::result(output: json_encode([
             'services' => ['seaweedfs' => ['enabled' => true]],
@@ -165,9 +165,9 @@ test('a bucket drop falls back to the Commons spec\'s enabled S3 backend when th
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('outline:remove local --force --purge')
+    $this->artisan('stalwart:remove local --force --purge')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Dropping object-storage bucket 'outline-storage-notes-example-com' from Plex Commons");
+        ->expectsOutputToContain("Dropping object-storage bucket 'stalwart-storage-notes-example-com' from Plex Commons");
 });
 
 test('ocis:remove --purge does NOT drop its Commons bucket — oCIS encryption keys would orphan the data', function (): void {
@@ -194,7 +194,7 @@ test('a failed delete exits non-zero instead of reporting success', function ():
         '* delete *' => Process::result(output: '', errorOutput: 'forbidden', exitCode: 1),
     ]));
 
-    $this->artisan('outline:remove local --force')
+    $this->artisan('grafana:remove local --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('failed to remove');
 });
@@ -281,7 +281,7 @@ test('a tool with no registered instance reports nothing to remove and deletes n
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('outline:remove local')
+    $this->artisan('grafana:remove local')
         ->expectsOutputToContain("instances are registered in 'local', so there is nothing to remove.")
         ->assertExitCode(0);
 
@@ -289,18 +289,18 @@ test('a tool with no registered instance reports nothing to remove and deletes n
 });
 
 test('the confirmation names the host of the registered instance being removed', function (): void {
-    Process::fake([...registeredToolRemoveFakes('outline:remove', 'notes-example-com', 'notes.example.com'),
+    Process::fake([...registeredToolRemoveFakes('grafana:remove', 'notes-example-com', 'notes.example.com'),
         '*delete*' => Process::result(output: 'deleted'),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('outline:remove local')
+    $this->artisan('grafana:remove local')
         ->expectsOutputToContain('Instance(s): notes.example.com')
         ->expectsQuestion('Type confirm to proceed', 'confirm')
         ->assertExitCode(0);
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'delete')
-        && str_contains($process->command, 'deployment/outline-notes-example-com'));
+        && str_contains($process->command, 'grafana-notes-example-com'));
 });
 
 test('removing a tool also removes its secrets:wire database-password sync', function (): void {

@@ -33,9 +33,7 @@ use App\Vendors\ErpnextTool;
 use App\Vendors\MailTool;
 use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
-use App\Vendors\NoteTool;
 use App\Vendors\OcisTool;
-use App\Vendors\RecordTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SignTool;
 use App\Vendors\SsoTool;
@@ -77,10 +75,8 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => new SecretTool,
             self::OCIS => new OcisTool,
             self::DOCUMENSO => new SignTool,
-            self::SENDREC => new RecordTool,
             self::ZITADEL => new SsoTool,
             self::BULWARK => new WebmailTool,
-            self::OUTLINE => new NoteTool,
             self::ERPNEXT => new ErpnextTool,
             self::GRAFANA => new MonitorTool,
             self::LIVEKIT => new MeetTool,
@@ -101,14 +97,12 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
-            self::OUTLINE => 'Outline (Team Knowledge Base)',
             self::ERPNEXT => 'ERPNext (Accounting & ERP)',
             self::DOCUMENSO => 'Documenso (Document Signing)',
             self::HEADLAMP => 'Headlamp (Kubernetes Dashboard)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::BULWARK => 'Bulwark (Webmail Client)',
             self::PENPOT => 'Penpot (Design & Prototyping)',
-            self::SENDREC => 'Sendrec (Screen Recording & Sharing)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
 
         };
@@ -133,14 +127,12 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => '🪪',
             self::GRAFANA => '📡',
             self::OCIS => '☁️',
-            self::OUTLINE => '📝',
             self::ERPNEXT => '📒',
             self::DOCUMENSO => '✍️',
             self::HEADLAMP => '☸️',
             self::STALWART => '✉️',
             self::BULWARK => '📬',
             self::PENPOT => '🎨',
-            self::SENDREC => '🎥',
             self::EXTERNAL_DNS => '🌐',
         };
     }
@@ -161,14 +153,12 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Zitadel',
             self::GRAFANA => 'Grafana',
             self::OCIS => 'oCIS',
-            self::OUTLINE => 'Outline',
             self::ERPNEXT => 'ERPNext',
             self::DOCUMENSO => 'Documenso',
             self::HEADLAMP => 'Headlamp',
             self::STALWART => 'Stalwart',
             self::BULWARK => 'Bulwark',
             self::PENPOT => 'Penpot',
-            self::SENDREC => 'Sendrec',
             self::EXTERNAL_DNS => 'ExternalDNS',
         };
     }
@@ -208,14 +198,12 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => SharedClusterService::SSO,
             self::GRAFANA => SharedClusterService::GRAFANA,
             self::OCIS => SharedClusterService::DRIVE,
-            self::OUTLINE => SharedClusterService::NOTES,
             self::ERPNEXT => SharedClusterService::ERPNEXT,
             self::DOCUMENSO => SharedClusterService::SIGN,
             self::HEADLAMP => SharedClusterService::DASHBOARD,
             self::STALWART => SharedClusterService::MAIL,
             self::BULWARK => SharedClusterService::WEBMAIL,
             self::PENPOT => SharedClusterService::DESIGN,
-            self::SENDREC => SharedClusterService::RECORD,
             self::EXTERNAL_DNS => null,
         };
     }
@@ -584,14 +572,12 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'sso',
             self::GRAFANA => 'monitor',
             self::OCIS => 'drive',
-            self::OUTLINE => 'notes',
             self::ERPNEXT => null,
             self::DOCUMENSO => 'sign',
             self::HEADLAMP => 'dashboard',
             self::STALWART => 'mail',
             self::BULWARK => 'webmail',
             self::PENPOT => 'design',
-            self::SENDREC => 'record',
             self::EXTERNAL_DNS => 'dns',
         };
     }
@@ -622,14 +608,12 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Identity Provider & SSO',
             self::GRAFANA => 'Metrics & Observability Dashboards',
             self::OCIS => 'Cloud Storage & File Sync',
-            self::OUTLINE => 'Team Wiki & Knowledge Base',
             self::ERPNEXT => 'Double-Entry Accounting, Invoicing & ERP',
             self::DOCUMENSO => 'Digital Document Signing',
             self::HEADLAMP => 'Kubernetes Control Plane Dashboard',
             self::STALWART => 'All-in-One Mail Server',
             self::BULWARK => 'Webmail Client',
             self::PENPOT => 'Design & Prototyping',
-            self::SENDREC => 'Screen Recording & Sharing',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
         };
@@ -669,14 +653,12 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
-            self::OUTLINE => [ToolCategory::PRODUCTIVITY, ToolCategory::COMMUNICATION],
             self::ERPNEXT => [ToolCategory::PRODUCTIVITY],
             self::DOCUMENSO => [ToolCategory::PRODUCTIVITY, ToolCategory::SECURITY],
             self::HEADLAMP => [ToolCategory::DEVOPS],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
             self::PENPOT => [ToolCategory::PRODUCTIVITY],
-            self::SENDREC => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
         };
@@ -700,13 +682,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::OUTLINE => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
             self::STALWART => [
                 'databases' => ['sqlite', 'postgresql', 'mysql', 'mariadb'],
                 'cache' => ['redis'],
@@ -784,13 +759,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => [],
                 'auth' => ['oidc'],
                 'mail' => ['smtp'],
-            ],
-            self::SENDREC => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => [],
-                'mail' => [],
             ],
             self::GRAFANA => [
                 'databases' => ['sqlite', 'postgresql', 'mysql'],
@@ -1056,7 +1024,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // sso:org) could read internal Outline docs — every SSO-wired
             // tool without a rbacRoles() entry admits ANY authenticated
             // Zitadel user, regardless of which org they belong to.
-            self::OUTLINE => ['outline-user' => 'Can log in to Outline'],
             self::DOCUMENSO => ['documenso-user' => 'Can log in to Documenso'],
             self::ERPNEXT => ['erpnext-user' => 'Can log in to ERPNext'],
             // Confirmed live 2026-08-21: admin@ourfridays.com (a partner-org
@@ -1065,13 +1032,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // access must be something LaraKube grants, not anyone with any
             // Zitadel account in the org.
             self::PENPOT => ['penpot-user' => 'Can log in to Penpot'],
-            // ForwardAuth (ADR 0006), not native OIDC — wireForwardAuth()
-            // reads this to also gate the shared sso-proxy's
-            // --allowed-groups, not just to route onto rbacProjectName().
-            self::SENDREC => ['record-user' => 'Can log in to Sendrec'],
-            // Added 2026-08-20 at the user's explicit request — a git forge
-            // holding real source/CI credentials must not be reachable by
-            // every org member (a future partner-org identity included).
             // DRIVE keeps its ssoAdminRoles() (ocisAdmin/ocisSpaceAdmin) —
             // this base role is the ONLY thing that changes: it's what an
             // operator grants for plain "can log in, no admin tier" access.
@@ -1255,8 +1215,7 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this->canonicalTool($engine)) {
             self::ZITADEL,
             self::STALWART,
-            self::PENPOT,
-            self::OUTLINE => true,
+            self::PENPOT => true,
             default => false,
         };
     }
@@ -1285,10 +1244,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function hasInstanceAwareRemoval(): bool
     {
         return match ($this) {
-            self::OUTLINE,
             self::PENPOT, self::DOCUMENSO,
             self::ERPNEXT,
-            self::SENDREC,
             self::OCIS => true,
             default => false,
         };
@@ -1579,7 +1536,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::GRAFANA, self::OUTLINE,
+            self::GRAFANA,
             self::DOCUMENSO,
             self::HEADLAMP,
             self::ERPNEXT,
@@ -1588,7 +1545,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
             // {component}-{instance}, so listing it changes no name.
-            self::EXTERNAL_DNS, self::SENDREC, self::PENPOT => ResourceNaming::CANONICAL,
+            self::EXTERNAL_DNS, self::PENPOT => ResourceNaming::CANONICAL,
             default => ResourceNaming::INSTANCE_SUFFIXED,
         };
     }
@@ -1814,13 +1771,11 @@ enum ClusterTool: string implements HasWorkloadComponents
     case ZITADEL = 'zitadel';
     case GRAFANA = 'grafana';
     case OCIS = 'ocis';
-    case OUTLINE = 'outline';
     case ERPNEXT = 'erpnext';
     case DOCUMENSO = 'documenso';
     case HEADLAMP = 'headlamp';
     case STALWART = 'stalwart';
     case BULWARK = 'bulwark';
     case PENPOT = 'penpot';
-    case SENDREC = 'sendrec';
     case EXTERNAL_DNS = 'external-dns';
 }

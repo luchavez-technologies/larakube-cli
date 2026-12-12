@@ -116,9 +116,9 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
 
 test('command name helpers spell the canonical tool:action shape', function (): void {
     ssoRegistered();
-    expect(ClusterTool::OUTLINE->initInvocation())->toBe('tool:init --tool=outline')
-        ->and(ClusterTool::OUTLINE->removeCommand())->toBe('outline:remove')
-        ->and(ClusterTool::OUTLINE->showCommand())->toBe('outline:show');
+    expect(ClusterTool::GRAFANA->initInvocation())->toBe('tool:init --tool=grafana')
+        ->and(ClusterTool::GRAFANA->removeCommand())->toBe('grafana:remove')
+        ->and(ClusterTool::GRAFANA->showCommand())->toBe('grafana:show');
 });
 
 test('deploymentName() matches the actual Deployment name each tool\'s own manifest creates', function (): void {
@@ -172,10 +172,8 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     // command grew (or lost) real per-instance teardown — a deliberate
     // capability change, not drift.
     $expectedTrue = [
-        ClusterTool::OUTLINE,
         ClusterTool::PENPOT,
         ClusterTool::DOCUMENSO,
-        ClusterTool::SENDREC,
         ClusterTool::OCIS,
         ClusterTool::ERPNEXT,
     ];
@@ -252,7 +250,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -263,9 +261,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
         'matrix' => ['synapse-secrets-inst', 'synapse-secrets-inst'],
         'grafana' => ['grafana-secrets-inst', 'grafana-secrets-inst'],
         'zitadel' => [null, 'zitadel-secrets-inst'],
-        // Canonical ({component}-{token}-{instance}) once a tool has migrated,
         // otherwise the shape its manifests still write.
-        'outline' => ['outline-secrets-inst', 'outline-secrets-inst'],
         'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
         'documenso' => [null, 'documenso-secrets-inst'],
         'netbird' => ['netbird-secrets-inst', 'netbird-store-inst'],
@@ -354,8 +350,8 @@ test('a migrated tool never keeps its category on any resource name', function (
 });
 
 test('remove and show commands name the tool, and the engine when there is more than one', function (): void {
-    expect(ClusterTool::OUTLINE->removeCommand())->toBe('outline:remove')
-        ->and(ClusterTool::OUTLINE->showCommand())->toBe('outline:show');
+    expect(ClusterTool::GRAFANA->removeCommand())->toBe('grafana:remove')
+        ->and(ClusterTool::GRAFANA->showCommand())->toBe('grafana:show');
 });
 
 test('every tool describes itself for its card', function (): void {

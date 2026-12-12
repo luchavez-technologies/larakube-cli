@@ -13,9 +13,7 @@ use App\Commands\Matrix\MatrixInitCommand;
 use App\Commands\NetBird\NetBirdInitCommand;
 use App\Commands\Ocis\OcisInitCommand;
 use App\Commands\OpenBao\OpenBaoInitCommand;
-use App\Commands\Outline\OutlineInitCommand;
 use App\Commands\Penpot\PenpotInitCommand;
-use App\Commands\Sendrec\SendrecInitCommand;
 use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
@@ -48,8 +46,6 @@ final class ToolInitCommands
             StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
             LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
             GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
-            OutlineInitCommand::class => new class($tool) extends OutlineInitCommand {},
-            SendrecInitCommand::class => new class($tool) extends SendrecInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
             ErpnextInitCommand::class => new class($tool) extends ErpnextInitCommand {},
             ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
@@ -75,9 +71,7 @@ final class ToolInitCommands
             ClusterTool::NETBIRD => NetBirdInitCommand::class,
             ClusterTool::OCIS => OcisInitCommand::class,
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
-            ClusterTool::OUTLINE => OutlineInitCommand::class,
             ClusterTool::PENPOT => PenpotInitCommand::class,
-            ClusterTool::SENDREC => SendrecInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
             ClusterTool::ERPNEXT => ErpnextInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,

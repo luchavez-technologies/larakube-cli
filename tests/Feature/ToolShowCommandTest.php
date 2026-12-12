@@ -42,29 +42,29 @@ test('show exits non-zero and points at init when the tool is not installed', fu
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('outline:show local')
+    $this->artisan('grafana:show local')
         ->assertExitCode(1)
         ->expectsOutputToContain('is not installed')
-        ->expectsOutputToContain('tool:init local --tool=outline');
+        ->expectsOutputToContain('tool:init local --tool=grafana');
 });
 
 test('the tool:show --tool= proxy forwards --domain= to the underlying {tool}:show', function (): void {
     // Regression: the dispatcher's own signature never declared --domain, so
-    // `tool:show --tool=outline --domain=X` failed outright ("The
+    // `tool:show --tool=grafana --domain=X` failed outright ("The
     // --domain option does not exist") before this was fixed — silently
     // breaking any caller (e.g. the Desktop app) that targets one instance
-    // through the generic entry point instead of outline:show directly.
+    // through the generic entry point instead of grafana:show directly.
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: ''),
-        '*get deployment -n larakube-shared *' => Process::result(output: 'outline-peanut-example-com'),
+        '*get deployment -n larakube-shared *' => Process::result(output: 'grafana-peanut-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('tool:show local --tool=outline --domain=peanut.example.com --json --no-interaction');
+    $exit = Artisan::call('tool:show local --tool=grafana --domain=peanut.example.com --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['tool'])->toBe('outline')
+        ->and($payload['tool'])->toBe('grafana')
         ->and($payload['instance'])->toBe('peanut-example-com');
 });
 
@@ -78,14 +78,14 @@ test('show without --domain returns an array of full instance detail when more t
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'outline', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
-                ['tool' => 'outline', 'instance' => 'data-two-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'data-two.example.com'],
+                ['tool' => 'documenso', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
+                ['tool' => 'documenso', 'instance' => 'data-two-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'data-two.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('outline:show local --json --no-interaction');
+    $exit = Artisan::call('documenso:show local --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
@@ -103,13 +103,13 @@ test('show without --domain still resolves normally when only one instance is re
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'outline', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
+                ['tool' => 'documenso', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('outline:show local --json --no-interaction');
+    $exit = Artisan::call('documenso:show local --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
@@ -122,7 +122,7 @@ test('--json emits a machine-readable object instead of a table', function (): v
         // The registry Secret holds base64'd JSON — a flat list across every tool/instance.
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'outline', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.example.com'],
+                ['tool' => 'documenso', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -130,12 +130,12 @@ test('--json emits a machine-readable object instead of a table', function (): v
 
     // Asserted on the raw buffer rather than expectsOutputToContain(): the whole
     // document is emitted as ONE line() call, which that matcher doesn't split.
-    $exit = Artisan::call('outline:show local --json');
+    $exit = Artisan::call('documenso:show local --json');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
         ->and($payload)->toMatchArray([
-            'tool' => 'outline',
+            'tool' => 'documenso',
             'environment' => 'local',
             'installed' => true,
             'namespace' => 'larakube-shared',

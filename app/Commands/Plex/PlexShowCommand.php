@@ -213,9 +213,7 @@ class PlexShowCommand extends Command
                 'rotation' => ($alloc['db'] ?? null) ? $this->rotationStatusData($openBaoReady, $dbWired, $kubectl, 'tenant-'.$name) : null,
                 // getLabel() is a verbose "Product (category tagline)" string meant
                 // for a catalog listing — brandName()/tagline() (same pair tool:list
-                // --json already sends) are what a compact UI needs. canonicalTool()
-                // resolves a legacy category case (NOTES, ...) to its real
-                // product (OUTLINE, ...).
+                // --json already sends) are what a compact UI needs.
                 'clusterTool' => $tool !== null ? [
                     'tool' => $tool->value,
                     'name' => $tool->canonicalTool()->brandName(),

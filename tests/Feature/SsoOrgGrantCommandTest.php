@@ -121,14 +121,14 @@ test('sso:org-grant --tool= on a multi-instance tool without --domain= refuses t
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 ssoRegistryRow(),
-                ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'outline', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
+                ['tool' => 'documenso', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'documenso', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
             ])),
         ),
     ]));
     Saloon::fake([SearchOrganizationsRequest::class => MockResponse::make(['result' => [['id' => 'org-1']]])]);
 
-    $this->artisan('sso:org-grant', ['--org' => 'partner.example', '--tool' => 'outline', '--no-interaction' => true])
+    $this->artisan('sso:org-grant', ['--org' => 'partner.example', '--tool' => 'documenso', '--no-interaction' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain('has multiple instances — pass --domain= to pick one');
 });

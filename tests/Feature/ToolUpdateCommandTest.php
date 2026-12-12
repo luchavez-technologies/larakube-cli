@@ -88,8 +88,8 @@ test('an untracked install keeps its VPN restriction, Commons choice and admin e
 
 test('a public untracked install is not made VPN-only', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
-        [toolUpdateWorkload('outline', 'notes-example-com')],
+        [['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
+        [toolUpdateWorkload('grafana', 'notes-example-com')],
         [['metadata' => ['annotations' => []], 'spec' => ['rules' => [['host' => 'notes.example.com']]]]],
     ));
 
@@ -110,11 +110,11 @@ test('--tool re-applies even an up-to-date instance, to repair drift', function 
 
 test('--tool refuses to guess between instances', function (): void {
     Process::fake(toolUpdateFakes([
-        ['tool' => 'outline', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
-        ['tool' => 'outline', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
+        ['tool' => 'documenso', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
+        ['tool' => 'documenso', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
     ]));
 
-    $this->artisan('tool:update --context=test --tool=outline')
+    $this->artisan('tool:update --context=test --tool=documenso')
         ->assertExitCode(1)
         ->expectsOutputToContain('Pick one with --domain=');
 });
@@ -133,13 +133,13 @@ test('--all with nothing behind says so and runs nothing', function (): void {
 test('--all carries on past an instance whose re-run throws, and reports it as failed', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
             ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
+        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
     ));
 
-    // A stand-in tool:init: Outline throws the way a missing --admin-email did live.
+    // A stand-in tool:init: Stalwart throws the way a missing --admin-email did live.
     $stub = new class extends Illuminate\Console\Command
     {
         /** @var list<string> */
@@ -151,8 +151,8 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
         {
             $this->ran[] = (string) $this->option('tool');
 
-            if ($this->option('tool') === 'outline') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Outline');
+            if ($this->option('tool') === 'stalwart') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
             }
 
             return self::SUCCESS;
@@ -164,19 +164,19 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
 
     $results = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($stub->ran)->toBe(['grafana', 'outline'])
-        ->and($results['outline']['outcome'])->toBe('failed')
-        ->and($results['outline']['error'])->toContain('admin-email')
+    expect($stub->ran)->toBe(['grafana', 'stalwart'])
+        ->and($results['stalwart']['outcome'])->toBe('failed')
+        ->and($results['stalwart']['error'])->toContain('admin-email')
         ->and($results['grafana']['outcome'])->toBe('updated');
 });
 
 test('each instance gets a start line and a closing line, which Desktop reads for per-app progress', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
             ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
+        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
     ));
 
     app(Illuminate\Contracts\Console\Kernel::class)->registerCommand(new class extends Illuminate\Console\Command
@@ -185,8 +185,8 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
 
         public function handle(): int
         {
-            if ($this->option('tool') === 'outline') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Outline');
+            if ($this->option('tool') === 'stalwart') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
             }
 
             return self::SUCCESS;
@@ -194,8 +194,8 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
     });
 
     $this->artisan('tool:update --context=test --all')
-        ->expectsOutputToContain('Updating Outline (notes.example.com)...')
-        ->expectsOutputToContain('Update failed: Outline (notes.example.com): Missing required --admin-email')
+        ->expectsOutputToContain('Updating Stalwart (notes.example.com)...')
+        ->expectsOutputToContain('Update failed: Stalwart (notes.example.com): Missing required --admin-email')
         ->expectsOutputToContain('Updating Grafana (jobs.example.com)...')
         ->expectsOutputToContain('Updated Grafana (jobs.example.com).');
 });

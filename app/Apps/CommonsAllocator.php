@@ -2,11 +2,13 @@
 
 namespace App\Apps;
 
+use App\Apps\Commons\BrowserHandler;
 use App\Apps\Commons\CommonsHandler;
 use App\Apps\Commons\CommonsRequest;
 use App\Apps\Commons\DatabaseHandler;
 use App\Apps\Commons\RedisHandler;
 use App\Apps\Commons\StorageHandler;
+use App\Enums\RenderDriver;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
 use App\Services\PlexService;
@@ -30,6 +32,7 @@ final class CommonsAllocator
         's3' => 's3',
         'search' => 'search',
         'meilisearch' => 'search',
+        'headless_chrome' => 'browser',
     ];
 
     /** The engines `requires.database.engines` may list. SQLite is a file, not a Commons service. */
@@ -52,6 +55,7 @@ final class CommonsAllocator
             'database' => new DatabaseHandler,
             'redis' => new RedisHandler,
             's3' => new StorageHandler,
+            'browser' => new BrowserHandler,
         ];
     }
 
@@ -159,6 +163,7 @@ final class CommonsAllocator
                 : [$key],
             's3' => array_map(static fn (StorageDriver $driver): string => $driver->value, StorageDriver::cases()),
             'search' => ['meilisearch'],
+            'browser' => [RenderDriver::HEADLESS_CHROME->value],
             default => [$key],
         };
     }

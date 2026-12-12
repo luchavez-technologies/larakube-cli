@@ -323,36 +323,6 @@
    "kind": "flag"
   }
  },
- "outline:init": {
-  "admin-email": {
-   "default": null,
-   "kind": "value"
-  },
-  "alias": {
-   "default": [],
-   "kind": "list"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "penpot:init": {
   "admin-email": {
    "default": null,
@@ -379,32 +349,6 @@
    "kind": "flag"
   },
   "with-exporter": {
-   "default": false,
-   "kind": "flag"
-  }
- },
- "sendrec:init": {
-  "allow-registration": {
-   "default": false,
-   "kind": "flag"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
    "default": false,
    "kind": "flag"
   }

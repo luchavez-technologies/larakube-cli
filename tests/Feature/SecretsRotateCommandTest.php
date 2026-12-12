@@ -31,7 +31,7 @@ test('secrets:rotate fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=outline --force')
+    $this->artisan('secrets:rotate local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -46,7 +46,7 @@ test('secrets:rotate fails when the database engine is not mounted', function ()
 
     Saloon::fake([MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]])]);
 
-    $this->artisan('secrets:rotate local --tool=outline --force')
+    $this->artisan('secrets:rotate local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -55,7 +55,7 @@ test('secrets:rotate rotates an OpenBao-wired tool immediately', function (): vo
     openBaoRegistered();
     Process::fake(array_merge(fakeSyncedRotateExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment*' => Process::result(output: 'outline'),
+        '*get deployment*' => Process::result(output: 'grafana'),
         '*port-forward*' => Process::result(output: ''),
         '*annotate externalsecret*' => Process::result(output: 'annotated'),
         '*rollout restart*' => Process::result(output: 'restarted'),
@@ -65,16 +65,16 @@ test('secrets:rotate rotates an OpenBao-wired tool immediately', function (): vo
     Saloon::fake([
         // databaseEngineMounted()
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // staticRoleExists('outline') -> GET /v1/database/static-roles/outline
-        MockResponse::make(['data' => ['username' => 'outline']]),
-        // rotateStaticRole('outline') -> POST /v1/database/rotate-role/outline
+        // staticRoleExists('grafana') -> GET /v1/database/static-roles/grafana
+        MockResponse::make(['data' => ['username' => 'grafana']]),
+        // rotateStaticRole('grafana') -> POST /v1/database/rotate-role/grafana
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=outline --force')
+    $this->artisan('secrets:rotate local --tool=grafana --force')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/outline'));
+    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/grafana'));
 });
 
 test('secrets:rotate --tool=X with no --domain never resolves the instance against an unrelated SECRETS registry entry', function (): void {
@@ -128,7 +128,7 @@ test('secrets:rotate rejects an un-wired tool', function (): void {
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment*' => Process::result(output: 'outline'),
+        '*get deployment*' => Process::result(output: 'grafana'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -136,12 +136,12 @@ test('secrets:rotate rejects an un-wired tool', function (): void {
     Saloon::fake([
         // databaseEngineMounted()
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // staticRoleExists('outline') -> GET /v1/database/static-roles/outline (404)
+        // staticRoleExists('grafana') -> GET /v1/database/static-roles/grafana (404)
         MockResponse::make([], 404),
-        // staticRoleExists('tenant-outline') -> GET /v1/database/static-roles/tenant-outline (404)
+        // staticRoleExists('tenant-grafana') -> GET /v1/database/static-roles/tenant-grafana (404)
         MockResponse::make([], 404),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=outline --force')
+    $this->artisan('secrets:rotate local --tool=grafana --force')
         ->assertExitCode(1);
 });

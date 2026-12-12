@@ -116,7 +116,10 @@ class AppUpdateCommand extends Command
         $savedInputs = is_array($prior['meta']['inputs'] ?? null) ? $prior['meta']['inputs'] : [];
         $savedBindings = is_array($prior['meta']['bindings'] ?? null) ? $prior['meta']['bindings'] : [];
 
-        $fileInputs = is_array($filePayload['inputs'] ?? null) ? $filePayload['inputs'] : (isset($filePayload['bindings']) ? [] : $filePayload);
+        // A file without an `inputs:` section is all inputs, except the `bindings` and `oidc` sections.
+        $fileInputs = is_array($filePayload['inputs'] ?? null)
+            ? $filePayload['inputs']
+            : array_diff_key($filePayload, ['bindings' => true, 'oidc' => true]);
         $newBindings = is_array($filePayload['bindings'] ?? null) ? $filePayload['bindings'] : [];
 
         $mergedInputs = array_merge($spec->defaultInputs(), $savedInputs, $fileInputs, $cliInputs);

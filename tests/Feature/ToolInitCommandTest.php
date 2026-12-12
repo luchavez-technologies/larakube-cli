@@ -112,7 +112,7 @@ test('a command built from the spec has the name, options and description the sp
 });
 
 test('instructions point at tool:init, never at an old name', function (): void {
-    expect(ClusterTool::OUTLINE->initInvocation('production'))->toBe('tool:init production --tool=outline')
+    expect(ClusterTool::GRAFANA->initInvocation('production'))->toBe('tool:init production --tool=grafana')
         ->and(ClusterTool::GRAFANA->initInvocation())->toBe('tool:init --tool=grafana');
 });
 

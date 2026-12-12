@@ -195,15 +195,15 @@ test('plex:evict refuses a tenant an installed Cluster Tool still owns', functio
     Process::fake(plexEvictFakes([
         '*get configmap plex-registry*' => Process::result(
             output: (string) json_encode(['tenants' => [
-                'outline_notes_luchtech_dev' => ['db' => 'outline_notes_luchtech_dev', 'db_service' => 'postgres'],
+                'grafana_notes_luchtech_dev' => ['db' => 'grafana_notes_luchtech_dev', 'db_service' => 'postgres'],
             ]]),
         ),
     ]));
     Tests\Support\FakeToolRegistry::install([
-        ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+        ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
     ]);
 
-    $this->artisan('plex:evict local --tenant=outline_notes_luchtech_dev')
+    $this->artisan('plex:evict local --tenant=grafana_notes_luchtech_dev')
         ->assertExitCode(1)
         ->expectsOutputToContain('is installed on this cluster');
 
@@ -217,15 +217,15 @@ test('plex:evict still removes a tenant no installed instance claims', function 
     Process::fake(plexEvictFakes([
         '*get configmap plex-registry*' => Process::result(
             output: (string) json_encode(['tenants' => [
-                'outline_main' => ['db' => 'outline_main', 'db_service' => 'postgres', 'redis_index' => 9],
+                'grafana_main' => ['db' => 'grafana_main', 'db_service' => 'postgres', 'redis_index' => 9],
             ]]),
         ),
     ]));
     Tests\Support\FakeToolRegistry::install([
-        ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+        ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
     ]);
 
-    $this->artisan('plex:evict local --tenant=outline_main --force --no-backup')
+    $this->artisan('plex:evict local --tenant=grafana_main --force --no-backup')
         ->assertExitCode(0);
 });
 
@@ -234,7 +234,7 @@ test('a Redis index that still holds keys is not flushed', function (): void {
     // without SELECT lands on whatever index it defaults to — so a dead
     // tenant's row can name an index a LIVE tool is writing to. FLUSHDB would
     // take that tool's data with it. Observed on this cluster: the registry
-    // attributed db0 to a long-dead `outline` tenant while the mail server was
+    // attributed db0 to a long-dead `grafana` tenant while the mail server was
     // actively using it.
     Process::fake(plexEvictFakes([
         '*exec -i*deploy/redis*' => Process::result(output: "OK\n13\n"),

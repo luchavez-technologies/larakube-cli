@@ -57,11 +57,11 @@ test('vpn:wire creates the Middleware and re-applies the ingress with --vpn-only
         '*apply -f *' => Process::result(output: 'applied'),
     ]);
 
-    $exit = $command->testWire(App\Enums\ClusterTool::OUTLINE, 'kubectl', 'local');
+    $exit = $command->testWire(App\Enums\ClusterTool::GRAFANA, 'kubectl', 'local');
 
     expect($exit)->toBe(0)
         ->and($command->calledWith['command'])->toBe('tool:init')
-        ->and($command->calledWith['arguments']['--tool'])->toBe('outline')
+        ->and($command->calledWith['arguments']['--tool'])->toBe('grafana')
         ->and($command->calledWith['arguments']['--vpn-only'])->toBeTrue()
         ->and($command->calledWith['arguments']['--no-interaction'])->toBeTrue();
 });
@@ -72,7 +72,7 @@ test('vpn:wire --domain= passes the domain through to the re-applied {tool}:init
     // instance's Deployment was actually being restricted — a --domain=
     // targeting a non-default instance would silently re-apply the wrong
     // one's ingress. Captures the args passed to $this->call() instead of
-    // actually invoking tool:init --tool=outline (which has its own heavy dependencies).
+    // actually invoking tool:init --tool=grafana (which has its own heavy dependencies).
     $command = new class extends App\Commands\Vpn\VpnWireCommand
     {
         public array $calledWith = [];
@@ -101,10 +101,10 @@ test('vpn:wire --domain= passes the domain through to the re-applied {tool}:init
         '*get ingress *' => Process::result(output: ''),
     ]);
 
-    $command->testWire(App\Enums\ClusterTool::OUTLINE, 'kubectl', 'local', 'blog.example.com');
+    $command->testWire(App\Enums\ClusterTool::GRAFANA, 'kubectl', 'local', 'blog.example.com');
 
     expect($command->calledWith['command'])->toBe('tool:init')
-        ->and($command->calledWith['arguments']['--tool'])->toBe('outline')
+        ->and($command->calledWith['arguments']['--tool'])->toBe('grafana')
         ->and($command->calledWith['arguments']['--domain'])->toBe('blog.example.com');
 });
 
@@ -142,7 +142,7 @@ test('vpn:wire --remove re-applies the ingress without the annotation, then dele
     ]);
 
     $exit = $command->testUnwire(
-        App\Enums\ClusterTool::OUTLINE,
+        App\Enums\ClusterTool::GRAFANA,
         ['name' => 'notes-vpn-only', 'namespace' => 'larakube-shared'],
         'kubectl',
         'local',
@@ -150,6 +150,6 @@ test('vpn:wire --remove re-applies the ingress without the annotation, then dele
 
     expect($exit)->toBe(0)
         ->and($command->calledWith['command'])->toBe('tool:init')
-        ->and($command->calledWith['arguments']['--tool'])->toBe('outline')
+        ->and($command->calledWith['arguments']['--tool'])->toBe('grafana')
         ->and($command->calledWith['arguments'])->not->toHaveKey('--vpn-only');
 });

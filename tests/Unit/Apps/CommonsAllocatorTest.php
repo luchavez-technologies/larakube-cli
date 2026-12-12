@@ -351,6 +351,6 @@ test('a data install names its Commons tenant exactly as the built-in command do
 
     expect($names->commonsDatabases())->toBe([$tenant]);
 })->with([
-    ['outline', 'docs.example.com'],
+    ['zitadel', 'sso.example.com'],
     ['grafana', 'jobs.example.com'],
 ]);

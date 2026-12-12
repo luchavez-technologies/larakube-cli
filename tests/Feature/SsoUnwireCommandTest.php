@@ -28,21 +28,21 @@ test('sso:unwire --domain= targets a specific instance instead of always the def
     // it now derives the instance from --domain= the same way sso:wire does.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment outline-docs-example-com*' => Process::result(output: 'outline-docs-example-com   1/1   1   1   10d'),
+        '*get deployment grafana-docs-example-com*' => Process::result(output: 'grafana-docs-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*delete secret outline-oidc-docs-example-com*' => Process::result(output: 'secret deleted'),
-        '*set env deployment/outline-docs-example-com*' => Process::result(output: 'env updated'),
+        '*delete secret grafana-oidc-docs-example-com*' => Process::result(output: 'secret deleted'),
+        '*set env deployment/grafana-docs-example-com*' => Process::result(output: 'env updated'),
         '*rollout restart*' => Process::result(output: 'restarted'),
     ]);
 
     Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
 
-    $this->artisan('sso:unwire', ['--tool' => 'outline', '--domain' => 'docs.example.com', '--no-interaction' => true])
+    $this->artisan('sso:unwire', ['--tool' => 'grafana', '--domain' => 'docs.example.com', '--no-interaction' => true])
         ->assertExitCode(0)
         ->expectsOutputToContain('no longer uses Zitadel SSO');
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/outline-docs-example-com'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret outline-oidc-docs-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/grafana-docs-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret grafana-oidc-docs-example-com'));
 });
 
 test('sso:unwire delegates to sso:wire --remove', function (): void {
@@ -145,7 +145,7 @@ test('sso:unwire lists only tools that are actually wired, by host', function ()
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
             ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
-            ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+            ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
         ]))),
         // Only VPN's marker exists, so only VPN is offered.
         '*get secret netbird-oidc-vpn-luchtech-dev*' => Process::result(output: 'netbird-oidc-vpn-luchtech-dev  Opaque  2  1d'),

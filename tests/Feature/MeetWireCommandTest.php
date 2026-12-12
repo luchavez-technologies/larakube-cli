@@ -51,7 +51,7 @@ test('meet:wire refuses when Team Chat is not installed', function (): void {
 test('meet:wire rejects a tool that cannot be wired to Meet', function (): void {
     Process::fake(meetWireFakes());
 
-    $this->artisan('meet:wire local --tool=outline --no-interaction')
+    $this->artisan('meet:wire local --tool=grafana --no-interaction')
         ->assertExitCode(1)
         ->expectsOutputToContain('cannot be wired to Meet');
 });

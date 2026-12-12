@@ -32,13 +32,13 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
         [
             ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
             ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
-            ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ],
         [
             toolOutdatedWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)], 'grafana/grafana:10.4.2'),
             toolOutdatedWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
-            // Outline still carries no stamp: installed before revisions existed.
-            toolOutdatedWorkload('outline', 'notes-example-com'),
+            // Zitadel still carries no stamp: installed before revisions existed.
+            toolOutdatedWorkload('zitadel', 'notes-example-com'),
         ],
     ));
 
@@ -52,13 +52,13 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
         ->and($rows['headlamp']['status'])->toBe('outdated')
         ->and($rows['headlamp']['installedRevision'])->toBe('aaaaaaaaaaaa')
         ->and($rows['headlamp']['installOptions'])->toBe(['vpn-only' => true])
-        ->and($rows['outline']['status'])->toBe('unstamped')
+        ->and($rows['zitadel']['status'])->toBe('unstamped')
         // Worst first, so the table leads with what needs attention.
-        ->and(array_column($decoded, 'tool'))->toBe(['outline', 'headlamp', 'grafana']);
+        ->and(array_column($decoded, 'tool'))->toBe(['zitadel', 'headlamp', 'grafana']);
 });
 
 test('tool:outdated points at tool:update for the same cluster when anything is behind', function (): void {
-    Process::fake(toolOutdatedFakes([['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']]));
+    Process::fake(toolOutdatedFakes([['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']]));
 
     $this->artisan('tool:outdated --context=test')
         ->assertExitCode(0)

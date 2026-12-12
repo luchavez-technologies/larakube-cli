@@ -60,7 +60,7 @@ test('secrets:unwire errors when OpenBao is not deployed', function (): void {
 
 test('secrets:unwire supports unwiring notes and matrix tools', function (): void {
     openBaoRegistered();
-    foreach (['outline' => 'outline-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
+    foreach (['grafana' => 'grafana-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
         fakeOpenBaoUnwireHttp();
         Process::fake([
             '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('root-token')),

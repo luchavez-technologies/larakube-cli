@@ -53,7 +53,7 @@ test('hosts, emails, storage choices and Commons services are checked before any
     Process::assertDidntRun(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, 'apply'));
 })->with([
     'bad host' => [['app' => 'openbao', '--domain' => 'not a host'], 'not a valid host'],
-    'bad email' => [['app' => 'outline', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
+    'bad email' => [['app' => 'zitadel', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
     'unknown storage choice' => [['app' => 'ocis', '--domain' => 'blog.example.com', '--db' => 'oracle'], 'storage choice'],
     'no Commons services' => [['app' => 'plex'], 'Commons services'],
     'unknown Commons service' => [['app' => 'plex', '--plex-services' => 'postgres,mongodb'], 'Commons services'],
@@ -281,13 +281,13 @@ test('safe install options are forwarded per tool spec and unsupported options a
 
     expect($optOut)->not->toHaveKey('--proxied')
         ->and(fn (): array => $buildArgs([
-            'app' => 'outline',
-            '--domain' => 'docs.example.com',
+            'app' => 'zitadel',
+            '--domain' => 'monitor.example.com',
             '--db' => 'sqlite',
         ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
         ->and(fn (): array => $buildArgs([
-            'app' => 'outline',
-            '--domain' => 'docs.example.com',
+            'app' => 'zitadel',
+            '--domain' => 'monitor.example.com',
             '--no-logs' => true,
         ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-logs');
 });

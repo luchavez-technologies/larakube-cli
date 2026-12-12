@@ -3,10 +3,10 @@
 use App\Enums\ClusterTool;
 
 test('a suffixed deployment yields its tool and instance', function (): void {
-    $hit = ClusterTool::forInstancedDeployment('outline-notes-luchtech-dev');
+    $hit = ClusterTool::forInstancedDeployment('grafana-notes-luchtech-dev');
 
     expect($hit)->not->toBeNull()
-        ->and($hit['tool'])->toBe(ClusterTool::OUTLINE)
+        ->and($hit['tool'])->toBe(ClusterTool::GRAFANA)
         ->and($hit['instance'])->toBe('notes-luchtech-dev');
 });
 
@@ -58,7 +58,7 @@ test('a headless tool is identified by a null service(), not a parallel contract
     // could disagree.
     expect(ClusterTool::EXTERNAL_DNS->service())->toBeNull();
 
-    foreach ([ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::GRAFANA] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::GRAFANA] as $tool) {
         expect($tool->service())->not->toBeNull();
     }
 });

@@ -79,32 +79,31 @@ test('what a tool says it needs matches what its init accepts', function (): voi
 });
 
 test('the form fields leave out the command mechanics and use the new:frameworks vocabulary', function (): void {
-    $fields = collect(ToolInitSpec::fields(ClusterTool::OUTLINE))->keyBy('key');
+    $fields = collect(ToolInitSpec::fields(ClusterTool::STALWART))->keyBy('key');
 
-    expect($fields->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'proxied'])
+    expect($fields->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'hostPort', 'noHostPort', 'proxied'])
         ->and($fields['domain']['type'])->toBe('text')
         ->and($fields['domain']['flag'])->toBe('--domain=')
         ->and($fields['alias']['multiple'])->toBeTrue()
         ->and($fields['vpnOnly']['type'])->toBe('confirm')
         ->and($fields['vpnOnly']['flag'])->toBe('--vpn-only')
         ->and($fields['adminEmail']['label'])->toBe('Admin email')
-        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'alias' => 'host', 'adminEmail' => 'account', 'vpnOnly' => 'access', 'proxied' => 'access'])
+        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'alias' => 'host', 'adminEmail' => 'account', 'vpnOnly' => 'access', 'hostPort' => 'option', 'noHostPort' => 'option', 'proxied' => 'access'])
         ->and(collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->firstWhere('key', 'noLogs')['role'])->toBe('option');
 });
 
 test('proxied is a checkbox, not a bare text field', function (): void {
-    $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE))->keyBy('key')['proxied'];
+    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key')['proxied'];
 
-    expect($outline['type'])->toBe('confirm')
-        ->and($outline['flag'])->toBe('--proxied')
-        ->and($outline['default'])->toBeFalse();
+    expect($grafana['type'])->toBe('confirm')
+        ->and($grafana['flag'])->toBe('--proxied')
+        ->and($grafana['default'])->toBeFalse();
 });
 
 test('proxied defaults to off for local clusters', function (): void {
-    $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE, isLocal: true))->keyBy('key')['proxied'];
     $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA, isLocal: true))->keyBy('key')['proxied'];
 
-    expect($outline['default'])->toBeFalse()
+    expect($grafana['default'])->toBeFalse()
         ->and($grafana['default'])->toBeFalse();
 });
 

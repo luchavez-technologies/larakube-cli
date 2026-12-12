@@ -16,11 +16,9 @@ test('apps LaraKube Cloud installs declare their images, and each declared image
     }
 })->with([
     ClusterTool::ERPNEXT,
-    ClusterTool::OUTLINE,
     ClusterTool::DOCUMENSO,
     ClusterTool::GRAFANA,
     ClusterTool::PENPOT,
-    ClusterTool::SENDREC,
     ClusterTool::STALWART,
     ClusterTool::BULWARK,
     ClusterTool::NETBIRD,

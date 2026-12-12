@@ -155,7 +155,7 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
     // same fake data repeatedly), this gives each tool project a genuinely
     // DIFFERENT id and DIFFERENT grant, so the test fails outright if any
     // tool's project is silently skipped — the exact failure mode the old
-    // fixed-2-project sweep couldn't have caught for a tool like Outline.
+    // fixed-2-project sweep couldn't have caught for a tool like Grafana.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
@@ -174,12 +174,12 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
             $queries = $pendingRequest->getRequest()->body()->get('queries');
             $projectId = $queries[1]['projectIdQuery']['projectId'] ?? '';
 
-            // Only Outline's own project actually holds a grant for this user —
+            // Only Grafana's own project actually holds a grant for this user —
             // every other project (including the shared one) is empty. If
-            // the sweep skipped Outline's project, this role would never
+            // the sweep skipped Grafana's project, this role would never
             // surface at all.
-            return MockResponse::make(['result' => $projectId === 'proj-'.md5('outline')
-                ? [['id' => 'grant-outline', 'roleKeys' => ['outline-user']]]
+            return MockResponse::make(['result' => $projectId === 'proj-'.md5('grafana')
+                ? [['id' => 'grant-grafana', 'roleKeys' => ['grafana-user']]]
                 : []]);
         },
     ]);
@@ -188,7 +188,7 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
         ->expectsChoice(
             "jamescarloluchavez@gmail.com's current access — select what to revoke",
             [],
-            ['outline-user' => 'Outline (Team Knowledge Base) — Can log in to Outline'],
+            ['grafana-user' => 'Grafana (Metrics & Dashboards) — Can log in to Grafana (Viewer role)'],
         )
         ->assertExitCode(0);
 
@@ -197,7 +197,7 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
     expect($searchedNames)->toContain('openbao')
         ->and($searchedNames)->toContain('grafana')
         ->and($searchedNames)->toContain('headlamp')
-        ->and($searchedNames)->toContain('outline')
+        ->and($searchedNames)->toContain('grafana')
         ->and($searchedNames)->toContain('documenso')
         ->and($searchedNames)->toContain('LaraKube Shared Tools');
 });

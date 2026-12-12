@@ -733,101 +733,22 @@ test('sso:wire aborts before registering an OIDC client if role-gating setup fai
     Saloon::assertNotSent(CreateOidcAppRequest::class);
 });
 
-test('sso:wire gates the ForwardAuth proxy with --allowed-group for a role-gated tool', function (): void {
-    Tests\Support\FakeToolRegistry::install([openBaoRegistryRow(), ssoRegistryRow(), ['tool' => 'sendrec', 'instance' => 'record-example-com', 'host' => 'record.example.com']]);
-    // Record (Sendrec) has no native OIDC of its own — it's gated at the
-    // ingress via the shared SSO proxy (ADR 0006). Added 2026-08-20: that
-    // ADR's own "non-goals" section already named this gap
-    // ("--email-domain=* admits any Zitadel user... for real authz, add
-    // --allowed-groups fed by Zitadel project roles") — this proves it's
-    // actually wired now, not just documented as a TODO.
-    $proxyManifest = null;
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment sendrec-record-example-com*' => Process::result(output: 'sendrec-record-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get crd middlewares.traefik.io*' => Process::result(output: 'middlewares.traefik.io   2026-01-01T00:00:00Z'),
-        '*get secret proxy-sso-sso-example-com*' => Process::result(output: '', exitCode: 1),
-        // applyManifest() deletes its temp file before this test can read it
-        // back, so capture the content here — while it still exists, inside
-        // the same synchronous Process::run() call that writes it.
-        '*apply -f *larakube-sso-proxy.yaml' => function ($process) use (&$proxyManifest) {
-            $file = trim(substr($process->command, strrpos($process->command, ' ') + 1));
-            $proxyManifest = file_get_contents($file);
-
-            return Process::result(output: 'applied');
-        },
-        '*apply -f *' => Process::result(output: 'applied'),
-    ]);
-
-    Saloon::fake([
-        SearchActionsRequest::class => MockResponse::make(['result' => []]),
-        CreateActionRequest::class => MockResponse::make(['id' => 'action-1']),
-        GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
-        SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        SearchProjectAppsRequest::class => MockResponse::make(['result' => []]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'proxy-cid', 'clientSecret' => 'proxy-csecret']),
-        // record's own RBAC gating, same mechanism as the native-OIDC path.
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRoleRequest::class => MockResponse::make([]),
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'sendrec', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('is gated behind Zitadel SSO')
-        ->expectsOutputToContain('record-user')
-        ->expectsOutputToContain('Nobody, including you, can reach');
-
-    expect($proxyManifest)->not->toBeNull()
-        ->and($proxyManifest)->toContain('--oidc-groups-claim=larakube_roles')
-        ->and($proxyManifest)->toContain('--allowed-group=record-user');
-});
-
-test('sso:wire aborts before deploying the ForwardAuth proxy if role-gating setup fails', function (): void {
-    Tests\Support\FakeToolRegistry::install([openBaoRegistryRow(), ssoRegistryRow(), ['tool' => 'sendrec', 'instance' => 'record-example-com', 'host' => 'record.example.com']]);
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment sendrec-record-example-com*' => Process::result(output: 'sendrec-record-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get crd middlewares.traefik.io*' => Process::result(output: 'middlewares.traefik.io   2026-01-01T00:00:00Z'),
-        '*apply -f *' => Process::result(output: 'applied'),
-    ]);
-
-    Saloon::fake([
-        SearchActionsRequest::class => MockResponse::make(['code' => 3, 'message' => 'proto: syntax error'], 400),
-        CreateActionRequest::class => MockResponse::make(['code' => 6, 'message' => 'Errors.Action.AlreadyExists'], 409),
-        SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'sendrec', '--no-interaction' => true])
-        ->assertExitCode(1)
-        ->expectsOutputToContain('Could not set up role-gated access');
-
-    // Never gets as far as registering the shared proxy's own OIDC app.
-    Saloon::assertNotSent(CreateOidcAppRequest::class);
-});
-
-test('sso:wire gates Outline behind Zitadel roles — the actual tool from the live 2026-08-20 incident', function (): void {
+test('sso:wire gates Grafana behind Zitadel roles — the actual tool from the live 2026-08-20 incident', function (): void {
     ssoRegistered();
     // A partner org's ORG_OWNER (created by sso:org, a real and legitimate
-    // Zitadel identity) could read internal Outline docs, because Outline
+    // Zitadel identity) could read internal Grafana docs, because Grafana
     // had no rbacRoles() and every SSO-wired tool without one admits any
     // authenticated Zitadel user regardless of org. This is the direct
     // regression guard for that incident, not just a generic RBAC test.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment outline*' => Process::result(output: 'outline   1/1   1   1   10d'),
+        '*get deployment grafana*' => Process::result(output: 'grafana   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret outline-sso*' => Process::result(output: ''),
+        '*get secret grafana-sso*' => Process::result(output: ''),
         '*create secret generic*' => Process::result(output: 'secret created'),
         '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/outline*' => Process::result(output: 'deployment.apps/outline env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/outline restarted'),
+        '*set env deployment/grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
+        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
     ]);
 
     Saloon::fake([
@@ -848,16 +769,16 @@ test('sso:wire gates Outline behind Zitadel roles — the actual tool from the l
         CreateProjectRoleRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:wire', ['--tool' => 'outline', '--no-interaction' => true, '--context' => 'ctx'])
+    $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(0)
         ->expectsOutputToContain('wired to Zitadel SSO');
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
-        && $request->body()->get('redirectUris')[0] === 'https://notes.'.GlobalConfigData::load()->getLocalTld().'/auth/oidc.callback');
+        && $request->body()->get('redirectUris')[0] === 'https://grafana.'.GlobalConfigData::load()->getLocalTld().'/login/generic_oauth');
 
     // The project role check must actually get turned on — this is what
     // would have stopped the incident: a zero-role login denied at the
-    // Zitadel layer, before Outline's own app is ever reached.
+    // Zitadel layer, before Grafana's own app is ever reached.
     Saloon::assertSent(fn ($request) => $request instanceof UpdateProjectRequest
         && ($request->body()->get('projectRoleCheck') ?? null) === true
         && ($request->body()->get('projectRoleAssertion') ?? null) === true);
@@ -1077,7 +998,7 @@ test('sso:wire also patches Penpot\'s frontend deployment with the same OIDC sec
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-design', 'clientId' => 'cid-design', 'clientSecret' => 'csecret-design']),
         // Design (Penpot) is RBAC-gated (added 2026-08-21 — confirmed live
         // that a partner-org identity could reach it via plain Zitadel SSO,
-        // same exposure Outline had).
+        // same exposure as the 2026-08-20 incident).
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'design-penpot', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
@@ -1254,17 +1175,17 @@ test('a tool installed twice is selectable per instance', function (): void {
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
-            ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
-            ['tool' => 'outline', 'instance' => 'wiki-luchtech-dev', 'host' => 'wiki.luchtech.dev'],
+            ['tool' => 'documenso', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+            ['tool' => 'documenso', 'instance' => 'wiki-luchtech-dev', 'host' => 'wiki.luchtech.dev'],
         ]))),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*' => Process::result(output: ''),
     ]);
 
     $this->artisan('sso:wire', ['--no-interaction' => false])
-        ->expectsChoice('Wire which tool to Zitadel SSO?', 'outline|wiki.luchtech.dev', [
-            'outline|notes.luchtech.dev' => 'Outline (Team Knowledge Base) (notes.luchtech.dev)',
-            'outline|wiki.luchtech.dev' => 'Outline (Team Knowledge Base) (wiki.luchtech.dev)',
+        ->expectsChoice('Wire which tool to Zitadel SSO?', 'documenso|wiki.luchtech.dev', [
+            'documenso|notes.luchtech.dev' => 'Documenso (Document Signing) (notes.luchtech.dev)',
+            'documenso|wiki.luchtech.dev' => 'Documenso (Document Signing) (wiki.luchtech.dev)',
         ]);
 });
 

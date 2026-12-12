@@ -18,20 +18,20 @@ afterEach(function (): void {
 
 test('ClusterTool deploymentName, commonsDatabases, and dbSecretRef support named instances', function (): void {
     ssoRegistered();
-    expect(ClusterTool::OUTLINE->deploymentName('sister'))->toBe('outline-sister')
-        ->and(ClusterTool::OUTLINE->commonsDatabases('sister'))->toBe(['outline_sister'])
-        ->and(ClusterTool::OUTLINE->dbSecretRef('sister'))->toBe([
+    expect(ClusterTool::DOCUMENSO->deploymentName('sister'))->toBe('documenso-sister')
+        ->and(ClusterTool::DOCUMENSO->commonsDatabases('sister'))->toBe(['documenso_sister'])
+        ->and(ClusterTool::DOCUMENSO->dbSecretRef('sister'))->toBe([
             'namespace' => 'larakube-shared',
-            'secret' => 'outline-secrets-sister',
+            'secret' => 'documenso-secrets-sister',
             'key' => 'db-password',
         ]);
 });
 
-test('tool:init --tool=outline deploys a named multi-instance with isolated DB and secrets', function (): void {
+test('tool:init --tool=ocis deploys a named multi-instance with isolated secrets', function (): void {
     ssoRegistered();
     // A bare, dot-less --domain so ClusterTool::instanceSlugFromHost() derives
     // exactly 'sister' (no dots to dash-ify) — keeps every fixture below
-    // (outline-secrets-sister, outline-sister, ...) matching the slug the
+    // (ocis-secrets-sister, ocis-sister, ...) matching the slug the
     // command actually computes now that the instance IS the host, not a
     // separately-typed --instance flag.
     $registryJson = json_encode([
@@ -57,14 +57,14 @@ test('tool:init --tool=outline deploys a named multi-instance with isolated DB a
         '*get secret plex-admin*' => Process::result(output: base64_encode('s3-credential-val')),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('pat-token')),
         '*get secret sso-zitadel-host*' => Process::result(output: base64_encode('sso.kube')),
-        '*get secret outline-secrets-sister*' => Process::result(output: '', exitCode: 1),
-        '*get secret outline-oidc-sister*' => Process::result(output: '', exitCode: 1),
-        '*get deployment outline-sister*' => Process::result(output: 'outline-sister 1/1'),
+        '*get secret ocis-secrets-sister*' => Process::result(output: '', exitCode: 1),
+        '*get secret ocis-oidc-sister*' => Process::result(output: '', exitCode: 1),
+        '*get deployment ocis-sister*' => Process::result(output: 'ocis-sister 1/1'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com 1/1'),
         '*' => Process::result(output: 'success'),
     ]);
 
-    $this->artisan('tool:init', ['--tool' => 'outline', 'environment' => 'local', '--domain' => 'sister', '--admin-email' => 'admin@example.com', '--force' => true])
+    $this->artisan('tool:init', ['--tool' => 'ocis', 'environment' => 'local', '--domain' => 'sister', '--force' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('Outline wiki stack is live');
+        ->expectsOutputToContain('Drive (oCIS) stack is live');
 });

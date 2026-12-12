@@ -399,7 +399,6 @@ final class ManifestRenderer
             $kind === 'database', $kind === 's3' => "{$engine}.{$ns}.svc.cluster.local",
             $kind === 'redis' => "redis.{$ns}.svc.cluster.local",
             $kind === 'search' => "meilisearch.{$ns}.svc.cluster.local",
-            $service === 'headless_chrome' => "browserless.{$ns}.svc.cluster.local",
             default => '',
         };
         $commonsPort = match (true) {
@@ -408,7 +407,6 @@ final class ManifestRenderer
             $kind === 'redis' => '6379',
             $kind === 's3' => (string) (StorageDriver::tryFrom($engine)?->port() ?? ''),
             $kind === 'search' => '7700',
-            $service === 'headless_chrome' => '3000',
             default => '',
         };
         $ownSecret = match ($kind) {
@@ -439,7 +437,7 @@ final class ManifestRenderer
             $kind === 'database' => "mysql://{$user}@{$host}:{$port}/{$database}",
             $kind === 'redis' => "redis://{$host}:{$port}/{$dbIndex}",
             $kind === 's3' => $internalUrl,
-            $kind === 'search' => "http://{$host}:{$port}",
+            $kind === 'search', $kind === 'browser' => "http://{$host}:{$port}",
             default => '',
         };
 

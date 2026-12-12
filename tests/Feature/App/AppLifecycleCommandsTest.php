@@ -238,6 +238,29 @@ test('app:install deploys idempotently, strips secret inputs from spec ConfigMap
     expect($fake->secretValue('larakube-widget', 'widget-credentials-widget-example-com', 'app-secret'))->toBe($firstAppSecret);
 });
 
+test('an inputs file without an inputs section keeps its oidc and bindings sections out of the inputs', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp();
+
+    $tmp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $file = $tmp->path().'/inputs.json';
+    file_put_contents($file, json_encode([
+        'workspace_title' => 'Acme',
+        'oidc' => ['provider' => 'external', 'issuer_url' => 'https://sso.example.com', 'client_id' => 'c', 'client_secret' => 's'],
+    ]));
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --inputs-file={$file} --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $meta = $fake->object(new ResourceRef('ConfigMap', 'widget-app-spec-widget-example-com', 'larakube-widget'))['data']['meta.json'];
+
+    expect($meta)->toContain('"workspace_title":"Acme"')
+        ->and($meta)->not->toContain('issuer_url')
+        ->and($meta)->not->toContain('"oidc"');
+});
+
 test('app:install refuses a host another app already serves, before creating anything', function (): void {
     lifecycleCommonsFake();
     $fake = FakeKubectl::install()->with([

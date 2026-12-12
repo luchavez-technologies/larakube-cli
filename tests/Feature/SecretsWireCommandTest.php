@@ -196,7 +196,7 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
             openBaoRegistryRow(),
             ['tool' => 'documenso', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
         ]))),
-        '*get deployment record-sendrec*' => Process::result(output: '', exitCode: 1),
+        '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
@@ -216,7 +216,7 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
         ->expectsOutputToContain("Documenso (Document Signing)'s DB password is now rotated by OpenBao every 168h");
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/documenso-sign-kube'));
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/record-sendrec'));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-record'));
 });
 
 test('secrets:wire rejects Drive (oCIS has no Commons database password to rotate)', function (): void {
@@ -246,7 +246,7 @@ test('secrets:wire requires --tool or --all when it cannot prompt', function ():
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
         '*get deployment documenso*' => Process::result(output: 'documenso'),
-        '*get deployment record-sendrec*' => Process::result(output: '', exitCode: 1),
+        '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
@@ -334,7 +334,7 @@ test('secrets:wire --tool=stalwart does not restart the deployment when the forc
 
 test('secrets:wire supports notes and matrix tools', function (): void {
     openBaoRegistered();
-    foreach (['outline' => 'outline-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
+    foreach (['grafana' => 'grafana-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
         expect(App\Enums\ClusterTool::from($toolSlug)->dbSecretRef())->not->toBeNull();
     }
 });
