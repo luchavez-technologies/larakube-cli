@@ -164,29 +164,6 @@ test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND
     expect($command->wait('kubectl', 'larakube-shared', 'x-db', '2026-07-30T22:40:49Z', 2))->toBeTrue();
 });
 
-test('secrets:wire rejects a tool with no wireable Commons database password', function (): void {
-    openBaoRegistered();
-    // Windmill has a Commons database (HasCommonsDatabases) but no
-    // simple single-key password to hand OpenBao (no HasDbSecretRef) — the
-    // other reason a tool can be rejected here, distinct from Drive's "no
-    // Commons DB at all" case covered separately below.
-    Process::fake([
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment windmill*' => Process::result(output: 'windmill'),
-        '*port-forward*' => Process::result(output: ''),
-        '*' => Process::result(),
-    ]);
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=windmill --force')
-        ->assertExitCode(1)
-        ->expectsOutputToContain('does not have a Commons database password OpenBao can rotate');
-});
-
 test('secrets:wire rejects a tool that is not installed', function (): void {
     openBaoRegistered();
     Process::fake([

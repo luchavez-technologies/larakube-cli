@@ -54,15 +54,15 @@ test('every probe-gated shared service reconciles an Ingress and nothing else', 
     }
 });
 
-test('Windmill is detected by its tool label, not the instance-suffixed Deployment name', function (): void {
-    expect(SharedClusterService::WINDMILL->presenceProbe())->toBe('deployment -l luchtech.dev/tool=windmill -n larakube-shared');
+test('grafana is detected by its tool label, not the instance-suffixed Deployment name', function (): void {
+    expect(SharedClusterService::GRAFANA->presenceProbe())->toBe('deployment -l luchtech.dev/tool=grafana -n larakube-shared');
 });
 
-test('up reconciles an installed Windmill by applying only its instance Ingress', function (): void {
+test('up reconciles an installed grafana by applying only its instance Ingress', function (): void {
     $applied = [];
 
     Process::fake([
-        '*get deployment -l luchtech.dev/tool=windmill*' => Process::result(output: 'windmill-jobs-example-test   1/1   1   1   5d'),
+        '*get deployment -l luchtech.dev/tool=grafana*' => Process::result(output: 'grafana-jobs-example-test   1/1   1   1   5d'),
         '*create namespace*' => Process::result(output: 'namespace/larakube-shared configured'),
         'kubectl apply -f *' => function (PendingProcess $process) use (&$applied) {
             $applied[] = (string) $process->input;
@@ -72,24 +72,24 @@ test('up reconciles an installed Windmill by applying only its instance Ingress'
         '*' => Process::result(),
     ]);
 
-    reconcileSafetyRunner()->apply(SharedClusterService::WINDMILL, 'jobs.example.test');
+    reconcileSafetyRunner()->apply(SharedClusterService::GRAFANA, 'jobs.example.test');
 
     expect($applied)->toHaveCount(1);
 
     $ingress = Yaml::parse(trim($applied[0]));
 
     expect(reconcileSafetyKinds($applied[0]))->toBe(['Ingress'])
-        ->and($ingress['metadata']['name'])->toBe('windmill-jobs-example-test')
-        ->and($ingress['spec']['rules'][0]['http']['paths'][0]['backend']['service']['name'])->toBe('windmill-jobs-example-test');
+        ->and($ingress['metadata']['name'])->toBe('grafana-jobs-example-test')
+        ->and($ingress['spec']['rules'][0]['http']['paths'][0]['backend']['service']['name'])->toBe('grafana-jobs-example-test');
 });
 
-test('up skips Windmill entirely when no labelled Deployment exists', function (): void {
+test('up skips grafana entirely when no labelled Deployment exists', function (): void {
     Process::fake([
-        '*get deployment -l luchtech.dev/tool=windmill*' => Process::result(output: ''),
+        '*get deployment -l luchtech.dev/tool=grafana*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
 
-    reconcileSafetyRunner()->apply(SharedClusterService::WINDMILL, 'jobs.example.test');
+    reconcileSafetyRunner()->apply(SharedClusterService::GRAFANA, 'jobs.example.test');
 
     Process::assertNotRan(fn (PendingProcess $process) => str_contains($process->command, 'apply -f'));
 });

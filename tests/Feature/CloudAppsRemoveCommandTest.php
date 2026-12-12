@@ -22,7 +22,7 @@ test('only apps LaraKube Cloud installs can be removed, and Plex Commons is not 
 test('a kubeconfig is required, and nothing runs without one', function (): void {
     Process::fake();
 
-    expect(Artisan::call('cloud:apps:remove', ['app' => 'windmill', '--json' => true]))->toBe(1)
+    expect(Artisan::call('cloud:apps:remove', ['app' => 'grafana', '--json' => true]))->toBe(1)
         ->and(cloudAppsRemoveResult(Artisan::output())['error'])->toContain('kubeconfig');
     Process::assertNothingRan();
 });
@@ -38,7 +38,7 @@ test('a bad host is refused before anything is removed', function (): void {
         '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
     ]);
 
-    expect(Artisan::call('cloud:apps:remove', ['app' => 'windmill', '--domain' => 'not a host', '--kubeconfig' => $kubeconfig, '--json' => true]))->toBe(1)
+    expect(Artisan::call('cloud:apps:remove', ['app' => 'outline', '--domain' => 'not a host', '--kubeconfig' => $kubeconfig, '--json' => true]))->toBe(1)
         ->and(cloudAppsRemoveResult(Artisan::output())['error'])->toContain('not a valid host');
     Process::assertDidntRun(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, 'delete'));
 });

@@ -63,7 +63,7 @@ test('a revision changes when the tool\'s templates or pins would render differe
 
     expect($headlamp)->toMatch('/^[0-9a-f]{12}$/')
         ->and(ToolRevision::for(ClusterTool::HEADLAMP))->toBe($headlamp)
-        ->and(ToolRevision::for(ClusterTool::WINDMILL))->not->toBe($headlamp);
+        ->and(ToolRevision::for(ClusterTool::GRAFANA))->not->toBe($headlamp);
 });
 
 test('credentials passed at install are never recorded in the install-options annotation', function (): void {

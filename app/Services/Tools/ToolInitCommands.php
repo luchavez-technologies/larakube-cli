@@ -18,7 +18,6 @@ use App\Commands\Penpot\PenpotInitCommand;
 use App\Commands\Sendrec\SendrecInitCommand;
 use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
-use App\Commands\Windmill\WindmillInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
 use App\Enums\ClusterTool;
 use LogicException;
@@ -46,7 +45,6 @@ final class ToolInitCommands
                     return $this->tool()->value;
                 }
             },
-            WindmillInitCommand::class => new class($tool) extends WindmillInitCommand {},
             StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
             LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
             GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
@@ -82,7 +80,6 @@ final class ToolInitCommands
             ClusterTool::SENDREC => SendrecInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
             ClusterTool::ERPNEXT => ErpnextInitCommand::class,
-            ClusterTool::WINDMILL => WindmillInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),
         };

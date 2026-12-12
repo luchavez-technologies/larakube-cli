@@ -47,17 +47,17 @@ test('tool:update needs exactly one of --tool or --all', function (string $argum
     $this->artisan("tool:update --context=test {$arguments}")
         ->assertExitCode(1)
         ->expectsOutputToContain('Pass either --tool=NAME or --all.');
-})->with(['neither' => [''], 'both' => ['--all --tool=windmill']]);
+})->with(['neither' => [''], 'both' => ['--all --tool=grafana']]);
 
 test('--all re-runs every instance that is behind with the options it was installed with, and skips current ones', function (): void {
     Process::fake(toolUpdateFakes(
         [
             ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
-            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
         [
             toolUpdateWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
-            toolUpdateWorkload('windmill', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::WINDMILL)]),
+            toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)]),
         ],
     ));
 
@@ -98,31 +98,31 @@ test('a public untracked install is not made VPN-only', function (): void {
 
 test('--tool re-applies even an up-to-date instance, to repair drift', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
-        [toolUpdateWorkload('windmill', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::WINDMILL)])],
+        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)])],
     ));
 
-    $results = toolUpdateDryRun($this, '--tool=windmill');
+    $results = toolUpdateDryRun($this, '--tool=grafana');
 
     expect($results[0]['was'])->toBe('current')
-        ->and($results[0]['command'])->toContain('--tool=windmill --domain=jobs.example.com');
+        ->and($results[0]['command'])->toContain('--tool=grafana --domain=jobs.example.com');
 });
 
 test('--tool refuses to guess between instances', function (): void {
     Process::fake(toolUpdateFakes([
-        ['tool' => 'windmill', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
-        ['tool' => 'windmill', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
+        ['tool' => 'outline', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
+        ['tool' => 'outline', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
     ]));
 
-    $this->artisan('tool:update --context=test --tool=windmill')
+    $this->artisan('tool:update --context=test --tool=outline')
         ->assertExitCode(1)
         ->expectsOutputToContain('Pick one with --domain=');
 });
 
 test('--all with nothing behind says so and runs nothing', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
-        [toolUpdateWorkload('windmill', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::WINDMILL)])],
+        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)])],
     ));
 
     $this->artisan('tool:update --context=test --all')
@@ -134,9 +134,9 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
     Process::fake(toolUpdateFakes(
         [
             ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('windmill', 'jobs-example-com')],
+        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
     ));
 
     // A stand-in tool:init: Outline throws the way a missing --admin-email did live.
@@ -164,19 +164,19 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
 
     $results = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($stub->ran)->toBe(['outline', 'windmill'])
+    expect($stub->ran)->toBe(['grafana', 'outline'])
         ->and($results['outline']['outcome'])->toBe('failed')
         ->and($results['outline']['error'])->toContain('admin-email')
-        ->and($results['windmill']['outcome'])->toBe('updated');
+        ->and($results['grafana']['outcome'])->toBe('updated');
 });
 
 test('each instance gets a start line and a closing line, which Desktop reads for per-app progress', function (): void {
     Process::fake(toolUpdateFakes(
         [
             ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('windmill', 'jobs-example-com')],
+        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
     ));
 
     app(Illuminate\Contracts\Console\Kernel::class)->registerCommand(new class extends Illuminate\Console\Command
@@ -196,8 +196,8 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
     $this->artisan('tool:update --context=test --all')
         ->expectsOutputToContain('Updating Outline (notes.example.com)...')
         ->expectsOutputToContain('Update failed: Outline (notes.example.com): Missing required --admin-email')
-        ->expectsOutputToContain('Updating Windmill (jobs.example.com)...')
-        ->expectsOutputToContain('Updated Windmill (jobs.example.com).');
+        ->expectsOutputToContain('Updating Grafana (jobs.example.com)...')
+        ->expectsOutputToContain('Updated Grafana (jobs.example.com).');
 });
 
 function toolUpdatePausedWorkload(string $tool, string $instance): array

@@ -26,11 +26,11 @@ function toolProxyCluster(?array &$annotations, bool $vpnOnly = false, bool $dns
                 return Process::result(output: 'annotated');
             })(),
             str_contains($cmd, 'get ingress -n larakube-shared -o json') => Process::result(output: (string) json_encode(['items' => [[
-                'metadata' => ['name' => 'windmill-jobs-example-com', 'namespace' => 'larakube-shared'],
+                'metadata' => ['name' => 'grafana-jobs-example-com', 'namespace' => 'larakube-shared'],
                 'spec' => ['rules' => [['host' => 'jobs.example.com']]],
             ]]])),
-            str_contains($cmd, 'get ingress/windmill-jobs-example-com') => Process::result(output: (string) json_encode([
-                'metadata' => ['name' => 'windmill-jobs-example-com', 'annotations' => $vpnOnly
+            str_contains($cmd, 'get ingress/grafana-jobs-example-com') => Process::result(output: (string) json_encode([
+                'metadata' => ['name' => 'grafana-jobs-example-com', 'annotations' => $vpnOnly
                     ? ['traefik.ingress.kubernetes.io/router.middlewares' => 'larakube-shared-flow-vpn-only-jobs-example-com@kubernetescrd']
                     : []],
             ])),
@@ -52,7 +52,7 @@ function toolProxyCluster(?array &$annotations, bool $vpnOnly = false, bool $dns
 function toolProxyRegistry(?bool $proxied = null): FakeToolRegistry
 {
     return FakeToolRegistry::install([array_filter([
-        'tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'proxied' => $proxied,
+        'tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'proxied' => $proxied,
     ], fn ($value) => $value !== null)]);
 }
 
@@ -67,8 +67,8 @@ test('tool:proxy annotates the instance\'s Ingress and remembers it', function (
     $this->artisan('tool:proxy production --domain=jobs.example.com --context=ctx')->assertExitCode(0);
 
     expect($annotations)->toHaveCount(1)
-        ->and($annotations[0])->toContain('annotate ingress windmill-jobs-example-com -n larakube-shared external-dns.alpha.kubernetes.io/cloudflare-proxied=true --overwrite')
-        ->and($registry->entryForHost(App\Enums\ClusterTool::WINDMILL, 'jobs.example.com')['proxied'])->toBeTrue();
+        ->and($annotations[0])->toContain('annotate ingress grafana-jobs-example-com -n larakube-shared external-dns.alpha.kubernetes.io/cloudflare-proxied=true --overwrite')
+        ->and($registry->entryForHost(App\Enums\ClusterTool::GRAFANA, 'jobs.example.com')['proxied'])->toBeTrue();
 });
 
 test('tool:unproxy removes the annotation and remembers DNS-only', function (): void {
@@ -78,7 +78,7 @@ test('tool:unproxy removes the annotation and remembers DNS-only', function (): 
     $this->artisan('tool:unproxy production --domain=jobs.example.com --context=ctx')->assertExitCode(0);
 
     expect($annotations[0])->toContain('external-dns.alpha.kubernetes.io/cloudflare-proxied- --overwrite')
-        ->and($registry->entryForHost(App\Enums\ClusterTool::WINDMILL, 'jobs.example.com')['proxied'])->toBeFalse();
+        ->and($registry->entryForHost(App\Enums\ClusterTool::GRAFANA, 'jobs.example.com')['proxied'])->toBeFalse();
 });
 
 test('tool:proxy runs the same checks as --proxied and changes nothing when they fail', function (): void {
@@ -113,12 +113,12 @@ test('re-running {tool}:init without --proxied keeps the remembered choice', fun
     toolProxyCluster($annotations);
     toolProxyRegistry(proxied: true);
 
-    $command = App\Services\Tools\ToolInitCommands::for(App\Enums\ClusterTool::WINDMILL);
+    $command = App\Services\Tools\ToolInitCommands::for(App\Enums\ClusterTool::GRAFANA);
     $input = new Symfony\Component\Console\Input\ArrayInput([], $command->getDefinition());
     $command->setInput($input);
     $command->setOutput(new Illuminate\Console\OutputStyle($input, new Symfony\Component\Console\Output\BufferedOutput));
 
-    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, App\Enums\ClusterTool::WINDMILL, 'production', 'kubectl', 'jobs.example.com');
+    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, App\Enums\ClusterTool::GRAFANA, 'production', 'kubectl', 'jobs.example.com');
 
     expect($command->resolveProxied(false))->toBeTrue();
 });

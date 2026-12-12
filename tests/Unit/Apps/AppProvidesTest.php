@@ -14,7 +14,7 @@ function providesValidate(string $yaml): array
 test('a package may declare a container registry and a git forge it provides', function (): void {
     $spec = AppSpec::fromYaml(providesForgeSpec());
 
-    expect(array_filter(providesValidate(providesForgeSpec()), fn (string $e): bool => str_contains($e, 'provides')))->toBe([])
+    expect(array_filter(providesValidate(providesForgeSpec()), fn (string $e): bool => str_contains($e, 'provides')))->toBeEmpty()
         ->and($spec->provides('container_registry')['username'])->toBe('larakube-registry')
         ->and($spec->provides('git_forge')['api'])->toBe('forgejo')
         ->and($spec->provides('chat'))->toBeNull();
@@ -44,7 +44,7 @@ test('providing() finds the installed apps that declare a capability, only the o
 
     expect(array_map(fn ($app) => $app->host(), $apps->providing('kubectl', 'git_forge')))->toBe(['git.example.com'])
         ->and($apps->providing('kubectl', 'container_registry', 'git.example.com'))->toHaveCount(1)
-        ->and($apps->providing('kubectl', 'container_registry', 'other.example.com'))->toBe([]);
+        ->and($apps->providing('kubectl', 'container_registry', 'other.example.com'))->toBeEmpty();
 });
 
 test('RegistryLogin reads the declared username and the password from the providing app\'s credentials Secret', function (): void {

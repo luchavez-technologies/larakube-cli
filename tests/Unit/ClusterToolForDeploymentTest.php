@@ -23,15 +23,15 @@ test('the longest component name wins, so a WORKER is not mistaken for its prima
 });
 
 test('resolves an instance-suffixed Deployment to its base component', function (): void {
-    $match = ClusterTool::forDeployment('windmill-blog-example-com');
-    expect($match['tool'])->toBe(ClusterTool::WINDMILL)
+    $match = ClusterTool::forDeployment('outline-blog-example-com');
+    expect($match['tool'])->toBe(ClusterTool::OUTLINE)
         ->and($match['component']->key)->toBe('app');
 });
 
 test('checks every engine variant, not just the default', function (): void {
-    // A windmill instance must resolve to its own identity.
-    $match = ClusterTool::forDeployment('windmill-flow-example-com');
-    expect($match['tool'])->toBe(ClusterTool::WINDMILL);
+    // A outline instance must resolve to its own identity.
+    $match = ClusterTool::forDeployment('outline-flow-example-com');
+    expect($match['tool'])->toBe(ClusterTool::OUTLINE);
 });
 
 test('returns null for an unmanaged Deployment — the exclusion mechanism itself', function (): void {

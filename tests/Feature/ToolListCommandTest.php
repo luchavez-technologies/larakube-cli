@@ -203,7 +203,7 @@ test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, 
 test('tool:list --registry-only answers from the registry alone, with no live probes, and marks rows unverified', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'windmill', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
+            ['tool' => 'outline', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
         ]))),
         // Stalwart is live on the cluster but unregistered: only the full check may find it.
         '*deployment stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart'),
@@ -213,10 +213,10 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
     expect(Artisan::call('tool:list local --registry-only --json'))->toBe(0);
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($rows['windmill']['installed'])->toBeTrue()
-        ->and($rows['windmill']['host'])->toBe('pocket.example.com')
-        ->and($rows['windmill']['verified'])->toBeFalse()
-        ->and($rows['windmill']['meet'])->toBe('unverified')
+    expect($rows['outline']['installed'])->toBeTrue()
+        ->and($rows['outline']['host'])->toBe('pocket.example.com')
+        ->and($rows['outline']['verified'])->toBeFalse()
+        ->and($rows['outline']['meet'])->toBe('unverified')
         ->and($rows['stalwart']['installed'])->toBeFalse()
         ->and($rows['stalwart']['verified'])->toBeFalse()
         ->and($rows['stalwart']['sso'])->toBe('unverified');
@@ -497,12 +497,12 @@ test('tool:list prunes ghost engine entries sharing the same host when its deplo
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'windmill', 'instance' => 'jobs-luchtech-dev', 'host' => 'jobs.luchtech.dev'],
+                ['tool' => 'outline', 'instance' => 'jobs-luchtech-dev', 'host' => 'jobs.luchtech.dev'],
                 ['tool' => 'forgejo', 'instance' => '', 'host' => 'jobs.luchtech.dev'],
             ])),
         ),
-        // Only windmill is deployed
-        '*get deployment -n larakube-shared*' => Process::result(output: 'windmill-jobs-luchtech-dev'),
+        // Only outline is deployed
+        '*get deployment -n larakube-shared*' => Process::result(output: 'outline-jobs-luchtech-dev'),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -512,9 +512,9 @@ test('tool:list prunes ghost engine entries sharing the same host when its deplo
 
     expect($exit)->toBe(0);
 
-    $windmillRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'windmill' && $r['installed']));
-    expect($windmillRows)->toHaveCount(1)
-        ->and($windmillRows[0]['host'])->toBe('jobs.luchtech.dev');
+    $outlineRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'outline' && $r['installed']));
+    expect($outlineRows)->toHaveCount(1)
+        ->and($outlineRows[0]['host'])->toBe('jobs.luchtech.dev');
 
     $forgejoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'forgejo' && $r['installed']));
     expect($forgejoRows)->toBeEmpty();
@@ -524,12 +524,12 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'windmill', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
-                ['tool' => 'windmill', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
-                ['tool' => 'windmill', 'instance' => null, 'host' => null],
+                ['tool' => 'outline', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
+                ['tool' => 'outline', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
+                ['tool' => 'outline', 'instance' => null, 'host' => null],
             ])),
         ),
-        '*get deployment -n larakube-shared*' => Process::result(output: "windmill-pocket-test-1\nwindmill-pocket-test-2"),
+        '*get deployment -n larakube-shared*' => Process::result(output: "outline-pocket-test-1\noutline-pocket-test-2"),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -539,10 +539,10 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
 
     expect($exit)->toBe(0);
 
-    $windmillRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'windmill' && $r['installed']));
-    expect($windmillRows)->toHaveCount(2)
-        ->and(array_column($windmillRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
-        ->and(array_column($windmillRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
+    $outlineRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'outline' && $r['installed']));
+    expect($outlineRows)->toHaveCount(2)
+        ->and(array_column($outlineRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
+        ->and(array_column($outlineRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
 });
 
 test('every tool row carries the fields its install form asks, installed or not', function (): void {
@@ -557,7 +557,7 @@ test('every tool row carries the fields its install form asks, installed or not'
         ->and($outline->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'proxied'])
         ->and($outline['adminEmail']['flag'])->toBe('--admin-email=')
         ->and(collect($rows['grafana']['initFields'])->pluck('key')->all())->toContain('noLogs', 'withTraces', 'noPlex')
-        ->and(collect($rows['windmill']['initFields'])->pluck('key')->all())->not->toContain('adminEmail');
+        ->and(collect($rows['grafana']['initFields'])->pluck('key')->all())->not->toContain('adminEmail');
 
     foreach ($rows as $row) {
         expect($row['initFields'])->toBeArray()->each->toHaveKeys(['key', 'type', 'label', 'flag']);
@@ -592,13 +592,13 @@ test('an installed tool row names what the instance holds on the Commons', funct
 test('a --no-plex instance never reports a Commons tenant, even though the tool itself can join one', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'windmill', 'instance' => 'windmill-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'windmill-lite.larakube.app', 'noPlex' => true],
+            ['tool' => 'outline', 'instance' => 'outline-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'outline-lite.larakube.app', 'noPlex' => true],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'windmill');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'outline');
 
     expect($row['commons'])->toBe(['databases' => [], 'redis' => [], 'buckets' => []]);
 });
@@ -614,7 +614,7 @@ test('app:list command alias executes identically to tool:list', function (): vo
 
     expect($exit)->toBe(0)
         ->and($output)->toBeArray()
-        ->and(collect($output)->pluck('tool'))->toContain('outline', 'windmill');
+        ->and(collect($output)->pluck('tool'))->toContain('outline', 'grafana');
 });
 
 test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (): void {
@@ -631,7 +631,7 @@ test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (
 
     expect($exit)->toBe(0);
     $matrixRow = collect($output)->firstWhere('tool', 'matrix');
-    $pocketRow = collect($output)->firstWhere('tool', 'windmill');
+    $pocketRow = collect($output)->firstWhere('tool', 'outline');
 
     expect($matrixRow['meet'])->toBe('wired')
         ->and($pocketRow['meet'])->toBe('N/A');
@@ -640,13 +640,13 @@ test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (
 test('tool:list reports a row paused when its Deployment is scaled to zero with the pause-replicas annotation', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'windmill', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'outline', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'outline', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'windmill-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
-                ['metadata' => ['name' => 'windmill-data-example-com'], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'outline-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
+                ['metadata' => ['name' => 'outline-data-example-com'], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -656,10 +656,10 @@ test('tool:list reports a row paused when its Deployment is scaled to zero with 
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $windmillRow = collect($output)->firstWhere('tool', 'windmill');
+    $outlineRow = collect($output)->firstWhere('tool', 'outline');
     $dataRow = collect($output)->firstWhere('instance', 'data-example-com');
 
-    expect($windmillRow['paused'])->toBeTrue()
+    expect($outlineRow['paused'])->toBeTrue()
         ->and($dataRow['paused'])->toBeFalse();
 });
 
@@ -667,11 +667,11 @@ test('tool:list does not report a running Deployment paused just because a stale
     // Paused means scaled to zero; a marker on a running Deployment doesn't make it paused.
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'outline', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'windmill-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'outline-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -679,13 +679,13 @@ test('tool:list does not report a running Deployment paused just because a stale
 
     Artisan::call('tool:list local --json');
 
-    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'windmill')['paused'])->toBeFalse();
+    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'outline')['paused'])->toBeFalse();
 });
 
 test('tool:list --registry-only never reports paused (unverified)', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'outline', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
@@ -694,7 +694,7 @@ test('tool:list --registry-only never reports paused (unverified)', function ():
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and(collect($output)->firstWhere('tool', 'windmill')['paused'])->toBeFalse();
+        ->and(collect($output)->firstWhere('tool', 'outline')['paused'])->toBeFalse();
 });
 
 test('tool:list lists each kind of wiring resource once per namespace, not once per app and feature', function (): void {

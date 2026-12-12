@@ -44,7 +44,7 @@ function gitReader(): object
 }
 
 test('gitAccess is null when no installed app provides a git forge', function (): void {
-    FakeToolRegistry::install([['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']]);
+    FakeToolRegistry::install([['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']]);
     Process::fake(['*' => '']);
 
     expect(gitReader()->access('production', null))->toBeNull();

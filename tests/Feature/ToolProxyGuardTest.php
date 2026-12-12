@@ -14,9 +14,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
 /**
  * `{tool}:init --proxied` gets cloud:proxy's checks before anything deploys,
  * and tools that can't sit behind Cloudflare refuse it. Exercised through
- * tool:init --tool=windmill, which has both --proxied and --vpn-only like most tools.
+ * tool:init --tool=grafana, which has both --proxied and --vpn-only like most tools.
  */
-function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::WINDMILL): object
+function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::GRAFANA): object
 {
     $command = App\Services\Tools\ToolInitCommands::for($tool);
     $input = new ArrayInput($options, $command->getDefinition());
@@ -46,7 +46,7 @@ function proxyGuardCluster(bool $dnsChallenge = true, string $sslMode = 'strict'
     ]);
 }
 
-function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::WINDMILL): void
+function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::GRAFANA): void
 {
     (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, $tool, 'production', 'kubectl', $host);
 }
@@ -103,16 +103,6 @@ test('local installs are never checked or proxied', function (): void {
 
     expect($command->resolveProxied(true))->toBeFalse();
     Process::assertNothingRan();
-});
-
-test('a tool whose proxy is on by default falls back to DNS-only instead of failing', function (): void {
-    proxyGuardCluster(dnsChallenge: false);
-    // No --proxied on the command line: Windmill's default of 1 applies.
-    $command = proxyGuardCommand([], ClusterTool::WINDMILL);
-
-    guardProxy($command, 'blog.example.com', ClusterTool::WINDMILL);
-
-    expect($command->resolveProxied(false))->toBeFalse();
 });
 
 test('a token that cannot read the zone\'s SSL mode still passes the guard (warning only, never a refusal)', function (): void {

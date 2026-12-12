@@ -409,7 +409,7 @@ function providesInstallForge(string $host = 'git.example.com', string $instance
 {
     Tests\Support\FakeToolRegistry::install([
         ['tool' => 'forge', 'instance' => $instance, 'host' => $host, 'namespace' => 'larakube-shared', 'spec_configmap' => "forge-app-spec-{$instance}"],
-        ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+        ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
     ]);
 }
 

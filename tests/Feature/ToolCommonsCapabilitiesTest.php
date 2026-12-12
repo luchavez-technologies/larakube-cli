@@ -51,6 +51,6 @@ test('plexDatabases excludes sqlite while supportsSqlite accurately reflects sta
     expect(ClusterTool::GRAFANA->plexDatabases())->toBe(['postgresql', 'mysql'])
         ->and(ClusterTool::GRAFANA->supportsSqlite())->toBeTrue()
         ->and(ClusterTool::GRAFANA->supportsNoPlex())->toBeTrue()
-        ->and(ClusterTool::WINDMILL->plexDatabases())->toBe(['postgresql'])
-        ->and(ClusterTool::WINDMILL->supportsSqlite())->toBeFalse();
+        ->and(ClusterTool::ZITADEL->plexDatabases())->toBe(['postgresql'])
+        ->and(ClusterTool::ZITADEL->supportsSqlite())->toBeFalse();
 });

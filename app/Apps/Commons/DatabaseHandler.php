@@ -3,12 +3,14 @@
 namespace App\Apps\Commons;
 
 use App\Enums\DatabaseDriver;
+use App\Services\Kubectl;
 use App\Services\Databases\DatabaseLogin;
 use App\Services\Databases\DatabaseLogins;
 use App\Services\Databases\LoginDelivery;
 use App\Services\Databases\LoginResult;
 use App\Services\PlexService;
 use Closure;
+use RuntimeException;
 
 /**
  * A database of its own and a login of its own on the Commons Postgres, MySQL or MariaDB, through
@@ -49,6 +51,7 @@ final class DatabaseHandler implements CommonsHandler
         }
 
         $request->plex->registerTenantDatabase($tenant, $driver);
+        $this->grantRoles($request, $driver, $tenant);
 
         return [
             'source' => 'commons',
@@ -61,5 +64,41 @@ final class DatabaseHandler implements CommonsHandler
             'password_secret_name' => $secret,
             'password_secret_key' => $passwordKey,
         ];
+    }
+
+    /**
+     * `requires.database.roles`: shared Postgres roles some apps' own migrations expect (Windmill's
+     * windmill_admin and windmill_user). Each is created without login when missing and granted to
+     * the app's login. A role that can log in is never granted, so no package can be handed another
+     * tenant's login; the validator already limits names to `<slug>_…`.
+     */
+    private function grantRoles(CommonsRequest $request, DatabaseDriver $driver, string $tenant): void
+    {
+        $roles = (array) ($request->spec->requires[$request->key]['roles'] ?? []);
+        if ($roles === []) {
+            return;
+        }
+        if ($driver !== DatabaseDriver::POSTGRESQL) {
+            throw new RuntimeException("requires.{$request->key}.roles needs Postgres; the Commons chose {$driver->getLabel()}.");
+        }
+
+        $sql = [];
+        foreach ($roles as $role) {
+            $role = (string) $role;
+            $sql[] = "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{$role}') THEN CREATE ROLE \"{$role}\" NOLOGIN; END IF; "
+                ."IF (SELECT rolcanlogin OR rolsuper FROM pg_roles WHERE rolname = '{$role}') THEN RAISE EXCEPTION 'role {$role} can log in, so it is not granted'; END IF; END \$\$;";
+            $sql[] = "GRANT \"{$role}\" TO \"{$tenant}\";";
+        }
+
+        $result = Kubectl::fromPrefix($request->plex->kubectl())->exec(
+            PlexService::NAMESPACE,
+            'deploy/'.$driver->value,
+            ['sh', '-c', $driver->commonsAdminClient()],
+            stdin: implode("\n", $sql),
+        );
+
+        if (! $result->ok) {
+            throw new RuntimeException('Granting the Postgres roles '.implode(', ', $roles)." to '{$tenant}' failed: ".trim($result->error ?: $result->output));
+        }
     }
 }

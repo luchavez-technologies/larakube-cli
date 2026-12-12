@@ -10,8 +10,8 @@ test('Plex Commons and every Cluster Tool resolve to a template app, by slug and
     expect(TemplateApp::find('plex')?->folder)->toBe('plex')
         ->and(TemplateApp::find('plex')?->tool)->toBeNull()
         ->and(TemplateApp::forFolder('plex')?->slug)->toBe('plex')
-        ->and(TemplateApp::find('windmill')?->tool)->toBe(ClusterTool::WINDMILL)
-        ->and(TemplateApp::forFolder('windmill')?->slug)->toBe('windmill')
+        ->and(TemplateApp::find('grafana')?->tool)->toBe(ClusterTool::GRAFANA)
+        ->and(TemplateApp::forFolder('grafana')?->slug)->toBe('grafana')
         ->and(TemplateApp::find('nope'))->toBeNull();
 });
 
@@ -43,7 +43,7 @@ test('Cluster Tool release manifests emit cpu_request and memory_request matchin
     expect($services)->not->toBeEmpty()
         ->and($sumCpu)->toBe($measured['cpu_millicores'])
         ->and($sumMemMi)->toBe((int) ceil($measured['memory_bytes'] / 1_048_576));
-})->with(['windmill', 'windmill']);
+})->with(['grafana', 'grafana']);
 
 test('Cluster Tool release manifests include Cloud-safe install options schema', function (): void {
     $digests = Mockery::mock(ImageDigestResolver::class);

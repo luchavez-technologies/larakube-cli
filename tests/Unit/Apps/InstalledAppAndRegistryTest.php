@@ -7,7 +7,7 @@ use Tests\Support\FakeToolRegistry;
 
 test('ToolRegistry manages data app rows by slug alongside built-in ClusterTool rows', function (): void {
     $registry = FakeToolRegistry::install([
-        ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+        ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
     ]);
 
     expect($registry->registerSlug('custom-hermes', [
@@ -18,18 +18,18 @@ test('ToolRegistry manages data app rows by slug alongside built-in ClusterTool 
         'spec_configmap' => 'custom-hermes-app-spec-hermes-example-com',
     ], 'hermes-example-com'))->toBeTrue()
         ->and($registry->hasSlug('custom-hermes', 'hermes-example-com'))->toBeTrue()
-        ->and($registry->hasSlug('windmill', 'jobs-example-com'))->toBeTrue()
-        ->and($registry->has(ClusterTool::WINDMILL, 'jobs-example-com'))->toBeTrue()
+        ->and($registry->hasSlug('grafana', 'jobs-example-com'))->toBeTrue()
+        ->and($registry->has(ClusterTool::GRAFANA, 'jobs-example-com'))->toBeTrue()
         ->and($registry->entriesBySlug('custom-hermes'))->toHaveCount(1)
         ->and($registry->entryBySlug('custom-hermes')['version'])->toBe('1.0.0')
         ->and($registry->unregisterSlug('custom-hermes', 'hermes-example-com'))->toBeTrue()
         ->and($registry->hasSlug('custom-hermes'))->toBeFalse()
-        ->and($registry->has(ClusterTool::WINDMILL, 'jobs-example-com'))->toBeTrue();
+        ->and($registry->has(ClusterTool::GRAFANA, 'jobs-example-com'))->toBeTrue();
 });
 
 test('InstalledApp provides uniform metadata across built-in and data apps', function (): void {
-    $builtIn = InstalledApp::fromClusterTool(ClusterTool::WINDMILL, [
-        'tool' => 'windmill',
+    $builtIn = InstalledApp::fromClusterTool(ClusterTool::GRAFANA, [
+        'tool' => 'grafana',
         'instance' => 'jobs-example-com',
         'host' => 'jobs.example.com',
     ]);
@@ -69,8 +69,8 @@ YAML);
 
     expect($builtIn->isBuiltIn())->toBeTrue()
         ->and($builtIn->isDataApp())->toBeFalse()
-        ->and($builtIn->slug())->toBe('windmill')
-        ->and($builtIn->deploymentName())->toBe('windmill-jobs-example-com')
+        ->and($builtIn->slug())->toBe('grafana')
+        ->and($builtIn->deploymentName())->toBe('grafana-jobs-example-com')
         ->and($builtIn->namespace())->toBe('larakube-shared')
         ->and($dataApp->isDataApp())->toBeTrue()
         ->and($dataApp->isBuiltIn())->toBeFalse()

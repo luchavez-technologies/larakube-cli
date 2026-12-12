@@ -47,7 +47,7 @@ test('cloud:apps:pause scales the app to zero via tool:pause and emits json', fu
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
+        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
     ]]);
 
     $calls = [];
@@ -79,15 +79,15 @@ test('cloud:apps:pause scales the app to zero via tool:pause and emits json', fu
     expect($exit)->toBe(0)
         ->and($result)->toBe(['success' => true, 'host' => 'jobs.example.com', 'error' => null])
         ->and($calls)->toHaveCount(2)
-        ->and($calls[0])->toContain('annotate deployment windmill-jobs-example-com -n larakube-shared larakube.app/paused-replicas=')
-        ->and($calls[1])->toContain('scale deployment/windmill-jobs-example-com -n larakube-shared --replicas=0');
+        ->and($calls[0])->toContain('annotate deployment stalwart-jobs-example-com -n larakube-shared larakube.app/paused-replicas=')
+        ->and($calls[1])->toContain('scale deployment/stalwart-jobs-example-com -n larakube-shared --replicas=0');
 });
 
 test('cloud:apps:resume restores the app via tool:resume and emits json', function (): void {
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
+        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
     ]]);
 
     $calls = [];
@@ -120,15 +120,15 @@ test('cloud:apps:resume restores the app via tool:resume and emits json', functi
     expect($exit)->toBe(0)
         ->and($result)->toBe(['success' => true, 'host' => 'jobs.example.com', 'error' => null])
         ->and($calls)->toHaveCount(2)
-        ->and($calls[0])->toContain('scale deployment/windmill-jobs-example-com -n larakube-shared --replicas=2')
-        ->and($calls[1])->toContain('annotate deployment windmill-jobs-example-com -n larakube-shared larakube.app/paused-replicas-');
+        ->and($calls[0])->toContain('scale deployment/stalwart-jobs-example-com -n larakube-shared --replicas=2')
+        ->and($calls[1])->toContain('annotate deployment stalwart-jobs-example-com -n larakube-shared larakube.app/paused-replicas-');
 });
 
 test('cloud:apps:pause returns failure json when the tool is not registered', function (): void {
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'windmill', 'instance' => 'other-example-com', 'host' => 'other.example.com',
+        'tool' => 'stalwart', 'instance' => 'other-example-com', 'host' => 'other.example.com',
     ]]);
 
     Process::preventStrayProcesses();

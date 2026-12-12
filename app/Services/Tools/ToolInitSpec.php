@@ -192,14 +192,6 @@ final class ToolInitSpec
                 InitOption::force(),
                 InitOption::proxied(),
             ],
-            ClusterTool::WINDMILL => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Windmill (example.com → prefix.example.com)'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons and use local storage'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::ZITADEL => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Zitadel (example.com → prefix.example.com)'),
@@ -261,7 +253,6 @@ final class ToolInitSpec
             ClusterTool::SENDREC => 'Deploy the Sendrec async video platform stack into larakube-shared',
             ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
             ClusterTool::ERPNEXT => 'Deploy ERPNext (open-source accounting & ERP) into larakube-shared',
-            ClusterTool::WINDMILL => 'Deploy the Windmill developer workflow platform into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',
         };

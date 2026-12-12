@@ -214,9 +214,8 @@ class PlexShowCommand extends Command
                 // getLabel() is a verbose "Product (category tagline)" string meant
                 // for a catalog listing — brandName()/tagline() (same pair tool:list
                 // --json already sends) are what a compact UI needs. canonicalTool()
-                // resolves a legacy category case (GIT, NOTES, ...) to its real
-                // product (FORGEJO, OUTLINE, ...); WINDMILL is its own case, so no
-                // engine hint is needed for it either.
+                // resolves a legacy category case (NOTES, ...) to its real
+                // product (OUTLINE, ...).
                 'clusterTool' => $tool !== null ? [
                     'tool' => $tool->value,
                     'name' => $tool->canonicalTool()->brandName(),

@@ -505,3 +505,42 @@ YAML]);
         ->and($yaml)->toContain('args: []')
         ->and($yaml)->not->toContain('emptyDir: []');
 });
+
+test('a host path can send its traffic to another Service port', function (): void {
+    $digest = 'sha256:'.str_repeat('d', 64);
+    $spec = makeRendererTestApp(<<<YAML
+schema: 1
+name: PathPorts
+slug: pathports
+version: 1.0.0
+category: productivity
+description: Path ports
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+    digest: {$digest}
+hosts:
+  - prefix: app
+    port: 80
+    paths:
+      - /
+      - { path: /ws/, port: 3001 }
+manifests:
+  - file: manifests/app.yaml
+YAML, ['manifests/app.yaml' => <<<'YAML'
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${name}
+spec:
+  ports:
+    - port: 80
+YAML]);
+
+    $rendered = app(ManifestRenderer::class)->render($spec, new RenderContext(host: 'app.example.com', instance: 'app-example-com'));
+    $ingress = array_values(array_filter($rendered->documents, fn (array $doc): bool => $doc['kind'] === 'Ingress'))[0];
+
+    expect(array_map(fn (array $p): array => [$p['path'], $p['backend']['service']['port']['number']], $ingress['spec']['rules'][0]['http']['paths']))
+        ->toBe([['/', 80], ['/ws/', 3001]]);
+});

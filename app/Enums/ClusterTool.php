@@ -27,7 +27,6 @@ use App\Data\ToolSetting;
 use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
-use App\Tools\Windmill;
 use App\Vendors\DashboardTool;
 use App\Vendors\DnsTool;
 use App\Vendors\ErpnextTool;
@@ -72,7 +71,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::WINDMILL => new Windmill,
             self::MATRIX => ChatTool::MATRIX,
             self::PENPOT => DesignTool::PENPOT,
             self::STALWART => new MailTool,
@@ -96,7 +94,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function getLabel(): string
     {
         return match ($this) {
-            self::WINDMILL => 'Windmill (Developer Workflow Platform)',
             self::MATRIX => 'Matrix (Synapse + Element)',
             self::LIVEKIT => 'LiveKit (WebRTC Meetings)',
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
@@ -129,7 +126,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function icon(): string
     {
         return match ($this) {
-            self::WINDMILL => '💨',
             self::MATRIX => '💬',
             self::LIVEKIT => '🎥',
             self::OPENBAO => '🔒',
@@ -158,7 +154,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function brandName(): string
     {
         return match ($this) {
-            self::WINDMILL => 'Windmill',
             self::MATRIX => 'Matrix',
             self::LIVEKIT => 'LiveKit',
             self::OPENBAO => 'OpenBao',
@@ -206,7 +201,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function service(): ?SharedClusterService
     {
         return match ($this) {
-            self::WINDMILL => SharedClusterService::WINDMILL,
             self::MATRIX => SharedClusterService::CHAT,
             self::LIVEKIT => SharedClusterService::MEET,
             self::OPENBAO => SharedClusterService::SECRETS,
@@ -530,7 +524,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX, self::OCIS,
-            self::WINDMILL,
             self::ZITADEL,
             self::GRAFANA, self::NETBIRD => true,
             default => false,
@@ -584,7 +577,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function legacyCategoryPrefix(): ?string
     {
         return match ($this) {
-            self::WINDMILL => null,
             self::MATRIX => 'chat',
             self::LIVEKIT => 'meet',
             self::OPENBAO => 'secrets',
@@ -623,7 +615,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function tagline(): string
     {
         return match ($this->canonicalTool()) {
-            self::WINDMILL => 'Developer Workflow Engine',
             self::MATRIX => 'Decentralized Team Chat',
             self::LIVEKIT => 'WebRTC Video Meetings',
             self::OPENBAO => 'Secrets Vault & Encryption',
@@ -671,7 +662,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function categories(): array
     {
         return match ($this->canonicalTool()) {
-            self::WINDMILL => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND],
             self::MATRIX => [ToolCategory::COMMUNICATION],
             self::LIVEKIT => [ToolCategory::COMMUNICATION],
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
@@ -710,13 +700,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::WINDMILL => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
             self::OUTLINE => [
                 'databases' => ['postgresql'],
                 'cache' => ['redis'],
@@ -1304,7 +1287,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OUTLINE,
             self::PENPOT, self::DOCUMENSO,
-            self::WINDMILL,
             self::ERPNEXT,
             self::SENDREC,
             self::OCIS => true,
@@ -1598,7 +1580,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA, self::OUTLINE,
-            self::WINDMILL, self::DOCUMENSO,
+            self::DOCUMENSO,
             self::HEADLAMP,
             self::ERPNEXT,
             self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
@@ -1825,7 +1807,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     // Canonical Individual Tool Cases
-    case WINDMILL = 'windmill';
     case MATRIX = 'matrix';
     case LIVEKIT = 'livekit';
     case OPENBAO = 'openbao';

@@ -102,10 +102,10 @@ test('proxied is a checkbox, not a bare text field', function (): void {
 
 test('proxied defaults to off for local clusters', function (): void {
     $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE, isLocal: true))->keyBy('key')['proxied'];
-    $windmill = collect(ToolInitSpec::fields(ClusterTool::WINDMILL, isLocal: true))->keyBy('key')['proxied'];
+    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA, isLocal: true))->keyBy('key')['proxied'];
 
     expect($outline['default'])->toBeFalse()
-        ->and($windmill['default'])->toBeFalse();
+        ->and($grafana['default'])->toBeFalse();
 });
 
 test('an option builds the signature fragment the init commands use', function (): void {

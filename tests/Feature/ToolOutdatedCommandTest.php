@@ -30,12 +30,12 @@ function toolOutdatedWorkload(string $tool, string $instance, array $annotations
 test('tool:outdated tells current, outdated and never-stamped instances apart', function (): void {
     Process::fake(toolOutdatedFakes(
         [
-            ['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
             ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
             ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ],
         [
-            toolOutdatedWorkload('windmill', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::WINDMILL)], 'ghcr.io/windmill-labs/windmill:1.770.0'),
+            toolOutdatedWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)], 'grafana/grafana:10.4.2'),
             toolOutdatedWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
             // Outline still carries no stamp: installed before revisions existed.
             toolOutdatedWorkload('outline', 'notes-example-com'),
@@ -47,14 +47,14 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
     $decoded = json_decode(Artisan::output(), true);
     $rows = collect($decoded)->keyBy('tool');
 
-    expect($rows['windmill']['status'])->toBe('current')
-        ->and($rows['windmill']['images'])->toBe(['ghcr.io/windmill-labs/windmill:1.770.0'])
+    expect($rows['grafana']['status'])->toBe('current')
+        ->and($rows['grafana']['images'])->toBe(['grafana/grafana:10.4.2'])
         ->and($rows['headlamp']['status'])->toBe('outdated')
         ->and($rows['headlamp']['installedRevision'])->toBe('aaaaaaaaaaaa')
         ->and($rows['headlamp']['installOptions'])->toBe(['vpn-only' => true])
         ->and($rows['outline']['status'])->toBe('unstamped')
         // Worst first, so the table leads with what needs attention.
-        ->and(array_column($decoded, 'tool'))->toBe(['outline', 'headlamp', 'windmill']);
+        ->and(array_column($decoded, 'tool'))->toBe(['outline', 'headlamp', 'grafana']);
 });
 
 test('tool:outdated points at tool:update for the same cluster when anything is behind', function (): void {
@@ -83,17 +83,17 @@ test('tool:outdated lists every container with its running image, main one first
     $workload = fn (string $name, ?string $component, array $containers): array => [
         'metadata' => [
             'name' => $name,
-            'labels' => array_filter([Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'windmill', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => $component]),
+            'labels' => array_filter([Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'grafana', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => $component]),
             'annotations' => [],
         ],
         'spec' => ['template' => ['spec' => ['containers' => $containers]]],
     ];
 
     Process::fake(toolOutdatedFakes(
-        [['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
         [
             $workload('zz-sidecar-jobs-example-com', 'sidecar', [['name' => 'helper', 'image' => 'busybox:1.36']]),
-            $workload(App\Data\ToolInstance::forInstance(ClusterTool::WINDMILL, 'jobs-example-com')->deployment(), 'windmill', [['name' => 'windmill', 'image' => 'ghcr.io/windmill-labs/windmill:1.700.0']]),
+            $workload(App\Data\ToolInstance::forInstance(ClusterTool::GRAFANA, 'jobs-example-com')->deployment(), 'grafana', [['name' => 'grafana', 'image' => 'grafana/grafana:10.4.1']]),
         ],
     ));
 
@@ -102,39 +102,39 @@ test('tool:outdated lists every container with its running image, main one first
     $containers = json_decode(Artisan::output(), true)[0]['containers'];
 
     expect($containers[0])->toBe([
-        'component' => 'windmill',
-        'container' => 'windmill',
-        'running' => 'ghcr.io/windmill-labs/windmill:1.700.0',
-        'available' => ClusterTool::WINDMILL->vendor()->image('windmill'),
+        'component' => 'grafana',
+        'container' => 'grafana',
+        'running' => 'grafana/grafana:10.4.1',
+        'available' => ClusterTool::GRAFANA->vendor()->image('grafana'),
         'primary' => true,
         'digests' => [],
     ])
         ->and($containers[1]['running'])->toBe('busybox:1.36')
         ->and($containers[1]['primary'])->toBeFalse()
-        // Nothing in windmill's pins mentions busybox: unknown, not "unchanged".
+        // Nothing in grafana's pins mentions busybox: unknown, not "unchanged".
         ->and($containers[1]['available'])->toBeNull();
 });
 
 test('each container carries the digest its pods actually pulled, matched through the workload\'s selector', function (): void {
-    $deployment = App\Data\ToolInstance::forInstance(ClusterTool::WINDMILL, 'jobs-example-com')->deployment();
+    $deployment = App\Data\ToolInstance::forInstance(ClusterTool::GRAFANA, 'jobs-example-com')->deployment();
     $digest = fn (string $c): string => 'sha256:'.str_repeat($c, 64);
     $pod = fn (string $app, string $imageId): array => [
         'metadata' => ['namespace' => 'larakube-shared', 'labels' => ['app' => $app, 'pod-template-hash' => 'x']],
-        'status' => ['containerStatuses' => [['name' => 'windmill', 'imageID' => "ghcr.io/windmill-labs/windmill@{$imageId}"]]],
+        'status' => ['containerStatuses' => [['name' => 'grafana', 'imageID' => "grafana/grafana@{$imageId}"]]],
     ];
 
     Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([['tool' => 'windmill', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']]))),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']]))),
         '*get deployment,statefulset,daemonset -A*' => Process::result(output: json_encode(['items' => [[
             'metadata' => [
                 'name' => $deployment,
                 'namespace' => 'larakube-shared',
-                'labels' => [Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'windmill', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => 'windmill'],
+                'labels' => [Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'grafana', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => 'grafana'],
                 'annotations' => [],
             ],
             'spec' => [
                 'selector' => ['matchLabels' => ['app' => $deployment]],
-                'template' => ['spec' => ['containers' => [['name' => 'windmill', 'image' => 'ghcr.io/windmill-labs/windmill:1.770.0']]]],
+                'template' => ['spec' => ['containers' => [['name' => 'grafana', 'image' => 'grafana/grafana:10.4.2']]]],
             ],
         ]]])),
         '*get pods -A*' => Process::result(output: json_encode(['items' => [

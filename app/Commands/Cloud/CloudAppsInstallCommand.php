@@ -38,7 +38,6 @@ class CloudAppsInstallCommand extends Command
         'erpnext',
         'outline',
         'documenso',
-        'windmill',
         'grafana',
         'penpot',
         'sendrec',

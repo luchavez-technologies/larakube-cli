@@ -730,14 +730,15 @@ final class ManifestRenderer
             foreach ($allHosts as $h) {
                 $httpPaths = [];
                 foreach ($paths as $path) {
+                    // A path is "/x", or {path: /x, port: 3001} to send it to another Service port.
                     $httpPaths[] = [
-                        'path' => (string) $path,
+                        'path' => (string) (is_array($path) ? ($path['path'] ?? '/') : $path),
                         'pathType' => 'Prefix',
                         'backend' => [
                             'service' => [
                                 'name' => $stem,
                                 'port' => [
-                                    'number' => $port,
+                                    'number' => is_array($path) && isset($path['port']) ? (int) $path['port'] : $port,
                                 ],
                             ],
                         ],

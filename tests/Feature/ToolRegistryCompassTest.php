@@ -53,7 +53,7 @@ test('re-registering a tool never wipes metadata a previous write recorded', fun
 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
-            output: registrySecret([['tool' => 'windmill', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'jobs.example.com']]),
+            output: registrySecret([['tool' => 'grafana', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'jobs.example.com']]),
         ),
         '*' => function ($process) use (&$saved) {
             $entries = capturedRegistryEntries($process->command);
@@ -66,10 +66,10 @@ test('re-registering a tool never wipes metadata a previous write recorded', fun
     ]);
 
     // Re-register with NO metadata, exactly as tool:add does.
-    registryProbe()->add('kubectl', ClusterTool::WINDMILL);
+    registryProbe()->add('kubectl', ClusterTool::GRAFANA);
 
     expect($saved)->not->toBeNull('the registry was never written');
-    $flowEntry = collect($saved)->firstWhere('tool', 'windmill');
+    $flowEntry = collect($saved)->firstWhere('tool', 'grafana');
     expect($flowEntry['host'])->toBe('jobs.example.com');
 });
 
@@ -78,7 +78,7 @@ test('installedAt survives re-registration but updatedAt moves', function (): vo
 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
-            output: registrySecret([['tool' => 'windmill', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'jobs.example.com']]),
+            output: registrySecret([['tool' => 'grafana', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'jobs.example.com']]),
         ),
         '*' => function ($process) use (&$saved) {
             $entries = capturedRegistryEntries($process->command);
@@ -90,9 +90,9 @@ test('installedAt survives re-registration but updatedAt moves', function (): vo
         },
     ]);
 
-    registryProbe()->add('kubectl', ClusterTool::WINDMILL, ['host' => 'jobs.example.com']);
+    registryProbe()->add('kubectl', ClusterTool::GRAFANA, ['host' => 'jobs.example.com']);
 
-    $flowEntry = collect($saved)->firstWhere('tool', 'windmill');
+    $flowEntry = collect($saved)->firstWhere('tool', 'grafana');
     expect($flowEntry['installedAt'])->toBe('2026-08-01T00:00:00+00:00')
         ->and($flowEntry['host'])->toBe('jobs.example.com')
         ->and($flowEntry['updatedAt'])->not->toBe('2026-08-01T00:00:00+00:00');
@@ -102,7 +102,7 @@ test('an empty host in metadata cannot overwrite a known one', function (): void
     $saved = null;
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
-            output: registrySecret([['tool' => 'windmill', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'jobs.example.com']]),
+            output: registrySecret([['tool' => 'grafana', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'jobs.example.com']]),
         ),
         '*' => function ($process) use (&$saved) {
             $entries = capturedRegistryEntries($process->command);
@@ -114,9 +114,9 @@ test('an empty host in metadata cannot overwrite a known one', function (): void
         },
     ]);
 
-    registryProbe()->add('kubectl', ClusterTool::WINDMILL, ['host' => '']);
+    registryProbe()->add('kubectl', ClusterTool::GRAFANA, ['host' => '']);
 
-    $flowEntry = collect($saved)->firstWhere('tool', 'windmill');
+    $flowEntry = collect($saved)->firstWhere('tool', 'grafana');
     expect($flowEntry['host'])->toBe('jobs.example.com');
 });
 

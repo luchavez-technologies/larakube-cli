@@ -53,7 +53,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // {category}-{component}-{instance} like every other tool.
     expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird')
         ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com')
-        ->and(ClusterTool::WINDMILL->deploymentName())->toBe('windmill');
+        ->and(ClusterTool::GRAFANA->deploymentName())->toBe('grafana');
 });
 
 test('MATRIX names every component per instance, with the product as the stem', function (): void {

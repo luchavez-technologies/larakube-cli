@@ -152,6 +152,8 @@ What `app:install` and `app:update` create on the Plex Commons for `source: comm
 
 **Choosing a database engine.** `requires.database.engines` lists what the app supports, best first: one or more of `postgres`, `mysql`, `mariadb`, `sqlite`. Install uses the engine the caller binds (`bindings.database.engine`), else the first one the Commons offers. `sqlite` needs no Commons, so the app gets no database login and should keep its data on a volume. Manifests pick their variant with `when: requires.database.engine == 'mysql'`.
 
+**Shared Postgres roles.** Some apps' migrations grant to fixed role names (Windmill's `windmill_admin` and `windmill_user`). Declare them with `requires.database.roles` (needs `engines: [postgres]`): each is created without login when missing and granted to the app's own login. Names must start with `<slug>_`, and a role that can log in is never granted.
+
 **Several buckets.** An app that needs more than one bucket lists them, and gets one key allowed on all of them:
 
 ```yaml
@@ -193,7 +195,7 @@ Engine-generated Ingress definitions (supporting `--vpn-only`, `--proxied`, `--a
 
 - `prefix`: default subdomain prefix (e.g. `Photon`).
 - `port`: Service port (e.g. `5678`).
-- `paths`: list of HTTP paths (default `[/]`).
+- `paths`: list of HTTP paths (default `[/]`). An entry can be `{path: /ws/, port: 3001}` to send that path to another Service port.
 - `websocket`: boolean (default `false`).
 - `promptable`: boolean (default `true`).
 

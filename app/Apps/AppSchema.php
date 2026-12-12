@@ -74,6 +74,11 @@ final class AppSchema
         $this->validateSecretDeclarations($spec, $errors);
         $this->validateFileSets($spec, $errors);
         $this->validateProvides($spec, $errors);
+        foreach ($spec->requires as $key => $requirement) {
+            if (array_key_exists('roles', $requirement)) {
+                $this->validateRoles($spec, (string) $key, $requirement, $errors);
+            }
+        }
         $this->validateManifests($spec, $community, $errors);
 
         return new ValidationResult($errors, $warnings);
@@ -331,6 +336,38 @@ final class AppSchema
         $redirectPath = $spec->oidcRedirectPath();
         if ($redirectPath === null || ! str_starts_with($redirectPath, '/')) {
             $errors[] = 'OIDC apps must declare wiring.oidc.redirect_path starting with "/" (for pre-credential Redirect URI display).';
+        }
+    }
+
+    /**
+     * `requires.database.roles`: shared Postgres roles granted to the app's login. Postgres only,
+     * and every name starts with `<slug>_`, so a package can't ask for `pg_*` roles or another
+     * app's.
+     *
+     * @param  array<string, mixed>  $requirement
+     * @param  list<string>  $errors
+     */
+    private function validateRoles(AppSpec $spec, string $key, array $requirement, array &$errors): void
+    {
+        $roles = $requirement['roles'];
+        $postgresOnly = $key === 'postgres' || ($key === 'database' && ($requirement['engines'] ?? null) === ['postgres']);
+
+        if (! $postgresOnly) {
+            $errors[] = "requires.{$key}.roles needs Postgres only: use requires.database with engines: [postgres].";
+
+            return;
+        }
+        if (! is_array($roles) || $roles === [] || ! array_is_list($roles)) {
+            $errors[] = "requires.{$key}.roles must be a non-empty list of role names.";
+
+            return;
+        }
+
+        $prefix = str_replace('-', '_', $spec->slug).'_';
+        foreach ($roles as $role) {
+            if (! is_string($role) || preg_match('/^[a-z][a-z0-9_]{0,62}$/', $role) !== 1 || ! str_starts_with($role, $prefix)) {
+                $errors[] = "requires.{$key}.roles names are lower-case letters, digits and _, starting with '{$prefix}': ".json_encode($role).'.';
+            }
         }
     }
 

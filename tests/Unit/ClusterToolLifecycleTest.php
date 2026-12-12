@@ -98,7 +98,7 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
     );
 
     expect($noPlex)->toEqualCanonicalizing([
-        'matrix', 'ocis', 'windmill', 'zitadel',
+        'matrix', 'ocis', 'zitadel',
         'grafana', 'netbird',
     ]);
 
@@ -116,9 +116,9 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
 
 test('command name helpers spell the canonical tool:action shape', function (): void {
     ssoRegistered();
-    expect(ClusterTool::WINDMILL->initInvocation())->toBe('tool:init --tool=windmill')
-        ->and(ClusterTool::WINDMILL->removeCommand())->toBe('windmill:remove')
-        ->and(ClusterTool::WINDMILL->showCommand())->toBe('windmill:show');
+    expect(ClusterTool::OUTLINE->initInvocation())->toBe('tool:init --tool=outline')
+        ->and(ClusterTool::OUTLINE->removeCommand())->toBe('outline:remove')
+        ->and(ClusterTool::OUTLINE->showCommand())->toBe('outline:show');
 });
 
 test('deploymentName() matches the actual Deployment name each tool\'s own manifest creates', function (): void {
@@ -175,7 +175,6 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
         ClusterTool::OUTLINE,
         ClusterTool::PENPOT,
         ClusterTool::DOCUMENSO,
-        ClusterTool::WINDMILL,
         ClusterTool::SENDREC,
         ClusterTool::OCIS,
         ClusterTool::ERPNEXT,
@@ -190,8 +189,8 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
 
 test('instanceSlugFromHost() derives pure host-based slug for every host', function (): void {
     ssoRegistered();
-    expect(ClusterTool::WINDMILL->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
-        ->and(ClusterTool::WINDMILL->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
+    expect(ClusterTool::GRAFANA->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
+        ->and(ClusterTool::GRAFANA->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
 });
 
 test('instanceSlugFromHost() never collides on the leftmost label — the incident this method exists to prevent', function (): void {
@@ -200,8 +199,8 @@ test('instanceSlugFromHost() never collides on the leftmost label — the incide
     // ("blog.example.com" -> "blog"), so two different hosts sharing that
     // label collided on the same Kubernetes resource name. The generic
     // replacement must hash the FULL host instead.
-    $siteA = ClusterTool::WINDMILL->instanceSlugFromHost('blog.example.com');
-    $siteB = ClusterTool::WINDMILL->instanceSlugFromHost('blog.other.com');
+    $siteA = ClusterTool::GRAFANA->instanceSlugFromHost('blog.example.com');
+    $siteB = ClusterTool::GRAFANA->instanceSlugFromHost('blog.other.com');
 
     expect($siteA)->not->toBe($siteB)
         ->and($siteA)->not->toBe('blog')
@@ -212,8 +211,8 @@ test('instanceSlugFromHost() is deterministic and Kubernetes-resource-name-safe'
     ssoRegistered();
     $host = 'a-very-long-subdomain-that-goes-on-and-on.example.com';
 
-    $first = ClusterTool::WINDMILL->instanceSlugFromHost($host);
-    $second = ClusterTool::WINDMILL->instanceSlugFromHost($host);
+    $first = ClusterTool::GRAFANA->instanceSlugFromHost($host);
+    $second = ClusterTool::GRAFANA->instanceSlugFromHost($host);
 
     expect($first)->toBe($second)
         ->and(strlen($first))->toBeLessThanOrEqual(40)
@@ -355,8 +354,7 @@ test('a migrated tool never keeps its category on any resource name', function (
 });
 
 test('remove and show commands name the tool, and the engine when there is more than one', function (): void {
-    expect(ClusterTool::WINDMILL->removeCommand())->toBe('windmill:remove')
-        ->and(ClusterTool::WINDMILL->removeCommand())->toBe('windmill:remove')
+    expect(ClusterTool::OUTLINE->removeCommand())->toBe('outline:remove')
         ->and(ClusterTool::OUTLINE->showCommand())->toBe('outline:show');
 });
 
