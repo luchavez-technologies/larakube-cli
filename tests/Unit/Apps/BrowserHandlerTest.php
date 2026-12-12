@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\CommonsAllocator;
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;

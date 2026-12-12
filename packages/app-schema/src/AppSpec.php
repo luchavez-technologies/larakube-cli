@@ -1,9 +1,7 @@
 <?php
 
-namespace App\Apps;
+namespace LaraKube\AppSchema;
 
-use App\Data\ToolInstance;
-use App\Services\GuestSpace;
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
 
@@ -170,18 +168,6 @@ final readonly class AppSpec
         return $this->namespaceOverride ?: "larakube-{$this->slug}";
     }
 
-    /**
-     * Resolves guest namespace isolation automatically per ADR 0047.
-     */
-    public function resolveNamespace(?string $guestToken = null): string
-    {
-        $token = $guestToken !== null && trim($guestToken) !== ''
-            ? GuestSpace::validateToken($guestToken)
-            : GuestSpace::activeToken();
-
-        return $token !== null ? GuestSpace::namespace($token) : $this->defaultNamespace();
-    }
-
     public function primaryComponentName(): string
     {
         $first = $this->components[0]['name'] ?? '';
@@ -310,7 +296,7 @@ final readonly class AppSpec
      */
     public static function instanceSlugFromHost(string $host): string
     {
-        $normalized = ToolInstance::normalizeHost($host);
+        $normalized = Vocabulary::normalizeHost($host);
         $slug = strtolower(str_replace('.', '-', $normalized));
         $slug = trim((string) preg_replace('/[^a-z0-9-]/', '-', $slug), '-');
 

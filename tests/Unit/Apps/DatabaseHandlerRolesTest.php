@@ -1,7 +1,7 @@
 <?php
 
-use App\Apps\AppSchema;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\Commons\CommonsRequest;
 use App\Apps\Commons\DatabaseHandler;
 use App\Services\Databases\LoginOwner;

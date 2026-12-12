@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\ExpressionEvaluator;
+use LaraKube\AppSchema\ExpressionEvaluator;
 
 test('evaluates conjunctive input and cluster expressions', function (): void {
     $evaluator = new ExpressionEvaluator;

@@ -1,8 +1,8 @@
 <?php
 
-use App\Apps\AppSchema;
+use LaraKube\AppSchema\AppSchema;
 use App\Apps\AppSecretGenerator;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use App\Support\Jose;

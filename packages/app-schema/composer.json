@@ -1,0 +1,15 @@
+{
+    "name": "larakube/app-schema",
+    "description": "The rules a LaraKube app package (app.yaml plus manifests) must follow, shared by the LaraKube CLI and LaraKube Cloud.",
+    "type": "library",
+    "license": "FSL-1.1-MIT",
+    "require": {
+        "php": "^8.3",
+        "symfony/yaml": "^7.0 || ^8.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "LaraKube\\AppSchema\\": "src/"
+        }
+    }
+}

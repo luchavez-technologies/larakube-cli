@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\Commons\CommonsRequest;
 use App\Apps\Commons\StorageHandler;
 use App\Enums\StorageDriver;

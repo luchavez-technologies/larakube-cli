@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\Commons\DatabaseHandler;
 use App\Apps\Commons\RedisHandler;
 use App\Apps\Commons\StorageHandler;

@@ -47,7 +47,8 @@
     },
     "autoload": {
         "psr-4": {
-            "App\\": "app/"
+            "App\\": "app/",
+            "LaraKube\\AppSchema\\": "packages/app-schema/src/"
         },
         "files": [
             "app/helpers.php"

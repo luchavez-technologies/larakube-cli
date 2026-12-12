@@ -9,6 +9,8 @@ use App\Support\Labels;
 use Closure;
 use InvalidArgumentException;
 use RuntimeException;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * Orchestrates declarative data-app installation, zero-drift live updates,
@@ -49,7 +51,7 @@ final class AppLifecycleManager
             throw new InvalidArgumentException("Invalid app '{$spec->slug}': ".implode('; ', $validation->errors));
         }
 
-        $namespace = $spec->resolveNamespace($context->guestToken);
+        $namespace = AppNamespace::for($spec, $context->guestToken);
         $instance = $context->instance;
         $labels = $this->labels($spec, $instance);
 

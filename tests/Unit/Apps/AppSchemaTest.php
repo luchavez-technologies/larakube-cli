@@ -1,7 +1,7 @@
 <?php
 
-use App\Apps\AppSchema;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 function writeTempApp(string $appYaml, array $manifests): string

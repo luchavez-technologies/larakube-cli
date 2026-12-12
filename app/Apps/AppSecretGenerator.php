@@ -2,12 +2,16 @@
 
 namespace App\Apps;
 
+use LaraKube\AppSchema\Vocabulary;
+
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use App\Support\Jose;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
+use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\ExpressionEvaluator;
 
 /**
  * Idempotently ensures declared `app.yaml` secrets inside `{name}-credentials`,
@@ -16,10 +20,10 @@ use RuntimeException;
 final class AppSecretGenerator
 {
     /** Kinds computed from other secrets of the same app, generated after the independent ones. */
-    public const array DERIVED_KINDS = ['argon2id', 'jwks', 'jwt'];
+    public const array DERIVED_KINDS = Vocabulary::DERIVED_SECRET_KINDS;
 
     /** Every kind a package may declare. */
-    public const array KINDS = ['password', 'random_string', 'hex', 'base64', 'uuid', 'rsa', 'pkcs12', 'ec_keypair', 'prefixed_token', 'argon2id', 'jwks', 'jwt'];
+    public const array KINDS = Vocabulary::SECRET_KINDS;
 
     public function __construct(
         private readonly ExpressionEvaluator $evaluator = new ExpressionEvaluator,
@@ -119,14 +123,7 @@ final class AppSecretGenerator
      */
     public static function sourcesOf(array $def): array
     {
-        $names = match ((string) ($def['kind'] ?? '')) {
-            'argon2id' => [$def['hash_of'] ?? ''],
-            'jwt' => [$def['signed_with'] ?? ''],
-            'jwks' => [...(array) ($def['keys'] ?? []), ...(array) ($def['symmetric'] ?? [])],
-            default => [],
-        };
-
-        return array_values(array_filter(array_map('strval', $names), static fn (string $n): bool => $n !== ''));
+        return Vocabulary::secretSources($def);
     }
 
     /** @param  array<string, mixed>  $def */

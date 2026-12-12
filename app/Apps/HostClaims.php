@@ -5,6 +5,7 @@ namespace App\Apps;
 use App\Services\Kubectl;
 use App\Support\Labels;
 use RuntimeException;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * Which hosts are already served on the cluster, and by whom. Two Ingresses for one host make

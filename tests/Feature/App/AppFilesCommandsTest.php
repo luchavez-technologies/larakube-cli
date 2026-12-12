@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Services\Kubectl;
 use Illuminate\Support\Facades\Http;

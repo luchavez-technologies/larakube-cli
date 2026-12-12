@@ -3,7 +3,7 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
 use App\Exceptions\MissingFlagException;

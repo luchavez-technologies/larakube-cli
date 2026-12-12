@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\InstalledApp;
 use App\Enums\ClusterTool;
 use Tests\Support\FakeToolRegistry;

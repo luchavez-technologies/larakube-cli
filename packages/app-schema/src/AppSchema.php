@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Apps;
+namespace LaraKube\AppSchema;
 
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Exception\ParseException;
@@ -196,7 +196,7 @@ final class AppSchema
 
         foreach ($spec->files as $name => $def) {
             $label = "Folder set '{$name}'";
-            if (! is_string($name) || preg_match(AppFileSets::FOLDER_PATTERN, $name) !== 1) {
+            if (! is_string($name) || preg_match(Vocabulary::FILE_SET_FOLDER_PATTERN, $name) !== 1) {
                 $errors[] = 'Folder set names use letters, numbers, - and _.';
 
                 continue;
@@ -224,7 +224,7 @@ final class AppSchema
             }
 
             foreach ((array) ($def['protected'] ?? []) as $folder) {
-                if (! is_string($folder) || preg_match(AppFileSets::FOLDER_PATTERN, $folder) !== 1) {
+                if (! is_string($folder) || preg_match(Vocabulary::FILE_SET_FOLDER_PATTERN, $folder) !== 1) {
                     $errors[] = "{$label} protected folders use letters, numbers, - and _.";
                 }
             }
@@ -257,13 +257,13 @@ final class AppSchema
             if (isset($declared[$name])) {
                 $errors[] = "{$label} is declared twice.";
             }
-            if (! in_array($kind, AppSecretGenerator::KINDS, true)) {
-                $errors[] = "{$label} has unsupported kind '{$kind}'. Use one of: ".implode(', ', AppSecretGenerator::KINDS).'.';
+            if (! in_array($kind, Vocabulary::SECRET_KINDS, true)) {
+                $errors[] = "{$label} has unsupported kind '{$kind}'. Use one of: ".implode(', ', Vocabulary::SECRET_KINDS).'.';
 
                 continue;
             }
 
-            foreach (AppSecretGenerator::sourcesOf($def) as $source) {
+            foreach (Vocabulary::secretSources($def) as $source) {
                 if (! isset($declared[$source])) {
                     $errors[] = "{$label} ({$kind}) uses '{$source}', which must be declared before it.";
                 }
@@ -273,7 +273,7 @@ final class AppSchema
                 $errors[] = "{$label} (prefixed_token) needs a prefix.";
             }
 
-            if ($kind === 'argon2id' && AppSecretGenerator::sourcesOf($def) === []) {
+            if ($kind === 'argon2id' && Vocabulary::secretSources($def) === []) {
                 $errors[] = "{$label} (argon2id) needs hash_of.";
             }
 
@@ -536,8 +536,8 @@ final class AppSchema
             $engines = $requirement['engines'];
             if ($key !== 'database') {
                 $errors[] = "requires.{$key}.engines is only for requires.database.";
-            } elseif (! is_array($engines) || $engines === [] || array_diff($engines, CommonsAllocator::DATABASE_ENGINES) !== []) {
-                $errors[] = 'requires.database.engines must list one or more of: '.implode(', ', CommonsAllocator::DATABASE_ENGINES).'.';
+            } elseif (! is_array($engines) || $engines === [] || array_diff($engines, Vocabulary::DATABASE_ENGINES) !== []) {
+                $errors[] = 'requires.database.engines must list one or more of: '.implode(', ', Vocabulary::DATABASE_ENGINES).'.';
             }
         }
 

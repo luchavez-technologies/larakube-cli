@@ -9,6 +9,8 @@ use App\Support\VpnPeerRanges;
 use ArrayObject;
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
+use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\ExpressionEvaluator;
 
 /**
  * Deterministically renders an AppSpec's manifests, strategic-merge
@@ -38,7 +40,7 @@ final class ManifestRenderer
             throw new InvalidArgumentException("AppSpec '{$spec->slug}' requires a directory path to render manifests.");
         }
 
-        $namespace = $spec->resolveNamespace($context->guestToken);
+        $namespace = AppNamespace::for($spec, $context->guestToken);
         $stem = $spec->resourceStem($context->instance);
         $effectiveInputs = array_merge($spec->defaultInputs(), $context->inputs);
         $labels = $this->defaultLabels($spec, $context->instance);
@@ -173,7 +175,7 @@ final class ManifestRenderer
 
         $middlewares = [];
         if ($context->vpnOnly) {
-            $vpnMiddleware = $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, $spec->resolveNamespace($context->guestToken));
+            $vpnMiddleware = $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, AppNamespace::for($spec, $context->guestToken));
             if ($vpnMiddleware !== '') {
                 $middlewares[] = $vpnMiddleware;
             }

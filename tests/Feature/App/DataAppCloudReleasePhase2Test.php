@@ -2,7 +2,7 @@
 
 use App\Apps\AppReleaseStore;
 use App\Apps\AppSecretGenerator;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Data\ResourceRef;
 use App\Http\Integrations\LaraKubeCloud\Requests\ShowRelease;
 use App\Http\Integrations\LaraKubeCloud\Requests\SigningKeys;

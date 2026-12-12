@@ -5,6 +5,7 @@ namespace App\Apps;
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
 use Throwable;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * Shared input/spec resolution and KEY=VALUE parsing helper for `app:*` commands.

@@ -2,8 +2,8 @@
 
 namespace App\Commands\App;
 
-use App\Apps\AppSchema;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\InputsParser;
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;

@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Apps;
+namespace LaraKube\AppSchema;
 
 /**
  * Outcome of validating an app release against AppSchema rules.

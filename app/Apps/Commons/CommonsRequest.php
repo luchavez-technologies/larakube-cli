@@ -2,7 +2,7 @@
 
 namespace App\Apps\Commons;
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Services\Databases\LoginResult;
 use App\Services\PlexService;
 use RuntimeException;

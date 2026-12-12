@@ -2,6 +2,8 @@
 
 namespace App\Apps;
 
+use LaraKube\AppSchema\Vocabulary;
+
 use App\Services\Kubectl;
 use FilesystemIterator;
 use InvalidArgumentException;
@@ -15,6 +17,7 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 use SplFileInfo;
 use Throwable;
 use ZipArchive;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * The folders an app lets people manage on one of its volumes, declared under `files:` in app.yaml
@@ -27,7 +30,7 @@ use ZipArchive;
  */
 final class AppFileSets
 {
-    public const string FOLDER_PATTERN = '/^[A-Za-z0-9_-]+$/';
+    public const string FOLDER_PATTERN = Vocabulary::FILE_SET_FOLDER_PATTERN;
 
     public const int DEFAULT_MAX_SIZE_MB = 20;
 

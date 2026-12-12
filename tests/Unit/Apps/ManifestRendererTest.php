@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;
 use App\Services\GuestSpace;
@@ -386,7 +386,7 @@ YAML;
     $script = collect($rendered->documents)->firstWhere('kind', 'ConfigMap')['data']['entrypoint.sh'];
 
     expect($script)->toBe("export URL=\"https://\${HOST}/x\"\necho \"lit.example.com\"")
-        ->and(implode("\n", (new App\Apps\AppSchema)->validate($spec, requireDigests: false)->errors))->not->toContain('placeholder');
+        ->and(implode("\n", (new LaraKube\AppSchema\AppSchema)->validate($spec, requireDigests: false)->errors))->not->toContain('placeholder');
 });
 
 /** The data of the one ConfigMap a bucket test app renders, with the given bindings. */

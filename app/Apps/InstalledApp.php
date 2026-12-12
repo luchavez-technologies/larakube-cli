@@ -5,6 +5,7 @@ namespace App\Apps;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Services\GuestSpace;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * Uniform view over an installed Cluster App regardless of whether it is
@@ -117,7 +118,7 @@ final readonly class InstalledApp
         }
 
         if ($this->spec !== null) {
-            return $this->spec->resolveNamespace();
+            return AppNamespace::for($this->spec);
         }
 
         return $this->tool?->namespace() ?? 'larakube-shared';

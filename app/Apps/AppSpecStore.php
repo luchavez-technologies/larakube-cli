@@ -5,6 +5,7 @@ namespace App\Apps;
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use RuntimeException;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * Per-instance ConfigMap storage (`{component}-app-spec-{instance}`) keeping

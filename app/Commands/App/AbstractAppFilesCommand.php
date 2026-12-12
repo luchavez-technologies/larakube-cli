@@ -3,7 +3,7 @@
 namespace App\Commands\App;
 
 use App\Apps\AppFileSets;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;

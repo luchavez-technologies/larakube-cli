@@ -2,6 +2,8 @@
 
 namespace App\Apps;
 
+use LaraKube\AppSchema\Vocabulary;
+
 use App\Apps\Commons\BrowserHandler;
 use App\Apps\Commons\CommonsHandler;
 use App\Apps\Commons\CommonsRequest;
@@ -14,6 +16,7 @@ use App\Services\Kubectl;
 use App\Services\PlexService;
 use Closure;
 use RuntimeException;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * Gives a data app what it declares under `requires` on the Plex Commons: for each service its
@@ -36,7 +39,7 @@ final class CommonsAllocator
     ];
 
     /** The engines `requires.database.engines` may list. SQLite is a file, not a Commons service. */
-    public const DATABASE_ENGINES = ['postgres', 'mysql', 'mariadb', 'sqlite'];
+    public const DATABASE_ENGINES = Vocabulary::DATABASE_ENGINES;
 
     /** @var Closure(Kubectl): PlexService */
     private readonly Closure $plexFor;

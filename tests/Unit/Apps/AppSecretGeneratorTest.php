@@ -1,7 +1,7 @@
 <?php
 
 use App\Apps\AppSecretGenerator;
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use Tests\Support\FakeKubectl;

@@ -2,7 +2,7 @@
 
 namespace App\Commands\Tool;
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Enums\ClusterTool;
 use App\Traits\LaraKubeOutput;
 use Carbon\CarbonImmutable;

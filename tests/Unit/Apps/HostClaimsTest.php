@@ -1,6 +1,6 @@
 <?php
 
-use App\Apps\AppSpec;
+use LaraKube\AppSchema\AppSpec;
 use App\Apps\HostClaims;
 use App\Services\Kubectl;
 use App\Support\Labels;
