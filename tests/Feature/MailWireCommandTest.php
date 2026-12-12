@@ -44,7 +44,6 @@ test('mail:wire --tool=zitadel configures Zitadel SMTP via API', function (): vo
         ->expectsOutputToContain('Wired to Stalwart: Zitadel (Identity Provider & SSO)');
 });
 
-
 test('mail:wire --domain targets that host\'s instance, even pasted as a URL', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([

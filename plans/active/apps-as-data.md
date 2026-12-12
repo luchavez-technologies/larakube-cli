@@ -50,10 +50,10 @@ This is why the earlier plans stalled. Moving only the templates can never make 
 3. **No code hooks in releases, ever.**
    - An app that needs setup the format can't express stays a **built-in app** (code in the CLI) until the engine gains a general capability for it.
    - Built-in is an explicit short list, not the default.
-4. **Platform components stay in the CLI:** OpenBao, ExternalDNS and Plex Commons.
-   - They are part of `cloud:init` and of the engine itself.
-   - They come off the `downloadable` list and stop being "apps" in this sense.
-   - Cloud still installs Plex and OpenBao on request, through `cloud:apps:install`.
+4. **Platform components ship as packages too** (ADR 0048 decision 3, amended 2026-12-12): ExternalDNS, Zitadel, OpenBao and the Plex Commons parts.
+   - Their packages carry versions, digests and manifests; the CLI keeps one general capability per kind they `provide`, never code for a named app.
+   - They are **critical**: an update is never automatic, waits for the operator's approval per cluster, and is health-checked before and after.
+   - Cloud idea (to plan in `cloud/plans/active/`): an AI check that reads the new release's notes and changelog and reports risks before the operator approves a critical update.
 5. **An app leaves the CLI completely when it moves.**
    - In the same change that makes its data release the source, delete its:
      - enum case;
@@ -466,6 +466,7 @@ These are kept as background:
 - [x] `erpnext` is a package (v16.62.0: v16.63.0 has no arm64 image yet), tested in Docker against MariaDB 11.8 and Valkey 9.2.2 with logins scoped as the Commons scopes them (Kiri had no memory to spare): site creation, migrate on restart, Administrator sign-in, websocket, worker, scheduler, the SSO button's authorize URL and callback, mail settings, and SSO turning off when unwired. Fixed on the way: the Social Login Key's name must match its provider name (the redirect path depends on it); the SMTP login went to a field ERPNext ignores; a mail server ERPNext can't reach rolled back SSO too; RQ's worker crashed on the Commons refusing CLIENT LIST, now shimmed inside the package rather than loosening the Commons. Real Zitadel sign-in and sending mail are for the user's live test.
 - [x] `penpot` is a package (v2.20.0, up from the built-in's 2.17.2), tested in Docker against Postgres, Valkey with a scoped login, SeaweedFS and Mailpit: migrations, the administrator created once through Penpot's local admin port (sign-up is closed), password sign-in, an upload stored in S3 and served back, team invitation mail, and the SSO button's discovery and callback. The start script rebuilds `PENPOT_FLAGS` from what's wired on every start, which retires ADR 0013's CLI code. Found on the way: 2.20's exporter won't start without the secret key, and its web server and app server both stop unless the new admin console is turned off. The built-in used storage and userinfo setting names Penpot had renamed. Real Zitadel sign-in is for the user's live test.
 - [ ] Phase 3: Zero-CLI-commit release proof (Kuma image bump from Cloud Admin).
+- [ ] Platform split (after oCIS, Bulwark, LiveKit and Grafana): ExternalDNS first, then Zitadel, OpenBao and the Plex Commons parts, each as a package with a `provides` kind and the `critical` update gate.
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions
 
