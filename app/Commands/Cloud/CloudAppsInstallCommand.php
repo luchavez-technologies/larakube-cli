@@ -38,7 +38,6 @@ class CloudAppsInstallCommand extends Command
         'grafana',
         'zitadel',
         'stalwart',
-        'bulwark',
         'netbird',
         'livekit',
         'matrix',

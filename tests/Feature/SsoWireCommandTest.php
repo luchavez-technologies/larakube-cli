@@ -585,18 +585,6 @@ test('sso:wire writes three bound_claims-gated roles to OpenBao, not one uncondi
         && array_key_exists('client-id', appliedSecret($process)['data']));
 });
 
-test('sso:wire refuses webmail — Bulwark SSO is disabled (see docs/decisions/0001)', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*-l luchtech.dev/tool=bulwark --no-headers*' => Process::result(output: 'bulwark-webmail-example-com   1/1   1   1   10d'),
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'bulwark', '--no-interaction' => true])
-        ->assertExitCode(1)
-        ->expectsOutputToContain("can't be wired to SSO");
-});
-
 test('sso:wire --remove deregisters the app and unsets the tool\'s env vars', function (): void {
     ssoRegistered();
     Process::fake([

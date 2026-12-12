@@ -8,6 +8,8 @@ use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\SharedClusterService;
 use App\Services\Kubectl;
+use Illuminate\Support\Facades\Process;
+use App\Support\Labels;
 
 /**
  * Helpers for the Stalwart mail server tool.
@@ -39,6 +41,20 @@ trait InteractsWithMail
     protected function mailNamespace(): string
     {
         return 'larakube-shared';
+    }
+
+    /**
+     * The address of the Bulwark webmail app when one is installed next to
+     * Stalwart, else null. It ships from Cloud as an app package, so it is
+     * found by its tool label rather than through a built-in tool.
+     */
+    protected function webmailUrl(string $kubectl, string $ns): ?string
+    {
+        $host = trim(Process::run(
+            "{$kubectl} get ingress -n {$ns} -l ".Labels::TOOL."=bulwark -o jsonpath='{.items[0].spec.rules[0].host}' --ignore-not-found",
+        )->output());
+
+        return $host !== '' ? "https://{$host}" : null;
     }
 
     /**

@@ -31,12 +31,12 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
     Process::fake(toolOutdatedFakes(
         [
             ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
-            ['tool' => 'bulwark', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
+            ['tool' => 'livekit', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
             ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ],
         [
             toolOutdatedWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)], 'grafana/grafana:10.4.2'),
-            toolOutdatedWorkload('bulwark', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
+            toolOutdatedWorkload('livekit', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
             // Zitadel still carries no stamp: installed before revisions existed.
             toolOutdatedWorkload('zitadel', 'notes-example-com'),
         ],
@@ -49,12 +49,12 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
 
     expect($rows['grafana']['status'])->toBe('current')
         ->and($rows['grafana']['images'])->toBe(['grafana/grafana:10.4.2'])
-        ->and($rows['bulwark']['status'])->toBe('outdated')
-        ->and($rows['bulwark']['installedRevision'])->toBe('aaaaaaaaaaaa')
-        ->and($rows['bulwark']['installOptions'])->toBe(['vpn-only' => true])
+        ->and($rows['livekit']['status'])->toBe('outdated')
+        ->and($rows['livekit']['installedRevision'])->toBe('aaaaaaaaaaaa')
+        ->and($rows['livekit']['installOptions'])->toBe(['vpn-only' => true])
         ->and($rows['zitadel']['status'])->toBe('unstamped')
         // Worst first, so the table leads with what needs attention.
-        ->and(array_column($decoded, 'tool'))->toBe(['zitadel', 'bulwark', 'grafana']);
+        ->and(array_column($decoded, 'tool'))->toBe(['zitadel', 'livekit', 'grafana']);
 });
 
 test('tool:outdated points at tool:update for the same cluster when anything is behind', function (): void {

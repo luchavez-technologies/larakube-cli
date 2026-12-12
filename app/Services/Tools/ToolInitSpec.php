@@ -18,15 +18,6 @@ final class ToolInitSpec
     public static function for(ClusterTool $tool, ?string $engine = null): array
     {
         return match ($tool->canonicalTool($engine)) {
-            ClusterTool::BULWARK => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Bulwark webmail (example.com → prefix.example.com)'),
-                InitOption::value('app-name', 'Branding shown on the webmail login/app (default: "Webmail")'),
-                InitOption::vpnOnly(),
-                InitOption::flag('no-mail-restart', 'Skip the brief Stalwart restart that applies the CORS change'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::EXTERNAL_DNS => [
                 InitOption::select(
                     'provider',
@@ -170,7 +161,6 @@ final class ToolInitSpec
     public static function description(ClusterTool $tool): string
     {
         return match ($tool->canonicalTool()) {
-            ClusterTool::BULWARK => 'Deploy Bulwark — a JMAP webmail UI for Stalwart — into larakube-shared',
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
             ClusterTool::GRAFANA => 'Deploy the cluster-wide monitoring stack (Grafana, Prometheus, Loki, Tempo) into larakube-shared',
             ClusterTool::LIVEKIT => 'Deploy the shared LiveKit SFU (Meet) into larakube-shared',

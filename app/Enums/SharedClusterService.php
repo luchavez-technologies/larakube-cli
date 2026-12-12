@@ -37,7 +37,6 @@ enum SharedClusterService: string
             self::MAIL => 'k8s.stalwart.ingress',
             self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
-            self::WEBMAIL => 'k8s.bulwark.ingress',
 
             self::MEET => 'k8s.livekit.ingress',
         };
@@ -114,7 +113,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::MEET => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO, self::MEET => false,
             default => true,
         };
     }
@@ -138,7 +137,6 @@ enum SharedClusterService: string
             self::MAIL => 'Stalwart',
             self::CHAT => 'Team Chat (Matrix)',
             self::SSO => 'Zitadel',
-            self::WEBMAIL => 'Bulwark',
 
             self::MEET => 'LiveKit (Meet)',
         };
@@ -175,10 +173,6 @@ enum SharedClusterService: string
             self::CHAT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::MATRIX, 'synapse').' -n larakube-shared',
             // By label: Zitadel's Deployment is named per instance.
             self::SSO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ZITADEL, 'zitadel').' -n larakube-sso',
-            // Bulwark's Deployment is named per instance, so a probe on a bare
-            // name never matches — select on the identity label instead.
-            self::WEBMAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::BULWARK).' -n larakube-shared',
-
             // LiveKit's Deployment is named per instance, so a probe on a bare
             // name never matches — select on the identity label instead.
             self::MEET => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT).' -n larakube-shared',
@@ -274,7 +268,6 @@ enum SharedClusterService: string
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
             self::CHAT => 'Refreshing Matrix (Chat) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
-            self::WEBMAIL => 'Refreshing Bulwark (Webmail) ingress...',
 
             self::MEET => 'Refreshing LiveKit (Meet) ingress...',
         };
@@ -297,7 +290,6 @@ enum SharedClusterService: string
     case MAIL = 'mail';
     case CHAT = 'chat';
     case SSO = 'sso';
-    case WEBMAIL = 'webmail';
 
     case MEET = 'meet';
 }

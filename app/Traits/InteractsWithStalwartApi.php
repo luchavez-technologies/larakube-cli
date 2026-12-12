@@ -545,6 +545,27 @@ trait InteractsWithStalwartApi
      * STALWART_HTTP_PERMISSIVE_CORS, so this is belt-and-braces for clusters
      * whose Deployment predates that env var.
      */
+    /**
+     * Turn on permissive CORS only when it is off, and say whether it changed.
+     * Returns null when Stalwart can't be read, so callers can warn instead
+     * of restarting mail for nothing.
+     */
+    protected function stalwartEnsurePermissiveCors(string $kubectl, string $ns): ?bool
+    {
+        $responses = $this->stalwartJmap($kubectl, $ns, [
+            ['x:Http/get', ['ids' => ['singleton']], 'c1'],
+        ]);
+        if ($responses === null) {
+            return null;
+        }
+
+        if (($responses[0][1]['list'][0]['usePermissiveCors'] ?? false) === true) {
+            return false;
+        }
+
+        return $this->stalwartSetPermissiveCors($kubectl, $ns) ? true : null;
+    }
+
     protected function stalwartSetPermissiveCors(string $kubectl, string $ns): bool
     {
         $responses = $this->stalwartJmap($kubectl, $ns, [

@@ -2,7 +2,6 @@
 
 namespace App\Services\Tools;
 
-use App\Commands\Bulwark\BulwarkInitCommand;
 use App\Commands\ExternalDns\ExternalDnsInitCommand;
 use App\Commands\Grafana\GrafanaInitCommand;
 use App\Commands\LiveKit\LiveKitInitCommand;
@@ -34,7 +33,6 @@ final class ToolInitCommands
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
             ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
             NetBirdInitCommand::class => new class($tool) extends NetBirdInitCommand {},
-            BulwarkInitCommand::class => new class($tool) extends BulwarkInitCommand {},
             default => throw new LogicException("No init command is registered for {$base}."),
         };
     }
@@ -45,7 +43,6 @@ final class ToolInitCommands
     public static function family(ClusterTool $tool): string
     {
         return match ($tool->canonicalTool()) {
-            ClusterTool::BULWARK => BulwarkInitCommand::class,
             ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
             ClusterTool::GRAFANA => GrafanaInitCommand::class,
             ClusterTool::LIVEKIT => LiveKitInitCommand::class,

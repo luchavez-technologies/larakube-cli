@@ -27,7 +27,6 @@ return [
         'grafana',
         'zitadel',
         'stalwart',
-        'bulwark',
         'netbird',
         'livekit',
         'matrix',

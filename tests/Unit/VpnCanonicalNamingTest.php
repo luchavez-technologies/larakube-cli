@@ -87,7 +87,7 @@ test('every name the vpn manifests write is a name ToolInstance hands out', func
 
 test('the vpn stem is the product, and the category is gone from every name', function (): void {
     // `netbird-*`, not `management-*`/`signal-*`: the stem says what the thing
-    // is, the way grafana/stalwart/bulwark do. And not `vpn-*`: the
+    // is, the way grafana/stalwart/livekit do. And not `vpn-*`: the
     // category was redundant with the instance (ADR 0021).
     foreach (vpnRenderedResources() as $resource) {
         expect($resource['name'])

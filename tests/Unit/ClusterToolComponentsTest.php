@@ -35,7 +35,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     $expected = [
         'stalwart' => 'stalwart', 'grafana' => 'grafana',
         'openbao' => 'openbao',
-        'zitadel' => 'zitadel', 'bulwark' => 'bulwark',
+        'zitadel' => 'zitadel',
         'external-dns' => 'external-dns', 'livekit' => 'livekit',
     ];
 

@@ -46,8 +46,6 @@ function toolNamingHarnessPending(): array
         'external-dns' => 'not a per-host tool: needs a Cloudflare token and manages zones',
         'secrets' => 'OpenBao init talks to its HTTP API',
         'openbao' => 'OpenBao init talks to its HTTP API',
-        'webmail' => 'needs Mail installed first',
-        'bulwark' => 'needs Mail installed first',
     ];
 }
 

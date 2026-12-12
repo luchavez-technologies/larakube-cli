@@ -47,7 +47,7 @@ test('stalwart:show <email> displays that account\'s client setup, never a passw
         '*get secret stalwart-secrets*' => Process::result(output: base64_encode('test-admin-pass')),
         '*port-forward*' => Process::result(output: ''),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: ''),
-        '*-l luchtech.dev/tool=bulwark --no-headers*' => Process::result(output: ''),
+        '*get ingress*luchtech.dev/tool=bulwark*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -88,7 +88,7 @@ test('stalwart:show <email> shows the webmail URL when Bulwark is installed', fu
         '*get secret stalwart-secrets*' => Process::result(output: base64_encode('test-admin-pass')),
         '*port-forward*' => Process::result(output: ''),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: ''),
-        '*-l luchtech.dev/tool=bulwark --no-headers*' => Process::result(output: 'bulwark-webmail-example-com   1/1   1   1   10d'),
+        '*get ingress*luchtech.dev/tool=bulwark*' => Process::result(output: 'webmail.example.com'),
     ]);
 
     Saloon::fake([
@@ -145,7 +145,7 @@ test('stalwart:show with email emits json when --json is passed', function (): v
         '*get secret stalwart-secrets*' => Process::result(output: base64_encode('test-admin-pass')),
         '*port-forward*' => Process::result(output: ''),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: ''),
-        '*-l luchtech.dev/tool=bulwark --no-headers*' => Process::result(output: ''),
+        '*get ingress*luchtech.dev/tool=bulwark*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -161,12 +161,10 @@ test('stalwart:show with email emits json when --json is passed', function (): v
         ->toContain('"name": "Alice Smith"');
 });
 
-test('stalwart:show resolves Bulwark webmail host from registry and emits webmailUrl in json', function (): void {
+test('stalwart:show finds the installed Bulwark app by its label and emits webmailUrl in json', function (): void {
     ssoRegistered();
-    Tests\Support\FakeToolRegistry::install([
-        ['tool' => 'bulwark', 'instance' => 'mail-luchtech-dev', 'host' => 'mail.luchtech.dev'],
-    ]);
     Process::fake([
+        '*get ingress*luchtech.dev/tool=bulwark*' => Process::result(output: 'webmail.luchtech.dev'),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*get secret stalwart-secrets*' => Process::result(output: base64_encode('s3cret-p@ss')),
         '*port-forward*' => Process::result(output: ''),
@@ -176,7 +174,7 @@ test('stalwart:show resolves Bulwark webmail host from registry and emits webmai
     $output = Illuminate\Support\Facades\Artisan::output();
 
     expect($exitCode)->toBe(0)
-        ->and($output)->toContain('"webmailUrl": "https://mail.luchtech.dev"');
+        ->and($output)->toContain('"webmailUrl": "https://webmail.luchtech.dev"');
 });
 
 test('stalwart:show resolves active outbound relay and emits relay in json', function (): void {

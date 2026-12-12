@@ -61,7 +61,7 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     expect(SharedClusterService::GRAFANA->hostFor('grafana-blog.example.com', 'blog'))->toBe('grafana-blog.example.com');
 });
 
-test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Webmail, Notes, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
+test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Notes, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
             SharedClusterService::GRAFANA,
@@ -71,7 +71,6 @@ test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Webmail, Not
             SharedClusterService::MAIL,
             SharedClusterService::CHAT,
             SharedClusterService::SSO,
-            SharedClusterService::WEBMAIL,
             SharedClusterService::MEET,
         ]);
 

@@ -5,7 +5,6 @@ namespace App\Commands\Mail;
 use App\Data\ConfigData;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
-use App\Traits\InteractsWithBulwark;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMail;
 use App\Traits\InteractsWithSso;
@@ -23,7 +22,7 @@ use LaravelZero\Framework\Commands\Command;
 
 class MailCreateCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithBulwark, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithStalwartApi, InteractsWithZitadelApi, LaraKubeOutput, RequiresFlagsWhenNonInteractive;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithStalwartApi, InteractsWithZitadelApi, LaraKubeOutput, RequiresFlagsWhenNonInteractive;
 
     protected $signature = 'mail:create
         {environment=local : Environment whose mail server to target}
@@ -209,11 +208,9 @@ class MailCreateCommand extends Command
             $this->line('  <fg=gray>IMAP:</> <fg=blue>993</> (SSL/TLS)   <fg=gray>SMTP:</> <fg=blue>465</> (SSL/TLS)');
         }
 
-        if ($this->isBulwarkInstalled($kubectl, $ns)) {
-            $webmailHost = $this->resolveBulwarkHostReadOnly($env, $config, $kubectl);
-            if ($webmailHost !== null) {
-                $this->line("     <fg=gray>Or webmail:</> <fg=blue>https://{$webmailHost}</>  (same address + password)");
-            }
+        $webmail = $this->webmailUrl($kubectl, $ns);
+        if ($webmail !== null) {
+            $this->line("     <fg=gray>Or webmail:</> <fg=blue>{$webmail}</>  (same address + password)");
         }
         $this->newLine();
 

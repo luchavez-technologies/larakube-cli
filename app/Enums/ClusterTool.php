@@ -33,7 +33,6 @@ use App\Vendors\MonitorTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
 use App\Vendors\VpnTool;
-use App\Vendors\WebmailTool;
 use LogicException;
 
 enum ClusterTool: string implements HasWorkloadComponents
@@ -68,7 +67,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
             self::ZITADEL => new SsoTool,
-            self::BULWARK => new WebmailTool,
             self::GRAFANA => new MonitorTool,
             self::LIVEKIT => new MeetTool,
             self::EXTERNAL_DNS => new DnsTool,
@@ -87,7 +85,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
-            self::BULWARK => 'Bulwark (Webmail Client)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
 
         };
@@ -112,7 +109,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => '🪪',
             self::GRAFANA => '📡',
             self::STALWART => '✉️',
-            self::BULWARK => '📬',
             self::EXTERNAL_DNS => '🌐',
         };
     }
@@ -133,7 +129,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Zitadel',
             self::GRAFANA => 'Grafana',
             self::STALWART => 'Stalwart',
-            self::BULWARK => 'Bulwark',
             self::EXTERNAL_DNS => 'ExternalDNS',
         };
     }
@@ -173,7 +168,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => SharedClusterService::SSO,
             self::GRAFANA => SharedClusterService::GRAFANA,
             self::STALWART => SharedClusterService::MAIL,
-            self::BULWARK => SharedClusterService::WEBMAIL,
             self::EXTERNAL_DNS => null,
         };
     }
@@ -540,7 +534,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'sso',
             self::GRAFANA => 'monitor',
             self::STALWART => 'mail',
-            self::BULWARK => 'webmail',
             self::EXTERNAL_DNS => 'dns',
         };
     }
@@ -571,7 +564,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => 'Identity Provider & SSO',
             self::GRAFANA => 'Metrics & Observability Dashboards',
             self::STALWART => 'All-in-One Mail Server',
-            self::BULWARK => 'Webmail Client',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
         };
@@ -609,7 +601,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
-            self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
         };
@@ -667,13 +658,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'cache' => [],
                 'storage' => [],
                 'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::BULWARK => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
                 'mail' => ['smtp'],
             ],
             self::GRAFANA => [
@@ -806,16 +790,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     /**
-     * Whether `sso:wire` will register this tool as a Zitadel OIDC client.
-     *
-     * The policy layer over oidcEnv() (the wiring mechanism): a tool can carry
-     * the mechanism yet still be withheld. Bulwark (WEBMAIL) is exactly that —
-     * wiring it activates a server-wide OIDC directory on Stalwart that breaks
-     * the mail admin console, so mail stays on passwords (docs/decisions/0001).
-     *
-     * Sibling to a future hasVpnWire() for NetBird — same per-tool-policy shape.
-     */
-    /**
      * Whether this tool can be connected to the shared LiveKit SFU by
      * `meet:wire`. Only Matrix today — it is the one tool with a bridge
      * (lk-jwt-service) that translates its identity into LiveKit tokens.
@@ -826,12 +800,10 @@ enum ClusterTool: string implements HasWorkloadComponents
         return $this->vendor() instanceof HasMeetBridge;
     }
 
+    /** Whether `sso:wire` will register this tool as a Zitadel OIDC client. */
     public function hasSsoWire(): bool
     {
-        return match ($this) {
-            self::BULWARK => false,
-            default => $this->oidcEnv() !== null,
-        };
+        return $this->oidcEnv() !== null;
     }
 
     /**
@@ -994,7 +966,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      *  - An architectural singleton: MAIL/SSO/SECRETS/MONITOR/VPN are each
      *    "the one X for this cluster" that every other tool's mail:wire/
      *    sso:wire/SyncsClusterSecrets/tool:init --tool=grafana assumes exists exactly
-     *    once. WEBMAIL is 1:1 bound to the one Stalwart. DASHBOARD is one
+     *    once. DASHBOARD is one
      *    view into the one cluster. DNS already has its own multi-tenancy
      *    scheme keyed by `--zone`, not this generic `--instance` mechanism.
      *
@@ -1009,7 +981,7 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::MATRIX, self::LIVEKIT,
             self::STALWART, self::ZITADEL, self::OPENBAO,
-            self::GRAFANA, self::NETBIRD, self::BULWARK,
+            self::GRAFANA, self::NETBIRD, 
             self::EXTERNAL_DNS => false,
             default => true,
         };
@@ -1329,7 +1301,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA,
-            self::LIVEKIT, self::BULWARK, self::NETBIRD,
+            self::LIVEKIT, self::NETBIRD,
             self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
@@ -1560,6 +1532,5 @@ enum ClusterTool: string implements HasWorkloadComponents
     case ZITADEL = 'zitadel';
     case GRAFANA = 'grafana';
     case STALWART = 'stalwart';
-    case BULWARK = 'bulwark';
     case EXTERNAL_DNS = 'external-dns';
 }

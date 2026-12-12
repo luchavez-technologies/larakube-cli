@@ -132,7 +132,7 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
     ssoRegistered();
     // MATRIX/MEET bind hostPort (TURN, LiveKit SFU) — a second instance
     // collides on the same node. MAIL/SSO/SECRETS/MONITOR/NETBIRD/
-    // WEBMAIL/DASHBOARD are architectural singletons every other tool's
+    // DASHBOARD are architectural singletons every other tool's
     // wiring assumes exists exactly once. DNS has its own --zone-based
     // multi-tenancy, not this generic mechanism. A tool moving in or out of
     // this list is a deliberate capability change, not drift — this test
@@ -141,7 +141,7 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
         ClusterTool::MATRIX, ClusterTool::LIVEKIT,
         ClusterTool::STALWART, ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::ZITADEL, ClusterTool::OPENBAO, ClusterTool::OPENBAO,
         ClusterTool::GRAFANA, ClusterTool::NETBIRD,
-        ClusterTool::BULWARK, ClusterTool::EXTERNAL_DNS,
+        ClusterTool::EXTERNAL_DNS,
     ];
 
     foreach (ClusterTool::cases() as $tool) {

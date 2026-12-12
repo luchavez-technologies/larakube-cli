@@ -63,7 +63,7 @@ test('a revision changes when the tool\'s templates or pins would render differe
 
     expect($grafana)->toMatch('/^[0-9a-f]{12}$/')
         ->and(ToolRevision::for(ClusterTool::GRAFANA))->toBe($grafana)
-        ->and(ToolRevision::for(ClusterTool::BULWARK))->not->toBe($grafana);
+        ->and(ToolRevision::for(ClusterTool::LIVEKIT))->not->toBe($grafana);
 });
 
 test('credentials passed at install are never recorded in the install-options annotation', function (): void {

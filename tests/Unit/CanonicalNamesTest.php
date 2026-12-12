@@ -47,7 +47,7 @@ test('a Cluster Tool manifest pack takes its names from ToolInstance', function 
     $exempt = ['external-dns', 'wordpress'];
     $packs = ['matrix', 'stalwart',
         'livekit', 'grafana', 'openbao', 'zitadel',
-        'netbird', 'bulwark', ...$exempt];
+        'netbird', ...$exempt];
 
     foreach (array_diff($packs, $exempt) as $pack) {
         $source = '';
