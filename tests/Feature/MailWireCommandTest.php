@@ -44,27 +44,6 @@ test('mail:wire --tool=zitadel configures Zitadel SMTP via API', function (): vo
         ->expectsOutputToContain('Wired to Stalwart: Zitadel (Identity Provider & SSO)');
 });
 
-test('mail:wire local --tool=penpot configures Penpot SMTP via deployment secret', function (): void {
-    Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
-            ['tool' => 'penpot', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
-        ]))),
-        '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@luchtech.dev')),
-        '*get deployment penpot-backend-design-example-com*' => Process::result(output: 'penpot-backend-design-example-com   1/1   1   1   10d'),
-        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/penpot-backend-design-example-com*' => Process::result(output: 'updated'),
-        '*set env deployment/penpot-frontend-design-example-com*' => Process::result(output: 'updated'),
-        '*rollout restart deployment/penpot-backend-design-example-com*' => Process::result(output: 'restarted'),
-        '*rollout restart deployment/penpot-frontend-design-example-com*' => Process::result(output: 'restarted'),
-    ]);
-
-    $this->artisan('mail:wire local --tool=penpot')
-        ->expectsOutputToContain('Wired to Stalwart: Penpot (Design & Prototyping)');
-
-    Process::assertRan(fn ($process) => isset(appliedSecret($process)['data']['PENPOT_SMTP_HOST']));
-});
 
 test('mail:wire --domain targets that host\'s instance, even pasted as a URL', function (): void {
     Process::fake([

@@ -36,7 +36,6 @@ class CloudAppsInstallCommand extends Command
         'plex',
         'openbao',
         'grafana',
-        'penpot',
         'zitadel',
         'stalwart',
         'bulwark',
@@ -58,7 +57,6 @@ class CloudAppsInstallCommand extends Command
         {--proxied= : Route through Cloudflare Proxy (1 or 0)}
         {--no-logs : Skip Grafana Loki/Promtail}
         {--no-traces : Skip Grafana Tempo}
-        {--with-exporter : Include Penpot Exporter}
         {--app-name= : Custom branding name}
         {--logo-url= : Custom logo URL}
         {--allow-registration : Allow public sign-up (Sendrec)}
@@ -229,7 +227,7 @@ class CloudAppsInstallCommand extends Command
             throw new InvalidArgumentException("{$app} does not accept --db.");
         }
 
-        foreach (['no-plex', 'vpn-only', 'no-logs', 'no-traces', 'with-exporter', 'allow-registration'] as $flag) {
+        foreach (['no-plex', 'vpn-only', 'no-logs', 'no-traces', 'allow-registration'] as $flag) {
             if ((bool) $this->option($flag)) {
                 if (! in_array($flag, $accepted, true)) {
                     throw new InvalidArgumentException("{$app} does not accept --{$flag}.");

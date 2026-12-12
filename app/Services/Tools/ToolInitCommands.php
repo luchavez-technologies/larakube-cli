@@ -10,7 +10,6 @@ use App\Commands\Matrix\MatrixInitCommand;
 use App\Commands\NetBird\NetBirdInitCommand;
 use App\Commands\Ocis\OcisInitCommand;
 use App\Commands\OpenBao\OpenBaoInitCommand;
-use App\Commands\Penpot\PenpotInitCommand;
 use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
@@ -29,7 +28,6 @@ final class ToolInitCommands
 
         return match ($base) {
             MatrixInitCommand::class => new class($tool) extends MatrixInitCommand {},
-            PenpotInitCommand::class => new class($tool) extends PenpotInitCommand {},
             ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
             OcisInitCommand::class => new class($tool) extends OcisInitCommand
             {
@@ -63,7 +61,6 @@ final class ToolInitCommands
             ClusterTool::NETBIRD => NetBirdInitCommand::class,
             ClusterTool::OCIS => OcisInitCommand::class,
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
-            ClusterTool::PENPOT => PenpotInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),

@@ -34,7 +34,7 @@ class ClusterToolComponentData extends Data
         public array $resources = [],
         /** True only for a --no-plex bundled-storage component (Synapse's bundled database) — never a real Commons Postgres replacement. Informational; teardown deletes it unconditionally with --ignore-not-found either way. */
         public bool $bundledOnly = false,
-        /** When true, sso:wire/mail:wire also `kubectl set env --from=secret` + rollout-restart THIS deployment using the PRIMARY component's secret — the general form of Penpot's frontend needing the same OIDC client as its backend. */
+        /** When true, sso:wire/mail:wire also `kubectl set env --from=secret` + rollout-restart THIS deployment using the PRIMARY component's secret */
         public bool $sharesPrimarySecret = false,
         /** backup:run target — false is how a component stays excluded from backups, declaratively instead of by omission from a hardcoded list. */
         public bool $backupVolume = false,

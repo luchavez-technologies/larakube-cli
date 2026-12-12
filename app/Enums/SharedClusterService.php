@@ -41,7 +41,6 @@ enum SharedClusterService: string
             self::DRIVE => 'k8s.ocis.ingress',
 
             self::MEET => 'k8s.livekit.ingress',
-            self::DESIGN => 'k8s.penpot.ingress',
         };
     }
 
@@ -118,7 +117,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::MEET, self::DESIGN => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::MEET => false,
             default => true,
         };
     }
@@ -146,7 +145,6 @@ enum SharedClusterService: string
             self::WEBMAIL => 'Bulwark',
 
             self::MEET => 'LiveKit (Meet)',
-            self::DESIGN => 'Penpot (Design)',
         };
     }
 
@@ -189,7 +187,6 @@ enum SharedClusterService: string
             // LiveKit's Deployment is named per instance, so a probe on a bare
             // name never matches — select on the identity label instead.
             self::MEET => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT).' -n larakube-shared',
-            self::DESIGN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::PENPOT).' -n larakube-shared',
         };
     }
 
@@ -286,7 +283,6 @@ enum SharedClusterService: string
             self::WEBMAIL => 'Refreshing Bulwark (Webmail) ingress...',
 
             self::MEET => 'Refreshing LiveKit (Meet) ingress...',
-            self::DESIGN => 'Refreshing Penpot (Design) ingress...',
         };
     }
 
@@ -311,5 +307,4 @@ enum SharedClusterService: string
     case DRIVE = 'drive';
 
     case MEET = 'meet';
-    case DESIGN = 'design';
 }

@@ -104,7 +104,6 @@ final class ToolFootprint
             ClusterTool::OCIS => [['name' => 'ocis', 'view' => 'k8s.ocis.ocis', 'optional' => false]],
             ClusterTool::STALWART => [['name' => 'stalwart', 'view' => 'k8s.stalwart.stalwart', 'optional' => false]],
             ClusterTool::BULWARK => [['name' => 'bulwark', 'view' => 'k8s.bulwark.bulwark', 'optional' => false]],
-            ClusterTool::PENPOT => [['name' => 'penpot', 'view' => 'k8s.penpot.shared', 'optional' => false]],
             ClusterTool::EXTERNAL_DNS => [['name' => 'external-dns', 'view' => 'k8s.external-dns.zone', 'optional' => false]],
             default => throw new RuntimeException("No footprint manifest mapping for {$tool->value}"),
         };

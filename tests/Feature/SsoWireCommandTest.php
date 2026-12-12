@@ -960,57 +960,6 @@ test('sso:wire --remove deregisters the app and unsets the tool\'s env vars', fu
         && $request->resolveEndpoint() === 'management/v1/projects/proj-1/apps/app-1');
 });
 
-test('sso:wire also patches Penpot\'s frontend deployment with the same OIDC secret (also_patch)', function (): void {
-    Tests\Support\FakeToolRegistry::install([openBaoRegistryRow(), ssoRegistryRow(), ['tool' => 'penpot', 'instance' => 'design-example-com', 'host' => 'design.example.com']]);
-    // Regression test for the ClusterTool component refactor: DESIGN's
-    // oidcEnv() used to carry a one-off 'frontend_deployment' key that only
-    // this tool had; it's now the general 'also_patch' list derived from
-    // components() with sharesPrimarySecret: true. This proves the
-    // frontend deployment still gets `set env --from=secret` + a rollout
-    // restart, exactly like the old special case did.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment penpot-backend-design-example-com*' => Process::result(output: 'penpot-backend-design-example-com   1/1   1   1   10d'),
-        '*get deployment penpot-frontend-design-example-com*' => Process::result(output: 'penpot-frontend-design-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret penpot-backend-sso*' => Process::result(output: ''),
-        '*get secret penpot-backend-oidc-design-example-com*' => Process::result(output: ''),
-        '*get secret penpot-backend-smtp-design-example-com*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/penpot-backend-design-example-com*' => Process::result(output: 'deployment.apps/penpot-backend-design-example-com env updated'),
-        '*set env deployment/penpot-frontend-design-example-com*' => Process::result(output: 'deployment.apps/penpot-frontend-design-example-com env updated'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-    ]);
-
-    Saloon::fake([
-        SearchActionsRequest::class => MockResponse::make(['result' => []]),
-        CreateActionRequest::class => MockResponse::make(['id' => 'action-1']),
-        GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
-        SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        SearchProjectAppsRequest::class => MockResponse::make(['result' => []]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-design', 'clientId' => 'cid-design', 'clientSecret' => 'csecret-design']),
-        // Design (Penpot) is RBAC-gated (added 2026-08-21 — confirmed live
-        // that a partner-org identity could reach it via plain Zitadel SSO,
-        // same exposure as the 2026-08-20 incident).
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'design-penpot', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRoleRequest::class => MockResponse::make([]),
-    ]);
-
-    $this->artisan('sso:wire', ['--tool' => 'penpot', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('Penpot (Design & Prototyping) is wired to Zitadel SSO');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/penpot-backend-design-example-com')
-        && str_contains($process->command, '--from=secret/penpot-backend-oidc-design-example-com'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/penpot-frontend-design-example-com')
-        && str_contains($process->command, '--from=secret/penpot-backend-oidc-design-example-com'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/penpot-frontend-design-example-com'));
-});
-
 test('sso:wire registers NetBird as a Zitadel identity provider via its own REST API', function (): void {
     ssoRegistered();
     Process::fake([
@@ -1171,17 +1120,17 @@ test('a tool installed twice is selectable per instance', function (): void {
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
-            ['tool' => 'penpot', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
-            ['tool' => 'penpot', 'instance' => 'wiki-luchtech-dev', 'host' => 'wiki.luchtech.dev'],
+            ['tool' => 'ocis', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+            ['tool' => 'ocis', 'instance' => 'wiki-luchtech-dev', 'host' => 'wiki.luchtech.dev'],
         ]))),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*' => Process::result(output: ''),
     ]);
 
     $this->artisan('sso:wire', ['--no-interaction' => false])
-        ->expectsChoice('Wire which tool to Zitadel SSO?', 'penpot|wiki.luchtech.dev', [
-            'penpot|notes.luchtech.dev' => 'Penpot (Design & Prototyping) (notes.luchtech.dev)',
-            'penpot|wiki.luchtech.dev' => 'Penpot (Design & Prototyping) (wiki.luchtech.dev)',
+        ->expectsChoice('Wire which tool to Zitadel SSO?', 'ocis|wiki.luchtech.dev', [
+            'ocis|notes.luchtech.dev' => 'ownCloud Infinite Scale (oCIS) (notes.luchtech.dev)',
+            'ocis|wiki.luchtech.dev' => 'ownCloud Infinite Scale (oCIS) (wiki.luchtech.dev)',
         ]);
 });
 

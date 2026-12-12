@@ -6,8 +6,7 @@ use App\Enums\ClusterToolComponentRole;
 
 /**
  * Pins the component representation introduced to formalize compound-tool
- * topology (Matrix synapse+cinny+coturn+bundled-db,
- * Penpot backend+frontend+exporter), which used to live only as a hand-copied
+ * topology (Matrix synapse+element+coturn+bundled-db), which used to live only as a hand-copied
  * `kubectl delete` string in each {Tool}RemoveCommand — independent of, and
  * liable to drift from, the Blade manifest that actually deploys them.
  */
@@ -39,7 +38,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
         'openbao' => 'openbao',
         'zitadel' => 'zitadel', 'bulwark' => 'bulwark',
         'external-dns' => 'external-dns', 'livekit' => 'livekit',
-        'penpot' => 'penpot-backend',
     ];
 
     foreach ($expected as $value => $deployment) {
@@ -87,29 +85,10 @@ test('MATRIX names every component per instance, with the product as the stem', 
         ->and($synapseResources)->toContain('synapse-media-prune-chat-luchtech-dev');
 });
 
-test('MATRIX/PENPOT component lists match today\'s hand-written Blade/teardown deployment names exactly', function (): void {
+test('MATRIX component lists match today\'s hand-written Blade/teardown deployment names exactly', function (): void {
     openBaoRegistered();
     $chatDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::MATRIX->components());
     expect($chatDeployments)->toBe(['synapse', 'element-web', 'coturn', 'synapse-db', 'mas', 'mas-db', 'element-admin']);
-
-    $designDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::PENPOT->components());
-    expect($designDeployments)->toBe(['penpot-backend', 'penpot-frontend', 'penpot-exporter']);
-});
-
-test('only DESIGN\'s frontend component shares the primary\'s wiring secret', function (): void {
-    openBaoRegistered();
-    foreach (ClusterTool::cases() as $tool) {
-        $shared = array_values(array_filter($tool->components(), fn ($c) => $c->sharesPrimarySecret));
-
-        if ($tool === ClusterTool::PENPOT) {
-            expect($shared)->toHaveCount(1)
-                ->and($shared[0]->deployment)->toBe('penpot-frontend');
-        } else {
-            expect($shared)->toBeEmpty();
-        }
-    }
-
-    expect(ClusterTool::PENPOT->alsoPatchDeployments())->toBe(['penpot-frontend']);
 });
 
 test('backupVolume is only true for the components InteractsWithBackup already covers today', function (): void {

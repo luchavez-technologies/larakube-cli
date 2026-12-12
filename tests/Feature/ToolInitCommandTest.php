@@ -42,9 +42,9 @@ test('tool:init refuses to run without a tool, or with one it does not know', fu
 test('tool:init refuses an option the chosen tool does not take, and says what it does take', function (): void {
     toolInitFakes();
 
-    $this->artisan('tool:init local --tool=grafana --with-exporter --no-interaction')
+    $this->artisan('tool:init local --tool=grafana --db=sqlite --no-interaction')
         ->assertExitCode(1)
-        ->expectsOutputToContain('has no --with-exporter option')
+        ->expectsOutputToContain('has no --db option')
         ->expectsOutputToContain('--domain');
 
     Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'apply -f'));
@@ -119,7 +119,7 @@ test('instructions point at tool:init, never at an old name', function (): void 
 test('tool:add takes every tool\'s own init options, and refuses one a chosen tool lacks before installing anything', function (): void {
     $definition = Artisan::all()['tool:add']->getDefinition();
 
-    foreach (['app-name', 'no-plex', 'with-exporter', 'media-retention'] as $name) {
+    foreach (['app-name', 'no-plex', 'db', 'media-retention'] as $name) {
         expect($definition->hasOption($name))->toBeTrue("tool:add has no --{$name}");
     }
 

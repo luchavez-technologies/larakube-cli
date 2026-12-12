@@ -36,7 +36,7 @@ test('secrets:wire fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:wire local --tool=penpot --force')
+    $this->artisan('secrets:wire local --tool=ocis --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -53,7 +53,7 @@ test('secrets:wire fails when the database engine is not mounted', function (): 
         MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=penpot --force')
+    $this->artisan('secrets:wire local --tool=ocis --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -73,23 +73,23 @@ test('secrets:wire fails when Vault Kubernetes auth is not configured', function
         MockResponse::make(['data' => ['token/' => ['type' => 'token']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=penpot --force')
+    $this->artisan('secrets:wire local --tool=ocis --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('Vault Kubernetes auth is not configured');
 });
 
-test('secrets:wire --tool=penpot registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
+test('secrets:wire --tool=grafana registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
     // fakeSyncedExternalSecret()'s patterns must come BEFORE the catch-all
     // '*' below — Process::fake() matches in array declaration order, and a
     // '*' listed first would swallow the more specific refreshTime/status/
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret penpot-backend-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment penpot-backend*' => Process::result(output: 'penpot-backend-sign-kube'),
+        '*get secret grafana-secrets*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment grafana*' => Process::result(output: 'grafana-sign-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'penpot', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
+            ['tool' => 'grafana', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
         ]))),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
@@ -102,27 +102,27 @@ test('secrets:wire --tool=penpot registers a static role, wires the ExternalSecr
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
         // kubernetesAuthEnabled()
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        // registerStaticRole() -> POST /v1/database/static-roles/penpot
+        // registerStaticRole() -> POST /v1/database/static-roles/grafana
         MockResponse::make([]),
-        // rotateStaticRole() -> POST /v1/database/rotate-role/penpot
+        // rotateStaticRole() -> POST /v1/database/rotate-role/grafana
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=penpot --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Penpot (Design & Prototyping)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Grafana (Metrics & Dashboards)'s DB password is now rotated by OpenBao every 168h");
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/penpot_sign_kube')
-        && ($request->body()->get('username') ?? null) === 'penpot_sign_kube'
+        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/grafana_sign_kube')
+        && ($request->body()->get('username') ?? null) === 'grafana_sign_kube'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/penpot_sign_kube'));
+        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/grafana_sign_kube'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret penpot-backend-secrets-sign-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/penpot-backend-sign-kube'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret grafana-secrets-sign-kube-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-sign-kube'));
 });
 
 test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND a fresh refreshTime', function (): void {
@@ -168,7 +168,7 @@ test('secrets:wire rejects a tool that is not installed', function (): void {
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment penpot-backend*' => Process::result(output: '', exitCode: 1),
+        '*get deployment grafana*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -178,7 +178,7 @@ test('secrets:wire rejects a tool that is not installed', function (): void {
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=penpot --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('is not installed');
 });
@@ -190,11 +190,11 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret penpot-backend-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment penpot-backend*' => Process::result(output: 'penpot-backend-sign-kube'),
+        '*get secret grafana-secrets*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment grafana*' => Process::result(output: 'grafana-sign-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'penpot', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
+            ['tool' => 'grafana', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
         ]))),
         '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
@@ -213,9 +213,9 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
 
     $this->artisan('secrets:wire local --all --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Penpot (Design & Prototyping)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Grafana (Metrics & Dashboards)'s DB password is now rotated by OpenBao every 168h");
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/penpot-backend-sign-kube'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-sign-kube'));
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-record'));
 });
 
@@ -245,7 +245,7 @@ test('secrets:wire requires --tool or --all when it cannot prompt', function ():
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment penpot-backend*' => Process::result(output: 'penpot-backend'),
+        '*get deployment grafana*' => Process::result(output: 'grafana'),
         '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),

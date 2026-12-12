@@ -3,13 +3,13 @@
 use App\Enums\ClusterTool;
 
 test('forCommonsResource resolves a tool from its Commons DB name', function (): void {
-    expect(ClusterTool::forCommonsResource('penpot'))->toBe(ClusterTool::PENPOT)
+    expect(ClusterTool::forCommonsResource('grafana'))->toBe(ClusterTool::GRAFANA)
         ->and(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
 });
 
 test('forCommonsResource resolves a tool from its Commons bucket name', function (): void {
-    expect(ClusterTool::forCommonsResource('penpot-assets'))->toBe(ClusterTool::PENPOT)
-        ->and(ClusterTool::forCommonsResource('ocis-storage'))->toBe(ClusterTool::OCIS);
+    expect(ClusterTool::forCommonsResource('stalwart-storage'))->toBe(ClusterTool::STALWART)
+        ->and(ClusterTool::forCommonsResource('stalwart'))->toBe(ClusterTool::STALWART);
 });
 
 test('forCommonsResource returns null for a genuine Application Tenant', function (): void {

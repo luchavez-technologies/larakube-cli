@@ -132,15 +132,6 @@ final class ToolInitSpec
                 InitOption::vpnOnly(),
                 InitOption::force(),
             ],
-            ClusterTool::PENPOT => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Penpot (example.com → prefix.example.com)'),
-                InitOption::value('admin-email', 'Primary administrator email for Penpot'),
-                InitOption::flag('with-exporter', 'Also deploy the Penpot Exporter (Playwright/Chromium) container for PDF/PNG exports'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::STALWART => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Stalwart (example.com → prefix.example.com)'),
@@ -206,7 +197,6 @@ final class ToolInitSpec
             ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',
             ClusterTool::OCIS => 'Deploy the oCIS cloud storage and sync stack into larakube-shared',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
-            ClusterTool::PENPOT => 'Deploy the Penpot design & prototyping suite into larakube-shared',
             ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',

@@ -35,14 +35,14 @@ test('secrets:unwire is registered and unwires OpenBao DB rotation for a tool', 
     fakeOpenBaoUnwireHttp();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('root-token')),
-        '*get secret penpot-backend-secrets*' => Process::result(output: 'found'),
+        '*get secret grafana-secrets*' => Process::result(output: 'found'),
         '*exec deploy/openbao-secrets-example-com*' => Process::result(output: '{"data":{"rotation_period":"86400s"}}'),
         '*delete externalsecret*' => Process::result(output: 'deleted'),
         '*delete vaultdynamicsecret*' => Process::result(output: 'deleted'),
         '*bao delete database/static-roles*' => Process::result(output: 'deleted'),
     ]);
 
-    $this->artisan('secrets:unwire local --tool=penpot --force')
+    $this->artisan('secrets:unwire local --tool=grafana --force')
         ->assertExitCode(0)
         ->expectsOutputToContain('DB password is now static');
 });
@@ -53,7 +53,7 @@ test('secrets:unwire errors when OpenBao is not deployed', function (): void {
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: '', exitCode: 1),
     ]);
 
-    $this->artisan('secrets:unwire local --tool=penpot --force')
+    $this->artisan('secrets:unwire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed on this cluster');
 });
@@ -82,14 +82,14 @@ test('secrets:unwire resolves environment context correctly for non-local enviro
     fakeOpenBaoUnwireHttp();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('root-token')),
-        '*get secret penpot-backend-secrets*' => Process::result(output: 'found'),
+        '*get secret grafana-secrets*' => Process::result(output: 'found'),
         '*exec deploy/openbao-secrets-example-com*' => Process::result(output: '{"data":{"rotation_period":"86400s"}}'),
         '*delete externalsecret*' => Process::result(output: 'deleted'),
         '*delete vaultdynamicsecret*' => Process::result(output: 'deleted'),
         '*bao delete database/static-roles*' => Process::result(output: 'deleted'),
     ]);
 
-    $this->artisan('secrets:unwire production --tool=penpot --force')
+    $this->artisan('secrets:unwire production --tool=grafana --force')
         ->assertExitCode(0)
         ->expectsOutputToContain('DB password is now static');
 });

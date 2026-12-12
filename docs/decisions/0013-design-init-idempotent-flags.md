@@ -1,6 +1,6 @@
 # 0013 — Tool `:init`/`:wire` reconcile feature flags from truth, never union with history
 
-**Status:** Accepted (2026-08-10, revised same day after a live incident; point 4's delivery mechanism further revised 2026-08-18 — see [0018](0018-wire-commands-never-literal-env.md))
+**Status:** Superseded by [0048](0048-apps-are-data.md). Penpot now ships from LaraKube Cloud as a package, and its start script rebuilds `PENPOT_FLAGS` from what is wired every time the pod starts, which keeps this record's rule without any CLI code.
 
 ## Context
 

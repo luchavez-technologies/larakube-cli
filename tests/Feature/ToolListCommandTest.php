@@ -176,11 +176,11 @@ test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, 
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'penpot', 'instance' => 'design-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'design.luchtech.dev'],
+                ['tool' => 'grafana', 'instance' => 'design-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'design.luchtech.dev'],
             ])),
         ),
         // Only the dynamic '-db' ExternalSecret exists.
-        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/penpot-backend-secrets-design-luchtech-dev-db\n"),
+        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/grafana-secrets-design-luchtech-dev-db\n"),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -196,7 +196,7 @@ test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, 
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $designRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'penpot'))[0] ?? null;
+    $designRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana'))[0] ?? null;
     expect($designRow['sync'])->toBe('synced');
 });
 
@@ -278,7 +278,7 @@ function toolListRefreshFakes(string $registryJson = ''): void
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: $registryJson),
         '*get deployment *larakube-shared*' => Process::result(output: implode("\n", [
-            'penpot-backend-notes-luchtech-dev',   // conforms
+            'ocis-notes-luchtech-dev',   // conforms
             'loki-monitor-luchtech-dev',  // conforms (was an enum gap)
             'external-dns-luchtech-dev',          // conforms, but DNS is headless
             'drive-ocis',                         // no suffix -> skipped
@@ -321,14 +321,14 @@ test('a full tool:list adopts live, unregistered convention tools into the regis
     expect(Artisan::call('tool:list local --json --no-interaction'))->toBe(0);
 
     $stored = collect($registry->stored)->keyBy(fn (array $row): string => $row['tool'].'|'.$row['instance']);
-    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'penpot');
+    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'ocis');
 
     // Adopted with the identity --refresh derives, so the registry-only view sees it next time.
-    expect($stored['penpot|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
+    expect($stored['ocis|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
         ->and($notes['installed'])->toBeTrue()
         ->and($notes['instance'])->toBe('notes-luchtech-dev')
         // An unsuffixed Deployment is never registered under a guessed instance.
-        ->and($stored->keys()->filter(fn (string $key): bool => str_starts_with($key, 'ocis|'))->all())->toBeEmpty();
+        ->and($stored->keys()->filter(fn (string $key): bool => str_starts_with($key, 'ocis|') && $key !== 'ocis|notes-luchtech-dev')->all())->toBeEmpty();
 });
 
 test('tool:list --registry-only never writes to the registry', function (): void {
@@ -577,13 +577,13 @@ test('each tool row says whether it can run as more than one instance, so a GUI 
 test('an installed tool row names what the instance holds on the Commons', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'penpot', 'instance' => 'wiki-example-com', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'wiki.example.com'],
+            ['tool' => 'grafana', 'instance' => 'wiki-example-com', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'wiki.example.com'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'penpot');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'grafana');
 
     expect($row['commons']['databases'])->not->toBeEmpty()
         ->and($row['commons'])->toHaveKeys(['databases', 'redis', 'buckets']);

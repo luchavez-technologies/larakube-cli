@@ -22,7 +22,6 @@ use App\Traits\InteractsWithVpn;
 use App\Traits\InteractsWithZitadelApi;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PicksRegisteredTool;
-use App\Traits\ReconcilesPenpotFlags;
 use App\Traits\ResolvesToolEngine;
 use App\Traits\ResolvesToolHost;
 use App\Traits\SyncsClusterSecrets;
@@ -37,7 +36,7 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class SsoWireCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithChat, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ReconcilesPenpotFlags, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
+    use DeploysClusterTool, InteractsWithChat, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
 
     protected $signature = 'sso:wire
         {environment=local : Environment whose deployment to wire}
@@ -1060,29 +1059,7 @@ class SsoWireCommand extends Command
     protected function applyToolEnv(string $kubectl, array $schema, array $logical): bool
     {
         $staticVars = $schema['static'] ?? [];
-        $isPenpot = str_starts_with($schema['deployment'], 'penpot-backend');
-        // Instance suffix (e.g. '-penpot-luchtech-dev', or '' for the bare
-        // legacy name) — derived from the deployment name so the smtp/oidc
-        // secret and frontend deployment names below always match the same
-        // instance $schema['secret']/$schema['deployment'] already resolved to.
-        $penpotSuffix = $isPenpot ? substr($schema['deployment'], strlen('penpot-backend')) : '';
-
-        // PENPOT_FLAGS is reconciled from scratch by ReconcilesPenpotFlags,
-        // not carried through the generic static-var plumbing below — see
-        // docs/decisions/0013-design-init-idempotent-flags.md. Computed
-        // AFTER the secret is (re)written below, not here — this secret may
-        // not have real OIDC credentials yet on a first-ever wire (or after
-        // a rename/recreate), and resolveDesignPenpotFlags() reads the
-        // secret's current state, so computing it before the write below
-        // would see stale/empty data and silently omit
-        // 'enable-login-with-oidc' — confirmed live 2026-08-17 (Design).
         $ssoOnlyOption = (bool) $this->option('sso-only');
-
-        // PENPOT_FLAGS is reconciled separately (ReconcilesPenpotFlags,
-        // below) — excluded from the generic static-var plumbing so its
-        // computed-fresh-every-time value is never shadowed by a stale
-        // literal here.
-        unset($staticVars['PENPOT_FLAGS']);
 
         // sso_only_vars must be folded into $staticVars BEFORE $data is
         // built below — see docs/decisions/0018-wire-commands-never-literal-env.md
@@ -1127,7 +1104,7 @@ class SsoWireCommand extends Command
 
         $ok = true;
         $labels = $schema['labels'] ?? [];
-        $this->withSpin("Wiring {$deployment}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, $isPenpot, $penpotSuffix, $ssoOnlyOption, $unsetPairs, &$ok): void {
+        $this->withSpin("Wiring {$deployment}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, $unsetPairs, &$ok): void {
             Kubectl::fromPrefix($kubectl)->putSecret($ns, $secret, $data, $labels);
 
             $set = Process::run("{$kubectl} set env deployment/{$deployment} --from=secret/{$secret} -n {$ns}");
@@ -1157,18 +1134,6 @@ class SsoWireCommand extends Command
             if ($ok) {
                 Process::run("{$kubectl} rollout restart deployment/{$deployment} -n {$ns}");
                 $this->forceExternalSecretReconcile($kubectl, $ns, $secret);
-            }
-
-            if ($ok && $isPenpot) {
-                $penpotFlags = $this->resolveDesignPenpotFlags(
-                    $kubectl,
-                    $ns,
-                    $secret,
-                    "penpot-backend-smtp{$penpotSuffix}",
-                    $ssoOnlyOption,
-                    $deployment,
-                );
-                $this->applyDesignPenpotFlags($kubectl, $ns, $secret, $penpotFlags, $deployment, ...($schema['also_patch'] ?? ["penpot-frontend{$penpotSuffix}"]));
             }
         });
 

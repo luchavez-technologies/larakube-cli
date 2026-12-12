@@ -18,7 +18,6 @@ use App\Traits\InteractsWithToolRegistry;
 use App\Traits\InteractsWithZitadelApi;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PicksRegisteredTool;
-use App\Traits\ReconcilesPenpotFlags;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\ResolvesToolEngine;
 use App\Traits\StreamsProcessOutput;
@@ -33,7 +32,7 @@ use RuntimeException;
 
 class MailWireCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ReconcilesPenpotFlags, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, StreamsProcessOutput, SyncsClusterSecrets;
+    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, StreamsProcessOutput, SyncsClusterSecrets;
 
     protected $signature = 'mail:wire
         {environment=local : Environment whose mail server to target}
@@ -435,23 +434,6 @@ class MailWireCommand extends Command
         }
 
         $staticVars = $schema['static'] ?? [];
-        $isPenpot = str_starts_with($deployment, 'penpot-backend');
-        // Instance suffix (e.g. '-penpot-luchtech-dev', or '' for the bare
-        // legacy name) — derived from the deployment name so the oidc secret
-        // and frontend deployment names below always match the same instance
-        // $schema['secret']/$deployment already resolved to.
-        $penpotSuffix = $isPenpot ? substr($deployment, strlen('penpot-backend')) : '';
-
-        // PENPOT_FLAGS is reconciled from scratch by ReconcilesPenpotFlags,
-        // not carried through the generic static-var plumbing below — see
-        // docs/decisions/0013-design-init-idempotent-flags.md. Computed
-        // AFTER the secret is (re)written below, not here — see the matching
-        // comment in SsoWireCommand::applyToolEnv() (confirmed live
-        // 2026-08-17, Design) for why computing it before the write is wrong.
-        if ($isPenpot) {
-            unset($staticVars['PENPOT_FLAGS']);
-        }
-
         $data = $staticVars;
         foreach ($schema['vars'] as $key => $envName) {
             if (isset($logical[$key])) {
@@ -464,7 +446,7 @@ class MailWireCommand extends Command
         $ok = true;
         $label = $engine ? "{$tool->getLabel()} ({$engine})" : $tool->getLabel();
         $labels = $schema['labels'] ?? [];
-        $this->withSpin("Wiring {$label}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, $isPenpot, $penpotSuffix, &$ok): void {
+        $this->withSpin("Wiring {$label}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, &$ok): void {
             Kubectl::fromPrefix($kubectl)->putSecret($ns, $secret, $data, $labels);
 
             $set = Process::run("{$kubectl} set env deployment/{$deployment} --from=secret/{$secret} -n {$ns}");
@@ -481,15 +463,9 @@ class MailWireCommand extends Command
                 $this->forceExternalSecretReconcile($kubectl, $ns, $secret);
             }
 
-            if ($ok && $isPenpot) {
-                $penpotFlags = $this->resolveDesignPenpotFlags($kubectl, $ns, "penpot-backend-oidc{$penpotSuffix}", $secret, null, $deployment);
-                $this->applyDesignPenpotFlags($kubectl, $ns, "penpot-backend-oidc{$penpotSuffix}", $penpotFlags, $deployment, "penpot-frontend{$penpotSuffix}");
-            }
-
             // Secondary components that share the PRIMARY's wiring secret
             // (e.g. GlitchTip's worker, which sends the alert emails) get
-            // the same envFrom + restart — the general form of Penpot's
-            // frontend needing the same OIDC client as its backend.
+            // the same envFrom + restart.
             foreach ($schema['also_patch'] ?? [] as $secondaryDeployment) {
                 if (! $ok) {
                     break;

@@ -28,7 +28,7 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0010](0010-backup-strategy.md) | Standardized backup and restore strategy | Accepted |
 | [0011](0011-dynamic-local-tld-resolution.md) | Local TLD is dynamic; hardcoding `.dev.test` is forbidden | Accepted |
 | [0012](0012-cluster-tool-registry-redesign.md) | Cluster tool registry: flat list, host-as-identity, no `--instance=` | Accepted |
-| [0013](0013-design-init-idempotent-flags.md) | Tool `:init`/`:wire` reconcile feature flags from truth, never union with history | Accepted |
+| [0013](0013-design-init-idempotent-flags.md) | Tool `:init`/`:wire` reconcile feature flags from truth, never union with history | Superseded by 0048 |
 | [0014](0014-cluster-tools-vs-project-apps-deploy-path.md) | Cluster Tools (`:init`/`:wire`) deploy by direct `kubectl apply`; project apps (`new`/`cloud:deploy`) go through CI/CD | Accepted |
 | [0015](0015-commons-storage-driver-is-runtime-resolved.md) | A tool's Commons S3 backend is resolved at runtime from `plex-commons`, never hardcoded to a specific `StorageDriver` | Accepted |
 | [0016](0016-openbao-auto-unseal-everywhere.md) | OpenBao auto-unseals in every environment, not just `local` | Accepted |

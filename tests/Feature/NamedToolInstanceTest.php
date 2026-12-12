@@ -18,12 +18,12 @@ afterEach(function (): void {
 
 test('ClusterTool deploymentName, commonsDatabases, and dbSecretRef support named instances', function (): void {
     ssoRegistered();
-    expect(ClusterTool::PENPOT->deploymentName('sister'))->toBe('penpot-backend-sister')
-        ->and(ClusterTool::PENPOT->commonsDatabases('sister'))->toBe(['penpot_sister'])
-        ->and(ClusterTool::PENPOT->dbSecretRef('sister'))->toBe([
+    expect(ClusterTool::GRAFANA->deploymentName('sister'))->toBe('grafana-sister')
+        ->and(ClusterTool::GRAFANA->commonsDatabases('sister'))->toBe(['grafana_sister'])
+        ->and(ClusterTool::GRAFANA->dbSecretRef('sister'))->toBe([
             'namespace' => 'larakube-shared',
-            'secret' => 'penpot-backend-secrets-sister',
-            'key' => 'password',
+            'secret' => 'grafana-secrets-sister',
+            'key' => 'db-password',
         ]);
 });
 

@@ -271,36 +271,6 @@
    "kind": "flag"
   }
  },
- "penpot:init": {
-  "admin-email": {
-   "default": null,
-   "kind": "value"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  },
-  "with-exporter": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "stalwart:init": {
   "admin-email": {
    "default": null,

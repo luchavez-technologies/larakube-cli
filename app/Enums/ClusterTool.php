@@ -4,7 +4,6 @@ namespace App\Enums;
 
 use App\Contracts\ClusterToolVendor;
 use App\Contracts\ConfiguresViaConfigFile;
-use App\Contracts\HasBaselineFlags;
 use App\Contracts\HasClusterSecretDbKey;
 use App\Contracts\HasCommonsBuckets;
 use App\Contracts\HasCommonsDatabases;
@@ -67,7 +66,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
         return match ($this) {
             self::MATRIX => ChatTool::MATRIX,
-            self::PENPOT => DesignTool::PENPOT,
             self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
             self::OCIS => new OcisTool,
@@ -93,7 +91,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::BULWARK => 'Bulwark (Webmail Client)',
-            self::PENPOT => 'Penpot (Design & Prototyping)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
 
         };
@@ -120,7 +117,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => '☁️',
             self::STALWART => '✉️',
             self::BULWARK => '📬',
-            self::PENPOT => '🎨',
             self::EXTERNAL_DNS => '🌐',
         };
     }
@@ -143,7 +139,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => 'oCIS',
             self::STALWART => 'Stalwart',
             self::BULWARK => 'Bulwark',
-            self::PENPOT => 'Penpot',
             self::EXTERNAL_DNS => 'ExternalDNS',
         };
     }
@@ -185,7 +180,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => SharedClusterService::DRIVE,
             self::STALWART => SharedClusterService::MAIL,
             self::BULWARK => SharedClusterService::WEBMAIL,
-            self::PENPOT => SharedClusterService::DESIGN,
             self::EXTERNAL_DNS => null,
         };
     }
@@ -556,7 +550,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => 'drive',
             self::STALWART => 'mail',
             self::BULWARK => 'webmail',
-            self::PENPOT => 'design',
             self::EXTERNAL_DNS => 'dns',
         };
     }
@@ -589,7 +582,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => 'Cloud Storage & File Sync',
             self::STALWART => 'All-in-One Mail Server',
             self::BULWARK => 'Webmail Client',
-            self::PENPOT => 'Design & Prototyping',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
         };
@@ -607,7 +599,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => ['Grafana', 'Prometheus', 'Loki'],
             self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
             self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
-            self::PENPOT => ['Backend', 'Frontend', 'Exporter'],
             self::LIVEKIT => ['LiveKit Server', 'JWT Auth'],
             default => [],
         };
@@ -630,7 +621,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
-            self::PENPOT => [ToolCategory::PRODUCTIVITY],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
         };
@@ -660,13 +650,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => ['s3'],
                 'auth' => ['oidc'],
                 'mail' => [],
-            ],
-            self::PENPOT => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
             ],
             self::MATRIX => [
                 'databases' => ['postgresql'],
@@ -828,23 +811,6 @@ enum ClusterTool: string implements HasWorkloadComponents
      *
      * @return array{deployment: string, namespace: string, secret: string, static?: array<string, string>, vars: array<string, string>}|null
      */
-    /**
-     * Feature flags this tool needs regardless of which (if any) integration
-     * gets wired — access tokens and MCP don't depend on SSO or SMTP, so
-     * :init seeds them directly rather than waiting on sso:wire/mail:wire to
-     * ever run. mail:wire's and sso:wire's own PENPOT_FLAGS defaults below
-     * fold this in too, so there's exactly one place these flag names are
-     * spelled. See docs/decisions/0013-design-init-idempotent-flags.md.
-     *
-     * @return list<string>
-     */
-    public function baselineFlags(): array
-    {
-        $vendor = $this->vendor();
-
-        return $vendor instanceof HasBaselineFlags ? $vendor->baselineFlags() : [];
-    }
-
     public function smtpEnv(?string $engine = null, ?string $instance = null): ?array
     {
         $vendor = $this->vendor($engine);
@@ -965,12 +931,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // sso:org) could read internal Outline docs — every SSO-wired
             // tool without a rbacRoles() entry admits ANY authenticated
             // Zitadel user, regardless of which org they belong to.
-            // Confirmed live 2026-08-21: admin@ourfridays.com (a partner-org
-            // identity, same one Outline's incident involved) hit Penpot's
-            // auto-provision-on-first-login prompt via plain Zitadel SSO —
-            // access must be something LaraKube grants, not anyone with any
-            // Zitadel account in the org.
-            self::PENPOT => ['penpot-user' => 'Can log in to Penpot'],
             // DRIVE keeps its ssoAdminRoles() (ocisAdmin/ocisSpaceAdmin) —
             // this base role is the ONLY thing that changes: it's what an
             // operator grants for plain "can log in, no admin tier" access.
@@ -1153,8 +1113,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool($engine)) {
             self::ZITADEL,
-            self::STALWART,
-            self::PENPOT => true,
+            self::STALWART => true,
             default => false,
         };
     }
@@ -1183,7 +1142,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function hasInstanceAwareRemoval(): bool
     {
         return match ($this) {
-            self::PENPOT,
             self::OCIS => true,
             default => false,
         };
@@ -1405,8 +1363,7 @@ enum ClusterTool: string implements HasWorkloadComponents
 
     /**
      * Deployments that must also be patched with the PRIMARY component's
-     * oidc/smtp secret — the general form of Penpot's frontend needing the
-     * same OIDC client as its backend, so a future compound tool with a
+     * oidc/smtp secret, so a compound tool with a
      * secondary component needing the primary's credentials needs zero new
      * wire-command code, just a `sharesPrimarySecret: true` component.
      *
@@ -1480,7 +1437,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
             // {component}-{instance}, so listing it changes no name.
-            self::EXTERNAL_DNS, self::PENPOT => ResourceNaming::CANONICAL,
+            self::EXTERNAL_DNS => ResourceNaming::CANONICAL,
             default => ResourceNaming::INSTANCE_SUFFIXED,
         };
     }
@@ -1708,6 +1665,5 @@ enum ClusterTool: string implements HasWorkloadComponents
     case OCIS = 'ocis';
     case STALWART = 'stalwart';
     case BULWARK = 'bulwark';
-    case PENPOT = 'penpot';
     case EXTERNAL_DNS = 'external-dns';
 }
