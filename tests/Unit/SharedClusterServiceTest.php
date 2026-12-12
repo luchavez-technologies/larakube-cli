@@ -83,7 +83,6 @@ test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Webmail, Not
             SharedClusterService::SSO,
             SharedClusterService::WEBMAIL,
             SharedClusterService::DRIVE,
-            SharedClusterService::SIGN,
             SharedClusterService::DASHBOARD,
             SharedClusterService::MEET,
             SharedClusterService::DESIGN,

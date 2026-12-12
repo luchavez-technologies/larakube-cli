@@ -40,7 +40,6 @@ enum SharedClusterService: string
             self::WEBMAIL => 'k8s.bulwark.ingress',
             self::DRIVE => 'k8s.ocis.ingress',
 
-            self::SIGN => 'k8s.documenso.ingress',
             self::DASHBOARD => 'k8s.headlamp.ingress',
             self::MEET => 'k8s.livekit.ingress',
             self::DESIGN => 'k8s.penpot.ingress',
@@ -121,7 +120,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::SIGN, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -149,7 +148,6 @@ enum SharedClusterService: string
             self::SSO => 'Zitadel',
             self::WEBMAIL => 'Bulwark',
 
-            self::SIGN => 'Documenso',
             self::DASHBOARD => 'Headlamp Dashboard',
             self::MEET => 'LiveKit (Meet)',
             self::DESIGN => 'Penpot (Design)',
@@ -193,7 +191,6 @@ enum SharedClusterService: string
             // name never matches — select on the identity label instead.
             self::WEBMAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::BULWARK).' -n larakube-shared',
 
-            self::SIGN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::DOCUMENSO).' -n larakube-shared',
             self::DASHBOARD => 'deployment dashboard-headlamp -n larakube-shared',
             // LiveKit's Deployment is named per instance, so a probe on a bare
             // name never matches — select on the identity label instead.
@@ -295,7 +292,6 @@ enum SharedClusterService: string
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
             self::WEBMAIL => 'Refreshing Bulwark (Webmail) ingress...',
 
-            self::SIGN => 'Refreshing Documenso (Sign) ingress...',
             self::DASHBOARD => 'Refreshing Headlamp (Dashboard) ingress...',
             self::MEET => 'Refreshing LiveKit (Meet) ingress...',
             self::DESIGN => 'Refreshing Penpot (Design) ingress...',
@@ -323,7 +319,6 @@ enum SharedClusterService: string
     case WEBMAIL = 'webmail';
     case DRIVE = 'drive';
 
-    case SIGN = 'sign';
     case DASHBOARD = 'dashboard';
     case MEET = 'meet';
     case DESIGN = 'design';

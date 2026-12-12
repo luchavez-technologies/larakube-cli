@@ -115,10 +115,10 @@ test('ocis:remove --purge leaves the Commons alone for a --no-plex install', fun
         ->doesntExpectOutputToContain('Dropping database');
 });
 
-test('documenso:remove --domain removes only that host\'s instance', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'documenso'));
+test('penpot:remove --domain removes only that host\'s instance', function (): void {
+    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'ocis'));
 
-    $this->artisan('documenso:remove local --force --domain=jobs.example.com')->assertExitCode(0);
+    $this->artisan('ocis:remove local --force --domain=jobs.example.com')->assertExitCode(0);
 
     // Every name a delete touches belongs to jobs.example.com's instance.
     Process::assertNotRan(fn ($p) => str_contains($p->command, ' delete ')
@@ -304,68 +304,67 @@ test('the confirmation names the host of the registered instance being removed',
 });
 
 test('removing a tool also removes its secrets:wire database-password sync', function (): void {
-    Process::fake([...registeredToolRemoveFakes('documenso:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret documenso-secrets*' => Process::result(output: 'secret/documenso-secrets-sign-example-com'),
+    Process::fake([...registeredToolRemoveFakes('penpot:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret penpot-backend-secrets*' => Process::result(output: 'secret/penpot-backend-secrets-sign-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('documenso:remove local --force')->assertExitCode(0);
+    $this->artisan('penpot:remove local --force')->assertExitCode(0);
 
     // Both objects secrets:wire creates, for this instance's DB secret.
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io documenso-secrets-sign-example-com-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'secret/documenso-signing-cert-sign-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io penpot-backend-secrets-sign-example-com-db'));
 });
 
 test('removing an SSO-wired tool deletes its Zitadel app, then the Secret recording it', function (): void {
     Saloon\Laravel\Facades\Saloon::fake([
         App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest::class => Saloon\Http\Faking\MockResponse::make([]),
     ]);
-    Process::fake([...registeredToolRemoveFakes('documenso:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret documenso-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
-        '*get secret documenso-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
+    Process::fake([...registeredToolRemoveFakes('penpot:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret penpot-backend-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
+        '*get secret penpot-backend-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
         '*get secret zitadel-secrets-sso-example-com*machine-pat*' => Process::result(output: base64_encode('pat')),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('documenso:remove local --force')->assertExitCode(0);
+    $this->artisan('penpot:remove local --force')->assertExitCode(0);
 
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($request) => $request instanceof App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest
         && str_contains($request->resolveEndpoint(), '/projects/111/apps/222'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret documenso-sso-sign-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret penpot-backend-sso-sign-example-com'));
     Saloon\Http\Faking\MockClient::destroyGlobal();
 });
 
 test('if Zitadel can\'t be reached, removal keeps the Secret so the app can still be found', function (): void {
-    Process::fake([...registeredToolRemoveFakes('documenso:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret documenso-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
-        '*get secret documenso-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
+    Process::fake([...registeredToolRemoveFakes('penpot:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret penpot-backend-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
+        '*get secret penpot-backend-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('documenso:remove local --force')->assertExitCode(0);
+    $this->artisan('penpot:remove local --force')->assertExitCode(0);
 
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'delete secret documenso-sso'));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'delete secret penpot-backend-sso'));
 });
 
 test('removal keeps the Commons tenant registered when dropping its database fails', function (): void {
     $plexRegistry = json_encode([
         'tenants' => [
-            'documenso_sign_example_com' => ['databases' => ['documenso_sign_example_com']],
+            'penpot_sign_example_com' => ['databases' => ['penpot_sign_example_com']],
         ],
     ]);
 
     Process::fake([
-        ...registeredToolRemoveFakes('documenso:remove', 'sign-example-com', 'sign.example.com'),
+        ...registeredToolRemoveFakes('penpot:remove', 'sign-example-com', 'sign.example.com'),
         '*get configmap plex-registry*' => Process::result(output: (string) $plexRegistry),
         '*exec -i -n larakube-plex deploy/postgres*' => Process::result(
-            errorOutput: 'ERROR: database "documenso_sign_example_com" is being accessed by other users',
+            errorOutput: 'ERROR: database "penpot_sign_example_com" is being accessed by other users',
             exitCode: 1,
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('documenso:remove local --force --purge')
+    $this->artisan('penpot:remove local --force --purge')
         ->assertExitCode(0);
 
     Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'create configmap plex-registry'));

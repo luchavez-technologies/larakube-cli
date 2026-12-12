@@ -54,7 +54,6 @@ trait SupportedDriversTrait
         return match ($subject) {
             ClusterTool::ERPNEXT => [DatabaseDriver::MARIADB, DatabaseDriver::MYSQL],
             ClusterTool::MATRIX => [DatabaseDriver::POSTGRESQL],
-            ClusterTool::DOCUMENSO,
             ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
             default => DatabaseDriver::cases(),
         };
@@ -100,7 +99,7 @@ trait SupportedDriversTrait
         }
 
         return match ($subject) {
-            ClusterTool::OCIS, ClusterTool::DOCUMENSO => [
+            ClusterTool::OCIS => [
                 StorageDriver::SEAWEEDFS,
                 StorageDriver::GARAGE,
             ],

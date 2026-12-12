@@ -27,13 +27,6 @@ final class ToolInitSpec
                 InitOption::force(),
                 InitOption::proxied(),
             ],
-            ClusterTool::DOCUMENSO => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Documenso (example.com → prefix.example.com)'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::EXTERNAL_DNS => [
                 InitOption::select(
                     'provider',
@@ -222,7 +215,6 @@ final class ToolInitSpec
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::BULWARK => 'Deploy Bulwark — a JMAP webmail UI for Stalwart — into larakube-shared',
-            ClusterTool::DOCUMENSO => 'Deploy the Documenso electronic signature stack into larakube-shared',
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
             ClusterTool::GRAFANA => 'Deploy the cluster-wide monitoring stack (Grafana, Prometheus, Loki, Tempo) into larakube-shared',
             ClusterTool::HEADLAMP => 'Deploy the CNCF Headlamp Kubernetes web control plane into larakube-shared',

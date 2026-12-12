@@ -11,7 +11,6 @@
  * their own sync inside the same command.
  */
 dataset('tool inits that must not start rotation', [
-    'sign' => 'Documenso/DocumensoInitCommand.php',
     'design' => 'Penpot/PenpotInitCommand.php',
 ]);
 

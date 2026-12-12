@@ -56,7 +56,7 @@ test('sso:grant auto-resolves --domain= when a multi-instance tool has exactly o
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 ssoRegistryRow(),
-                ['tool' => 'documenso', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'penpot', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
             ])),
         ),
     ]);
@@ -65,15 +65,15 @@ test('sso:grant auto-resolves --domain= when a multi-instance tool has exactly o
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-notes-instance']),
-        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['documenso-user']]]]),
+        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['penpot-user']]]]),
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'documenso', '--role' => 'documenso-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'penpot', '--role' => 'penpot-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0);
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === 'documenso-notes-luchtech-dev');
+        && $request->body()->get('name') === 'penpot-backend-notes-luchtech-dev');
 });
 
 test('sso:grant refuses to guess when a multi-instance tool has more than one registered instance and no --domain', function (): void {
@@ -83,13 +83,13 @@ test('sso:grant refuses to guess when a multi-instance tool has more than one re
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 ssoRegistryRow(),
-                ['tool' => 'documenso', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'documenso', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
+                ['tool' => 'penpot', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'penpot', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
             ])),
         ),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'documenso', '--role' => 'documenso-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'penpot', '--role' => 'penpot-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain('has multiple instances — pass --domain=');
 });
@@ -101,8 +101,8 @@ test('sso:grant --domain= resolves the exact named instance\'s project', functio
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 ssoRegistryRow(),
-                ['tool' => 'documenso', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'documenso', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
+                ['tool' => 'penpot', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'penpot', 'instance' => 'blog-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'blog.example.com'],
             ])),
         ),
     ]);
@@ -111,15 +111,15 @@ test('sso:grant --domain= resolves the exact named instance\'s project', functio
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-blog-instance']),
-        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['documenso-user']]]]),
+        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['penpot-user']]]]),
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'documenso', '--domain' => 'blog.example.com', '--role' => 'documenso-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'penpot', '--domain' => 'blog.example.com', '--role' => 'penpot-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0);
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === 'documenso-blog-example-com');
+        && $request->body()->get('name') === 'penpot-backend-blog-example-com');
 });
 
 test('sso:grant rejects an unknown tool', function (): void {

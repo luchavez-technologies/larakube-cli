@@ -108,8 +108,8 @@ test('tool:list lists multiple registered instances of a tool as separate rows',
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'documenso', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'documenso', 'instance' => 'docs', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'wiki.luchtech.dev'],
+                ['tool' => 'ocis', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'ocis', 'instance' => 'docs', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'wiki.luchtech.dev'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -119,12 +119,12 @@ test('tool:list lists multiple registered instances of a tool as separate rows',
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $notesRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'documenso'));
+    $notesRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'ocis'));
     expect($notesRows)->toHaveCount(2)
         ->and($notesRows[0]['instance'])->toBe('')
-        ->and($notesRows[0]['brand'])->toBe('Documenso')
+        ->and($notesRows[0]['brand'])->toBe('oCIS')
         ->and($notesRows[1]['instance'])->toBe('docs')
-        ->and($notesRows[1]['brand'])->toBe('Documenso [docs]');
+        ->and($notesRows[1]['brand'])->toBe('oCIS [docs]');
 });
 
 test('tool:list surfaces OpenBao KV secret sync status for wired and unwired tools', function (): void {
@@ -203,7 +203,7 @@ test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, 
 test('tool:list --registry-only answers from the registry alone, with no live probes, and marks rows unverified', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'documenso', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
+            ['tool' => 'ocis', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
         ]))),
         // Stalwart is live on the cluster but unregistered: only the full check may find it.
         '*deployment stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart'),
@@ -213,10 +213,10 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
     expect(Artisan::call('tool:list local --registry-only --json'))->toBe(0);
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($rows['documenso']['installed'])->toBeTrue()
-        ->and($rows['documenso']['host'])->toBe('pocket.example.com')
-        ->and($rows['documenso']['verified'])->toBeFalse()
-        ->and($rows['documenso']['meet'])->toBe('unverified')
+    expect($rows['ocis']['installed'])->toBeTrue()
+        ->and($rows['ocis']['host'])->toBe('pocket.example.com')
+        ->and($rows['ocis']['verified'])->toBeFalse()
+        ->and($rows['ocis']['meet'])->toBe('unverified')
         ->and($rows['stalwart']['installed'])->toBeFalse()
         ->and($rows['stalwart']['verified'])->toBeFalse()
         ->and($rows['stalwart']['sso'])->toBe('unverified');
@@ -278,7 +278,7 @@ function toolListRefreshFakes(string $registryJson = ''): void
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: $registryJson),
         '*get deployment *larakube-shared*' => Process::result(output: implode("\n", [
-            'documenso-notes-luchtech-dev',   // conforms
+            'penpot-backend-notes-luchtech-dev',   // conforms
             'loki-monitor-luchtech-dev',  // conforms (was an enum gap)
             'external-dns-luchtech-dev',          // conforms, but DNS is headless
             'drive-ocis',                         // no suffix -> skipped
@@ -321,10 +321,10 @@ test('a full tool:list adopts live, unregistered convention tools into the regis
     expect(Artisan::call('tool:list local --json --no-interaction'))->toBe(0);
 
     $stored = collect($registry->stored)->keyBy(fn (array $row): string => $row['tool'].'|'.$row['instance']);
-    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'documenso');
+    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'penpot');
 
     // Adopted with the identity --refresh derives, so the registry-only view sees it next time.
-    expect($stored['documenso|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
+    expect($stored['penpot|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
         ->and($notes['installed'])->toBeTrue()
         ->and($notes['instance'])->toBe('notes-luchtech-dev')
         // An unsuffixed Deployment is never registered under a guessed instance.
@@ -393,7 +393,7 @@ test('tool:list maps legacy registered tools to canonical tools with multi-categ
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'documenso', 'instance' => 'docs-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'docs.luchtech.dev'],
+                ['tool' => 'ocis', 'instance' => 'docs-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'docs.luchtech.dev'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -403,16 +403,16 @@ test('tool:list maps legacy registered tools to canonical tools with multi-categ
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $documensoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'documenso'))[0] ?? null;
+    $ocisRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'ocis'))[0] ?? null;
 
-    expect($documensoRow)->not->toBeNull()
-        ->and($documensoRow['installed'])->toBeTrue()
-        ->and($documensoRow['brand'])->toBe('Documenso [docs-luchtech-dev]')
-        ->and($documensoRow['categories'])->toBe(['productivity', 'security'])
-        ->and($documensoRow['tagline'])->toBe('Digital Document Signing')
-        ->and($documensoRow['name'])->toBe('Documenso')
-        ->and($documensoRow['logo'])->toBe('documenso')
-        ->and($documensoRow['paid'])->toBeFalse();
+    expect($ocisRow)->not->toBeNull()
+        ->and($ocisRow['installed'])->toBeTrue()
+        ->and($ocisRow['brand'])->toBe('oCIS [docs-luchtech-dev]')
+        ->and($ocisRow['categories'])->toBe(['storage', 'productivity'])
+        ->and($ocisRow['tagline'])->toBe('Cloud Storage & File Sync')
+        ->and($ocisRow['name'])->toBe('oCIS')
+        ->and($ocisRow['logo'])->toBe('ocis')
+        ->and($ocisRow['paid'])->toBeFalse();
 });
 
 test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and invalid single-instance entries', function (): void {
@@ -423,7 +423,7 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
                 ['tool' => 'netbird', 'instance' => 'client-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
                 ['tool' => 'netbird', 'instance' => 'dashboard-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
                 ['tool' => 'gitea', 'instance' => 'git-luchtech-dev', 'host' => 'git.luchtech.dev'],
-                ['tool' => 'documenso', 'instance' => 'notes-luchtech-dev', 'host' => 'docs.luchtech.dev'],
+                ['tool' => 'ocis', 'instance' => 'notes-luchtech-dev', 'host' => 'docs.luchtech.dev'],
                 ['tool' => 'grafana', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
                 ['tool' => 'grafana', 'instance' => 'matrix-forwarder'],
             ])),
@@ -450,8 +450,8 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
     $giteaRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'gitea' && $r['installed']));
     expect($giteaRows)->toBeEmpty();
 
-    $documensoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'documenso' && $r['installed']));
-    expect($documensoRows)->toHaveCount(1);
+    $ocisRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'ocis' && $r['installed']));
+    expect($ocisRows)->toHaveCount(1);
 });
 
 test('discoverConventionTools only discovers primary components and ignores subcomponents and forwarders', function (): void {
@@ -497,12 +497,12 @@ test('tool:list prunes ghost engine entries sharing the same host when its deplo
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'documenso', 'instance' => 'jobs-luchtech-dev', 'host' => 'jobs.luchtech.dev'],
+                ['tool' => 'ocis', 'instance' => 'jobs-luchtech-dev', 'host' => 'jobs.luchtech.dev'],
                 ['tool' => 'forgejo', 'instance' => '', 'host' => 'jobs.luchtech.dev'],
             ])),
         ),
-        // Only documenso is deployed
-        '*get deployment -n larakube-shared*' => Process::result(output: 'documenso-jobs-luchtech-dev'),
+        // Only ocis is deployed
+        '*get deployment -n larakube-shared*' => Process::result(output: 'ocis-jobs-luchtech-dev'),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -512,9 +512,9 @@ test('tool:list prunes ghost engine entries sharing the same host when its deplo
 
     expect($exit)->toBe(0);
 
-    $documensoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'documenso' && $r['installed']));
-    expect($documensoRows)->toHaveCount(1)
-        ->and($documensoRows[0]['host'])->toBe('jobs.luchtech.dev');
+    $ocisRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'ocis' && $r['installed']));
+    expect($ocisRows)->toHaveCount(1)
+        ->and($ocisRows[0]['host'])->toBe('jobs.luchtech.dev');
 
     $forgejoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'forgejo' && $r['installed']));
     expect($forgejoRows)->toBeEmpty();
@@ -524,12 +524,12 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'documenso', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
-                ['tool' => 'documenso', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
-                ['tool' => 'documenso', 'instance' => null, 'host' => null],
+                ['tool' => 'ocis', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
+                ['tool' => 'ocis', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
+                ['tool' => 'ocis', 'instance' => null, 'host' => null],
             ])),
         ),
-        '*get deployment -n larakube-shared*' => Process::result(output: "documenso-pocket-test-1\ndocumenso-pocket-test-2"),
+        '*get deployment -n larakube-shared*' => Process::result(output: "ocis-pocket-test-1\nocis-pocket-test-2"),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -539,10 +539,10 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
 
     expect($exit)->toBe(0);
 
-    $documensoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'documenso' && $r['installed']));
-    expect($documensoRows)->toHaveCount(2)
-        ->and(array_column($documensoRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
-        ->and(array_column($documensoRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
+    $ocisRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'ocis' && $r['installed']));
+    expect($ocisRows)->toHaveCount(2)
+        ->and(array_column($ocisRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
+        ->and(array_column($ocisRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
 });
 
 test('every tool row carries the fields its install form asks, installed or not', function (): void {
@@ -551,11 +551,11 @@ test('every tool row carries the fields its install form asks, installed or not'
     Artisan::call('tool:list local --registry-only --json');
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    $documenso = collect($rows['documenso']['initFields'])->keyBy('key');
+    $ocis = collect($rows['ocis']['initFields'])->keyBy('key');
 
-    expect($rows['documenso']['installed'])->toBeFalse()
-        ->and($documenso->keys()->all())->toBe(['domain', 'vpnOnly', 'proxied'])
-        ->and($documenso->keys()->all())->not->toContain('adminEmail')
+    expect($rows['ocis']['installed'])->toBeFalse()
+        ->and($ocis->keys()->all())->toBe(['domain', 'db', 'vpnOnly', 'extensions', 'proxied'])
+        ->and($ocis->keys()->all())->not->toContain('adminEmail')
         ->and(collect($rows['grafana']['initFields'])->pluck('key')->all())->toContain('noLogs', 'withTraces', 'noPlex')
         ->and(collect($rows['grafana']['initFields'])->pluck('key')->all())->not->toContain('adminEmail');
 
@@ -571,19 +571,19 @@ test('each tool row says whether it can run as more than one instance, so a GUI 
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
     expect($rows['stalwart']['multiInstance'])->toBeFalse()
-        ->and($rows['documenso']['multiInstance'])->toBeTrue();
+        ->and($rows['ocis']['multiInstance'])->toBeTrue();
 });
 
 test('an installed tool row names what the instance holds on the Commons', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'documenso', 'instance' => 'wiki-example-com', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'wiki.example.com'],
+            ['tool' => 'penpot', 'instance' => 'wiki-example-com', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'wiki.example.com'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'documenso');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'penpot');
 
     expect($row['commons']['databases'])->not->toBeEmpty()
         ->and($row['commons'])->toHaveKeys(['databases', 'redis', 'buckets']);
@@ -592,13 +592,13 @@ test('an installed tool row names what the instance holds on the Commons', funct
 test('a --no-plex instance never reports a Commons tenant, even though the tool itself can join one', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'documenso', 'instance' => 'documenso-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'documenso-lite.larakube.app', 'noPlex' => true],
+            ['tool' => 'ocis', 'instance' => 'ocis-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'ocis-lite.larakube.app', 'noPlex' => true],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'documenso');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'ocis');
 
     expect($row['commons'])->toBe(['databases' => [], 'redis' => [], 'buckets' => []]);
 });
@@ -614,7 +614,7 @@ test('app:list command alias executes identically to tool:list', function (): vo
 
     expect($exit)->toBe(0)
         ->and($output)->toBeArray()
-        ->and(collect($output)->pluck('tool'))->toContain('documenso', 'grafana');
+        ->and(collect($output)->pluck('tool'))->toContain('ocis', 'grafana');
 });
 
 test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (): void {
@@ -631,7 +631,7 @@ test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (
 
     expect($exit)->toBe(0);
     $matrixRow = collect($output)->firstWhere('tool', 'matrix');
-    $pocketRow = collect($output)->firstWhere('tool', 'documenso');
+    $pocketRow = collect($output)->firstWhere('tool', 'ocis');
 
     expect($matrixRow['meet'])->toBe('wired')
         ->and($pocketRow['meet'])->toBe('N/A');
@@ -640,13 +640,13 @@ test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (
 test('tool:list reports a row paused when its Deployment is scaled to zero with the pause-replicas annotation', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'documenso', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'documenso', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'ocis', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'ocis', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'documenso-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
-                ['metadata' => ['name' => 'documenso-data-example-com'], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'ocis-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
+                ['metadata' => ['name' => 'ocis-data-example-com'], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -656,10 +656,10 @@ test('tool:list reports a row paused when its Deployment is scaled to zero with 
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $documensoRow = collect($output)->firstWhere('tool', 'documenso');
+    $ocisRow = collect($output)->firstWhere('tool', 'ocis');
     $dataRow = collect($output)->firstWhere('instance', 'data-example-com');
 
-    expect($documensoRow['paused'])->toBeTrue()
+    expect($ocisRow['paused'])->toBeTrue()
         ->and($dataRow['paused'])->toBeFalse();
 });
 
@@ -667,11 +667,11 @@ test('tool:list does not report a running Deployment paused just because a stale
     // Paused means scaled to zero; a marker on a running Deployment doesn't make it paused.
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'documenso', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'ocis', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'documenso-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'ocis-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -679,13 +679,13 @@ test('tool:list does not report a running Deployment paused just because a stale
 
     Artisan::call('tool:list local --json');
 
-    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'documenso')['paused'])->toBeFalse();
+    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'ocis')['paused'])->toBeFalse();
 });
 
 test('tool:list --registry-only never reports paused (unverified)', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'documenso', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'ocis', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
@@ -694,15 +694,15 @@ test('tool:list --registry-only never reports paused (unverified)', function ():
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and(collect($output)->firstWhere('tool', 'documenso')['paused'])->toBeFalse();
+        ->and(collect($output)->firstWhere('tool', 'ocis')['paused'])->toBeFalse();
 });
 
 test('tool:list lists each kind of wiring resource once per namespace, not once per app and feature', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ['tool' => 'forgejo', 'instance' => 'git-example-com', 'host' => 'git.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'documenso', 'instance' => 'notes-example-com', 'host' => 'notes.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'documenso', 'instance' => 'sign-example-com', 'host' => 'sign.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'ocis', 'instance' => 'notes-example-com', 'host' => 'notes.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'ocis', 'instance' => 'sign-example-com', 'host' => 'sign.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*' => Process::result(output: ''),
     ]);

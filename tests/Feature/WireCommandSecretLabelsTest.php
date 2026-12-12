@@ -139,16 +139,16 @@ test('secrets:wire labels VaultDynamicSecret, ExternalSecret, and target Secret 
     $rendered = view('k8s.openbao.eso-db-static', [
         'namespace' => 'larakube-shared',
         'openbaoServer' => 'http://openbao.larakube-secrets.svc.cluster.local:8200',
-        'secretName' => 'documenso-secrets-sign-example-com',
-        'roleName' => 'documenso_sign_example_com',
+        'secretName' => 'penpot-backend-secrets-design-example-com',
+        'roleName' => 'penpot_design_example_com',
         'passwordKey' => 'db-password',
         'labels' => [
-            Labels::TOOL => ClusterTool::DOCUMENSO->value,
-            Labels::INSTANCE => 'sign-example-com',
+            Labels::TOOL => ClusterTool::PENPOT->value,
+            Labels::INSTANCE => 'design-example-com',
         ],
     ])->render();
 
-    $expected = [Labels::TOOL => 'documenso', Labels::INSTANCE => 'sign-example-com'];
+    $expected = [Labels::TOOL => 'penpot', Labels::INSTANCE => 'design-example-com'];
     [$generator, $externalSecret] = array_map(
         fn (string $doc): array => Symfony\Component\Yaml\Yaml::parse($doc),
         preg_split('/^---$/m', $rendered) ?: [],

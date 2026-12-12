@@ -3,12 +3,12 @@
 use App\Enums\ClusterTool;
 
 test('forCommonsResource resolves a tool from its Commons DB name', function (): void {
-    expect(ClusterTool::forCommonsResource('documenso'))->toBe(ClusterTool::DOCUMENSO)
+    expect(ClusterTool::forCommonsResource('penpot'))->toBe(ClusterTool::PENPOT)
         ->and(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
 });
 
 test('forCommonsResource resolves a tool from its Commons bucket name', function (): void {
-    expect(ClusterTool::forCommonsResource('documenso-storage'))->toBe(ClusterTool::DOCUMENSO)
+    expect(ClusterTool::forCommonsResource('penpot-assets'))->toBe(ClusterTool::PENPOT)
         ->and(ClusterTool::forCommonsResource('ocis-storage'))->toBe(ClusterTool::OCIS);
 });
 

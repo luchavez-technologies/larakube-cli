@@ -18,12 +18,12 @@ afterEach(function (): void {
 
 test('ClusterTool deploymentName, commonsDatabases, and dbSecretRef support named instances', function (): void {
     ssoRegistered();
-    expect(ClusterTool::DOCUMENSO->deploymentName('sister'))->toBe('documenso-sister')
-        ->and(ClusterTool::DOCUMENSO->commonsDatabases('sister'))->toBe(['documenso_sister'])
-        ->and(ClusterTool::DOCUMENSO->dbSecretRef('sister'))->toBe([
+    expect(ClusterTool::PENPOT->deploymentName('sister'))->toBe('penpot-backend-sister')
+        ->and(ClusterTool::PENPOT->commonsDatabases('sister'))->toBe(['penpot_sister'])
+        ->and(ClusterTool::PENPOT->dbSecretRef('sister'))->toBe([
             'namespace' => 'larakube-shared',
-            'secret' => 'documenso-secrets-sister',
-            'key' => 'db-password',
+            'secret' => 'penpot-backend-secrets-sister',
+            'key' => 'password',
         ]);
 });
 

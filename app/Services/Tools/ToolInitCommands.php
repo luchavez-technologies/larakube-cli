@@ -3,7 +3,6 @@
 namespace App\Services\Tools;
 
 use App\Commands\Bulwark\BulwarkInitCommand;
-use App\Commands\Documenso\DocumensoInitCommand;
 use App\Commands\Erpnext\ErpnextInitCommand;
 use App\Commands\ExternalDns\ExternalDnsInitCommand;
 use App\Commands\Grafana\GrafanaInitCommand;
@@ -35,7 +34,6 @@ final class ToolInitCommands
             HeadlampInitCommand::class => new class($tool) extends HeadlampInitCommand {},
             PenpotInitCommand::class => new class($tool) extends PenpotInitCommand {},
             ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
-            DocumensoInitCommand::class => new class($tool) extends DocumensoInitCommand {},
             OcisInitCommand::class => new class($tool) extends OcisInitCommand
             {
                 protected function resolveEngine(): string
@@ -62,7 +60,6 @@ final class ToolInitCommands
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::BULWARK => BulwarkInitCommand::class,
-            ClusterTool::DOCUMENSO => DocumensoInitCommand::class,
             ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
             ClusterTool::GRAFANA => GrafanaInitCommand::class,
             ClusterTool::HEADLAMP => HeadlampInitCommand::class,

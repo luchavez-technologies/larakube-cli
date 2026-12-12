@@ -129,8 +129,8 @@ test('secrets:wire capability is DB rotation, not the similarly-named OpenBao sy
     // HasRotatableDatabasePassword (17) is what secrets:wire acts on. Wiring
     // the predicate to the wrong one broke every --tool= that is rotatable but
     // not sync-capable, e.g. sign.
-    expect(ClusterTool::DOCUMENSO->hasSecretsWire())->toBeTrue()
-        ->and(ClusterTool::DOCUMENSO->vendor() instanceof App\Contracts\HasOpenbaoSync)->toBeFalse();
+    expect(ClusterTool::ZITADEL->hasSecretsWire())->toBeTrue()
+        ->and(ClusterTool::ZITADEL->vendor() instanceof App\Contracts\HasOpenbaoSync)->toBeFalse();
 });
 
 test('a VPN-only ingress behind a per-instance Middleware is found through its tool label', function (): void {

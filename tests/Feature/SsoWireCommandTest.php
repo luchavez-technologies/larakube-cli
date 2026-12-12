@@ -1175,17 +1175,17 @@ test('a tool installed twice is selectable per instance', function (): void {
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
-            ['tool' => 'documenso', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
-            ['tool' => 'documenso', 'instance' => 'wiki-luchtech-dev', 'host' => 'wiki.luchtech.dev'],
+            ['tool' => 'penpot', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+            ['tool' => 'penpot', 'instance' => 'wiki-luchtech-dev', 'host' => 'wiki.luchtech.dev'],
         ]))),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*' => Process::result(output: ''),
     ]);
 
     $this->artisan('sso:wire', ['--no-interaction' => false])
-        ->expectsChoice('Wire which tool to Zitadel SSO?', 'documenso|wiki.luchtech.dev', [
-            'documenso|notes.luchtech.dev' => 'Documenso (Document Signing) (notes.luchtech.dev)',
-            'documenso|wiki.luchtech.dev' => 'Documenso (Document Signing) (wiki.luchtech.dev)',
+        ->expectsChoice('Wire which tool to Zitadel SSO?', 'penpot|wiki.luchtech.dev', [
+            'penpot|notes.luchtech.dev' => 'Penpot (Design & Prototyping) (notes.luchtech.dev)',
+            'penpot|wiki.luchtech.dev' => 'Penpot (Design & Prototyping) (wiki.luchtech.dev)',
         ]);
 });
 

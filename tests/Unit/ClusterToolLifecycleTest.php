@@ -163,8 +163,8 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     ssoRegistered();
     // Deliberately narrower than supportsMultipleInstances() above: that
     // method's `true` default means "no known architectural blocker", not
-    // "already built". Only the Data and Flow engines, NOTES, CRM, PENPOT
-    // and SIGN actually resolve --domain to a specific registered
+    // "already built". Only the Data and Flow engines, NOTES, CRM and PENPOT
+    // actually resolve --domain to a specific registered
     // instance before tearing it down today — every other tool's teardown()
     // hardcodes fixed resource names and would silently ignore --domain,
     // deleting the one real installation regardless of what host was
@@ -173,7 +173,6 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     // capability change, not drift.
     $expectedTrue = [
         ClusterTool::PENPOT,
-        ClusterTool::DOCUMENSO,
         ClusterTool::OCIS,
         ClusterTool::ERPNEXT,
     ];
@@ -250,7 +249,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::PENPOT, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -263,7 +262,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
         'zitadel' => [null, 'zitadel-secrets-inst'],
         // otherwise the shape its manifests still write.
         'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
-        'documenso' => [null, 'documenso-secrets-inst'],
+        'penpot' => ['penpot-backend-secrets-inst', 'penpot-backend-secrets-inst'],
         'netbird' => ['netbird-secrets-inst', 'netbird-store-inst'],
     ]);
 });

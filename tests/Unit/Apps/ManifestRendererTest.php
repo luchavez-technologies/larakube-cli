@@ -546,7 +546,7 @@ YAML]);
 });
 
 /** A package with one default setting, and two Deployments: one mounts the defaults, one doesn't. */
-function rendererDefaultsChecksumApp(string $value): App\Apps\AppSpec
+function rendererDefaultsChecksumApp(string $value): AppSpec
 {
     $digest = 'sha256:'.str_repeat('f', 64);
 

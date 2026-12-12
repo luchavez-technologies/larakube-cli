@@ -29,28 +29,6 @@
    "kind": "flag"
   }
  },
- "documenso:init": {
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "external-dns:init": {
   "aws-access-key-id": {
    "default": null,

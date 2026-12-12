@@ -35,7 +35,6 @@ use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
 use App\Vendors\OcisTool;
 use App\Vendors\SecretTool;
-use App\Vendors\SignTool;
 use App\Vendors\SsoTool;
 use App\Vendors\VpnTool;
 use App\Vendors\WebmailTool;
@@ -74,7 +73,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
             self::OCIS => new OcisTool,
-            self::DOCUMENSO => new SignTool,
             self::ZITADEL => new SsoTool,
             self::BULWARK => new WebmailTool,
             self::ERPNEXT => new ErpnextTool,
@@ -98,7 +96,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
             self::ERPNEXT => 'ERPNext (Accounting & ERP)',
-            self::DOCUMENSO => 'Documenso (Document Signing)',
             self::HEADLAMP => 'Headlamp (Kubernetes Dashboard)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::BULWARK => 'Bulwark (Webmail Client)',
@@ -128,7 +125,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => '📡',
             self::OCIS => '☁️',
             self::ERPNEXT => '📒',
-            self::DOCUMENSO => '✍️',
             self::HEADLAMP => '☸️',
             self::STALWART => '✉️',
             self::BULWARK => '📬',
@@ -154,7 +150,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'Grafana',
             self::OCIS => 'oCIS',
             self::ERPNEXT => 'ERPNext',
-            self::DOCUMENSO => 'Documenso',
             self::HEADLAMP => 'Headlamp',
             self::STALWART => 'Stalwart',
             self::BULWARK => 'Bulwark',
@@ -199,7 +194,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => SharedClusterService::GRAFANA,
             self::OCIS => SharedClusterService::DRIVE,
             self::ERPNEXT => SharedClusterService::ERPNEXT,
-            self::DOCUMENSO => SharedClusterService::SIGN,
             self::HEADLAMP => SharedClusterService::DASHBOARD,
             self::STALWART => SharedClusterService::MAIL,
             self::BULWARK => SharedClusterService::WEBMAIL,
@@ -573,7 +567,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'monitor',
             self::OCIS => 'drive',
             self::ERPNEXT => null,
-            self::DOCUMENSO => 'sign',
             self::HEADLAMP => 'dashboard',
             self::STALWART => 'mail',
             self::BULWARK => 'webmail',
@@ -609,7 +602,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'Metrics & Observability Dashboards',
             self::OCIS => 'Cloud Storage & File Sync',
             self::ERPNEXT => 'Double-Entry Accounting, Invoicing & ERP',
-            self::DOCUMENSO => 'Digital Document Signing',
             self::HEADLAMP => 'Kubernetes Control Plane Dashboard',
             self::STALWART => 'All-in-One Mail Server',
             self::BULWARK => 'Webmail Client',
@@ -654,7 +646,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
             self::ERPNEXT => [ToolCategory::PRODUCTIVITY],
-            self::DOCUMENSO => [ToolCategory::PRODUCTIVITY, ToolCategory::SECURITY],
             self::HEADLAMP => [ToolCategory::DEVOPS],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
@@ -688,13 +679,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => ['s3'],
                 'auth' => ['oidc'],
                 'mail' => [],
-            ],
-            self::DOCUMENSO => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
             ],
             self::PENPOT => [
                 'databases' => ['postgresql'],
@@ -1024,7 +1008,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // sso:org) could read internal Outline docs — every SSO-wired
             // tool without a rbacRoles() entry admits ANY authenticated
             // Zitadel user, regardless of which org they belong to.
-            self::DOCUMENSO => ['documenso-user' => 'Can log in to Documenso'],
             self::ERPNEXT => ['erpnext-user' => 'Can log in to ERPNext'],
             // Confirmed live 2026-08-21: admin@ourfridays.com (a partner-org
             // identity, same one Outline's incident involved) hit Penpot's
@@ -1244,7 +1227,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function hasInstanceAwareRemoval(): bool
     {
         return match ($this) {
-            self::PENPOT, self::DOCUMENSO,
+            self::PENPOT,
             self::ERPNEXT,
             self::OCIS => true,
             default => false,
@@ -1537,7 +1520,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA,
-            self::DOCUMENSO,
             self::HEADLAMP,
             self::ERPNEXT,
             self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
@@ -1772,7 +1754,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case GRAFANA = 'grafana';
     case OCIS = 'ocis';
     case ERPNEXT = 'erpnext';
-    case DOCUMENSO = 'documenso';
     case HEADLAMP = 'headlamp';
     case STALWART = 'stalwart';
     case BULWARK = 'bulwark';

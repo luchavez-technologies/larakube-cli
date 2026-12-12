@@ -198,7 +198,7 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
         ->and($searchedNames)->toContain('grafana')
         ->and($searchedNames)->toContain('headlamp')
         ->and($searchedNames)->toContain('grafana')
-        ->and($searchedNames)->toContain('documenso')
+        ->and($searchedNames)->toContain('penpot-backend')
         ->and($searchedNames)->toContain('LaraKube Shared Tools');
 });
 

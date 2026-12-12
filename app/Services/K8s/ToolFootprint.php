@@ -103,7 +103,6 @@ final class ToolFootprint
             ClusterTool::GRAFANA => [['name' => 'monitoring', 'view' => 'k8s.grafana.shared', 'optional' => false]],
             ClusterTool::OCIS => [['name' => 'ocis', 'view' => 'k8s.ocis.ocis', 'optional' => false]],
             ClusterTool::ERPNEXT => [['name' => 'erpnext', 'view' => 'k8s.erpnext.erpnext', 'optional' => false]],
-            ClusterTool::DOCUMENSO => [['name' => 'documenso', 'view' => 'k8s.documenso.shared', 'optional' => false]],
             ClusterTool::HEADLAMP => [['name' => 'headlamp', 'view' => 'k8s.headlamp.headlamp', 'optional' => false]],
             ClusterTool::STALWART => [['name' => 'stalwart', 'view' => 'k8s.stalwart.stalwart', 'optional' => false]],
             ClusterTool::BULWARK => [['name' => 'bulwark', 'view' => 'k8s.bulwark.bulwark', 'optional' => false]],
