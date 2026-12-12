@@ -452,3 +452,56 @@ test('a binding that names its buckets renders those names for each declared buc
         'private' => 'acme-closed',
     ]);
 });
+
+test('writes an empty emptyDir or podSelector back as an object, and an empty list as a list', function (): void {
+    $digest = 'sha256:'.str_repeat('c', 64);
+    $spec = makeRendererTestApp(<<<YAML
+schema: 1
+name: EmptyMaps
+slug: emptymaps
+version: 1.0.0
+category: productivity
+description: Empty maps
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+    digest: {$digest}
+manifests:
+  - file: manifests/app.yaml
+YAML, ['manifests/app.yaml' => <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: ${image:app}
+          args: []
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+      volumes:
+        - name: scratch
+          emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ${name}
+spec:
+  podSelector: {}
+YAML]);
+
+    $yaml = app(ManifestRenderer::class)->render($spec, new RenderContext(host: 'app.example.com', instance: 'app-example-com'))->yaml;
+
+    expect($yaml)->toMatch('/emptyDir: \\{\\s*\\}/')
+        ->and($yaml)->toMatch('/podSelector: \\{\\s*\\}/')
+        ->and($yaml)->toContain('args: []')
+        ->and($yaml)->not->toContain('emptyDir: []');
+});

@@ -6,6 +6,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\StorageDriver;
 use App\Support\Labels;
 use App\Support\VpnPeerRanges;
+use ArrayObject;
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
 
@@ -15,6 +16,12 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class ManifestRenderer
 {
+    /** Kubernetes fields that are always objects, never lists. */
+    private const array OBJECT_KEYS = [
+        'emptyDir', 'podSelector', 'namespaceSelector', 'selector', 'matchLabels', 'nodeSelector',
+        'securityContext', 'labels', 'annotations', 'data', 'stringData', 'requests', 'limits',
+    ];
+
     /** Stands in for a `$${` (a literal `${` in the output) while placeholders are replaced. */
     private const string LITERAL_MARK = "\0larakube-literal-dollar-brace\0";
 
@@ -71,7 +78,7 @@ final class ManifestRenderer
         $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
 
         $yamlParts = array_map(
-            static fn (array $doc): string => trim(Yaml::dump($doc, 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE)),
+            fn (array $doc): string => trim(Yaml::dump($this->keepEmptyMaps($doc), 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP)),
             $documents,
         );
 
@@ -84,9 +91,32 @@ final class ManifestRenderer
      * offer has no binding, so it isn't enabled. `cluster.has_<key>` says the same for packages
      * written before `requires.*` guards existed.
      *
-     * @param  array<string, string>  $placeholders
      * @return array{0: array<string, array{enabled: bool, engine: string, source: string}>, 1: array<string, mixed>}
      */
+    /**
+     * YAML parses `{}` and `[]` into the same empty PHP array, and the dump writes every empty array
+     * as `[]`. Kubernetes rejects `[]` where it wants an object: `emptyDir: {}` is the common case,
+     * and `podSelector: {}` means "every pod". These keys are always objects, so an empty one is
+     * written back as `{}`.
+     *
+     * @param  array<mixed>  $node
+     * @return array<mixed>
+     */
+    private function keepEmptyMaps(array $node): array
+    {
+        foreach ($node as $key => $value) {
+            if (! is_array($value)) {
+                continue;
+            }
+
+            $node[$key] = $value === [] && is_string($key) && in_array($key, self::OBJECT_KEYS, true)
+                ? new ArrayObject
+                : $this->keepEmptyMaps($value);
+        }
+
+        return $node;
+    }
+
     private function requiresFacts(AppSpec $spec, RenderContext $context, array $placeholders): array
     {
         $requires = [];

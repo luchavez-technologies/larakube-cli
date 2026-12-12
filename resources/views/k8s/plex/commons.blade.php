@@ -746,7 +746,16 @@ spec:
           # (ClusterIP) by default; tenants are isolated by their own bucket.
           # The master's own admin UI (9333) always binds too — only exposed
           # via Service/Ingress when admin_host is set (see below).
-          args: ["server", "-dir=/data", "-s3", "-s3.config=/s3/config.json"]
+          {{-- Every bucket is its own collection with its own volumes. By default the volume
+               count comes from free disk divided by the volume size (15 on a 15 GB disk), and a
+               bucket's first write takes 7 of them, so a small Commons held two written buckets.
+               One volume per growth step and a higher count ceiling fix that; volumes are sparse
+               files, so the count doesn't reserve disk, and -volume.minFreeSpace still stops
+               writes before the disk fills. --}}
+          args: ["server", "-dir=/data", "-volume.max=200", "-s3", "-s3.config=/s3/config.json"]
+          env:
+            - name: WEED_MASTER_VOLUME_GROWTH_COPY_1
+              value: "1"
           ports:
             - containerPort: {{ $spec['services']['seaweedfs']['port'] }}
             - containerPort: 9333
