@@ -8,8 +8,8 @@ use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\SharedClusterService;
 use App\Services\Kubectl;
-use Illuminate\Support\Facades\Process;
 use App\Support\Labels;
+use Illuminate\Support\Facades\Process;
 
 /**
  * Helpers for the Stalwart mail server tool.
@@ -66,7 +66,7 @@ trait InteractsWithMail
     {
         $k = Kubectl::fromPrefix($kubectl);
 
-        return $k->hasDeploymentLabelled($ns, \App\Support\Labels::toolSelector(ClusterTool::STALWART));
+        return $k->hasDeploymentLabelled($ns, Labels::toolSelector(ClusterTool::STALWART));
     }
 
     /**

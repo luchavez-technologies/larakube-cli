@@ -34,8 +34,6 @@ use App\Traits\VerifiesKubernetesRollout;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
-
-
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 abstract class StalwartInitCommand extends AbstractToolInitCommand

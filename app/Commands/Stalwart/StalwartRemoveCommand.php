@@ -3,7 +3,6 @@
 namespace App\Commands\Stalwart;
 
 use App\Commands\Tool\AbstractToolRemoveCommand;
-use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\InteractsWithMail;

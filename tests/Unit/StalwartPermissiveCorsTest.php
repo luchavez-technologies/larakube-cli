@@ -19,6 +19,11 @@ function stalwartCorsProbe(?array $current, bool $writeSucceeds = true): object
 
         public function __construct(private ?array $current, private bool $writeSucceeds) {}
 
+        public function ensure(): ?bool
+        {
+            return $this->stalwartEnsurePermissiveCors('kubectl', 'larakube-shared');
+        }
+
         protected function stalwartJmap(string $kubectl, string $ns, array $methodCalls, array $using = []): ?array
         {
             $method = $methodCalls[0][0];
@@ -29,11 +34,6 @@ function stalwartCorsProbe(?array $current, bool $writeSucceeds = true): object
             }
 
             return [['x:Http/set', ['updated' => $this->writeSucceeds ? ['singleton' => null] : []], 'c1']];
-        }
-
-        public function ensure(): ?bool
-        {
-            return $this->stalwartEnsurePermissiveCors('kubectl', 'larakube-shared');
         }
     };
 }

@@ -981,7 +981,7 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::MATRIX, self::LIVEKIT,
             self::STALWART, self::ZITADEL, self::OPENBAO,
-            self::GRAFANA, self::NETBIRD, 
+            self::GRAFANA, self::NETBIRD,
             self::EXTERNAL_DNS => false,
             default => true,
         };
