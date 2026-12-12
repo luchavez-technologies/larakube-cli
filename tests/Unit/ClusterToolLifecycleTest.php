@@ -90,11 +90,6 @@ test('every tool with engines declares a default that is one of them', function 
     }
 });
 
-test('sheets no longer has selectable engines', function (): void {
-    ssoRegistered();
-    expect(ClusterTool::TEABLE->defaultEngine())->toBeNull();
-});
-
 test('only tools that can bundle their own storage advertise --no-plex', function (): void {
     ssoRegistered();
     $noPlex = array_map(
@@ -182,7 +177,6 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
         ClusterTool::PENPOT,
         ClusterTool::DOCUMENSO,
         ClusterTool::WINDMILL,
-        ClusterTool::TEABLE,
         ClusterTool::SENDREC,
         ClusterTool::OCIS,
         ClusterTool::ERPNEXT,

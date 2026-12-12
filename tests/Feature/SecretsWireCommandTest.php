@@ -355,45 +355,9 @@ test('secrets:wire --tool=stalwart does not restart the deployment when the forc
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart'));
 });
 
-test('secrets:wire --tool=teable registers a static role for teable with templated database URL and restarts the teable deployment', function (): void {
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret teable-secrets*' => Process::result(output: base64_encode('postgresql://teable_sheet_dev_test:pw@postgres:5432/teable_sheet_dev_test')),
-        '*get deployment*teable*' => Process::result(output: 'teable-sheet-dev-test'),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            openBaoRegistryRow(),
-            ['tool' => 'teable', 'instance' => 'sheet-dev-test', 'host' => 'sheet.dev.test'],
-        ]))),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        MockResponse::make([]),
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=teable --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Teable (Spreadsheet Database)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/teable_sheet_dev_test')
-        && ($request->body()->get('username') ?? null) === 'teable_sheet_dev_test'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret teable-secrets-sheet-dev-test-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/teable-sheet-dev-test'));
-});
-
-test('secrets:wire supports git, notes, sheets, and matrix tools', function (): void {
+test('secrets:wire supports git, notes, and matrix tools', function (): void {
     openBaoRegistered();
-    foreach (['forgejo' => 'forgejo', 'outline' => 'outline-secrets', 'teable' => 'sheet-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
+    foreach (['forgejo' => 'forgejo', 'outline' => 'outline-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
         expect(App\Enums\ClusterTool::from($toolSlug)->dbSecretRef())->not->toBeNull();
     }
 });

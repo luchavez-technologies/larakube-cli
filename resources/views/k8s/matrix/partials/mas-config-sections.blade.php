@@ -5,7 +5,7 @@
      number" — a `@` or `:` in the raw password shifts where the parser
      thinks the host/port segment starts). The explicit :5432 port matches
      every other postgresql:// URI already built elsewhere in this repo
-     (SheetTool, design/shared.blade.php, etc.) — Commons
+     (design/shared.blade.php, etc.) — Commons
      Postgres is always 5432, and omitting it may have been a second
      contributing factor to the same parse failure.
 

@@ -22,7 +22,7 @@ test('every shared service renders its manifest with the resolved host', functio
     foreach (SharedClusterService::cases() as $service) {
         $host = $service->hostFor('example.test');
         $params = ['host' => $host];
-        if (in_array($service, [SharedClusterService::SHEET, SharedClusterService::DRIVE])) {
+        if (in_array($service, [SharedClusterService::DRIVE])) {
             $params = array_merge($params, [
                 'noPlex' => true,
                 'plexNamespace' => 'larakube-system',
@@ -51,7 +51,6 @@ test('hostFor combines the host prefix with the given cluster domain', function 
         ->and(SharedClusterService::SECRETS->hostFor('example.com'))->toBe('secrets.example.com')
         ->and(SharedClusterService::FORGEJO->hostFor('example.com'))->toBe('git.example.com')
         ->and(SharedClusterService::WINDMILL->hostFor('example.com'))->toBe('windmill.example.com')
-        ->and(SharedClusterService::SHEET->hostFor('example.com'))->toBe('sheet.example.com')
         // TRAEFIK_DASHBOARD's value is the manifest name, its host label is "traefik".
         ->and(SharedClusterService::TRAEFIK_DASHBOARD->hostFor('localhost'))->toBe('traefik.localhost');
 });
@@ -60,21 +59,20 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     // The only prefix-derivation convention this codebase already has
     // (ConfigData::getSharedServiceHost()'s web-host fallback,
     // ToolAliasCommand's resource-name suffix) is dash-joined — mirrored
-    // here so a second Sheet instance gets a host, not a collision.
+    // here so a second Forgejo instance gets a host, not a collision.
     // 'main' is no longer a recognized sentinel — it's just another instance
     // name now, suffixed like any other.
-    expect(SharedClusterService::SHEET->hostFor('example.com', 'blog'))->toBe('sheet-blog.example.com')
-        ->and(SharedClusterService::SHEET->hostFor('example.com', 'main'))->toBe('sheet-main.example.com')
-        ->and(SharedClusterService::SHEET->hostFor('example.com'))->toBe('sheet.example.com')
-        ->and(SharedClusterService::SHEET->hostFor('example.com', null))->toBe('sheet.example.com')
-        ->and(SharedClusterService::SHEET->hostFor('example.com', ''))->toBe('sheet.example.com');
+    expect(SharedClusterService::FORGEJO->hostFor('example.com', 'blog'))->toBe('git-blog.example.com')
+        ->and(SharedClusterService::FORGEJO->hostFor('example.com', 'main'))->toBe('git-main.example.com')
+        ->and(SharedClusterService::FORGEJO->hostFor('example.com', null))->toBe('git.example.com')
+        ->and(SharedClusterService::FORGEJO->hostFor('example.com', ''))->toBe('git.example.com');
 
     // Already-prefixed-for-this-instance input is used verbatim, same as the
     // existing no-instance double-prefixing guard.
-    expect(SharedClusterService::SHEET->hostFor('sheet-blog.example.com', 'blog'))->toBe('sheet-blog.example.com');
+    expect(SharedClusterService::FORGEJO->hostFor('git-blog.example.com', 'blog'))->toBe('git-blog.example.com');
 });
 
-test('only Grafana, NetBird VPN, OpenBao, Forgejo, Windmill, Sheet, Mail, Chat, SSO, Webmail, Notes, Drive, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
+test('only Grafana, NetBird VPN, OpenBao, Forgejo, Windmill, Mail, Chat, SSO, Webmail, Notes, Drive, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
             SharedClusterService::GRAFANA,
@@ -82,7 +80,6 @@ test('only Grafana, NetBird VPN, OpenBao, Forgejo, Windmill, Sheet, Mail, Chat, 
             SharedClusterService::SECRETS,
             SharedClusterService::FORGEJO,
             SharedClusterService::WINDMILL,
-            SharedClusterService::SHEET,
             SharedClusterService::MAIL,
             SharedClusterService::CHAT,
             SharedClusterService::SSO,

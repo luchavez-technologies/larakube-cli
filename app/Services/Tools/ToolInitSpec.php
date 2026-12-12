@@ -196,13 +196,6 @@ final class ToolInitSpec
                 InitOption::force(),
                 InitOption::proxied(),
             ],
-            ClusterTool::TEABLE => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Teable (example.com → prefix.example.com)'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::ERPNEXT => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for ERPNext (example.com → erpnext.example.com)'),
@@ -279,7 +272,6 @@ final class ToolInitSpec
             ClusterTool::PENPOT => 'Deploy the Penpot design & prototyping suite into larakube-shared',
             ClusterTool::SENDREC => 'Deploy the Sendrec async video platform stack into larakube-shared',
             ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
-            ClusterTool::TEABLE => 'Deploy Teable (spreadsheet database) into larakube-shared',
             ClusterTool::ERPNEXT => 'Deploy ERPNext (open-source accounting & ERP) into larakube-shared',
             ClusterTool::WINDMILL => 'Deploy the Windmill developer workflow platform into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',

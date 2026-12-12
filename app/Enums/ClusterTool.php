@@ -39,7 +39,6 @@ use App\Vendors\NoteTool;
 use App\Vendors\OcisTool;
 use App\Vendors\RecordTool;
 use App\Vendors\SecretTool;
-use App\Vendors\SheetTool;
 use App\Vendors\SignTool;
 use App\Vendors\SsoTool;
 use App\Vendors\VpnTool;
@@ -86,7 +85,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::ZITADEL => new SsoTool,
             self::BULWARK => new WebmailTool,
             self::OUTLINE => new NoteTool,
-            self::TEABLE => new SheetTool,
             self::ERPNEXT => new ErpnextTool,
             self::GRAFANA => new MonitorTool,
             self::LIVEKIT => new MeetTool,
@@ -110,7 +108,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::FORGEJO => 'Forgejo (Git Forge & CI/CD)',
             self::OCIS => 'ownCloud Infinite Scale (oCIS)',
             self::OUTLINE => 'Outline (Team Knowledge Base)',
-            self::TEABLE => 'Teable (Spreadsheet Database)',
             self::ERPNEXT => 'ERPNext (Accounting & ERP)',
             self::DOCUMENSO => 'Documenso (Document Signing)',
             self::HEADLAMP => 'Headlamp (Kubernetes Dashboard)',
@@ -145,7 +142,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::FORGEJO => '🦊',
             self::OCIS => '☁️',
             self::OUTLINE => '📝',
-            self::TEABLE => '📋',
             self::ERPNEXT => '📒',
             self::DOCUMENSO => '✍️',
             self::HEADLAMP => '☸️',
@@ -176,7 +172,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::FORGEJO => 'Forgejo',
             self::OCIS => 'oCIS',
             self::OUTLINE => 'Outline',
-            self::TEABLE => 'Teable',
             self::ERPNEXT => 'ERPNext',
             self::DOCUMENSO => 'Documenso',
             self::HEADLAMP => 'Headlamp',
@@ -226,7 +221,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => SharedClusterService::GRAFANA,
             self::OCIS => SharedClusterService::DRIVE,
             self::OUTLINE => SharedClusterService::NOTES,
-            self::TEABLE => SharedClusterService::SHEET,
             self::ERPNEXT => SharedClusterService::ERPNEXT,
             self::DOCUMENSO => SharedClusterService::SIGN,
             self::HEADLAMP => SharedClusterService::DASHBOARD,
@@ -606,7 +600,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => 'monitor',
             self::OCIS => 'drive',
             self::OUTLINE => 'notes',
-            self::TEABLE => 'sheets',
             self::ERPNEXT => null,
             self::DOCUMENSO => 'sign',
             self::HEADLAMP => 'dashboard',
@@ -647,7 +640,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::FORGEJO => 'Self-Hosted Git & CI/CD',
             self::OCIS => 'Cloud Storage & File Sync',
             self::OUTLINE => 'Team Wiki & Knowledge Base',
-            self::TEABLE => 'Spreadsheet Database',
             self::ERPNEXT => 'Double-Entry Accounting, Invoicing & ERP',
             self::DOCUMENSO => 'Digital Document Signing',
             self::HEADLAMP => 'Kubernetes Control Plane Dashboard',
@@ -698,7 +690,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::FORGEJO => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY],
             self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
             self::OUTLINE => [ToolCategory::PRODUCTIVITY, ToolCategory::COMMUNICATION],
-            self::TEABLE => [ToolCategory::DATABASE, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND],
             self::ERPNEXT => [ToolCategory::PRODUCTIVITY],
             self::DOCUMENSO => [ToolCategory::PRODUCTIVITY, ToolCategory::SECURITY],
             self::HEADLAMP => [ToolCategory::DEVOPS],
@@ -765,13 +756,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'mail' => ['smtp'],
             ],
             self::PENPOT => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::TEABLE => [
                 'databases' => ['postgresql'],
                 'cache' => ['redis'],
                 'storage' => ['s3'],
@@ -1108,7 +1092,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             // Zitadel user, regardless of which org they belong to.
             self::OUTLINE => ['outline-user' => 'Can log in to Outline'],
             self::DOCUMENSO => ['documenso-user' => 'Can log in to Documenso'],
-            self::TEABLE => ['teable-user' => 'Can log in to Teable'],
             self::ERPNEXT => ['erpnext-user' => 'Can log in to ERPNext'],
             // Confirmed live 2026-08-21: admin@ourfridays.com (a partner-org
             // identity, same one Outline's incident involved) hit Penpot's
@@ -1341,7 +1324,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OUTLINE,
             self::PENPOT, self::DOCUMENSO,
             self::WINDMILL,
-            self::TEABLE,
             self::ERPNEXT,
             self::SENDREC,
             self::OCIS => true,
@@ -1647,7 +1629,7 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::GRAFANA, self::FORGEJO, self::OUTLINE,
             self::WINDMILL, self::DOCUMENSO,
-            self::TEABLE, self::HEADLAMP,
+            self::HEADLAMP,
             self::ERPNEXT,
             self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
             self::MATRIX, self::STALWART,
@@ -1883,7 +1865,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case FORGEJO = 'forgejo';
     case OCIS = 'ocis';
     case OUTLINE = 'outline';
-    case TEABLE = 'teable';
     case ERPNEXT = 'erpnext';
     case DOCUMENSO = 'documenso';
     case HEADLAMP = 'headlamp';

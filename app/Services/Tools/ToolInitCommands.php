@@ -18,7 +18,6 @@ use App\Commands\Outline\OutlineInitCommand;
 use App\Commands\Penpot\PenpotInitCommand;
 use App\Commands\Sendrec\SendrecInitCommand;
 use App\Commands\Stalwart\StalwartInitCommand;
-use App\Commands\Teable\TeableInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Windmill\WindmillInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
@@ -56,7 +55,6 @@ final class ToolInitCommands
             OutlineInitCommand::class => new class($tool) extends OutlineInitCommand {},
             SendrecInitCommand::class => new class($tool) extends SendrecInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
-            TeableInitCommand::class => new class($tool) extends TeableInitCommand {},
             ErpnextInitCommand::class => new class($tool) extends ErpnextInitCommand {},
             ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
             NetBirdInitCommand::class => new class($tool) extends NetBirdInitCommand {},
@@ -86,7 +84,6 @@ final class ToolInitCommands
             ClusterTool::PENPOT => PenpotInitCommand::class,
             ClusterTool::SENDREC => SendrecInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,
-            ClusterTool::TEABLE => TeableInitCommand::class,
             ClusterTool::ERPNEXT => ErpnextInitCommand::class,
             ClusterTool::WINDMILL => WindmillInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,

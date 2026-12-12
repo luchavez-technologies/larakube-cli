@@ -26,7 +26,6 @@ return [
         'plex',
         'erpnext',
         'outline',
-        'teable',
         'documenso',
         'windmill',
         'grafana',

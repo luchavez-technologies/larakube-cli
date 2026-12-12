@@ -37,7 +37,6 @@ class CloudAppsInstallCommand extends Command
         'openbao',
         'erpnext',
         'outline',
-        'teable',
         'documenso',
         'windmill',
         'grafana',

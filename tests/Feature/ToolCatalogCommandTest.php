@@ -37,13 +37,13 @@ test('tool:catalog filters by query and category', function (): void {
         ->and($grafana['commonsCapabilities']['plexDatabases'])->toBe(['postgresql', 'mysql'])
         ->and($grafana['commonsCapabilities']['supportsSqlite'])->toBeTrue();
 
-    $catExit = Artisan::call('tool:catalog --category=database --json');
+    $catExit = Artisan::call('tool:catalog --category=storage --json');
     expect($catExit)->toBe(0);
 
     $catPayload = json_decode(Artisan::output(), true);
     expect($catPayload['data'])->not->toBeEmpty();
     foreach ($catPayload['data'] as $row) {
-        expect($row['categories'])->toContain('database');
+        expect($row['categories'])->toContain('storage');
     }
 });
 

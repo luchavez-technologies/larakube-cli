@@ -36,7 +36,6 @@ enum SharedClusterService: string
             self::SECRETS => 'k8s.openbao.ingress',
             self::FORGEJO => 'k8s.forgejo.ingress',
             self::WINDMILL => 'k8s.windmill.ingress',
-            self::SHEET => 'k8s.teable.ingress',
             self::MAIL => 'k8s.stalwart.ingress',
             self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
@@ -83,7 +82,6 @@ enum SharedClusterService: string
         return match ($this) {
             self::TRAEFIK_DASHBOARD => 'traefik',
             self::FORGEJO => 'git',
-            self::SHEET => 'sheet',
             self::DRIVE => 'drive',
             self::MAIL => 'send',
             default => $this->value,
@@ -128,7 +126,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::FORGEJO, self::WINDMILL, self::SHEET, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::FORGEJO, self::WINDMILL, self::DRIVE, self::MAIL, self::CHAT, self::SSO, self::WEBMAIL, self::NOTES, self::SIGN, self::RECORD, self::DASHBOARD, self::MEET, self::DESIGN, self::ERPNEXT => false,
             default => true,
         };
     }
@@ -151,7 +149,6 @@ enum SharedClusterService: string
             self::SECRETS => 'OpenBao',
             self::FORGEJO => 'Forgejo',
             self::WINDMILL => 'Windmill',
-            self::SHEET => 'Sheet',
             self::ERPNEXT => 'ERPNext',
             self::DRIVE => 'Drive',
             self::MAIL => 'Stalwart',
@@ -194,7 +191,6 @@ enum SharedClusterService: string
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
             self::FORGEJO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::FORGEJO).' -n larakube-shared',
             self::WINDMILL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::WINDMILL).' -n larakube-shared',
-            self::SHEET => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::TEABLE).' -n larakube-shared',
             self::ERPNEXT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ERPNEXT).' -n larakube-shared',
             self::DRIVE => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OCIS).' -n larakube-shared',
             // By label: Stalwart's Deployment is named per instance.
@@ -308,7 +304,6 @@ enum SharedClusterService: string
             self::SECRETS => 'Refreshing OpenBao ingress...',
             self::FORGEJO => 'Refreshing Forgejo ingress...',
             self::WINDMILL => 'Refreshing Windmill ingress...',
-            self::SHEET => 'Refreshing Sheet ingress...',
             self::ERPNEXT => 'Refreshing ERPNext ingress...',
             self::DRIVE => 'Refreshing Drive ingress...',
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
@@ -341,7 +336,6 @@ enum SharedClusterService: string
     case SECRETS = 'secrets';
     case FORGEJO = 'forgejo';
     case WINDMILL = 'windmill';
-    case SHEET = 'sheet';
     case ERPNEXT = 'erpnext';
     case MAIL = 'mail';
     case CHAT = 'chat';

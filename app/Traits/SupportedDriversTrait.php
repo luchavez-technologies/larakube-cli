@@ -56,7 +56,7 @@ trait SupportedDriversTrait
             ClusterTool::MATRIX => [DatabaseDriver::POSTGRESQL],
             ClusterTool::OUTLINE,
             ClusterTool::DOCUMENSO,
-            ClusterTool::WINDMILL, ClusterTool::TEABLE,
+            ClusterTool::WINDMILL,
             ClusterTool::FORGEJO, ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
             default => DatabaseDriver::cases(),
         };
