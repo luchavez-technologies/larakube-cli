@@ -287,6 +287,52 @@ final class AppSchema
     }
 
     /**
+     * `requires.s3.buckets`: a list of bucket names, or `{name, public}` entries. Names are short,
+     * since they sit between the app's slug and its instance in a 63-character bucket name.
+     *
+     * @param  list<string>  $errors
+     */
+    private function validateBuckets(string $key, mixed $buckets, array &$errors): void
+    {
+        if ($key !== 's3') {
+            $errors[] = "requires.{$key}.buckets is only for requires.s3.";
+
+            return;
+        }
+
+        if (! is_array($buckets) || ! array_is_list($buckets) || $buckets === []) {
+            $errors[] = 'requires.s3.buckets must be a list of one or more buckets.';
+
+            return;
+        }
+
+        $seen = [];
+        foreach ($buckets as $entry) {
+            $name = is_array($entry) ? ($entry['name'] ?? null) : $entry;
+
+            if (! is_string($name) || preg_match('/^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/', $name) !== 1) {
+                $errors[] = 'requires.s3.buckets names must be 1 to 20 lower-case letters, digits or dashes: '.json_encode($name).'.';
+
+                continue;
+            }
+
+            if (is_array($entry) && array_diff(array_keys($entry), ['name', 'public']) !== []) {
+                $errors[] = "requires.s3.buckets entry '{$name}' may only set name and public.";
+            }
+
+            if (is_array($entry) && array_key_exists('public', $entry) && ! is_bool($entry['public'])) {
+                $errors[] = "requires.s3.buckets entry '{$name}': public must be true or false.";
+            }
+
+            if (isset($seen[$name])) {
+                $errors[] = "requires.s3.buckets lists '{$name}' twice.";
+            }
+
+            $seen[$name] = true;
+        }
+    }
+
+    /**
      * @param  list<string>  $errors
      */
     private function validateManifests(AppSpec $spec, bool $community, array &$errors): void
@@ -314,6 +360,12 @@ final class AppSchema
                 $errors[] = "requires.{$key}.engines is only for requires.database.";
             } elseif (! is_array($engines) || $engines === [] || array_diff($engines, CommonsAllocator::DATABASE_ENGINES) !== []) {
                 $errors[] = 'requires.database.engines must list one or more of: '.implode(', ', CommonsAllocator::DATABASE_ENGINES).'.';
+            }
+        }
+
+        foreach ($spec->requires as $key => $requirement) {
+            if (array_key_exists('buckets', $requirement)) {
+                $this->validateBuckets((string) $key, $requirement['buckets'], $errors);
             }
         }
 
@@ -399,6 +451,7 @@ final class AppSchema
             || preg_match('/^secret:[A-Za-z0-9_.-]+\.name$/', $token) === 1
             || preg_match('/^volume:[A-Za-z0-9_.-]+\.(?:name|size)$/', $token) === 1
             || preg_match('/^requires\.[a-z0-9_]+\.(?:host|port|database|user|password_secret_name|password_secret_key|ssl_mode|ssl_enabled|url|internal_url|public_url|bucket|db_index|region|credentials_secret|access_key_key|secret_key_key|engine|index_prefix)$/', $token) === 1
+            || preg_match('/^requires\.s3\.buckets\.[a-z0-9-]+$/', $token) === 1
             || preg_match('/^wiring\.(?:vpn|forward_auth)\.middleware$/', $token) === 1
             || preg_match('/^components\.[A-Za-z0-9_.-]+\.(?:memory|cpu)$/', $token) === 1;
     }

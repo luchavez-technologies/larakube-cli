@@ -16,7 +16,8 @@ use Illuminate\Support\Sleep;
  * (ADR 0052): one owner, the keys only in Secrets, and every change ends with a real request.
  *
  * The owner is the `plex-s3-keys` Secret next to the storage backend, holding
- * `<bucket>.access` and `<bucket>.secret`. A re-run reuses what is there.
+ * `<bucket>.access` and `<bucket>.secret`, plus `<bucket>.buckets` listing any further buckets
+ * the same key may use (one per line) for an app with several. A re-run reuses what is there.
  *   - Garage imports the key and allows it on the bucket, live.
  *   - SeaweedFS builds its identities from that Secret when it starts, so a new key takes
  *     effect after one restart. It restarts only when the check shows the key isn't loaded.
@@ -39,12 +40,20 @@ final class StorageLogins
             return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'This Commons SeaweedFS predates per-app keys.', 'larakube plex:init (it keeps existing data), then run this command again.');
         }
 
+        if ($login->driver === StorageDriver::SEAWEEDFS && $login->extraBuckets !== [] && ! $this->seaweedReadsBucketLists()) {
+            return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'This Commons SeaweedFS predates apps with several buckets.', 'larakube plex:init (it keeps existing data), then run this command again.');
+        }
+
         $keys = $this->ownerKeys($login->bucket);
         if ($keys === null) {
             $keys = ['access' => 'GK'.bin2hex(random_bytes(12)), 'secret' => bin2hex(random_bytes(32))];
             if (! $this->saveOwnerKeys($login->bucket, $keys)) {
                 return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'Could not save the key in '.PlexService::NAMESPACE.'/'.self::OWNER_SECRET.'.');
             }
+        }
+
+        if (! $this->saveBucketList($login)) {
+            return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'Could not save the key\'s buckets in '.PlexService::NAMESPACE.'/'.self::OWNER_SECRET.'.');
         }
 
         if ($login->driver === StorageDriver::GARAGE && ($failed = $this->grantOnGarage($login, $keys)) !== null) {
@@ -81,7 +90,9 @@ final class StorageLogins
             }
         }
 
-        return LoginResult::failed(LoginOwner::CLUSTER, 'check', "The key in {$login->namespace}/{$login->secret} can't list the bucket '{$login->bucket}'.", $this->fix());
+        $buckets = implode("', '", $login->buckets());
+
+        return LoginResult::failed(LoginOwner::CLUSTER, 'check', "The key in {$login->namespace}/{$login->secret} can't list the bucket(s) '{$buckets}'.", $this->fix());
     }
 
     /** Remove an app's key from the backend and the owner Secret. Safe to run when it's already gone. */
@@ -96,11 +107,19 @@ final class StorageLogins
             $this->garage(['key', 'delete', '--yes', $keys['access']]);
         }
 
-        $this->kube()->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$bucket}.access" => null, "{$bucket}.secret" => null]);
+        $this->kube()->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$bucket}.access" => null, "{$bucket}.secret" => null, "{$bucket}.buckets" => null]);
 
         if ($driver === StorageDriver::SEAWEEDFS) {
             $this->kube()->rolloutRestart(PlexService::NAMESPACE, 'seaweedfs');
         }
+    }
+
+    /** Whether the running SeaweedFS's identity builder reads `<bucket>.buckets`, for keys with several buckets. */
+    public function seaweedReadsBucketLists(): bool
+    {
+        $args = $this->kube()->raw(['get', 'deploy', 'seaweedfs', '-n', PlexService::NAMESPACE, '-o', 'jsonpath={.spec.template.spec.initContainers[*].args}'])->output;
+
+        return str_contains($args, '.buckets');
     }
 
     /** Whether the running SeaweedFS mounts the owner Secret it builds identities from. */
@@ -121,26 +140,32 @@ final class StorageLogins
             }
         }
 
-        $allow = $this->garage(['bucket', 'allow', '--read', '--write', $login->bucket, '--key', $keys['access']]);
+        foreach ($login->buckets() as $bucket) {
+            $allow = $this->garage(['bucket', 'allow', '--read', '--write', $bucket, '--key', $keys['access']]);
+            if (! $allow->ok) {
+                return LoginResult::failed(LoginOwner::CLUSTER, 'grant', "Garage didn't allow the key on '{$bucket}': ".$this->lastLine($allow->error.$allow->output), $this->fix());
+            }
+        }
 
-        return $allow->ok ? null : LoginResult::failed(LoginOwner::CLUSTER, 'grant', "Garage didn't allow the key on '{$login->bucket}': ".$this->lastLine($allow->error.$allow->output), $this->fix());
+        return null;
     }
 
     /**
-     * A signed listing of the bucket from a one-shot pod, with the keys on stdin so they never
-     * appear in the pod spec.
+     * A signed listing of each of the key's buckets from one one-shot pod, with the keys on stdin
+     * so they never appear in the pod spec.
      *
      * @param  array{access: string, secret: string}  $keys
      */
     private function canReach(StorageLogin $login, array $keys): bool
     {
-        $url = 'http://'.$login->driver->commonsServiceName().'.'.PlexService::NAMESPACE.'.svc.cluster.local:'.$login->driver->port().'/'.$login->bucket.'?list-type=2&max-keys=1';
-        $script = 'IFS= read -r KEY; IFS= read -r SECRET; curl -fsS -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user "$KEY:$SECRET" "$1"';
+        $base = 'http://'.$login->driver->commonsServiceName().'.'.PlexService::NAMESPACE.'.svc.cluster.local:'.$login->driver->port().'/';
+        $urls = array_map(fn (string $bucket): string => $base.$bucket.'?list-type=2&max-keys=1', $login->buckets());
+        $script = 'IFS= read -r KEY; IFS= read -r SECRET; for URL in "$@"; do curl -fsS -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user "$KEY:$SECRET" "$URL" || exit 1; done';
 
         return $this->kube()->raw([
             'run', 's3-check-'.bin2hex(random_bytes(3)), '-n', PlexService::NAMESPACE,
             '--rm', '-i', '--restart=Never', '--quiet', '--image='.self::CHECK_IMAGE,
-            '--command', '--', 'sh', '-c', $script, 'sh', $url,
+            '--command', '--', 'sh', '-c', $script, 'sh', ...$urls,
         ], $keys['access']."\n".$keys['secret']."\n", 180)->ok;
     }
 
@@ -162,6 +187,19 @@ final class StorageLogins
 
         return $kube->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, $values)->ok
             || $kube->putSecret(PlexService::NAMESPACE, self::OWNER_SECRET, $values, ['app.kubernetes.io/managed-by' => 'larakube'])->ok;
+    }
+
+    /** Record the further buckets this key may use, or clear the list when there are none. */
+    private function saveBucketList(StorageLogin $login): bool
+    {
+        $list = $login->extraBuckets === [] ? null : implode("\n", $login->extraBuckets);
+        $kube = $this->kube();
+
+        if ($list === null && $kube->secretValue(PlexService::NAMESPACE, self::OWNER_SECRET, "{$login->bucket}.buckets") === null) {
+            return true;
+        }
+
+        return $kube->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$login->bucket}.buckets" => $list])->ok;
     }
 
     /** @param  list<string>  $args */

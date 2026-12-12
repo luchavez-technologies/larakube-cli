@@ -407,3 +407,55 @@ test('a when guard can read what the Commons gave the app', function (): void {
 
     expect(array_filter($result->errors, fn (string $e): bool => str_contains($e, 'when condition')))->toBeEmpty();
 });
+
+/** The validation errors for `requires.<key>.buckets:` with the given YAML, on an otherwise valid app. */
+function appSchemaBucketErrors(string $buckets, string $key = 's3'): string
+{
+    $yaml = minimalValidAppYaml(['extra' => "requires:\n  {$key}:\n    buckets:\n{$buckets}\n"]);
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => minimalValidManifest()]);
+
+    return implode("\n", (new AppSchema)->validate(AppSpec::fromDirectory($dir))->errors);
+}
+
+test('requires.s3.buckets accepts names, and {name, public} entries', function (string $buckets): void {
+    expect(appSchemaBucketErrors($buckets))->not->toContain('buckets');
+})->with([
+    'plain names' => ["      - storage\n      - uploads"],
+    'public entry' => ["      - name: public\n        public: true\n      - name: private\n        public: false"],
+    'longest allowed name' => ['      - abcdefghijklmnopqrst'],
+]);
+
+test('requires.s3.buckets is only for requires.s3', function (): void {
+    expect(appSchemaBucketErrors('      - storage', 'database'))->toContain('requires.database.buckets is only for requires.s3.');
+});
+
+test('requires.s3.buckets rejects the wrong shape, names and entry keys', function (string $buckets, string $error): void {
+    expect(appSchemaBucketErrors($buckets))->toContain($error);
+})->with([
+    'not a list (a map)' => ['      name: storage', 'requires.s3.buckets must be a list of one or more buckets.'],
+    'empty list' => ['      []', 'requires.s3.buckets must be a list of one or more buckets.'],
+    'upper-case name' => ['      - Bad_Name', 'requires.s3.buckets names must be 1 to 20 lower-case letters, digits or dashes'],
+    'name too long (21 characters)' => ['      - abcdefghijklmnopqrstu', 'requires.s3.buckets names must be 1 to 20 lower-case letters, digits or dashes'],
+    'name ends in a dash' => ['      - bucket-', 'requires.s3.buckets names must be 1 to 20 lower-case letters, digits or dashes'],
+    'unknown entry key' => ["      - name: public\n        public: true\n        versioning: true", "requires.s3.buckets entry 'public' may only set name and public."],
+    'non-bool public' => ["      - name: public\n        public: 'yes'", "requires.s3.buckets entry 'public': public must be true or false."],
+    'duplicate name' => ["      - private\n      - private", "requires.s3.buckets lists 'private' twice."],
+]);
+
+test('a manifest may use ${requires.s3.buckets.<name>} for a declared bucket', function (): void {
+    $manifest = <<<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${name}-files
+  namespace: ${namespace}
+data:
+  bucket: ${requires.s3.buckets.private}
+YAML;
+    $yaml = minimalValidAppYaml(['extra' => "requires:\n  s3:\n    buckets:\n      - name: private\n"]);
+    $dir = writeTempApp($yaml, ['manifests/shared.yaml' => $manifest]);
+
+    $errors = (new AppSchema)->validate(AppSpec::fromDirectory($dir))->errors;
+
+    expect(array_filter($errors, fn (string $e): bool => str_contains($e, 'private')))->toBeEmpty();
+});

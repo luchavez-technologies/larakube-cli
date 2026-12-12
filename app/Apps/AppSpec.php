@@ -194,12 +194,36 @@ final readonly class AppSpec
     }
 
     /**
-     * The app's bucket on the Commons object storage: `<slug>-storage-<instance>`, lower-case
-     * and within S3's 63-character limit.
+     * The buckets `requires.s3.buckets` declares, by name, in order, each with whether anyone may
+     * read its objects without a signature. An app that lists none gets one private bucket named
+     * `storage`.
+     *
+     * @return array<string, array{public: bool}>
      */
-    public function commonsBucket(string $instance): string
+    public function s3Buckets(): array
     {
-        $name = $instance === '' ? "{$this->slug}-storage" : "{$this->slug}-storage-{$instance}";
+        $declared = $this->requires['s3']['buckets'] ?? null;
+        $buckets = [];
+
+        foreach (is_array($declared) ? $declared : [] as $entry) {
+            $name = is_array($entry) ? ($entry['name'] ?? null) : $entry;
+            if (is_string($name) && $name !== '') {
+                $buckets[$name] = ['public' => is_array($entry) && ($entry['public'] ?? false) === true];
+            }
+        }
+
+        return $buckets === [] ? ['storage' => ['public' => false]] : $buckets;
+    }
+
+    /**
+     * One of the app's buckets on the Commons object storage: `<slug>-<bucket>-<instance>`,
+     * lower-case and within S3's 63-character limit. Without a name, the first declared bucket
+     * (`<slug>-storage-<instance>` for an app that declares none).
+     */
+    public function commonsBucket(string $instance, ?string $bucket = null): string
+    {
+        $bucket ??= (string) array_key_first($this->s3Buckets());
+        $name = $instance === '' ? "{$this->slug}-{$bucket}" : "{$this->slug}-{$bucket}-{$instance}";
         $name = trim((string) preg_replace('/[^a-z0-9-]+/', '-', strtolower($name)), '-');
 
         return substr($name, 0, 63);

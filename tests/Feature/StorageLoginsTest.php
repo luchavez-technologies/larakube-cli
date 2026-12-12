@@ -24,6 +24,7 @@ function storageLoginsSeaweed(): StorageLogin
 
 test('a new app gets a generated key, allowed on its bucket in Garage, delivered and checked', function (): void {
     Process::fake([
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
         '*get secret plex-s3-keys*' => Process::result(output: ''),
         '*key info*' => Process::result(exitCode: 1),
         '*run s3-check-*' => Process::result(),
@@ -42,6 +43,7 @@ test('a new app gets a generated key, allowed on its bucket in Garage, delivered
 
 test('a re-run reuses the key the owner Secret already holds', function (): void {
     Process::fake([
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
         '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
         '*key info*' => Process::result(output: 'Key name: shop-local'),
         '*' => Process::result(),
@@ -57,6 +59,7 @@ test('a re-run reuses the key the owner Secret already holds', function (): void
 test('SeaweedFS loads a new key with one restart when the check shows it is missing', function (): void {
     Process::fake([
         '*secret.secretName*' => Process::result(output: 'plex-s3-keys'),
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
         '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
         '*run s3-check-*' => Process::sequence()->push(Process::result(exitCode: 22))->push(Process::result()),
         '*' => Process::result(),
@@ -71,6 +74,7 @@ test('the check waits for the S3 port to answer after SeaweedFS reports ready', 
     // Found live: the pod is ready a few seconds before S3 answers, so one check right away failed.
     Process::fake([
         '*secret.secretName*' => Process::result(output: 'plex-s3-keys'),
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
         '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
         '*run s3-check-*' => Process::sequence()
             ->push(Process::result(exitCode: 22))
@@ -114,6 +118,7 @@ test('a SeaweedFS that does not mount the keys asks for plex:init instead of han
 test('a key that still fails after the restart is reported, not passed', function (): void {
     Process::fake([
         '*secret.secretName*' => Process::result(output: 'plex-s3-keys'),
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
         '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
         '*run s3-check-*' => Process::result(exitCode: 22),
         '*' => Process::result(),
@@ -126,6 +131,7 @@ test('a key that still fails after the restart is reported, not passed', functio
 
 test('revoking deletes the Garage key and forgets it in the owner Secret', function (): void {
     Process::fake([
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
         '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
         '*' => Process::result(),
     ]);
@@ -143,4 +149,94 @@ test('the Commons SeaweedFS builds a bucket-scoped identity for each app key', f
     expect($yaml)->toContain('secretName: '.StorageLogins::OWNER_SECRET)
         ->toContain('mountPath: /keys')
         ->toContain('\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"List:${BUCKET}\"');
+});
+
+/** A key for an app with several buckets: the first is the key's own, the rest are extra. */
+function storageLoginsMultiBucket(StorageDriver $driver): StorageLogin
+{
+    return new StorageLogin(driver: $driver, bucket: 'shop-public', namespace: 'shop-local', extraBuckets: ['shop-private', 'shop-files']);
+}
+
+/** The base64-decoded value the owner-Secret patch writes under $key, or null when it writes none. */
+function storageLoginsPatchedValue(string $input, string $key): ?string
+{
+    $encoded = json_decode($input, true)['data'][$key] ?? null;
+
+    return is_string($encoded) ? base64_decode($encoded, true) : null;
+}
+
+test('Garage allows the existing key on each of the app\'s buckets', function (): void {
+    Process::fake([
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
+        '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
+        '*run s3-check-*' => Process::result(),
+        '*' => Process::result(),
+    ]);
+
+    expect(storageLoginsService()->ensure(storageLoginsMultiBucket(StorageDriver::GARAGE))->ok)->toBeTrue();
+
+    foreach (['shop-public', 'shop-private', 'shop-files'] as $bucket) {
+        Process::assertRan(fn ($p): bool => str_contains((string) $p->command, "bucket allow --read --write {$bucket} --key GKexisting"));
+    }
+});
+
+test('the extra buckets are patched into the owner Secret, one per line, under the key\'s first bucket', function (): void {
+    Process::fake([
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
+        '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
+        '*run s3-check-*' => Process::result(),
+        '*' => Process::result(),
+    ]);
+
+    expect(storageLoginsService()->ensure(storageLoginsMultiBucket(StorageDriver::GARAGE))->ok)->toBeTrue();
+
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'patch secret plex-s3-keys')
+        && storageLoginsPatchedValue((string) $p->input, 'shop-public.buckets') === "shop-private\nshop-files");
+});
+
+test('SeaweedFS with extra buckets is refused, before any key is written, when its identity builder predates bucket lists', function (): void {
+    Process::fake([
+        '*get deploy seaweedfs*secret.secretName*' => Process::result(output: 'plex-s3-keys'),
+        '*get deploy seaweedfs*initContainers*' => Process::result(output: '-keys=/keys'),
+        '*' => Process::result(),
+    ]);
+
+    $result = storageLoginsService()->ensure(storageLoginsMultiBucket(StorageDriver::SEAWEEDFS));
+
+    expect($result->ok)->toBeFalse()
+        ->and($result->failedStep)->toBe('owner')
+        ->and($result->fix)->toContain('plex:init');
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'patch secret plex-s3-keys'));
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'storage-login'));
+});
+
+test('SeaweedFS with extra buckets is accepted when its identity builder reads bucket lists', function (): void {
+    Process::fake([
+        ...storageLoginWorksFakes(),
+        '*get deploy seaweedfs*initContainers*' => Process::result(output: '-keys=/keys -buckets=.buckets'),
+        '*' => Process::result(),
+    ]);
+
+    expect(storageLoginsService()->ensure(storageLoginsMultiBucket(StorageDriver::SEAWEEDFS))->ok)->toBeTrue();
+});
+
+test('the reach check lists every bucket of the key in one pod', function (): void {
+    Process::fake([
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
+        '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
+        '*run s3-check-*' => Process::result(),
+        '*' => Process::result(),
+    ]);
+
+    expect(storageLoginsService()->ensure(storageLoginsMultiBucket(StorageDriver::GARAGE))->ok)->toBeTrue();
+
+    Process::assertRanTimes(fn ($p): bool => str_contains((string) $p->command, 'run s3-check-'), 1);
+    Process::assertRan(function ($p): bool {
+        $command = (string) $p->command;
+
+        return str_contains($command, 'run s3-check-')
+            && str_contains($command, '/shop-public?list-type=2&max-keys=1')
+            && str_contains($command, '/shop-private?list-type=2&max-keys=1')
+            && str_contains($command, '/shop-files?list-type=2&max-keys=1');
+    });
 });

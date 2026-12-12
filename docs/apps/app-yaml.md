@@ -152,6 +152,23 @@ What `app:install` and `app:update` create on the Plex Commons for `source: comm
 
 **Choosing a database engine.** `requires.database.engines` lists what the app supports, best first: one or more of `postgres`, `mysql`, `mariadb`, `sqlite`. Install uses the engine the caller binds (`bindings.database.engine`), else the first one the Commons offers. `sqlite` needs no Commons, so the app gets no database login and should keep its data on a volume. Manifests pick their variant with `when: requires.database.engine == 'mysql'`.
 
+**Several buckets.** An app that needs more than one bucket lists them, and gets one key allowed on all of them:
+
+```yaml
+requires:
+  s3:
+    buckets:
+      - storage
+      - packages
+      - { name: avatars, public: true }
+```
+
+- Each bucket is `<slug>-<name>-<instance>`, so two instances never share one. `${requires.s3.buckets.<name>}` gives its name; `${requires.s3.bucket}` is the first.
+- Names are 1 to 20 lower-case letters, digits or dashes.
+- `public: true` lets anyone read that bucket's objects, for direct file links. Listing and writing still need the key. It needs a SeaweedFS Commons; on Garage the install stops and says so.
+- An app that lists no buckets gets one, `storage`, as before.
+- On a Commons installed before this, the install stops and asks for `larakube plex:init`, which keeps existing data.
+
 **`when:` guards** can read `requires.<key>.enabled`, `.engine` and `.source`. `cluster.has_<key>` says the same as `.enabled`, for older packages.
 
 **Never put a password in a placeholder.** `${requires.<key>.url}` holds no password. An app that takes its address as an argument reads the Secret into an env var and uses `$(REDIS_URL)` in `args:`; Kubernetes expands it.

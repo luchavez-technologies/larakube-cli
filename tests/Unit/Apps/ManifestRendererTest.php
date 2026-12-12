@@ -388,3 +388,67 @@ YAML;
     expect($script)->toBe("export URL=\"https://\${HOST}/x\"\necho \"lit.example.com\"")
         ->and(implode("\n", (new App\Apps\AppSchema)->validate($spec, requireDigests: false)->errors))->not->toContain('placeholder');
 });
+
+/** The data of the one ConfigMap a bucket test app renders, with the given bindings. */
+function rendererBucketsData(array $bindings): array
+{
+    $appYaml = <<<'YAML'
+schema: 1
+name: Buckets
+slug: photon
+version: 1.0.0
+category: utility
+description: Declares two buckets
+images:
+  app:
+    repository: example/photon
+    tag: 1.0.0
+requires:
+  s3:
+    buckets:
+      - name: public
+        public: true
+      - private
+components:
+  - name: photon
+manifests:
+  - file: manifests/shared.yaml
+YAML;
+    $manifest = <<<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${name}-buckets
+  namespace: ${namespace}
+data:
+  first: ${requires.s3.bucket}
+  public: ${requires.s3.buckets.public}
+  private: ${requires.s3.buckets.private}
+YAML;
+    $spec = makeRendererTestApp($appYaml, ['manifests/shared.yaml' => $manifest]);
+    $rendered = (new ManifestRenderer)->render($spec, new RenderContext(host: 'photon.example.com', instance: 'cv-example-com', environment: 'production', bindings: $bindings));
+
+    return collect($rendered->documents)->firstWhere('kind', 'ConfigMap')['data'];
+}
+
+test('each declared s3 bucket renders by name, from the Commons names, and the first is requires.s3.bucket', function (): void {
+    expect(rendererBucketsData(['s3' => ['source' => 'commons', 'engine' => 'seaweedfs']]))->toMatchArray([
+        'first' => 'photon-public-cv-example-com',
+        'public' => 'photon-public-cv-example-com',
+        'private' => 'photon-private-cv-example-com',
+    ]);
+});
+
+test('a binding that names its buckets renders those names for each declared bucket', function (): void {
+    $data = rendererBucketsData(['s3' => [
+        'source' => 'external',
+        'bucket' => 'acme-first',
+        'buckets' => ['public' => 'acme-open', 'private' => 'acme-closed'],
+    ]]);
+
+    expect($data)->toMatchArray([
+        'first' => 'acme-first',
+        'public' => 'acme-open',
+        'private' => 'acme-closed',
+    ]);
+});

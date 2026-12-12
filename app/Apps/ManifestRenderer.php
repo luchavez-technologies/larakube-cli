@@ -277,6 +277,15 @@ final class ManifestRenderer
             foreach ($resolved as $field => $val) {
                 $map["requires.{$service}.{$field}"] = $val;
             }
+
+            // Each bucket `requires.s3.buckets` declares, by name. An external binding names its
+            // own buckets under `buckets`; otherwise they are the Commons names.
+            if ((CommonsAllocator::KINDS[$service] ?? $service) === 's3') {
+                $named = (array) ($context->bindings[$service]['buckets'] ?? []);
+                foreach (array_keys($spec->s3Buckets()) as $bucket) {
+                    $map["requires.{$service}.buckets.{$bucket}"] = (string) ($named[$bucket] ?? $spec->commonsBucket($context->instance, $bucket));
+                }
+            }
         }
 
         return $map;
