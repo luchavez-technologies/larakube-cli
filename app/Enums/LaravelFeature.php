@@ -22,7 +22,6 @@ use App\Contracts\RequiresPhpExtensions;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Services\Kubectl;
-use App\Services\ToolRegistry;
 use App\Traits\DerivesHostsFromServices;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\InteractsWithMeet;
@@ -598,28 +597,22 @@ enum LaravelFeature: string implements HasArtisanCommands, HasAutoUsedComponents
     protected function resolveMeetCredentials(?ConfigData $context): array
     {
         $kubectl = Kubectl::forContext(null)->prefix();
-        $ns = $this->meetNamespace();
+        $sfu = $this->installedSfu($kubectl);
 
-        $names = $this->meetInstance($kubectl);
-
-        if ($names === null || ! $this->isMeetInstalled($kubectl, $ns)) {
+        if ($sfu === null) {
             return [];
         }
 
-        $consumer = 'app-'.($context?->getName() ?? 'app');
-        $registry = $this->readMeetKeys($kubectl, $names);
-        $registry = $this->allocateMeetKey($registry, $consumer, ($context?->getName() ?? 'app').'-');
-        $registry = $this->writeMeetKeys($kubectl, $names, $registry);
+        $values = [];
+        $sfuHost = (string) ($sfu->host() ?? '');
+        if ($sfuHost !== '') {
+            $values['LIVEKIT_URL'] = "wss://{$sfuHost}";
+        }
 
-        $values = [
-            'LIVEKIT_API_KEY' => $registry[$consumer]['key'],
-            'LIVEKIT_API_SECRET' => $registry[$consumer]['secret'],
-        ];
-
-        // Prefer the host Meet is actually serving over the local-dev guess.
-        $meetHost = ToolRegistry::on($kubectl)->host(ClusterTool::LIVEKIT);
-        if ($meetHost !== null && $meetHost !== '') {
-            $values['LIVEKIT_URL'] = "wss://{$meetHost}";
+        $credentials = $this->sfuCredentials($kubectl, $sfu);
+        if ($credentials !== null) {
+            $values['LIVEKIT_API_KEY'] = $credentials['key'];
+            $values['LIVEKIT_API_SECRET'] = $credentials['secret'];
         }
 
         return $values;

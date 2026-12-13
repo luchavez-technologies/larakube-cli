@@ -28,7 +28,6 @@ return [
         'zitadel',
         'stalwart',
         'netbird',
-        'livekit',
         'matrix',
     ],
 

@@ -7,7 +7,6 @@ use App\Enums\SecretKind;
 use App\Services\Kubectl;
 use App\Traits\InteractsWithChat;
 use App\Traits\InteractsWithClusterContext;
-use App\Traits\InteractsWithMeet;
 use App\Traits\InteractsWithToolRegistry;
 use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
@@ -19,15 +18,11 @@ use LaravelZero\Framework\Commands\Command;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 /**
- * Disconnect a consumer from the shared LiveKit SFU.
- *
- * The exact reverse of meet:wire, in the opposite order: Synapse stops
- * advertising the focus first, so no client starts a call against a bridge
- * that is about to disappear.
+ * Disconnect a consumer from the LiveKit SFU (Meet).
  */
 class MeetUnwireCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMeet, InteractsWithToolRegistry, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesMeetWireTarget, ResolvesToolEnvironment, StreamsProcessOutput;
+    use InteractsWithChat, InteractsWithClusterContext, InteractsWithToolRegistry, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesMeetWireTarget, ResolvesToolEnvironment, StreamsProcessOutput;
 
     protected $signature = 'meet:unwire
         {environment=local : Environment whose Meet wiring to remove}
@@ -46,78 +41,23 @@ class MeetUnwireCommand extends Command
 
         $context = $this->resolveMeetContext($env);
         $kubectl = Kubectl::forContext($context)->prefix();
-        $ns = $this->meetNamespace();
+        $ns = ClusterTool::MATRIX->namespace();
 
         if ($this->resolveMeetWireTarget($kubectl, 'unwire') === null) {
             return 1;
         }
 
-        $names = $this->meetInstance($kubectl);
+        $chat = $this->chatNames($kubectl);
+        $wired = $chat !== null && Kubectl::fromPrefix($kubectl)->raw(['get', 'secret', $chat->name('meet', 'synapse'), '-n', $ns])->ok;
 
-        if ($names === null) {
-            $this->laraKubeInfo('Meet is not registered on this cluster — nothing to unwire.');
-
-            return 0;
-        }
-
-        $registry = $this->readMeetKeys($kubectl, $names);
-        $bridgeExists = $this->isMeetBridgeDeployed($kubectl, $ns);
-
-        if (! isset($registry['chat']) && ! $bridgeExists) {
+        if (! $wired) {
             $this->laraKubeInfo('Team Chat is not wired to Meet — nothing to do.');
 
             return 0;
         }
 
-        // 1. Stop Synapse advertising the focus before the bridge goes, so no
-        //    client starts a call against something that is disappearing.
         if ($this->isChatInstalled($kubectl, $ns) && ! $this->unwireSynapseCalling($kubectl, $ns)) {
             return 1;
-        }
-
-        // 2. Tear the bridge down.
-        $this->withSpin('Removing the Matrix bridge...', fn () => Process::run(
-            "{$kubectl} delete deployment,service -l {$names->selector('lk-jwt')} -n {$ns} --ignore-not-found "
-            ."&& {$kubectl} delete middleware/{$names->name('stripprefix', 'lk-jwt')} -n {$ns} --ignore-not-found",
-        ));
-
-        // 3. Revoke chat's key and reload LiveKit without it. writeMeetKeys
-        //    keeps the bootstrap key, so the SFU still has a valid config even
-        //    when this was the only consumer.
-        $registry = $this->revokeMeetKey($registry, 'chat');
-        // withSpin() returns a success bool, not the callback's value.
-        $this->withSpin('Revoking the Chat LiveKit key...', function () use ($kubectl, $names, &$registry): void {
-            $registry = $this->writeMeetKeys($kubectl, $names, $registry);
-        });
-
-        $meetHost = $this->getToolHost($kubectl, ClusterTool::LIVEKIT);
-
-        if ($meetHost !== null && $this->isMeetInstalled($kubectl, $ns)) {
-            $instance = $names->instance;
-
-            $this->withSpin('Reloading LiveKit without the Chat key...', function () use ($kubectl, $meetHost, $registry, $env, $instance): void {
-                // 'instance' MUST be passed to both views — see the identical
-                // note in MeetWireCommand::reapplyMeet().
-                $manifest = view('k8s.livekit.livekit', [
-                    'host' => $meetHost,
-                    'instance' => $instance,
-                    'consumers' => $registry,
-                    'hostPort' => true,
-                ])->render()
-                    ."\n---\n"
-                    .view('k8s.livekit.ingress', [
-                        'host' => $meetHost,
-                        'instance' => $instance,
-                        'isLocal' => $env === 'local',
-                        'jwtWired' => false,
-                    ])->render();
-
-                $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
-                $tmp = $temporaryDirectory->path().'/meet-unwire.yaml';
-                file_put_contents($tmp, $manifest);
-                Process::run("{$kubectl} apply -f {$tmp}");
-                $temporaryDirectory->delete();
-            });
         }
 
         $this->laraKubeNewLine();
@@ -151,8 +91,6 @@ class MeetUnwireCommand extends Command
                 return;
             }
 
-            // Read back MAS's public issuer so this doesn't clobber Element
-            // X's auth-discovery well-known key when unwiring calling only.
             $masPublicIssuer = $this->readChatWiredMas($kubectl, $ns)['public_issuer'] ?? null;
             $homeserver = $this->renderSynapseCalling((string) base64_decode(trim($raw)), null, $masPublicIssuer ?: null);
 

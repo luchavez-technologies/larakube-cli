@@ -95,32 +95,6 @@
    "kind": "flag"
   }
  },
- "livekit:init": {
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "no-host-port": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "matrix:init": {
   "app-name": {
    "default": null,

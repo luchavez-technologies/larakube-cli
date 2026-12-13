@@ -72,18 +72,18 @@ test('show without --domain still resolves normally when only one instance is re
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'livekit', 'instance' => 'data-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'data-one.example.com'],
+                ['tool' => 'netbird', 'instance' => 'vpn-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn-one.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('livekit:show local --json --no-interaction');
+    $exit = Artisan::call('netbird:show local --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['instance'])->toBe('data-one-example-com')
-        ->and($payload['host'])->toBe('data-one.example.com');
+        ->and($payload['instance'])->toBe('vpn-one-example-com')
+        ->and($payload['host'])->toBe('vpn-one.example.com');
 });
 
 test('--json emits a machine-readable object instead of a table', function (): void {
@@ -91,7 +91,7 @@ test('--json emits a machine-readable object instead of a table', function (): v
         // The registry Secret holds base64'd JSON — a flat list across every tool/instance.
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'livekit', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.example.com'],
+                ['tool' => 'netbird', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -99,17 +99,17 @@ test('--json emits a machine-readable object instead of a table', function (): v
 
     // Asserted on the raw buffer rather than expectsOutputToContain(): the whole
     // document is emitted as ONE line() call, which that matcher doesn't split.
-    $exit = Artisan::call('livekit:show local --json');
+    $exit = Artisan::call('netbird:show local --json');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
         ->and($payload)->toMatchArray([
-            'tool' => 'livekit',
+            'tool' => 'netbird',
             'environment' => 'local',
             'installed' => true,
-            'namespace' => 'larakube-shared',
-            'host' => 'notes.example.com',
-            'url' => 'https://notes.example.com',
+            'namespace' => 'larakube-vpn',
+            'host' => 'vpn.example.com',
+            'url' => 'https://vpn.example.com',
         ])
         ->and($payload['wirings'])->toHaveKeys(['sso', 'mail', 'secrets', 'vpn', 'meet'])
         ->and($payload['components'][0])->toHaveKeys(['key', 'role', 'deployment', 'labels'])
@@ -120,12 +120,12 @@ test('--json reports component readiness and replicas from live cluster deployme
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'livekit-meet-main'],
+                'metadata' => ['name' => 'grafana-monitor-main'],
                 'spec' => ['replicas' => 1],
                 'status' => ['readyReplicas' => 1, 'replicas' => 1],
             ],
             [
-                'metadata' => ['name' => 'lk-jwt-meet-main'],
+                'metadata' => ['name' => 'prometheus-monitor-main'],
                 'spec' => ['replicas' => 1],
                 'status' => ['readyReplicas' => 1, 'replicas' => 1],
             ],
@@ -135,27 +135,27 @@ test('--json reports component readiness and replicas from live cluster deployme
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'livekit', 'instance' => 'meet-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'meet.example.com'],
+                ['tool' => 'grafana', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'grafana.example.com'],
             ])),
         ),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('livekit:show local --json');
+    $exit = Artisan::call('grafana:show local --json');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['components'])->toHaveCount(2)
+        ->and($payload['components'])->not->toBeEmpty()
         ->and($payload['components'][0])->toMatchArray([
-            'key' => 'livekit',
+            'key' => 'grafana',
             'deployed' => true,
             'ready' => true,
             'replicas' => '1/1',
             'paused' => false,
         ])
         ->and($payload['components'][1])->toMatchArray([
-            'key' => 'lk-jwt',
+            'key' => 'prometheus',
             'deployed' => true,
             'ready' => true,
             'replicas' => '1/1',
@@ -167,12 +167,12 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'livekit-meet-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
+                'metadata' => ['name' => 'grafana-monitor-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
                 'spec' => ['replicas' => 0],
                 'status' => ['readyReplicas' => 0, 'replicas' => 0],
             ],
             [
-                'metadata' => ['name' => 'lk-jwt-meet-main'],
+                'metadata' => ['name' => 'prometheus-monitor-main'],
                 'spec' => ['replicas' => 0],
                 'status' => ['readyReplicas' => 0, 'replicas' => 0],
             ],
@@ -182,17 +182,17 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'livekit', 'instance' => 'meet-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'meet.example.com'],
+                ['tool' => 'grafana', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'grafana.example.com'],
             ])),
         ),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('livekit:show local --json');
+    $exit = Artisan::call('grafana:show local --json');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['components'][0])->toMatchArray(['key' => 'livekit', 'paused' => true])
-        ->and($payload['components'][1])->toMatchArray(['key' => 'lk-jwt', 'paused' => false]);
+        ->and($payload['components'][0])->toMatchArray(['key' => 'grafana', 'paused' => true])
+        ->and($payload['components'][1])->toMatchArray(['key' => 'prometheus', 'paused' => false]);
 });

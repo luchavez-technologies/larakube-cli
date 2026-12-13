@@ -138,7 +138,7 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
     // this list is a deliberate capability change, not drift — this test
     // exists so that change has to touch this file too.
     $expectedFalse = [
-        ClusterTool::MATRIX, ClusterTool::LIVEKIT,
+        ClusterTool::MATRIX,
         ClusterTool::STALWART, ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::ZITADEL, ClusterTool::OPENBAO, ClusterTool::OPENBAO,
         ClusterTool::GRAFANA, ClusterTool::NETBIRD,
         ClusterTool::EXTERNAL_DNS,

@@ -90,7 +90,6 @@ final class ToolFootprint
                 ['name' => 'mas', 'view' => 'k8s.matrix.mas', 'optional' => true],
                 ['name' => 'admin', 'view' => 'k8s.matrix.admin', 'optional' => true],
             ],
-            ClusterTool::LIVEKIT => [['name' => 'livekit', 'view' => 'k8s.livekit.livekit', 'optional' => false]],
             ClusterTool::OPENBAO => [
                 ['name' => 'openbao', 'view' => 'k8s.openbao.openbao', 'optional' => false],
                 ['name' => 'external-secrets', 'view' => 'k8s.openbao.eso', 'optional' => false],
@@ -184,9 +183,6 @@ final class ToolFootprint
             'synapseHost' => 'matrix.footprint.invalid',
             'masHost' => 'auth.matrix.footprint.invalid',
             'elementHost' => 'chat.footprint.invalid',
-            'livekitHost' => 'livekit.footprint.invalid',
-            'livekitApiKey' => 'devkey',
-            'livekitApiSecret' => 'devsecret',
             'turnHost' => 'turn.footprint.invalid',
             'jwtSecret' => 'jwt-secret',
             'encryptionKey' => 'encryption-key',

@@ -39,7 +39,6 @@ class CloudAppsInstallCommand extends Command
         'zitadel',
         'stalwart',
         'netbird',
-        'livekit',
         'matrix',
     ];
 

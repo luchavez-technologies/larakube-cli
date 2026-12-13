@@ -3,7 +3,6 @@
 namespace App\Enums;
 
 use App\Services\Kubectl;
-use Illuminate\Support\Facades\Process;
 
 /**
  * The cluster-wide, TLD-carrying shared services that live OUTSIDE any project's
@@ -37,26 +36,12 @@ enum SharedClusterService: string
             self::MAIL => 'k8s.stalwart.ingress',
             self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
-
-            self::MEET => 'k8s.livekit.ingress',
         };
     }
 
     public function templatePayload(): array
     {
-        return match ($this) {
-            // The Matrix bridge is a wiring artifact, not part of Meet itself —
-            // it only exists once `meet:wire --tool=chat` has run. Probe for it
-            // so a plain `up` reconcile re-renders the /jwt route it needs
-            // instead of dropping it. Same short-timeout degradation pattern
-            // as the deployment-presence probes below.
-            self::MEET => [
-                // Label-based: the bridge's Deployment is named per instance,
-                // but the identity label every manifest carries holds.
-                'jwtWired' => trim(Process::timeout(10)->run(Kubectl::current()->prefix().' get deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT, 'lk-jwt').' -n larakube-shared --ignore-not-found')->output()) !== '',
-            ],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -113,7 +98,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO, self::MEET => false,
+            self::GRAFANA, self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO => false,
             default => true,
         };
     }
@@ -137,8 +122,6 @@ enum SharedClusterService: string
             self::MAIL => 'Stalwart',
             self::CHAT => 'Team Chat (Matrix)',
             self::SSO => 'Zitadel',
-
-            self::MEET => 'LiveKit (Meet)',
         };
     }
 
@@ -173,9 +156,6 @@ enum SharedClusterService: string
             self::CHAT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::MATRIX, 'synapse').' -n larakube-shared',
             // By label: Zitadel's Deployment is named per instance.
             self::SSO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ZITADEL, 'zitadel').' -n larakube-sso',
-            // LiveKit's Deployment is named per instance, so a probe on a bare
-            // name never matches — select on the identity label instead.
-            self::MEET => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT).' -n larakube-shared',
         };
     }
 
@@ -206,10 +186,6 @@ enum SharedClusterService: string
             // resources/views/k8s/matrix/matrix.blade.php. The SFU's own ports
             // belong to MEET below — chat no longer runs one.
             self::CHAT => [3478, '3478/udp', '49160-49179/udp'],
-            // LiveKit's single-port RTC mux (UDP) and its TCP fallback for
-            // clients on networks that block UDP. Must match rtc.udp_port /
-            // rtc.tcp_port in resources/views/k8s/livekit/livekit.blade.php.
-            self::MEET => [7881, '7882/udp'],
             default => [],
         };
     }
@@ -268,8 +244,6 @@ enum SharedClusterService: string
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
             self::CHAT => 'Refreshing Matrix (Chat) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
-
-            self::MEET => 'Refreshing LiveKit (Meet) ingress...',
         };
     }
 
@@ -290,6 +264,4 @@ enum SharedClusterService: string
     case MAIL = 'mail';
     case CHAT = 'chat';
     case SSO = 'sso';
-
-    case MEET = 'meet';
 }

@@ -19,8 +19,6 @@ function toolNamingKnownDrift(): array
     return [
         'chat' => $refusesDomain,
         'matrix' => $refusesDomain,
-        'meet' => $refusesDomain,
-        'livekit' => $refusesDomain,
         'drive' => $refusesDomain,
         'ocis' => $refusesDomain,
         'git' => $refusesDomain,

@@ -28,7 +28,6 @@ use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
 use App\Vendors\DnsTool;
 use App\Vendors\MailTool;
-use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
@@ -68,7 +67,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => new SecretTool,
             self::ZITADEL => new SsoTool,
             self::GRAFANA => new MonitorTool,
-            self::LIVEKIT => new MeetTool,
             self::EXTERNAL_DNS => new DnsTool,
             self::NETBIRD => new VpnTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
@@ -79,7 +77,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX => 'Matrix (Synapse + Element)',
-            self::LIVEKIT => 'LiveKit (WebRTC Meetings)',
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
@@ -103,7 +100,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX => '💬',
-            self::LIVEKIT => '🎥',
             self::OPENBAO => '🔒',
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
@@ -123,7 +119,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX => 'Matrix',
-            self::LIVEKIT => 'LiveKit',
             self::OPENBAO => 'OpenBao',
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
@@ -162,7 +157,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX => SharedClusterService::CHAT,
-            self::LIVEKIT => SharedClusterService::MEET,
             self::OPENBAO => SharedClusterService::SECRETS,
             self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
@@ -528,7 +522,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX => 'chat',
-            self::LIVEKIT => 'meet',
             self::OPENBAO => 'secrets',
             self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
@@ -558,7 +551,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::MATRIX => 'Decentralized Team Chat',
-            self::LIVEKIT => 'WebRTC Video Meetings',
             self::OPENBAO => 'Secrets Vault & Encryption',
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
@@ -581,7 +573,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => ['Grafana', 'Prometheus', 'Loki'],
             self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
             self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
-            self::LIVEKIT => ['LiveKit Server', 'JWT Auth'],
             default => [],
         };
     }
@@ -595,7 +586,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::MATRIX => [ToolCategory::COMMUNICATION],
-            self::LIVEKIT => [ToolCategory::COMMUNICATION],
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
@@ -637,13 +627,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => [],
                 'auth' => ['oidc'],
                 'mail' => ['smtp'],
-            ],
-            self::LIVEKIT => [
-                'databases' => [],
-                'cache' => ['redis'],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => [],
             ],
             // Commons Postgres credentials live in OpenBao, so it must never depend on Commons itself.
             self::OPENBAO => [
@@ -979,7 +962,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsMultipleInstances(): bool
     {
         return match ($this) {
-            self::MATRIX, self::LIVEKIT,
+            self::MATRIX,
             self::STALWART, self::ZITADEL, self::OPENBAO,
             self::GRAFANA, self::NETBIRD,
             self::EXTERNAL_DNS => false,
@@ -1301,7 +1284,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::GRAFANA,
-            self::LIVEKIT, self::NETBIRD,
+            self::NETBIRD,
             self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
@@ -1526,7 +1509,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
     // Canonical Individual Tool Cases
     case MATRIX = 'matrix';
-    case LIVEKIT = 'livekit';
     case OPENBAO = 'openbao';
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';

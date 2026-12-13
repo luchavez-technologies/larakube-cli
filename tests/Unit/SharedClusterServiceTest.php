@@ -4,8 +4,7 @@ use App\Enums\SharedClusterService;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\View;
 
-// SharedClusterService::templatePayload() for MEET shells out to a live
-// `kubectl get deployment` to detect the Matrix bridge. Fake Process so these
+// SharedClusterService::presenceProbe() shells out to kubectl on some paths. Fake Process so these
 // tests never touch the real cluster — otherwise, when the current
 // kube-context points at a remote cluster, the call blocks and the run
 // appears to hang on the *previous* test file (alphabetically ServicesManifestTest).
@@ -71,7 +70,6 @@ test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Notes, Recor
             SharedClusterService::MAIL,
             SharedClusterService::CHAT,
             SharedClusterService::SSO,
-            SharedClusterService::MEET,
         ]);
 
         expect($service->isLocalOnly())->toBe($localOnly)

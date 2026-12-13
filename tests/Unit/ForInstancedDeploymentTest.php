@@ -36,7 +36,6 @@ test('components added to close the enum gaps are now discoverable', function ()
     foreach ([
         'loki-monitor-luchtech-dev' => [ClusterTool::GRAFANA, 'monitor-luchtech-dev'],
         'prometheus-monitor-luchtech-dev' => [ClusterTool::GRAFANA, 'monitor-luchtech-dev'],
-        'lk-jwt-meet-luchtech-dev' => [ClusterTool::LIVEKIT, 'meet-luchtech-dev'],
     ] as $deployment => [$tool, $instance]) {
         $hit = ClusterTool::forInstancedDeployment($deployment);
 

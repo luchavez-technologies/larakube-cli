@@ -23,22 +23,43 @@ afterEach(function (): void {
 });
 
 test('meet:wire labels the Synapse Meet and config Secrets with ToolInstance labels', function (): void {
-    $registry = json_encode(['_system' => [
-        'key' => 'LK_system',
-        'secret' => 'systemsecret',
-        'roomPrefix' => 'system-',
-        'webhookUrl' => null,
-    ]]);
     $homeserver = base64_encode("server_name: \"chat.example.com\"\nreport_stats: false\n");
+    $specYaml = <<<'YAML'
+schema: 1
+name: LiveKit
+slug: livekit
+version: 1.13.5
+category: communication
+description: WebRTC SFU
+namespace: larakube-shared
+images:
+  livekit:
+    repository: livekit/livekit-server
+    tag: v1.13.5
+components:
+  - name: livekit
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+hosts:
+  - prefix: meet
+    port: 7880
+    paths: ["/"]
+  - prefix: jwt
+    subdomain: true
+    service: lk-jwt
+    port: 8080
+    paths: ["/"]
+provides:
+  sfu: {}
+manifests:
+  - file: manifests/livekit.yaml
+YAML;
 
     Process::fake([
-        '*-l luchtech.dev/tool=livekit --no-headers*' => Process::result(output: 'livekit-meet-example-com 1/1'),
-        '*get deployment -l luchtech.dev/tool=matrix*' => Process::result(output: 'synapse-chat-example-com 1/1'),
+        '*get configmap/livekit-app-spec-meet-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $specYaml]])),
         '*get deployment synapse-chat-example-com*' => Process::result(output: 'synapse-chat-example-com 1/1'),
-        '*luchtech.dev/component=lk-jwt*' => Process::result(output: ''),
-        '*get secret livekit-secrets-meet-example-com*' => Process::result(output: base64_encode((string) $registry)),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
-            ['tool' => 'livekit', 'host' => 'meet.example.com', 'instance' => 'meet-example-com'],
+            ['tool' => 'livekit', 'host' => 'meet.example.com', 'instance' => 'meet-example-com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'livekit-app-spec-meet-example-com'],
             ['tool' => 'matrix', 'host' => 'chat.example.com', 'instance' => 'chat-example-com'],
         ]))),
         '*get secret synapse-config-chat-example-com*' => Process::result(output: $homeserver),

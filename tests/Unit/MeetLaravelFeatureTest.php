@@ -81,39 +81,47 @@ test('adding meet to a project does not fail when Meet is not installed', functi
     expect($method->invoke(LaravelFeature::MEET, meetFeatureConfig()))->toBe([]);
 });
 
-test('when Meet is installed the project gets its own consumer key', function (): void {
-    $registry = json_encode(['_system' => [
-        'key' => 'LK_system', 'secret' => 's', 'roomPrefix' => 'system-', 'webhookUrl' => null,
-    ]]);
+test('when Meet is installed the project receives its SFU credentials and deployed URL', function (): void {
+    $specYaml = <<<'YAML'
+schema: 1
+name: LiveKit
+slug: livekit
+version: 1.13.5
+category: communication
+description: WebRTC SFU
+namespace: larakube-shared
+images:
+  livekit:
+    repository: livekit/livekit-server
+    tag: v1.13.5
+components:
+  - name: livekit
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+provides:
+  sfu: {}
+manifests:
+  - file: manifests/livekit.yaml
+YAML;
 
     Process::fake([
-        '*-l luchtech.dev/tool=livekit --no-headers*' => Process::result(output: 'livekit-meet-example-com 1/1'),
-        '*get secret livekit-secrets-meet-example-com*' => Process::result(output: base64_encode($registry)),
-        '*create secret*' => Process::result(output: 'applied'),
-        '*apply -f *' => Process::result(output: 'applied'),
+        '*get configmap/livekit-app-spec-meet-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $specYaml]])),
+        '*get secret*livekit-credentials-meet-example-com*{.data.api-key}*' => Process::result(output: base64_encode('API_testkey123')),
+        '*get secret*livekit-credentials-meet-example-com*{.data.api-secret}*' => Process::result(output: base64_encode('supersecretvalue')),
     ]);
-    Tests\Support\FakeToolRegistry::install([['tool' => 'livekit', 'instance' => 'meet-example-com', 'host' => 'meet.example.com']]);
+    Tests\Support\FakeToolRegistry::install([[
+        'tool' => 'livekit',
+        'instance' => 'meet-example-com',
+        'host' => 'meet.example.com',
+        'namespace' => 'larakube-shared',
+        'spec_configmap' => 'livekit-app-spec-meet-example-com',
+    ]]);
 
     $method = new ReflectionMethod(LaravelFeature::MEET, 'resolveMeetCredentials');
     $method->setAccessible(true);
     $values = $method->invoke(LaravelFeature::MEET, meetFeatureConfig());
 
-    expect($values['LIVEKIT_API_KEY'])->toStartWith('LK_')
-        ->and($values['LIVEKIT_API_SECRET'])->not->toBeEmpty()
-        // The deployed host wins over the local-dev guess.
+    expect($values['LIVEKIT_API_KEY'])->toBe('API_testkey123')
+        ->and($values['LIVEKIT_API_SECRET'])->toBe('supersecretvalue')
         ->and($values['LIVEKIT_URL'])->toBe('wss://meet.example.com');
-});
-
-test('the deployed Meet host is found under its real, host-derived instance', function (): void {
-    Process::fake([
-        '*-l luchtech.dev/tool=livekit --no-headers*' => Process::result(output: 'livekit-meet-example-com 1/1'),
-        '*get secret livekit-secrets-meet-example-com*' => Process::result(output: base64_encode(json_encode([]))),
-        '*create secret*' => Process::result(output: 'applied'),
-        '*apply -f *' => Process::result(output: 'applied'),
-    ]);
-    Tests\Support\FakeToolRegistry::install([['tool' => 'livekit', 'instance' => 'meet-example-com', 'host' => 'meet.example.com']]);
-
-    $values = (new ReflectionMethod(LaravelFeature::MEET, 'resolveMeetCredentials'))->invoke(LaravelFeature::MEET, meetFeatureConfig());
-
-    expect($values['LIVEKIT_URL'])->toBe('wss://meet.example.com');
 });

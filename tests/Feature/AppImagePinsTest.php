@@ -18,5 +18,4 @@ test('apps LaraKube Cloud installs declare their images, and each declared image
     ClusterTool::GRAFANA,
     ClusterTool::STALWART,
     ClusterTool::NETBIRD,
-    ClusterTool::LIVEKIT,
 ]);
