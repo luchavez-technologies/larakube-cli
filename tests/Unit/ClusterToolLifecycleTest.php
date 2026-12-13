@@ -20,13 +20,13 @@ test('every tool declares a namespace', function (): void {
     }
 });
 
-test('grafana requires RBAC gating — every login role is declared, so sso:wire never falls back to the open-to-org project', function (): void {
+test('openbao requires RBAC gating — every login role is declared, so sso:wire never falls back to the open-to-org project', function (): void {
     ssoRegistered();
     // Regression guard: a tool with no rbacRoles() would be registered on the
     // open-to-org "LaraKube Shared Tools" project, letting any authenticated
     // Zitadel org member log in. A tool that gates login must declare roles.
-    expect(ClusterTool::GRAFANA->requiresRbacGating())->toBeTrue()
-        ->and(ClusterTool::GRAFANA->rbacRoles())->not->toBeEmpty();
+    expect(ClusterTool::OPENBAO->requiresRbacGating())->toBeTrue()
+        ->and(ClusterTool::OPENBAO->rbacRoles())->not->toBeEmpty();
 });
 
 test('only tools that own their namespace outright are torn down namespace-wide', function (): void {
@@ -95,7 +95,7 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
 
     expect($noPlex)->toEqualCanonicalizing([
         'matrix', 'zitadel',
-        'grafana', 'netbird',
+        'netbird',
     ]);
 
     // A tool that leases no Commons tenant has nothing to bypass.
@@ -108,9 +108,9 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
 
 test('command name helpers spell the canonical tool:action shape', function (): void {
     ssoRegistered();
-    expect(ClusterTool::GRAFANA->initInvocation())->toBe('tool:init --tool=grafana')
-        ->and(ClusterTool::GRAFANA->removeCommand())->toBe('grafana:remove')
-        ->and(ClusterTool::GRAFANA->showCommand())->toBe('grafana:show');
+    expect(ClusterTool::ZITADEL->initInvocation())->toBe('tool:init --tool=zitadel')
+        ->and(ClusterTool::ZITADEL->removeCommand())->toBe('zitadel:remove')
+        ->and(ClusterTool::ZITADEL->showCommand())->toBe('zitadel:show');
 });
 
 test('deploymentName() matches the actual Deployment name each tool\'s own manifest creates', function (): void {
@@ -140,7 +140,7 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
     $expectedFalse = [
         ClusterTool::MATRIX,
         ClusterTool::STALWART, ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::ZITADEL, ClusterTool::OPENBAO, ClusterTool::OPENBAO,
-        ClusterTool::GRAFANA, ClusterTool::NETBIRD,
+        ClusterTool::NETBIRD,
         ClusterTool::EXTERNAL_DNS,
     ];
 
@@ -174,8 +174,8 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
 
 test('instanceSlugFromHost() derives pure host-based slug for every host', function (): void {
     ssoRegistered();
-    expect(ClusterTool::GRAFANA->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
-        ->and(ClusterTool::GRAFANA->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
+    expect(ClusterTool::ZITADEL->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
+        ->and(ClusterTool::ZITADEL->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
 });
 
 test('instanceSlugFromHost() never collides on the leftmost label — the incident this method exists to prevent', function (): void {
@@ -184,8 +184,8 @@ test('instanceSlugFromHost() never collides on the leftmost label — the incide
     // ("blog.example.com" -> "blog"), so two different hosts sharing that
     // label collided on the same Kubernetes resource name. The generic
     // replacement must hash the FULL host instead.
-    $siteA = ClusterTool::GRAFANA->instanceSlugFromHost('blog.example.com');
-    $siteB = ClusterTool::GRAFANA->instanceSlugFromHost('blog.other.com');
+    $siteA = ClusterTool::ZITADEL->instanceSlugFromHost('blog.example.com');
+    $siteB = ClusterTool::ZITADEL->instanceSlugFromHost('blog.other.com');
 
     expect($siteA)->not->toBe($siteB)
         ->and($siteA)->not->toBe('blog')
@@ -196,8 +196,8 @@ test('instanceSlugFromHost() is deterministic and Kubernetes-resource-name-safe'
     ssoRegistered();
     $host = 'a-very-long-subdomain-that-goes-on-and-on.example.com';
 
-    $first = ClusterTool::GRAFANA->instanceSlugFromHost($host);
-    $second = ClusterTool::GRAFANA->instanceSlugFromHost($host);
+    $first = ClusterTool::ZITADEL->instanceSlugFromHost($host);
+    $second = ClusterTool::ZITADEL->instanceSlugFromHost($host);
 
     expect($first)->toBe($second)
         ->and(strlen($first))->toBeLessThanOrEqual(40)
@@ -237,7 +237,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::MATRIX, ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -246,7 +246,6 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
 
     expect($names)->toBe([
         'matrix' => ['synapse-secrets-inst', 'synapse-secrets-inst'],
-        'grafana' => ['grafana-secrets-inst', 'grafana-secrets-inst'],
         'zitadel' => [null, 'zitadel-secrets-inst'],
         // otherwise the shape its manifests still write.
         'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
@@ -336,8 +335,8 @@ test('a migrated tool never keeps its category on any resource name', function (
 });
 
 test('remove and show commands name the tool, and the engine when there is more than one', function (): void {
-    expect(ClusterTool::GRAFANA->removeCommand())->toBe('grafana:remove')
-        ->and(ClusterTool::GRAFANA->showCommand())->toBe('grafana:show');
+    expect(ClusterTool::ZITADEL->removeCommand())->toBe('zitadel:remove')
+        ->and(ClusterTool::ZITADEL->showCommand())->toBe('zitadel:show');
 });
 
 test('every tool describes itself for its card', function (): void {

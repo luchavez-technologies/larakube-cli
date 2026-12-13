@@ -12,11 +12,11 @@ afterEach(function (): void {
 
 test('ClusterTool deploymentName, commonsDatabases, and dbSecretRef support named instances', function (): void {
     ssoRegistered();
-    expect(ClusterTool::GRAFANA->deploymentName('sister'))->toBe('grafana-sister')
-        ->and(ClusterTool::GRAFANA->commonsDatabases('sister'))->toBe(['grafana_sister'])
-        ->and(ClusterTool::GRAFANA->dbSecretRef('sister'))->toBe([
-            'namespace' => 'larakube-shared',
-            'secret' => 'grafana-secrets-sister',
+    expect(ClusterTool::ZITADEL->deploymentName('sister'))->toBe('zitadel-sister')
+        ->and(ClusterTool::ZITADEL->commonsDatabases('sister'))->toBe(['zitadel_sister'])
+        ->and(ClusterTool::ZITADEL->dbSecretRef('sister'))->toBe([
+            'namespace' => 'larakube-sso',
+            'secret' => 'zitadel-secrets-sister',
             'key' => 'db-password',
         ]);
 });

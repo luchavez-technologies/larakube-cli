@@ -136,6 +136,20 @@ final class InstalledDataApps
         return false;
     }
 
+    /** Whether an installed `monitoring` data app currently has a Prometheus Deployment running. */
+    public function hasActiveMonitoringPrometheus(string $kubectl): bool
+    {
+        $k = Kubectl::fromPrefix($kubectl);
+        foreach ($this->providing($kubectl, 'monitoring') as $app) {
+            $prom = $app->appSpec()?->resourceStem($app->instance(), 'prometheus') ?? "prometheus-{$app->instance()}";
+            if ($k->hasDeployment($app->namespace(), $prom)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @param  array<string, mixed>  $row */
     private function load(string $kubectl, string $slug, array $row): ?InstalledApp
     {

@@ -3,10 +3,10 @@
 use App\Enums\ClusterTool;
 
 test('a suffixed deployment yields its tool and instance', function (): void {
-    $hit = ClusterTool::forInstancedDeployment('grafana-notes-luchtech-dev');
+    $hit = ClusterTool::forInstancedDeployment('zitadel-notes-luchtech-dev');
 
     expect($hit)->not->toBeNull()
-        ->and($hit['tool'])->toBe(ClusterTool::GRAFANA)
+        ->and($hit['tool'])->toBe(ClusterTool::ZITADEL)
         ->and($hit['instance'])->toBe('notes-luchtech-dev');
 });
 
@@ -34,8 +34,8 @@ test('components added to close the enum gaps are now discoverable', function ()
     // These follow the convention exactly but were invisible because
     // components() never declared them.
     foreach ([
-        'loki-monitor-luchtech-dev' => [ClusterTool::GRAFANA, 'monitor-luchtech-dev'],
-        'prometheus-monitor-luchtech-dev' => [ClusterTool::GRAFANA, 'monitor-luchtech-dev'],
+        'mas-chat-luchtech-dev' => [ClusterTool::MATRIX, 'chat-luchtech-dev'],
+        'coturn-chat-luchtech-dev' => [ClusterTool::MATRIX, 'chat-luchtech-dev'],
     ] as $deployment => [$tool, $instance]) {
         $hit = ClusterTool::forInstancedDeployment($deployment);
 
@@ -57,7 +57,7 @@ test('a headless tool is identified by a null service(), not a parallel contract
     // could disagree.
     expect(ClusterTool::EXTERNAL_DNS->service())->toBeNull();
 
-    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::GRAFANA] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::MATRIX] as $tool) {
         expect($tool->service())->not->toBeNull();
     }
 });

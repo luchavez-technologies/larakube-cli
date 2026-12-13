@@ -14,6 +14,7 @@ use App\Enums\SecretsBackend;
 use App\Http\Integrations\Zitadel\Requests\GetProjectAppRequest;
 use App\Http\Integrations\Zitadel\ZitadelConnector;
 use App\Services\Kubectl;
+use App\Support\Labels;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithChat;
 use App\Traits\InteractsWithClusterContext;
@@ -229,7 +230,7 @@ class SsoWireCommand extends Command
                 'project-id' => $projectId, 'app-id' => $registered['appId'],
                 'client-id' => $registered['clientId'], 'client-secret' => $registered['clientSecret'],
                 'owns-project' => $gated ? 'true' : 'false',
-            ]);
+            ], [Labels::MANAGED_BY => 'larakube', Labels::TOOL => $spec->slug, Labels::INSTANCE => $instance]);
             if ($this->secretsBackendAvailable($kubectl)) {
                 $prefix = strtoupper(str_replace('-', '_', $spec->slug));
                 $clusterEnv = $env === 'local' ? 'dev' : $env;
@@ -252,6 +253,7 @@ class SsoWireCommand extends Command
             $host,
             'zitadel',
             ['client_id' => $clientId, 'client_secret' => $clientSecret, 'sso_host' => $ssoHost],
+            ssoOnly: (bool) $this->option('sso-only'),
         ));
         if (! $ok) {
             return 1;

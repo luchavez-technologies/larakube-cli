@@ -9,7 +9,7 @@ use Tests\Support\FakeToolRegistry;
 function toolRegistryRows(): array
 {
     return [
-        ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
+        ['tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
         ['tool' => 'netbird', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
         ['tool' => 'netbird', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
     ];
@@ -34,7 +34,7 @@ test('a missing Secret reads as an empty registry', function (): void {
 test('no instance given means the tool\'s sole row, never a guess between several', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    expect($registry->host(ClusterTool::GRAFANA))->toBe('jobs.example.com')
+    expect($registry->host(ClusterTool::STALWART))->toBe('jobs.example.com')
         ->and($registry->entry(ClusterTool::NETBIRD))->toBeNull()
         ->and($registry->host(ClusterTool::NETBIRD, 'cms-example-com'))->toBe('cms.example.com');
 });
@@ -63,19 +63,19 @@ test('register heals a legacy row but never overwrites a different instance', fu
 test('aliases and unregistering change only the matched row', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    $registry->addAlias(ClusterTool::GRAFANA, 'grafana.example.com');
+    $registry->addAlias(ClusterTool::STALWART, 'sso.example.com');
     $registry->unregister(ClusterTool::NETBIRD, 'cms-example-com');
 
-    expect($registry->aliases(ClusterTool::GRAFANA))->toBe(['grafana.example.com'])
+    expect($registry->aliases(ClusterTool::STALWART))->toBe(['sso.example.com'])
         ->and($registry->instanceSlugs(ClusterTool::NETBIRD))->toBe(['data-example-com'])
         ->and($registry->writes)->toHaveCount(2);
 });
 
 test('register compares resourceVersion and retries when a concurrent write conflicts', function (): void {
-    $initial = [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
+    $initial = [['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $concurrent = [
         ...$initial,
-        ['tool' => 'grafana', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
+        ['tool' => 'zitadel', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
     ];
 
     $writes = 0;
@@ -114,10 +114,10 @@ test('register compares resourceVersion and retries when a concurrent write conf
 });
 
 test('a write never saves rows read before another process changed the registry', function (): void {
-    $initial = [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
+    $initial = [['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $changed = [
         ...$initial,
-        ['tool' => 'grafana', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
+        ['tool' => 'zitadel', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
     ];
     $written = null;
 
@@ -141,7 +141,7 @@ test('a write never saves rows read before another process changed the registry'
 
     $registry->register(ClusterTool::NETBIRD, ['host' => 'docs.example.com'], 'docs-example-com');
 
-    expect(array_column($written, 'tool'))->toBe(['grafana', 'grafana', 'netbird']);
+    expect(array_column($written, 'tool'))->toBe(['zitadel', 'zitadel', 'netbird']);
 });
 
 test('nothing is written when the registry cannot be read', function (): void {

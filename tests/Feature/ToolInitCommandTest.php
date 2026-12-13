@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Process;
 function toolInitFakes(): void
 {
     Process::fake([
-        '*get secret grafana-*' => Process::result(output: '', exitCode: 1),
+        '*get secret synapse-*' => Process::result(output: '', exitCode: 1),
+        '*get secret mas-*' => Process::result(output: '', exitCode: 1),
         '*get configmap plex-commons*' => json_encode(['version' => 1, 'services' => ['postgres' => ['enabled' => true]]]),
         '*port-forward*' => Process::result(output: ''),
         '*exec *' => Process::result(output: 'success'),
@@ -25,9 +26,8 @@ function toolInitFakes(): void
 test('tool:init deploys the tool it is told to, the way that tool\'s own init does', function (): void {
     toolInitFakes();
 
-    $this->artisan('tool:init local --tool=grafana --no-interaction')
-        ->assertExitCode(0)
-        ->expectsOutputToContain('Monitoring stack is live.');
+    $this->artisan('tool:init local --tool=matrix --no-plex --no-interaction')
+        ->assertExitCode(0);
 });
 
 test('tool:init refuses to run without a tool, or with one it does not know', function (string $argument, string $message): void {
@@ -42,7 +42,7 @@ test('tool:init refuses to run without a tool, or with one it does not know', fu
 test('tool:init refuses an option the chosen tool does not take, and says what it does take', function (): void {
     toolInitFakes();
 
-    $this->artisan('tool:init local --tool=grafana --db=sqlite --no-interaction')
+    $this->artisan('tool:init local --tool=matrix --db=sqlite --no-interaction')
         ->assertExitCode(1)
         ->expectsOutputToContain('has no --db option')
         ->expectsOutputToContain('--domain');
@@ -88,7 +88,7 @@ test('every tool is deployed through tool:init, and no {tool}:init command exist
 
     toolInitFakes();
 
-    $this->artisan('tool:init local --tool=grafana --no-interaction')->assertExitCode(0)->doesntExpectOutputToContain('is now');
+    $this->artisan('tool:init local --tool=matrix --no-plex --no-interaction')->assertExitCode(0)->doesntExpectOutputToContain('is now');
 });
 
 test('a command built from the spec has the name, options and description the spec gives', function (): void {
@@ -112,8 +112,8 @@ test('a command built from the spec has the name, options and description the sp
 });
 
 test('instructions point at tool:init, never at an old name', function (): void {
-    expect(ClusterTool::GRAFANA->initInvocation('production'))->toBe('tool:init production --tool=grafana')
-        ->and(ClusterTool::GRAFANA->initInvocation())->toBe('tool:init --tool=grafana');
+    expect(ClusterTool::ZITADEL->initInvocation('production'))->toBe('tool:init production --tool=zitadel')
+        ->and(ClusterTool::ZITADEL->initInvocation())->toBe('tool:init --tool=zitadel');
 });
 
 test('tool:add takes every tool\'s own init options, and refuses one a chosen tool lacks before installing anything', function (): void {
@@ -140,7 +140,7 @@ test('tool:add refuses --admin-email for a tool that does not take one, same as 
 
     toolInitFakes();
 
-    $this->artisan('tool:add local --tool=grafana --admin-email=admin@example.com --force --no-interaction')
+    $this->artisan('tool:add local --tool=matrix --admin-email=admin@example.com --force --no-interaction')
         ->assertExitCode(1)
         ->expectsOutputToContain('has no --admin-email option');
 

@@ -10,8 +10,8 @@ test('Plex Commons and every Cluster Tool resolve to a template app, by slug and
     expect(TemplateApp::find('plex')?->folder)->toBe('plex')
         ->and(TemplateApp::find('plex')?->tool)->toBeNull()
         ->and(TemplateApp::forFolder('plex')?->slug)->toBe('plex')
-        ->and(TemplateApp::find('grafana')?->tool)->toBe(ClusterTool::GRAFANA)
-        ->and(TemplateApp::forFolder('grafana')?->slug)->toBe('grafana')
+        ->and(TemplateApp::find('zitadel')?->tool)->toBe(ClusterTool::ZITADEL)
+        ->and(TemplateApp::forFolder('zitadel')?->slug)->toBe('zitadel')
         ->and(TemplateApp::find('nope'))->toBeNull();
 });
 
@@ -43,7 +43,7 @@ test('Cluster Tool release manifests emit cpu_request and memory_request matchin
     expect($services)->not->toBeEmpty()
         ->and($sumCpu)->toBe($measured['cpu_millicores'])
         ->and($sumMemMi)->toBe((int) ceil($measured['memory_bytes'] / 1_048_576));
-})->with(['grafana', 'grafana']);
+})->with(['zitadel', 'openbao']);
 
 test('Cluster Tool release manifests include Cloud-safe install options schema', function (): void {
     $digests = Mockery::mock(ImageDigestResolver::class);
@@ -56,7 +56,6 @@ test('Cluster Tool release manifests include Cloud-safe install options schema',
     expect($netbirdKeys)->toContain('db')
         ->and($netbirdKeys)->not->toContain('noPlex');
 
-    $grafana = collect($builder->build(TemplateApp::find('grafana'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [])->keyBy('key');
-    expect($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
-        ->and($grafana->get('noTraces')['savesMemoryMb'] ?? null)->toBe(450);
+    $zitadel = $builder->build(TemplateApp::find('zitadel'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
+    expect(array_column($zitadel, 'key'))->toContain('noPlex', 'proxied');
 });

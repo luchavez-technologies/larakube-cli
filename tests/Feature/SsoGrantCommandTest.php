@@ -50,8 +50,8 @@ test('sso:grant --domain= resolves the exact named instance\'s project', functio
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 ssoRegistryRow(),
-                ['tool' => 'grafana', 'instance' => 'monitor-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'monitor.luchtech.dev'],
-                ['tool' => 'grafana', 'instance' => 'reports-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'reports.example.com'],
+                ['tool' => 'openbao', 'instance' => 'monitor-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'monitor.luchtech.dev'],
+                ['tool' => 'openbao', 'instance' => 'reports-example-com', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'reports.example.com'],
             ])),
         ),
     ]);
@@ -60,15 +60,15 @@ test('sso:grant --domain= resolves the exact named instance\'s project', functio
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-blog-instance']),
-        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-user']]]]),
+        SearchUserGrantsRequest::class => MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['openbao-admin']]]]),
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'grafana', '--domain' => 'reports.example.com', '--role' => 'grafana-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'openbao', '--domain' => 'reports.example.com', '--role' => 'openbao-admin', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0);
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === 'grafana-reports-example-com');
+        && $request->body()->get('name') === 'openbao-reports-example-com');
 });
 
 test('sso:grant rejects an unknown tool', function (): void {
@@ -97,13 +97,13 @@ test('sso:grant\'s picker offers every role-bearing tool without a live-role pro
     $grantSearchCallCount = 0;
     Saloon::fake([
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'grafana-proj-1']]]),
+        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'openbao-proj-1']]]),
         SearchUserGrantsRequest::class => function () use (&$grantSearchCallCount) {
             $grantSearchCallCount++;
 
             return $grantSearchCallCount === 1
                 ? MockResponse::make(['result' => []])
-                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-admin']]]]);
+                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['openbao-admin']]]]);
         },
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
@@ -113,19 +113,19 @@ test('sso:grant\'s picker offers every role-bearing tool without a live-role pro
         $expectedTools[$t->value] = $t->getLabel();
     }
 
-    // No --tool: the picker resolves Grafana from the enum's role schema — the grant
+    // No --tool: the picker resolves OpenBao from the enum's role schema — the grant
     // succeeds even though Zitadel here knows nothing about any roles yet.
-    $this->artisan('sso:grant', ['--role' => 'grafana-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
-        ->expectsChoice('Which tool?', 'grafana', $expectedTools)
+    $this->artisan('sso:grant', ['--role' => 'openbao-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
+        ->expectsChoice('Which tool?', 'openbao', $expectedTools)
         ->assertExitCode(0)
-        ->expectsOutputToContain("Granted 'grafana-admin' to admin@luchtech.dev");
+        ->expectsOutputToContain("Granted 'openbao-admin' to admin@luchtech.dev");
 
     // The grant targets the tool's own project (found by name, requiresRbacGating()
-    // resolves it — no sso-app-drive secret read) — and the picker never
+    // resolves it — no sso-app secret read) — and the picker never
     // consulted the live role lists at all.
     Saloon::assertSent(fn ($request) => $request instanceof CreateUserGrantRequest
-        && $request->body()->get('projectId') === 'grafana-proj-1'
-        && $request->body()->get('roleKeys') === ['grafana-admin']);
+        && $request->body()->get('projectId') === 'openbao-proj-1'
+        && $request->body()->get('roleKeys') === ['openbao-admin']);
     Saloon::assertNotSent(SearchProjectRolesRequest::class);
 });
 
@@ -222,17 +222,17 @@ test('sso:grant merges a new role into an existing UserGrant instead of clobberi
 
             return $grantSearchCallCount === 1
                 ? MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['openbao-admin']]]])
-                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['openbao-admin', 'grafana-user']]]]);
+                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['openbao-admin', 'openbao-operator']]]]);
         },
         UpdateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'grafana', '--role' => 'grafana-user', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'openbao', '--role' => 'openbao-operator', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain("Granted 'grafana-user' to james@luchtech.dev");
+        ->expectsOutputToContain("Granted 'openbao-operator' to james@luchtech.dev");
 
     Saloon::assertSent(fn ($request) => $request instanceof UpdateUserGrantRequest
-        && $request->body()->get('roleKeys') === ['openbao-admin', 'grafana-user']);
+        && $request->body()->get('roleKeys') === ['openbao-admin', 'openbao-operator']);
 });
 
 test('sso:grant grants a role on the tool\'s own project, found by name', function (): void {
@@ -248,27 +248,27 @@ test('sso:grant grants a role on the tool\'s own project, found by name', functi
     $grantSearchCallCount = 0;
     Saloon::fake([
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'grafana-proj-1']]]),
+        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'openbao-proj-1']]]),
         SearchUserGrantsRequest::class => function () use (&$grantSearchCallCount) {
             $grantSearchCallCount++;
 
             return $grantSearchCallCount === 1
                 ? MockResponse::make(['result' => []])
-                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-admin']]]]);
+                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['openbao-admin']]]]);
         },
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'grafana', '--role' => 'grafana-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'openbao', '--role' => 'openbao-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain("Granted 'grafana-admin' to admin@luchtech.dev")
-        ->expectsOutputToContain('grafana');
+        ->expectsOutputToContain("Granted 'openbao-admin' to admin@luchtech.dev")
+        ->expectsOutputToContain('openbao');
 
     Saloon::assertSent(fn ($request) => $request instanceof SearchProjectsRequest
-        && $request->body()->get('queries')[0]['nameQuery']['name'] === 'grafana');
+        && $request->body()->get('queries')[0]['nameQuery']['name'] === 'openbao');
     Saloon::assertSent(fn ($request) => $request instanceof CreateUserGrantRequest
-        && $request->body()->get('projectId') === 'grafana-proj-1'
-        && $request->body()->get('roleKeys') === ['grafana-admin']);
+        && $request->body()->get('projectId') === 'openbao-proj-1'
+        && $request->body()->get('roleKeys') === ['openbao-admin']);
 });
 
 test('sso:grant creates the tool\'s own project when none exists yet', function (): void {
@@ -282,24 +282,24 @@ test('sso:grant creates the tool\'s own project when none exists yet', function 
     Saloon::fake([
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
-        CreateProjectRequest::class => MockResponse::make(['id' => 'grafana-proj-1']),
+        CreateProjectRequest::class => MockResponse::make(['id' => 'openbao-proj-1']),
         SearchUserGrantsRequest::class => function () use (&$grantSearchCallCount) {
             $grantSearchCallCount++;
 
             return $grantSearchCallCount === 1
                 ? MockResponse::make(['result' => []])
-                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['grafana-admin']]]]);
+                : MockResponse::make(['result' => [['id' => 'grant-1', 'roleKeys' => ['openbao-admin']]]]);
         },
         CreateUserGrantRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:grant', ['--tool' => 'grafana', '--role' => 'grafana-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
+    $this->artisan('sso:grant', ['--tool' => 'openbao', '--role' => 'openbao-admin', '--email' => 'admin@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain("Granted 'grafana-admin' to admin@luchtech.dev");
+        ->expectsOutputToContain("Granted 'openbao-admin' to admin@luchtech.dev");
 
     // The fallback created the tool's own project by name before granting —
 
     // not the shared LaraKube Shared Tools project.
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === 'grafana');
+        && $request->body()->get('name') === 'openbao');
 });

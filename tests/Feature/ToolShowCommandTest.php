@@ -42,29 +42,29 @@ test('show exits non-zero and points at init when the tool is not installed', fu
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('grafana:show local')
+    $this->artisan('zitadel:show local')
         ->assertExitCode(1)
         ->expectsOutputToContain('is not installed')
-        ->expectsOutputToContain('tool:init local --tool=grafana');
+        ->expectsOutputToContain('tool:init local --tool=zitadel');
 });
 
 test('the tool:show --tool= proxy forwards --domain= to the underlying {tool}:show', function (): void {
     // Regression: the dispatcher's own signature never declared --domain, so
-    // `tool:show --tool=grafana --domain=X` failed outright ("The
+    // `tool:show --tool=matrix --domain=X` failed outright ("The
     // --domain option does not exist") before this was fixed — silently
     // breaking any caller (e.g. the Desktop app) that targets one instance
-    // through the generic entry point instead of grafana:show directly.
+    // through the generic entry point instead of matrix:show directly.
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: ''),
-        '*get deployment -n larakube-shared *' => Process::result(output: 'grafana-peanut-example-com'),
+        '*get deployment -n larakube-shared *' => Process::result(output: 'synapse-peanut-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('tool:show local --tool=grafana --domain=peanut.example.com --json --no-interaction');
+    $exit = Artisan::call('tool:show local --tool=matrix --domain=peanut.example.com --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['tool'])->toBe('grafana')
+        ->and($payload['tool'])->toBe('matrix')
         ->and($payload['instance'])->toBe('peanut-example-com');
 });
 
@@ -120,12 +120,12 @@ test('--json reports component readiness and replicas from live cluster deployme
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'grafana-monitor-main'],
+                'metadata' => ['name' => 'synapse-monitor-main'],
                 'spec' => ['replicas' => 1],
                 'status' => ['readyReplicas' => 1, 'replicas' => 1],
             ],
             [
-                'metadata' => ['name' => 'prometheus-monitor-main'],
+                'metadata' => ['name' => 'element-web-monitor-main'],
                 'spec' => ['replicas' => 1],
                 'status' => ['readyReplicas' => 1, 'replicas' => 1],
             ],
@@ -135,27 +135,27 @@ test('--json reports component readiness and replicas from live cluster deployme
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'grafana', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'grafana.example.com'],
+                ['tool' => 'matrix', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'chat.example.com'],
             ])),
         ),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('grafana:show local --json');
+    $exit = Artisan::call('matrix:show local --json');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
         ->and($payload['components'])->not->toBeEmpty()
         ->and($payload['components'][0])->toMatchArray([
-            'key' => 'grafana',
+            'key' => 'synapse',
             'deployed' => true,
             'ready' => true,
             'replicas' => '1/1',
             'paused' => false,
         ])
         ->and($payload['components'][1])->toMatchArray([
-            'key' => 'prometheus',
+            'key' => 'web',
             'deployed' => true,
             'ready' => true,
             'replicas' => '1/1',
@@ -167,12 +167,12 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'grafana-monitor-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
+                'metadata' => ['name' => 'synapse-monitor-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
                 'spec' => ['replicas' => 0],
                 'status' => ['readyReplicas' => 0, 'replicas' => 0],
             ],
             [
-                'metadata' => ['name' => 'prometheus-monitor-main'],
+                'metadata' => ['name' => 'element-web-monitor-main'],
                 'spec' => ['replicas' => 0],
                 'status' => ['readyReplicas' => 0, 'replicas' => 0],
             ],
@@ -182,17 +182,17 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'grafana', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'grafana.example.com'],
+                ['tool' => 'matrix', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'chat.example.com'],
             ])),
         ),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('grafana:show local --json');
+    $exit = Artisan::call('matrix:show local --json');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['components'][0])->toMatchArray(['key' => 'grafana', 'paused' => true])
-        ->and($payload['components'][1])->toMatchArray(['key' => 'prometheus', 'paused' => false]);
+        ->and($payload['components'][0])->toMatchArray(['key' => 'synapse', 'paused' => true])
+        ->and($payload['components'][1])->toMatchArray(['key' => 'web', 'paused' => false]);
 });

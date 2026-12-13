@@ -24,7 +24,7 @@ test('SupportedDriversTrait resolves database driver for single supported tool',
 
 test('SupportedDriversTrait respects explicit database driver option', function (): void {
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::GRAFANA, 'mysql');
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::STALWART, 'mysql');
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 
@@ -39,7 +39,7 @@ test('SupportedDriversTrait resolves active database driver from cluster probe',
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::GRAFANA);
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::STALWART);
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 

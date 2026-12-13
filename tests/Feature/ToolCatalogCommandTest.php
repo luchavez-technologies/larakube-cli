@@ -24,18 +24,18 @@ test('tool:catalog paginates official cluster tools with metadata and compatibil
 });
 
 test('tool:catalog filters by query and category', function (): void {
-    $exit = Artisan::call('tool:catalog --q=grafana --json');
+    $exit = Artisan::call('tool:catalog --q=stalwart --json');
     expect($exit)->toBe(0);
 
     $payload = json_decode(Artisan::output(), true);
     $slugs = array_column($payload['data'], 'tool');
 
-    expect($slugs)->toContain('grafana');
+    expect($slugs)->toContain('stalwart');
 
-    $grafana = collect($payload['data'])->firstWhere('tool', 'grafana');
-    expect($grafana['supportsNoPlex'])->toBeTrue()
-        ->and($grafana['commonsCapabilities']['plexDatabases'])->toBe(['postgresql', 'mysql'])
-        ->and($grafana['commonsCapabilities']['supportsSqlite'])->toBeTrue();
+    $stalwart = collect($payload['data'])->firstWhere('tool', 'stalwart');
+    expect($stalwart['supportsNoPlex'])->toBeFalse()
+        ->and($stalwart['commonsCapabilities']['plexDatabases'])->toBe(['postgresql', 'mysql', 'mariadb'])
+        ->and($stalwart['commonsCapabilities']['supportsSqlite'])->toBeTrue();
 
     $catExit = Artisan::call('tool:catalog --category=communication --json');
     expect($catExit)->toBe(0);

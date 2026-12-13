@@ -20,49 +20,80 @@ test('sso:unwire is registered', function (): void {
         ->expectsOutputToContain('sso:unwire');
 });
 
+function ssoUnwireGrafanaSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Grafana
+slug: grafana
+version: 10.4.2
+category: monitoring
+description: Metrics and dashboards
+namespace: larakube-shared
+images:
+  grafana:
+    repository: grafana/grafana
+    tag: 10.4.2
+components:
+  - name: grafana
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+wiring:
+  oidc:
+    redirect_path: /login/generic_oauth
+    rbac_roles:
+      grafana-user: Viewer
+manifests:
+  - file: manifests/grafana.yaml
+YAML;
+}
+
 test('sso:unwire --domain= targets a specific instance instead of always the default', function (): void {
-    ssoRegistered();
-    // Regression test: sso:unwire had NO instance/domain targeting at all
-    // before — it always unwired the tool's single default instance,
-    // resolved via oidcEnv($engine) with no $instance argument. This proves
-    // it now derives the instance from --domain= the same way sso:wire does.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment grafana-docs-example-com*' => Process::result(output: 'grafana-docs-example-com   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'grafana', 'instance' => 'docs-example-com', 'host' => 'docs.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-docs-example-com'],
+            ['tool' => 'grafana', 'instance' => 'other-example-com', 'host' => 'other.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-other-example-com'],
+        ]))),
+        '*get configmap/grafana-app-spec-docs-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireGrafanaSpecYaml()]])),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*delete secret grafana-oidc-docs-example-com*' => Process::result(output: 'secret deleted'),
-        '*set env deployment/grafana-docs-example-com*' => Process::result(output: 'env updated'),
+        '*delete*' => Process::result(output: 'deleted'),
         '*rollout restart*' => Process::result(output: 'restarted'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
 
     $this->artisan('sso:unwire', ['--tool' => 'grafana', '--domain' => 'docs.example.com', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
+        ->expectsOutputToContain('no longer signs in through Zitadel');
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/grafana-docs-example-com'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret grafana-oidc-docs-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'grafana-oidc-docs-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'grafana-sso-docs-example-com'));
 });
 
-test('sso:unwire delegates to sso:wire --remove', function (): void {
-    ssoRegistered();
+test('sso:unwire deletes the Zitadel app and data-app OIDC secret', function (): void {
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'grafana', 'instance' => 'grafana-dev-test', 'host' => 'grafana.dev.test', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-grafana-dev-test'],
+        ]))),
+        '*get configmap/grafana-app-spec-grafana-dev-test*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireGrafanaSpecYaml()]])),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*grafana-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
         '*grafana-sso*app-id*' => Process::result(output: base64_encode('app-1')),
-        '*delete secret grafana-sso*' => Process::result(output: 'secret deleted'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
+        '*delete*' => Process::result(output: 'deleted'),
+        '*rollout restart*' => Process::result(output: 'restarted'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
 
     $this->artisan('sso:unwire', ['--tool' => 'grafana'])
         ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
+        ->expectsOutputToContain('no longer signs in through Zitadel');
 });
 
 test('sso:unwire deregisters NetBird\'s Zitadel identity provider via its own REST API', function (): void {

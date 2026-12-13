@@ -302,6 +302,7 @@ final class AppLifecycleManager
         string $provider,
         array $credentials,
         bool $restart = true,
+        bool $ssoOnly = false,
     ): array {
         $oidcConfig = (array) ($spec->wiring['oidc'] ?? []);
         $secretName = $spec->tokenName('oidc', $instance);
@@ -347,6 +348,11 @@ final class AppLifecycleManager
         $data = [];
         foreach ((array) ($oidcConfig['static'] ?? []) as $staticKey => $staticVal) {
             $data[(string) $staticKey] = (string) $staticVal;
+        }
+        if ($ssoOnly) {
+            foreach ((array) ($oidcConfig['sso_only_vars'] ?? []) as $ssoKey => $ssoVal) {
+                $data[(string) $ssoKey] = (string) $ssoVal;
+            }
         }
         foreach ($vars as $logicalKey => $envName) {
             if (isset($values[$logicalKey]) && $values[$logicalKey] !== '') {
@@ -414,7 +420,8 @@ final class AppLifecycleManager
                 'password' => 'SMTP_PASS',
                 'from' => 'SMTP_FROM',
             ]);
-            $map = compact('host', 'port', 'user', 'password', 'from');
+            $hostPort = $host !== '' ? "{$host}:{$port}" : '';
+            $map = compact('host', 'port', 'user', 'password', 'from') + ['host_port' => $hostPort];
             foreach ($vars as $logicalKey => $envName) {
                 if (isset($map[$logicalKey]) && $map[$logicalKey] !== '') {
                     $data[(string) $envName] = $map[$logicalKey];

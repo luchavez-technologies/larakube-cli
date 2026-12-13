@@ -168,12 +168,12 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
             $queries = $pendingRequest->getRequest()->body()->get('queries');
             $projectId = $queries[1]['projectIdQuery']['projectId'] ?? '';
 
-            // Only Grafana's own project actually holds a grant for this user —
+            // Only NetBird's own project actually holds a grant for this user —
             // every other project (including the shared one) is empty. If
-            // the sweep skipped Grafana's project, this role would never
+            // the sweep skipped NetBird's project, this role would never
             // surface at all.
-            return MockResponse::make(['result' => $projectId === 'proj-'.md5('grafana')
-                ? [['id' => 'grant-grafana', 'roleKeys' => ['grafana-user']]]
+            return MockResponse::make(['result' => $projectId === 'proj-'.md5('netbird')
+                ? [['id' => 'grant-netbird', 'roleKeys' => ['vpn-user']]]
                 : []]);
         },
     ]);
@@ -182,14 +182,13 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
         ->expectsChoice(
             "jamescarloluchavez@gmail.com's current access — select what to revoke",
             [],
-            ['grafana-user' => 'Grafana (Metrics & Dashboards) — Can log in to Grafana (Viewer role)'],
+            ['vpn-user' => 'NetBird (Zero-Trust VPN) — Can join the VPN via SSO'],
         )
         ->assertExitCode(0);
 
     // Confirms the sweep actually reached every RBAC-gated tool's project,
     // not just the two the old code hardcoded.
     expect($searchedNames)->toContain('openbao')
-        ->and($searchedNames)->toContain('grafana')
         ->and($searchedNames)->toContain('netbird')
         ->and($searchedNames)->toContain('LaraKube Shared Tools');
 });
@@ -205,7 +204,7 @@ test('sso:revoke\'s discovery picker defaults to an empty selection under non-in
         SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchUserGrantsRequest::class => MockResponse::make(['result' => [
-            ['id' => 'grant-1', 'roleKeys' => ['openbao-admin', 'grafana-user']],
+            ['id' => 'grant-1', 'roleKeys' => ['openbao-admin', 'vpn-user']],
         ]]),
     ]);
 
@@ -220,7 +219,7 @@ test('sso:revoke\'s discovery picker defaults to an empty selection under non-in
             [],
             [
                 'openbao-admin' => 'OpenBao (Secrets & Encryption) — Full read/write on all secrets and Commons database credentials',
-                'grafana-user' => 'Grafana (Metrics & Dashboards) — Can log in to Grafana (Viewer role)',
+                'vpn-user' => 'NetBird (Zero-Trust VPN) — Can join the VPN via SSO',
             ],
         )
         ->assertExitCode(0);

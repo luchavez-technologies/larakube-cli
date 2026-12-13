@@ -31,7 +31,7 @@ test('secrets:rotate fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=grafana --force')
+    $this->artisan('secrets:rotate local --tool=stalwart --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -46,7 +46,7 @@ test('secrets:rotate fails when the database engine is not mounted', function ()
 
     Saloon::fake([MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]])]);
 
-    $this->artisan('secrets:rotate local --tool=grafana --force')
+    $this->artisan('secrets:rotate local --tool=stalwart --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -55,7 +55,7 @@ test('secrets:rotate rotates an OpenBao-wired tool immediately', function (): vo
     openBaoRegistered();
     Process::fake(array_merge(fakeSyncedRotateExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment*' => Process::result(output: 'grafana'),
+        '*get deployment*' => Process::result(output: 'stalwart'),
         '*port-forward*' => Process::result(output: ''),
         '*annotate externalsecret*' => Process::result(output: 'annotated'),
         '*rollout restart*' => Process::result(output: 'restarted'),
@@ -65,16 +65,16 @@ test('secrets:rotate rotates an OpenBao-wired tool immediately', function (): vo
     Saloon::fake([
         // databaseEngineMounted()
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // staticRoleExists('grafana') -> GET /v1/database/static-roles/grafana
-        MockResponse::make(['data' => ['username' => 'grafana']]),
-        // rotateStaticRole('grafana') -> POST /v1/database/rotate-role/grafana
+        // staticRoleExists('stalwart') -> GET /v1/database/static-roles/stalwart
+        MockResponse::make(['data' => ['username' => 'stalwart']]),
+        // rotateStaticRole('stalwart') -> POST /v1/database/rotate-role/stalwart
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=grafana --force')
+    $this->artisan('secrets:rotate local --tool=stalwart --force')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/grafana'));
+    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/stalwart'));
 });
 
 test('secrets:rotate --tool=X with no --domain never resolves the instance against an unrelated SECRETS registry entry', function (): void {
@@ -128,7 +128,7 @@ test('secrets:rotate rejects an un-wired tool', function (): void {
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment*' => Process::result(output: 'grafana'),
+        '*get deployment*' => Process::result(output: 'stalwart'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -136,12 +136,12 @@ test('secrets:rotate rejects an un-wired tool', function (): void {
     Saloon::fake([
         // databaseEngineMounted()
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // staticRoleExists('grafana') -> GET /v1/database/static-roles/grafana (404)
+        // staticRoleExists('stalwart') -> GET /v1/database/static-roles/stalwart (404)
         MockResponse::make([], 404),
-        // staticRoleExists('tenant-grafana') -> GET /v1/database/static-roles/tenant-grafana (404)
+        // staticRoleExists('tenant-stalwart') -> GET /v1/database/static-roles/tenant-stalwart (404)
         MockResponse::make([], 404),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=grafana --force')
+    $this->artisan('secrets:rotate local --tool=stalwart --force')
         ->assertExitCode(1);
 });

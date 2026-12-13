@@ -99,10 +99,33 @@ test('an apply that restarts nothing goes ahead', function (): void {
 });
 
 test('with monitoring installed, the Commons keeps the Postgres and Redis exporters', function (): void {
+    $specYaml = <<<'YAML'
+schema: 1
+name: Grafana
+slug: grafana
+version: 10.4.2
+category: monitoring
+description: Metrics
+namespace: larakube-shared
+images:
+  grafana:
+    repository: grafana/grafana
+    tag: 10.4.2
+components:
+  - name: grafana
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+provides:
+  monitoring: {}
+manifests:
+  - file: manifests/grafana.yaml
+YAML;
+
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com'],
+            ['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-monitor-example-com'],
         ]))),
+        '*get configmap/grafana-app-spec-monitor-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $specYaml]])),
         '*get deployment prometheus-monitor-example-com *' => Process::result(output: 'deployment.apps/prometheus-monitor-example-com'),
         '*' => Process::result(output: ''),
     ]);

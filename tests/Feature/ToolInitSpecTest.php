@@ -89,22 +89,21 @@ test('the form fields leave out the command mechanics and use the new:frameworks
         ->and($fields['vpnOnly']['flag'])->toBe('--vpn-only')
         ->and($fields['adminEmail']['label'])->toBe('Admin email')
         ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'alias' => 'host', 'adminEmail' => 'account', 'vpnOnly' => 'access', 'hostPort' => 'option', 'noHostPort' => 'option', 'proxied' => 'access'])
-        ->and(collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->firstWhere('key', 'noLogs')['role'])->toBe('option');
+        ->and(collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->firstWhere('key', 'noPlex')['role'])->toBe('option');
 });
 
 test('proxied is a checkbox, not a bare text field', function (): void {
-    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key')['proxied'];
+    $matrix = collect(ToolInitSpec::fields(ClusterTool::MATRIX))->keyBy('key')['proxied'];
 
-    expect($grafana['type'])->toBe('confirm')
-        ->and($grafana['flag'])->toBe('--proxied')
-        ->and($grafana['default'])->toBeFalse();
+    expect($matrix['type'])->toBe('confirm')
+        ->and($matrix['flag'])->toBe('--proxied')
+        ->and($matrix['default'])->toBeFalse();
 });
 
 test('proxied defaults to off for local clusters', function (): void {
-    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA, isLocal: true))->keyBy('key')['proxied'];
+    $matrix = collect(ToolInitSpec::fields(ClusterTool::MATRIX, isLocal: true))->keyBy('key')['proxied'];
 
-    expect($grafana['default'])->toBeFalse()
-        ->and($grafana['default'])->toBeFalse();
+    expect($matrix['default'])->toBeFalse();
 });
 
 test('an option builds the signature fragment the init commands use', function (): void {
@@ -129,8 +128,7 @@ test('sqlite-capable tools expose a db select in fields() and hide duplicate no-
 })->with(['netbird']);
 
 test('ram-saving flags carry savesMemoryMb estimates for capacity checks', function (): void {
-    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key');
+    $field = InitOption::flag('no-logs', 'Skip logs')->savesMemoryMb(300)->field();
 
-    expect($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
-        ->and($grafana->get('noTraces')['savesMemoryMb'] ?? null)->toBe(450);
+    expect($field['savesMemoryMb'] ?? null)->toBe(300);
 });

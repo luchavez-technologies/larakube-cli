@@ -22,7 +22,7 @@ function resolvesToolHostRunner(): object
 
         public function host(string $env): string
         {
-            return $this->resolveToolHost(SharedClusterService::GRAFANA, ClusterTool::GRAFANA, $env, 'kubectl');
+            return $this->resolveToolHost(SharedClusterService::SSO, ClusterTool::ZITADEL, $env, 'kubectl');
         }
 
         public function option(string $key): mixed
@@ -46,28 +46,28 @@ function resolvesToolHostRegistry(array $rows): array
 
 test('a tool recorded under its host-derived slug is found without asking for the host again', function (): void {
     Process::fake(resolvesToolHostRegistry([
-        ['tool' => 'grafana', 'instance' => 'grafana-example-com', 'host' => 'grafana.example.com'],
+        ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'],
     ]));
 
-    expect(resolvesToolHostRunner()->host('production'))->toBe('grafana.example.com');
+    expect(resolvesToolHostRunner()->host('production'))->toBe('sso.example.com');
 });
 
 test('several different recorded hosts are ambiguous, so the host is asked for', function (): void {
-    Prompt::fake(['g', 'r', 'a', 'f', 'a', 'n', 'a', '.', 'n', 'e', 'w', Laravel\Prompts\Key::ENTER]);
+    Prompt::fake(['s', 's', 'o', '.', 'n', 'e', 'w', Laravel\Prompts\Key::ENTER]);
     Process::fake([
         ...resolvesToolHostRegistry([
-            ['tool' => 'grafana', 'instance' => 'grafana-one-example', 'host' => 'grafana.one.example'],
-            ['tool' => 'grafana', 'instance' => 'grafana-two-example', 'host' => 'grafana.two.example'],
+            ['tool' => 'zitadel', 'instance' => 'sso-one-example', 'host' => 'sso.one.example'],
+            ['tool' => 'zitadel', 'instance' => 'sso-two-example', 'host' => 'sso.two.example'],
         ]),
         '*' => Process::result(),
     ]);
 
-    expect(resolvesToolHostRunner()->host('production'))->toBe('grafana.new');
+    expect(resolvesToolHostRunner()->host('production'))->toBe('sso.new');
 });
 
 test('a prompted host is recorded on its host-derived slug, never an instance-less row', function (): void {
     $saved = null;
-    Prompt::fake(['g', 'r', 'a', 'f', 'a', 'n', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm', Laravel\Prompts\Key::ENTER]);
+    Prompt::fake(['s', 's', 'o', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm', Laravel\Prompts\Key::ENTER]);
     Process::fake([
         '*get secret larakube-tools-registry*' => '',
         '*create secret generic larakube-tools-registry*' => function (PendingProcess $process) use (&$saved) {
@@ -79,8 +79,8 @@ test('a prompted host is recorded on its host-derived slug, never an instance-le
         '*' => Process::result(),
     ]);
 
-    expect(resolvesToolHostRunner()->host('production'))->toBe('grafana.example.com')
+    expect(resolvesToolHostRunner()->host('production'))->toBe('sso.example.com')
         ->and($saved)->toHaveCount(1)
-        ->and($saved[0]['instance'])->toBe('grafana-example-com')
-        ->and($saved[0]['host'])->toBe('grafana.example.com');
+        ->and($saved[0]['instance'])->toBe('sso-example-com')
+        ->and($saved[0]['host'])->toBe('sso.example.com');
 });

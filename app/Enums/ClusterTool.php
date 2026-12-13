@@ -28,7 +28,6 @@ use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
 use App\Vendors\DnsTool;
 use App\Vendors\MailTool;
-use App\Vendors\MonitorTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
 use App\Vendors\VpnTool;
@@ -66,7 +65,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
             self::ZITADEL => new SsoTool,
-            self::GRAFANA => new MonitorTool,
             self::EXTERNAL_DNS => new DnsTool,
             self::NETBIRD => new VpnTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
@@ -80,7 +78,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
-            self::GRAFANA => 'Grafana (Metrics & Dashboards)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
 
@@ -103,7 +100,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => '🔒',
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
-            self::GRAFANA => '📡',
             self::STALWART => '✉️',
             self::EXTERNAL_DNS => '🌐',
         };
@@ -122,7 +118,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'OpenBao',
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
-            self::GRAFANA => 'Grafana',
             self::STALWART => 'Stalwart',
             self::EXTERNAL_DNS => 'ExternalDNS',
         };
@@ -160,7 +155,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => SharedClusterService::SECRETS,
             self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
-            self::GRAFANA => SharedClusterService::GRAFANA,
             self::STALWART => SharedClusterService::MAIL,
             self::EXTERNAL_DNS => null,
         };
@@ -469,7 +463,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX, self::ZITADEL,
-            self::GRAFANA, self::NETBIRD => true,
+            self::NETBIRD => true,
             default => false,
         };
     }
@@ -525,7 +519,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'secrets',
             self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
-            self::GRAFANA => 'monitor',
             self::STALWART => 'mail',
             self::EXTERNAL_DNS => 'dns',
         };
@@ -554,7 +547,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'Secrets Vault & Encryption',
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
-            self::GRAFANA => 'Metrics & Observability Dashboards',
             self::STALWART => 'All-in-One Mail Server',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
@@ -570,7 +562,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function stack(): array
     {
         return match ($this->canonicalTool()) {
-            self::GRAFANA => ['Grafana', 'Prometheus', 'Loki'],
             self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
             self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
             default => [],
@@ -589,7 +580,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
-            self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
@@ -641,13 +631,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'cache' => [],
                 'storage' => [],
                 'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::GRAFANA => [
-                'databases' => ['sqlite', 'postgresql', 'mysql'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
                 'mail' => ['smtp'],
             ],
             self::NETBIRD => [
@@ -853,11 +836,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'openbao-operator' => 'Read-only on production secrets and static database roles',
                 'openbao-auditor' => 'Read-only on audit logs and secret metadata (no values)',
             ],
-            self::GRAFANA => [
-                'grafana-admin' => 'Full Grafana admin — manage users, datasources, plugins',
-                'grafana-editor' => 'Can create/edit dashboards and alerts',
-                'grafana-user' => 'Can log in to Grafana (Viewer role)',
-            ],
             // VPN grants private NETWORK access (reach cluster-internal-only
             // services), not just a web login, so it is always gated.
             self::NETBIRD => ['vpn-user' => 'Can join the VPN via SSO'],
@@ -964,7 +942,7 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::MATRIX,
             self::STALWART, self::ZITADEL, self::OPENBAO,
-            self::GRAFANA, self::NETBIRD,
+            self::NETBIRD,
             self::EXTERNAL_DNS => false,
             default => true,
         };
@@ -1283,7 +1261,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::GRAFANA,
             self::NETBIRD,
             self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
@@ -1512,7 +1489,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     case OPENBAO = 'openbao';
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
-    case GRAFANA = 'grafana';
     case STALWART = 'stalwart';
     case EXTERNAL_DNS = 'external-dns';
 }

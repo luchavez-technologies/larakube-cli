@@ -2,12 +2,11 @@
 
 namespace App\Services;
 
+use App\Apps\InstalledDataApps;
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
 use App\Data\KubectlResult;
-use App\Data\ToolInstance;
 use App\Enums\CacheDriver;
-use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
 use App\Enums\RenderDriver;
 use App\Enums\SearchDriver;
@@ -853,7 +852,7 @@ final class PlexService
             'isLocal' => $isLocal,
             // Rendering without the exporters while monitoring IS installed
             // removes them from the live Postgres/Redis, restarting both.
-            'withMonitoring' => ToolInstance::componentDeployed($this->kubectl(), ClusterTool::GRAFANA, 'prometheus'),
+            'withMonitoring' => app(InstalledDataApps::class)->hasActiveMonitoringPrometheus($this->kubectl()),
             // A paused service stays paused (ADR 0030): rendering it with one
             // replica would start it again on every plex:init or plex:update.
             'paused' => $this->pausedServices(),

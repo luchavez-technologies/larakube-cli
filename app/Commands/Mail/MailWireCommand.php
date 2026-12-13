@@ -428,11 +428,6 @@ class MailWireCommand extends Command
             'secure' => 'false',
         ];
 
-        // Grafana combines host & port into a single GF_SMTP_HOST=host:port
-        if ($tool === ClusterTool::GRAFANA) {
-            $logical['host'] = $endpoint['host'].':'.$endpoint['port'];
-        }
-
         $staticVars = $schema['static'] ?? [];
         $data = $staticVars;
         foreach ($schema['vars'] as $key => $envName) {

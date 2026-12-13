@@ -30,7 +30,6 @@ enum SharedClusterService: string
             self::MAILPIT => 'k8s.mailpit.shared',
             self::TRAEFIK_DASHBOARD => 'k8s.traefik-dashboard',
             self::CONSOLE => 'k8s.console-ingress',
-            self::GRAFANA => 'k8s.grafana.ingress',
             self::VPN => 'k8s.netbird.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
             self::MAIL => 'k8s.stalwart.ingress',
@@ -87,18 +86,17 @@ enum SharedClusterService: string
     /**
      * Whether this service only ever belongs on the local dev cluster. Mailpit
      * (catch-all SMTP for dev), the Console (a local dev tool), and the Traefik
-     * dashboard (not exposed on prod) are local-only; Grafana — and any future
-     * cluster-wide metrics/status/observability UI that replaces it — also
-     * belongs on cloud clusters (tool:init --tool=grafana runs everywhere).
+     * dashboard (not exposed on prod) are local-only; cloud services like SSO
+     * and VPN also belong on cloud clusters.
      *
-     * Declared per case rather than `$this !== GRAFANA` so swapping the metrics
-     * UI, or adding a new cloud-eligible global, is
-     * a local edit to that case's arm — the capability travels with the case.
+     * Declared per case rather than `$this !== ...` so adding or removing a
+     * cloud-eligible global is a local edit to that case's arm — the
+     * capability travels with the case.
      */
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO => false,
+            self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO => false,
             default => true,
         };
     }
@@ -116,7 +114,6 @@ enum SharedClusterService: string
             self::MAILPIT => 'Mailpit',
             self::TRAEFIK_DASHBOARD => 'Traefik dashboard',
             self::CONSOLE => 'LaraKube Console',
-            self::GRAFANA => 'Grafana',
             self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
             self::MAIL => 'Stalwart',
@@ -140,10 +137,6 @@ enum SharedClusterService: string
             // (like Mailpit) instead of vestigial install-gated indirection.
             self::MAILPIT, self::TRAEFIK_DASHBOARD => null,
             self::CONSOLE => 'namespace larakube-system',
-            // By label, not name: monitoring's Deployments are per-instance
-            // (prometheus-{instance}), and `prometheus` alone would also match
-            // an unrelated Prometheus someone installed.
-            self::GRAFANA => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::GRAFANA).' -n larakube-shared',
             // By label: NetBird's management Deployment is per-instance
             // (netbird-{instance}), and a bare name matches nothing.
             self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
@@ -238,7 +231,6 @@ enum SharedClusterService: string
             self::MAILPIT => 'Ensuring shared Mailpit (catch-all SMTP) is running...',
             self::TRAEFIK_DASHBOARD => 'Refreshing Traefik dashboard ingress...',
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
-            self::GRAFANA => 'Refreshing Grafana ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
@@ -258,7 +250,6 @@ enum SharedClusterService: string
     case MAILPIT = 'mailpit';
     case TRAEFIK_DASHBOARD = 'traefik-dashboard';
     case CONSOLE = 'console';
-    case GRAFANA = 'grafana';
     case VPN = 'vpn';
     case SECRETS = 'secrets';
     case MAIL = 'mail';

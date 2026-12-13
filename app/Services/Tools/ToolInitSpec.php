@@ -47,20 +47,6 @@ final class ToolInitSpec
                 InitOption::context(),
                 InitOption::force(),
             ],
-            ClusterTool::GRAFANA => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Grafana (example.com → grafana.example.com; grafana.example.com used as-is)'),
-                InitOption::value('app-name', 'Custom branding name for Grafana (defaults to Monitor)'),
-                InitOption::value('logo-url', 'Custom logo / favicon URL for Grafana'),
-                InitOption::vpnOnly(),
-                InitOption::flag('no-logs', 'Skip deploying Loki + Promtail log aggregation (~300MB RAM saved)')->savesMemoryMb(300),
-                InitOption::flag('with-logs', 'Force deploying Loki + Promtail log aggregation'),
-                InitOption::flag('no-traces', 'Skip deploying Tempo trace storage (~450MB RAM saved)')->savesMemoryMb(450),
-                InitOption::flag('with-traces', 'Force deploying Tempo trace storage'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons — Grafana keeps its own database on a local PVC instead of Commons Postgres'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::MATRIX => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Matrix (example.com → prefix.example.com)'),
@@ -154,7 +140,6 @@ final class ToolInitSpec
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
-            ClusterTool::GRAFANA => 'Deploy the cluster-wide monitoring stack (Grafana, Prometheus, Loki, Tempo) into larakube-shared',
             ClusterTool::MATRIX => 'Deploy the Matrix / Synapse chat stack into larakube-shared',
             ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',

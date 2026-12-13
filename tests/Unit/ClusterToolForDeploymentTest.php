@@ -23,9 +23,9 @@ test('the longest component name wins, so a WORKER is not mistaken for its prima
 });
 
 test('resolves an instance-suffixed Deployment to its base component', function (): void {
-    $match = ClusterTool::forDeployment('grafana-blog-example-com');
-    expect($match['tool'])->toBe(ClusterTool::GRAFANA)
-        ->and($match['component']->key)->toBe('grafana');
+    $match = ClusterTool::forDeployment('zitadel-blog-example-com');
+    expect($match['tool'])->toBe(ClusterTool::ZITADEL)
+        ->and($match['component']->key)->toBe('zitadel');
 });
 
 test('checks every engine variant, not just the default', function (): void {

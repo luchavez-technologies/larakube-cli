@@ -195,15 +195,15 @@ test('plex:evict refuses a tenant an installed Cluster Tool still owns', functio
     Process::fake(plexEvictFakes([
         '*get configmap plex-registry*' => Process::result(
             output: (string) json_encode(['tenants' => [
-                'grafana_notes_luchtech_dev' => ['db' => 'grafana_notes_luchtech_dev', 'db_service' => 'postgres'],
+                'stalwart_notes_luchtech_dev' => ['db' => 'stalwart_notes_luchtech_dev', 'db_service' => 'postgres'],
             ]]),
         ),
     ]));
     Tests\Support\FakeToolRegistry::install([
-        ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+        ['tool' => 'stalwart', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
     ]);
 
-    $this->artisan('plex:evict local --tenant=grafana_notes_luchtech_dev')
+    $this->artisan('plex:evict local --tenant=stalwart_notes_luchtech_dev')
         ->assertExitCode(1)
         ->expectsOutputToContain('is installed on this cluster');
 
@@ -217,15 +217,15 @@ test('plex:evict still removes a tenant no installed instance claims', function 
     Process::fake(plexEvictFakes([
         '*get configmap plex-registry*' => Process::result(
             output: (string) json_encode(['tenants' => [
-                'grafana_main' => ['db' => 'grafana_main', 'db_service' => 'postgres', 'redis_index' => 9],
+                'stalwart_main' => ['db' => 'stalwart_main', 'db_service' => 'postgres', 'redis_index' => 9],
             ]]),
         ),
     ]));
     Tests\Support\FakeToolRegistry::install([
-        ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+        ['tool' => 'stalwart', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
     ]);
 
-    $this->artisan('plex:evict local --tenant=grafana_main --force --no-backup')
+    $this->artisan('plex:evict local --tenant=stalwart_main --force --no-backup')
         ->assertExitCode(0);
 });
 

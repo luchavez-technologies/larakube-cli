@@ -38,9 +38,12 @@ test('every tool has a remove command and none of them still accept --remove on 
  * A registered grafana instance at jobs.example.com, as the live cluster reports
  * it to App\Services\Kubectl (quoted arguments).
  */
-function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool = 'grafana'): array
+function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool = 'stalwart'): array
 {
-    $deployment = "{$tool}-jobs-example-com";
+    $deployment = match ($tool) {
+        'matrix' => 'synapse-jobs-example-com',
+        default => "{$tool}-jobs-example-com",
+    };
 
     return [...registeredToolRemoveFakes("{$tool}:remove", 'jobs-example-com', 'jobs.example.com'),
         "*get deployment/{$deployment} *-o json*" => Process::result(output: json_encode([
@@ -55,29 +58,29 @@ function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool 
 }
 
 test('a removal keeps the database, the passwords and the data volume by default', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'grafana'));
+    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'stalwart'));
 
-    $this->artisan('grafana:remove local --force')
+    $this->artisan('stalwart:remove local --force')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database')
         ->expectsOutputToContain('Its data (database, files and volumes) was kept.');
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'delete deployment,svc,ingress,secret,configmap,pvc grafana-jobs-example-com'));
+    Process::assertRan(fn ($p) => str_contains($p->command, 'stalwart-jobs-example-com'));
     Process::assertNotRan(fn ($p) => str_contains($p->command, 'DROP DATABASE'));
 });
 
-test('grafana:remove --purge drops its Commons database and its key', function (): void {
+test('stalwart:remove --purge drops its Commons database and its key', function (): void {
     Process::fake(flowRemoveFakes([
         '*exec *' => Process::result(output: 'dropped'),
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('grafana:remove local --force --purge')
+    $this->artisan('stalwart:remove local --force --purge')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Dropping database 'grafana_jobs_example_com' from Plex Commons")
+        ->expectsOutputToContain("Dropping database 'stalwart_jobs_example_com' from Plex Commons")
         ->doesntExpectOutputToContain("Dropping database 'other");
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'grafana-secrets-jobs-example-com'));
+    Process::assertRan(fn ($p) => str_contains($p->command, 'stalwart-store-jobs-example-com'));
 });
 
 test('an unreachable Postgres is reported as unreachable, not as a missing database', function (): void {
@@ -87,8 +90,8 @@ test('an unreachable Postgres is reported as unreachable, not as a missing datab
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('grafana:remove local --force --purge')
-        ->expectsOutputToContain("Could not check whether Commons database 'grafana_jobs_example_com' exists")
+    $this->artisan('stalwart:remove local --force --purge')
+        ->expectsOutputToContain("Could not check whether Commons database 'stalwart_jobs_example_com' exists")
         ->doesntExpectOutputToContain('nothing to drop');
 });
 
@@ -99,19 +102,19 @@ test('a database the probe confirms is absent is reported as nothing to drop', f
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('grafana:remove local --force --purge')
-        ->expectsOutputToContain("No Commons database named 'grafana_jobs_example_com' — nothing to drop.")
+    $this->artisan('stalwart:remove local --force --purge')
+        ->expectsOutputToContain("No Commons database named 'stalwart_jobs_example_com' — nothing to drop.")
         ->doesntExpectOutputToContain('Could not check whether');
 });
 
-test('grafana:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
-    // Grafana's --no-plex install is recognised by its own storage volume.
+test('matrix:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
+    // Matrix's --no-plex install is recognised by its own bundled Postgres Deployment.
     Process::fake(flowRemoveFakes([
-        '*get pvc grafana-storage-jobs-example-com*' => Process::result(output: 'persistentvolumeclaim/grafana-storage-jobs-example-com'),
+        '*get deployment synapse-db-jobs-example-com*' => Process::result(output: 'deployment.apps/synapse-db-jobs-example-com'),
         '* delete *' => Process::result(output: 'deleted'),
-    ], bundled: true, tool: 'grafana'));
+    ], bundled: true, tool: 'matrix'));
 
-    $this->artisan('grafana:remove local --force --purge')
+    $this->artisan('matrix:remove local --force --purge')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database');
 });
@@ -133,7 +136,7 @@ test('a failed database drop does not delete the OpenBao static role for a still
         '*' => Process::result(output: ''),
     ]));
 
-    $this->artisan('grafana:remove local --force --purge');
+    $this->artisan('stalwart:remove local --force --purge');
 
     // deleteStaticRole() only ever reaches OpenBao via a port-forward — none
     // should have been attempted for either database once their drops failed.
@@ -167,7 +170,7 @@ test('a failed delete exits non-zero instead of reporting success', function ():
         '* delete *' => Process::result(output: '', errorOutput: 'forbidden', exitCode: 1),
     ]));
 
-    $this->artisan('grafana:remove local --force')
+    $this->artisan('stalwart:remove local --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('failed to remove');
 });
@@ -254,7 +257,7 @@ test('a tool with no registered instance reports nothing to remove and deletes n
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('grafana:remove local')
+    $this->artisan('stalwart:remove local')
         ->expectsOutputToContain("instances are registered in 'local', so there is nothing to remove.")
         ->assertExitCode(0);
 
@@ -262,83 +265,83 @@ test('a tool with no registered instance reports nothing to remove and deletes n
 });
 
 test('the confirmation names the host of the registered instance being removed', function (): void {
-    Process::fake([...registeredToolRemoveFakes('grafana:remove', 'notes-example-com', 'notes.example.com'),
+    Process::fake([...registeredToolRemoveFakes('stalwart:remove', 'notes-example-com', 'notes.example.com'),
         '*delete*' => Process::result(output: 'deleted'),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('grafana:remove local')
+    $this->artisan('stalwart:remove local')
         ->expectsOutputToContain('Instance(s): notes.example.com')
         ->expectsQuestion('Type confirm to proceed', 'confirm')
         ->assertExitCode(0);
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'delete')
-        && str_contains($process->command, 'grafana-notes-example-com'));
+        && str_contains($process->command, 'stalwart-notes-example-com'));
 });
 
 test('removing a tool also removes its secrets:wire database-password sync', function (): void {
-    Process::fake([...registeredToolRemoveFakes('grafana:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret grafana-secrets*' => Process::result(output: 'secret/grafana-secrets-sign-example-com'),
+    Process::fake([...registeredToolRemoveFakes('stalwart:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret stalwart-store*' => Process::result(output: 'secret/stalwart-store-sign-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('grafana:remove local --force')->assertExitCode(0);
+    $this->artisan('stalwart:remove local --force')->assertExitCode(0);
 
     // Both objects secrets:wire creates, for this instance's DB secret.
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io grafana-secrets-sign-example-com-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io stalwart-store-sign-example-com-db'));
 });
 
 test('removing an SSO-wired tool deletes its Zitadel app, then the Secret recording it', function (): void {
     Saloon\Laravel\Facades\Saloon::fake([
         App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest::class => Saloon\Http\Faking\MockResponse::make([]),
     ]);
-    Process::fake([...registeredToolRemoveFakes('grafana:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret grafana-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
-        '*get secret grafana-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
+    Process::fake([...registeredToolRemoveFakes('openbao:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret openbao-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
+        '*get secret openbao-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
         '*get secret zitadel-secrets-sso-example-com*machine-pat*' => Process::result(output: base64_encode('pat')),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('grafana:remove local --force')->assertExitCode(0);
+    $this->artisan('openbao:remove local --force')->assertExitCode(0);
 
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($request) => $request instanceof App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest
         && str_contains($request->resolveEndpoint(), '/projects/111/apps/222'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret grafana-sso-sign-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret openbao-sso-sign-example-com'));
     Saloon\Http\Faking\MockClient::destroyGlobal();
 });
 
 test('if Zitadel can\'t be reached, removal keeps the Secret so the app can still be found', function (): void {
-    Process::fake([...registeredToolRemoveFakes('grafana:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret grafana-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
-        '*get secret grafana-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
+    Process::fake([...registeredToolRemoveFakes('openbao:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret openbao-sso-sign-example-com*project-id*' => Process::result(output: base64_encode('111')),
+        '*get secret openbao-sso-sign-example-com*app-id*' => Process::result(output: base64_encode('222')),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('grafana:remove local --force')->assertExitCode(0);
+    $this->artisan('openbao:remove local --force')->assertExitCode(0);
 
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'delete secret grafana-backend-sso'));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'delete secret openbao-sso'));
 });
 
 test('removal keeps the Commons tenant registered when dropping its database fails', function (): void {
     $plexRegistry = json_encode([
         'tenants' => [
-            'grafana_sign_example_com' => ['databases' => ['grafana_sign_example_com']],
+            'stalwart_sign_example_com' => ['databases' => ['stalwart_sign_example_com']],
         ],
     ]);
 
     Process::fake([
-        ...registeredToolRemoveFakes('grafana:remove', 'sign-example-com', 'sign.example.com'),
+        ...registeredToolRemoveFakes('stalwart:remove', 'sign-example-com', 'sign.example.com'),
         '*get configmap plex-registry*' => Process::result(output: (string) $plexRegistry),
         '*exec -i -n larakube-plex deploy/postgres*' => Process::result(
-            errorOutput: 'ERROR: database "grafana_sign_example_com" is being accessed by other users',
+            errorOutput: 'ERROR: database "stalwart_sign_example_com" is being accessed by other users',
             exitCode: 1,
         ),
         '*' => Process::result(output: ''),
     ]);
 
     // The drop fails, so the removal reports failure...
-    $this->artisan('grafana:remove local --force --purge')
+    $this->artisan('stalwart:remove local --force --purge')
         ->assertExitCode(1);
 
     // ...and the tenant stays registered so a retry can still find it.

@@ -255,13 +255,13 @@ test('get shared service host honours a larakube json override', function (): vo
             'production' => [
                 'hosts' => [
                     'web' => 'app.example.com',
-                    'grafana' => 'metrics.example.com',
+                    'chat' => 'chat.example.com',
                 ],
             ],
         ],
     ]);
 
-    expect($config->getSharedServiceHost(SharedClusterService::GRAFANA, 'production'))->toBe('metrics.example.com');
+    expect($config->getSharedServiceHost(SharedClusterService::CHAT, 'production'))->toBe('chat.example.com');
 });
 
 test('get shared service host derives from web host on cloud without override', function (): void {
@@ -274,7 +274,7 @@ test('get shared service host derives from web host on cloud without override', 
 
     // Name-less global host, derived off the web host like other services —
     // no project-name segment, unlike getServiceHost().
-    expect($config->getSharedServiceHost(SharedClusterService::GRAFANA, 'production'))->toBe('grafana-app.example.com');
+    expect($config->getSharedServiceHost(SharedClusterService::CHAT, 'production'))->toBe('chat-app.example.com');
 });
 
 test('get shared service host uses global tld locally without project name', function (): void {
@@ -283,9 +283,9 @@ test('get shared service host uses global tld locally without project name', fun
     // Shared cluster hosts are name-less and follow the GLOBAL dev TLD, not
     // the project's localTld override (they're shared across all projects).
     $globalTld = GlobalConfigData::load()->getLocalTld();
-    $host = $config->getSharedServiceHost(SharedClusterService::GRAFANA, 'local');
+    $host = $config->getSharedServiceHost(SharedClusterService::CHAT, 'local');
 
-    expect($host)->toBe("grafana.{$globalTld}")->not->toContain('demo');
+    expect($host)->toBe("chat.{$globalTld}")->not->toContain('demo');
 });
 
 test('get manageable services lists all externalizable backing services', function (): void {

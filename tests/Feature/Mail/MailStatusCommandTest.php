@@ -65,13 +65,13 @@ test('mail:status --json reports zero tools wired when Stalwart is installed but
 test('mail:status --json correctly reports one tool wired with exact row attributes', function (): void {
     FakeToolRegistry::install([
         ['tool' => 'stalwart', 'instance' => '', 'host' => 'mail.example.com'],
-        ['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+        ['tool' => 'matrix', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
     ]);
 
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-notes-example-com   1/1   1   1   10d'),
-        '*grafana-smtp*' => Process::result(output: base64_encode('mail.example.com')),
+        '*get deployment*synapse*' => Process::result(output: 'synapse-notes-example-com   1/1   1   1   10d'),
+        '*synapse-smtp*' => Process::result(output: base64_encode('mail.example.com')),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -84,8 +84,8 @@ test('mail:status --json correctly reports one tool wired with exact row attribu
         ->and($output['installed'])->toBeTrue()
         ->and($output['wiredTools'])->toHaveCount(1)
         ->and($output['wiredTools'][0])->toBe([
-            'tool' => 'Grafana (Metrics & Dashboards)',
-            'slug' => 'grafana',
+            'tool' => 'Matrix (Synapse + Element)',
+            'slug' => 'matrix',
             'instance' => 'notes-example-com',
             'host' => 'notes.example.com',
             'wired' => true,
@@ -95,13 +95,13 @@ test('mail:status --json correctly reports one tool wired with exact row attribu
 test('mail:status renders table in non-json mode when tools are wired', function (): void {
     FakeToolRegistry::install([
         ['tool' => 'stalwart', 'instance' => '', 'host' => 'mail.example.com'],
-        ['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+        ['tool' => 'matrix', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
     ]);
 
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-notes-example-com   1/1   1   1   10d'),
-        '*grafana-smtp*' => Process::result(output: base64_encode('mail.example.com')),
+        '*get deployment*synapse*' => Process::result(output: 'synapse-notes-example-com   1/1   1   1   10d'),
+        '*synapse-smtp*' => Process::result(output: base64_encode('mail.example.com')),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -154,20 +154,17 @@ test('mail:status omits capable-and-installed tool when its wiring secret is abs
     FakeToolRegistry::install([
         ['tool' => 'stalwart', 'instance' => '', 'host' => 'mail.example.com'],
         ['tool' => 'matrix', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-        ['tool' => 'grafana', 'instance' => 'grafana-example-com', 'host' => 'grafana.example.com'],
         ssoRegistryRow(),
     ]);
 
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
-        // Matrix, Grafana and Zitadel are all installed
+        // Matrix and Zitadel are installed
         '*get deployment*synapse*' => Process::result(output: 'synapse-notes-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-example-com   1/1   1   1   10d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        // ONLY Matrix has its secret present; grafana-smtp is absent (exitCode: 1)
+        // ONLY Matrix has its secret present
         '*synapse-smtp*' => Process::result(output: base64_encode('mail.example.com')),
-        '*grafana-smtp*' => Process::result(output: '', exitCode: 1),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -189,6 +186,5 @@ test('mail:status omits capable-and-installed tool when its wiring secret is abs
         ->and($output['wiredTools'][0]['slug'])->toBe('matrix');
 
     $slugs = array_column($output['wiredTools'], 'slug');
-    expect($slugs)->not->toContain('grafana')
-        ->and($slugs)->not->toContain('zitadel');
+    expect($slugs)->not->toContain('zitadel');
 });

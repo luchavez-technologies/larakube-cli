@@ -30,8 +30,3 @@ test('tool:init --tool=matrix --app-name sets Element Web brand in config.json',
     $this->artisan('tool:init --tool=matrix local --no-plex --app-name="Acme Chat" --no-interaction')
         ->assertExitCode(0);
 });
-
-test('tool:init --tool=grafana --app-name sets Grafana GF_BRANDING_APP_TITLE', function (): void {
-    $this->artisan('tool:init --tool=grafana local --app-name="Acme Monitor" --no-interaction')
-        ->assertExitCode(0);
-});

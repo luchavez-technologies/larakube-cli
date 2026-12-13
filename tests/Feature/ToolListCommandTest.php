@@ -108,8 +108,8 @@ test('tool:list lists multiple registered instances of a tool as separate rows',
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'grafana', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'grafana', 'instance' => 'docs', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'wiki.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => 'docs', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'wiki.luchtech.dev'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -119,12 +119,12 @@ test('tool:list lists multiple registered instances of a tool as separate rows',
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $notesRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana'));
+    $notesRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'zitadel'));
     expect($notesRows)->toHaveCount(2)
         ->and($notesRows[0]['instance'])->toBe('')
-        ->and($notesRows[0]['brand'])->toBe('Grafana')
+        ->and($notesRows[0]['brand'])->toBe('Zitadel')
         ->and($notesRows[1]['instance'])->toBe('docs')
-        ->and($notesRows[1]['brand'])->toBe('Grafana [docs]');
+        ->and($notesRows[1]['brand'])->toBe('Zitadel [docs]');
 });
 
 test('tool:list surfaces OpenBao KV secret sync status for wired and unwired tools', function (): void {
@@ -133,11 +133,11 @@ test('tool:list surfaces OpenBao KV secret sync status for wired and unwired too
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
                 ['tool' => 'stalwart', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'send.luchtech.dev'],
-                ['tool' => 'grafana', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'matrix', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
             ])),
         ),
         // Stalwart (Mail) has its OpenBao KV sync ExternalSecret on the cluster;
-        // Grafana (Notes) never got its KV sync wired, so it isn't listed.
+        // Matrix never got its KV sync wired, so it isn't listed.
         '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/stalwart-store-main\n"),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
@@ -155,7 +155,7 @@ test('tool:list surfaces OpenBao KV secret sync status for wired and unwired too
 
     expect($exit)->toBe(0);
     $mailRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'stalwart'))[0] ?? null;
-    $notesRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana'))[0] ?? null;
+    $notesRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'matrix'))[0] ?? null;
 
     expect($mailRow['sync'])->toBe('synced')
         ->and($notesRow['sync'])->toBe('unsynced');
@@ -176,11 +176,11 @@ test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, 
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'grafana', 'instance' => 'design-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'design.luchtech.dev'],
+                ['tool' => 'matrix', 'instance' => 'design-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'design.luchtech.dev'],
             ])),
         ),
         // Only the dynamic '-db' ExternalSecret exists.
-        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/grafana-secrets-design-luchtech-dev-db\n"),
+        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/synapse-secrets-design-luchtech-dev-db\n"),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -196,14 +196,14 @@ test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, 
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $designRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana'))[0] ?? null;
+    $designRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'matrix'))[0] ?? null;
     expect($designRow['sync'])->toBe('synced');
 });
 
 test('tool:list --registry-only answers from the registry alone, with no live probes, and marks rows unverified', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
+            ['tool' => 'matrix', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'pocket.example.com'],
         ]))),
         // Stalwart is live on the cluster but unregistered: only the full check may find it.
         '*deployment stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart'),
@@ -213,10 +213,10 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
     expect(Artisan::call('tool:list local --registry-only --json'))->toBe(0);
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($rows['grafana']['installed'])->toBeTrue()
-        ->and($rows['grafana']['host'])->toBe('pocket.example.com')
-        ->and($rows['grafana']['verified'])->toBeFalse()
-        ->and($rows['grafana']['meet'])->toBe('unverified')
+    expect($rows['matrix']['installed'])->toBeTrue()
+        ->and($rows['matrix']['host'])->toBe('pocket.example.com')
+        ->and($rows['matrix']['verified'])->toBeFalse()
+        ->and($rows['matrix']['meet'])->toBe('unverified')
         ->and($rows['stalwart']['installed'])->toBeFalse()
         ->and($rows['stalwart']['verified'])->toBeFalse()
         ->and($rows['stalwart']['sso'])->toBe('unverified');
@@ -278,8 +278,8 @@ function toolListRefreshFakes(string $registryJson = ''): void
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: $registryJson),
         '*get deployment *larakube-shared*' => Process::result(output: implode("\n", [
-            'grafana-notes-luchtech-dev',   // conforms
-            'loki-monitor-luchtech-dev',  // conforms (was an enum gap)
+            'synapse-notes-luchtech-dev',   // conforms
+            'coturn-monitor-luchtech-dev',  // conforms (enum component)
             'external-dns-luchtech-dev',          // conforms, but DNS is headless
             'stalwart',                           // no suffix -> skipped
             'kube-state-metrics',                 // not a tool at all
@@ -321,14 +321,14 @@ test('a full tool:list adopts live, unregistered convention tools into the regis
     expect(Artisan::call('tool:list local --json --no-interaction'))->toBe(0);
 
     $stored = collect($registry->stored)->keyBy(fn (array $row): string => $row['tool'].'|'.$row['instance']);
-    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'grafana');
+    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'matrix');
 
     // Adopted with the identity --refresh derives, so the registry-only view sees it next time.
-    expect($stored['grafana|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
+    expect($stored['matrix|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
         ->and($notes['installed'])->toBeTrue()
         ->and($notes['instance'])->toBe('notes-luchtech-dev')
         // An unsuffixed Deployment is never registered under a guessed instance.
-        ->and($stored->keys()->filter(fn (string $key): bool => str_starts_with($key, 'grafana|') && $key !== 'grafana|notes-luchtech-dev')->all())->toBeEmpty();
+        ->and($stored->keys()->filter(fn (string $key): bool => str_starts_with($key, 'matrix|') && ! in_array($key, ['matrix|notes-luchtech-dev', 'matrix|monitor-luchtech-dev'], true))->all())->toBeEmpty();
 });
 
 test('tool:list --registry-only never writes to the registry', function (): void {
@@ -393,7 +393,7 @@ test('tool:list maps legacy registered tools to canonical tools with multi-categ
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'grafana', 'instance' => 'docs-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'docs.luchtech.dev'],
+                ['tool' => 'openbao', 'instance' => 'docs-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'docs.luchtech.dev'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -403,16 +403,16 @@ test('tool:list maps legacy registered tools to canonical tools with multi-categ
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $grafanaRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana'))[0] ?? null;
+    $openbaoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao'))[0] ?? null;
 
-    expect($grafanaRow)->not->toBeNull()
-        ->and($grafanaRow['installed'])->toBeTrue()
-        ->and($grafanaRow['brand'])->toBe('Grafana [docs-luchtech-dev]')
-        ->and($grafanaRow['categories'])->toBe(['observability', 'devops'])
-        ->and($grafanaRow['tagline'])->toBe('Metrics & Observability Dashboards')
-        ->and($grafanaRow['name'])->toBe('Grafana')
-        ->and($grafanaRow['logo'])->toBe('grafana')
-        ->and($grafanaRow['paid'])->toBeFalse();
+    expect($openbaoRow)->not->toBeNull()
+        ->and($openbaoRow['installed'])->toBeTrue()
+        ->and($openbaoRow['brand'])->toBe('OpenBao [docs-luchtech-dev]')
+        ->and($openbaoRow['categories'])->toBe(['security', 'devops'])
+        ->and($openbaoRow['tagline'])->toBe('Secrets Vault & Encryption')
+        ->and($openbaoRow['name'])->toBe('OpenBao')
+        ->and($openbaoRow['logo'])->toBe('openbao')
+        ->and($openbaoRow['paid'])->toBeFalse();
 });
 
 test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and invalid single-instance entries', function (): void {
@@ -423,8 +423,8 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
                 ['tool' => 'netbird', 'instance' => 'client-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
                 ['tool' => 'netbird', 'instance' => 'dashboard-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
                 ['tool' => 'gitea', 'instance' => 'git-luchtech-dev', 'host' => 'git.luchtech.dev'],
-                ['tool' => 'grafana', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
-                ['tool' => 'grafana', 'instance' => 'matrix-forwarder'],
+                ['tool' => 'matrix', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
+                ['tool' => 'matrix', 'instance' => 'matrix-forwarder'],
             ])),
         ),
         '*get deployment -n larakube-shared*' => Process::result(output: ''),
@@ -442,9 +442,9 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
     expect($netbirdRows)->toHaveCount(1)
         ->and($netbirdRows[0]['instance'])->toBe('vpn-luchtech-dev');
 
-    $grafanaRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana' && $r['installed']));
-    expect($grafanaRows)->toHaveCount(1)
-        ->and($grafanaRows[0]['instance'])->toBe('monitor-luchtech-dev');
+    $matrixRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'matrix' && $r['installed']));
+    expect($matrixRows)->toHaveCount(1)
+        ->and($matrixRows[0]['instance'])->toBe('monitor-luchtech-dev');
 
     $giteaRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'gitea' && $r['installed']));
     expect($giteaRows)->toBeEmpty();
@@ -459,7 +459,7 @@ test('discoverConventionTools only discovers primary components and ignores subc
         ),
         '*get ingress*larakube-vpn*' => Process::result(output: 'vpn.luchtech.dev'),
         '*get deployment*larakube-shared*' => Process::result(
-            output: "grafana-matrix-forwarder\ngrafana-monitor-luchtech-dev",
+            output: "synapse-matrix-forwarder\nsynapse-monitor-luchtech-dev",
         ),
         '*get ingress*larakube-shared*' => Process::result(output: 'monitor.luchtech.dev'),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
@@ -476,29 +476,29 @@ test('discoverConventionTools only discovers primary components and ignores subc
 
     $discovered = $command->testDiscovery();
     expect($discovered['found'])->toHaveKey('netbird|vpn-luchtech-dev')
-        ->and($discovered['found'])->toHaveKey('grafana|monitor-luchtech-dev')
+        ->and($discovered['found'])->toHaveKey('matrix|monitor-luchtech-dev')
         ->and(array_keys($discovered['found']))->not->toContain('netbird|client-vpn-luchtech-dev')
         ->and(array_keys($discovered['found']))->not->toContain('netbird|dashboard-vpn-luchtech-dev')
         ->and(array_keys($discovered['found']))->not->toContain('netbird|relay-vpn-luchtech-dev')
         ->and(array_keys($discovered['found']))->not->toContain('netbird|signal-vpn-luchtech-dev')
-        ->and(array_keys($discovered['found']))->not->toContain('grafana|matrix-forwarder')
+        ->and(array_keys($discovered['found']))->not->toContain('matrix|matrix-forwarder')
         ->and($discovered['skipped'])->toContain('netbird-client-vpn-luchtech-dev')
         ->and($discovered['skipped'])->toContain('netbird-dashboard-vpn-luchtech-dev')
         ->and($discovered['skipped'])->toContain('netbird-relay-vpn-luchtech-dev')
         ->and($discovered['skipped'])->toContain('netbird-signal-vpn-luchtech-dev')
-        ->and($discovered['skipped'])->toContain('grafana-matrix-forwarder');
+        ->and($discovered['skipped'])->toContain('synapse-matrix-forwarder');
 });
 
 test('tool:list prunes ghost engine entries sharing the same host when its deployment does not exist on cluster', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'grafana', 'instance' => 'jobs-luchtech-dev', 'host' => 'jobs.luchtech.dev'],
+                ['tool' => 'matrix', 'instance' => 'jobs-luchtech-dev', 'host' => 'jobs.luchtech.dev'],
                 ['tool' => 'forgejo', 'instance' => '', 'host' => 'jobs.luchtech.dev'],
             ])),
         ),
-        // Only grafana is deployed
-        '*get deployment -n larakube-shared*' => Process::result(output: 'grafana-jobs-luchtech-dev'),
+        // Only matrix is deployed
+        '*get deployment -n larakube-shared*' => Process::result(output: 'synapse-jobs-luchtech-dev'),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -508,9 +508,9 @@ test('tool:list prunes ghost engine entries sharing the same host when its deplo
 
     expect($exit)->toBe(0);
 
-    $grafanaRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana' && $r['installed']));
-    expect($grafanaRows)->toHaveCount(1)
-        ->and($grafanaRows[0]['host'])->toBe('jobs.luchtech.dev');
+    $matrixRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'matrix' && $r['installed']));
+    expect($matrixRows)->toHaveCount(1)
+        ->and($matrixRows[0]['host'])->toBe('jobs.luchtech.dev');
 
     $forgejoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'forgejo' && $r['installed']));
     expect($forgejoRows)->toBeEmpty();
@@ -520,12 +520,12 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'grafana', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
-                ['tool' => 'grafana', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
-                ['tool' => 'grafana', 'instance' => null, 'host' => null],
+                ['tool' => 'matrix', 'instance' => 'pocket-test-1', 'host' => 'pocket-test-1.larakube.app'],
+                ['tool' => 'matrix', 'instance' => 'pocket-test-2', 'host' => 'pocket-test-2.larakube.app'],
+                ['tool' => 'matrix', 'instance' => null, 'host' => null],
             ])),
         ),
-        '*get deployment -n larakube-shared*' => Process::result(output: "grafana-pocket-test-1\ngrafana-pocket-test-2"),
+        '*get deployment -n larakube-shared*' => Process::result(output: "synapse-pocket-test-1\nsynapse-pocket-test-2"),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -535,10 +535,10 @@ test('tool:list prunes ghost multi-instance entries that lack both host and name
 
     expect($exit)->toBe(0);
 
-    $grafanaRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'grafana' && $r['installed']));
-    expect($grafanaRows)->toHaveCount(2)
-        ->and(array_column($grafanaRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
-        ->and(array_column($grafanaRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
+    $matrixRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'matrix' && $r['installed']));
+    expect($matrixRows)->toHaveCount(2)
+        ->and(array_column($matrixRows, 'instance'))->toEqualCanonicalizing(['pocket-test-1', 'pocket-test-2'])
+        ->and(array_column($matrixRows, 'host'))->toEqualCanonicalizing(['pocket-test-1.larakube.app', 'pocket-test-2.larakube.app']);
 });
 
 test('every tool row carries the fields its install form asks, installed or not', function (): void {
@@ -547,13 +547,11 @@ test('every tool row carries the fields its install form asks, installed or not'
     Artisan::call('tool:list local --registry-only --json');
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    $grafana = collect($rows['grafana']['initFields'])->keyBy('key');
+    $matrix = collect($rows['matrix']['initFields'])->keyBy('key');
 
-    expect($rows['grafana']['installed'])->toBeFalse()
-        ->and($grafana->keys()->all())->toBe(['domain', 'appName', 'logoUrl', 'vpnOnly', 'noLogs', 'withLogs', 'noTraces', 'withTraces', 'noPlex', 'proxied'])
-        ->and($grafana->keys()->all())->not->toContain('adminEmail')
-        ->and(collect($rows['grafana']['initFields'])->pluck('key')->all())->toContain('noLogs', 'withTraces', 'noPlex')
-        ->and(collect($rows['grafana']['initFields'])->pluck('key')->all())->not->toContain('adminEmail');
+    expect($rows['matrix']['installed'])->toBeFalse()
+        ->and($matrix->keys()->all())->toBe(['domain', 'appName', 'logoUrl', 'noPlex', 'vpnOnly', 'noHostPort', 'mediaRetention', 'proxied'])
+        ->and($matrix->keys()->all())->not->toContain('adminEmail');
 
     foreach ($rows as $row) {
         expect($row['initFields'])->toBeArray()->each->toHaveKeys(['key', 'type', 'label', 'flag']);
@@ -575,13 +573,13 @@ test('each tool row says whether it can run as more than one instance, so a GUI 
 test('an installed tool row names what the instance holds on the Commons', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => 'wiki-example-com', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'wiki.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'wiki-example-com', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'wiki.example.com'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'grafana');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'zitadel');
 
     expect($row['commons']['databases'])->not->toBeEmpty()
         ->and($row['commons'])->toHaveKeys(['databases', 'redis', 'buckets']);
@@ -590,13 +588,13 @@ test('an installed tool row names what the instance holds on the Commons', funct
 test('a --no-plex instance never reports a Commons tenant, even though the tool itself can join one', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => 'grafana-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'grafana-lite.larakube.app', 'noPlex' => true],
+            ['tool' => 'matrix', 'instance' => 'matrix-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'matrix-lite.larakube.app', 'noPlex' => true],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'grafana');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'matrix');
 
     expect($row['commons'])->toBe(['databases' => [], 'redis' => [], 'buckets' => []]);
 });
@@ -612,7 +610,7 @@ test('app:list command alias executes identically to tool:list', function (): vo
 
     expect($exit)->toBe(0)
         ->and($output)->toBeArray()
-        ->and(collect($output)->pluck('tool'))->toContain('grafana', 'grafana');
+        ->and(collect($output)->pluck('tool'))->toContain('matrix', 'zitadel');
 });
 
 test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (): void {
@@ -629,22 +627,22 @@ test('tool:list surfaces LiveKit Meet wiring status for Matrix chat', function (
 
     expect($exit)->toBe(0);
     $matrixRow = collect($output)->firstWhere('tool', 'matrix');
-    $pocketRow = collect($output)->firstWhere('tool', 'grafana');
+    $stalwartRow = collect($output)->firstWhere('tool', 'stalwart');
 
     expect($matrixRow['meet'])->toBe('wired')
-        ->and($pocketRow['meet'])->toBe('N/A');
+        ->and($stalwartRow['meet'])->toBe('N/A');
 });
 
 test('tool:list reports a row paused when its Deployment is scaled to zero with the pause-replicas annotation', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'grafana', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'matrix', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'matrix', 'instance' => 'data-example-com', 'host' => 'data.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'grafana-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
-                ['metadata' => ['name' => 'grafana-data-example-com'], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'synapse-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 0]],
+                ['metadata' => ['name' => 'synapse-data-example-com'], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -654,10 +652,10 @@ test('tool:list reports a row paused when its Deployment is scaled to zero with 
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $grafanaRow = collect($output)->firstWhere('tool', 'grafana');
+    $matrixRow = collect($output)->firstWhere('tool', 'matrix');
     $dataRow = collect($output)->firstWhere('instance', 'data-example-com');
 
-    expect($grafanaRow['paused'])->toBeTrue()
+    expect($matrixRow['paused'])->toBeTrue()
         ->and($dataRow['paused'])->toBeFalse();
 });
 
@@ -665,11 +663,11 @@ test('tool:list does not report a running Deployment paused just because a stale
     // Paused means scaled to zero; a marker on a running Deployment doesn't make it paused.
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'matrix', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) json_encode([
             'items' => [
-                ['metadata' => ['name' => 'grafana-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
+                ['metadata' => ['name' => 'synapse-jobs-example-com', 'annotations' => ['larakube.app/paused-replicas' => '1']], 'spec' => ['replicas' => 1]],
             ],
         ])),
         '*' => Process::result(output: ''),
@@ -677,13 +675,13 @@ test('tool:list does not report a running Deployment paused just because a stale
 
     Artisan::call('tool:list local --json');
 
-    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'grafana')['paused'])->toBeFalse();
+    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'matrix')['paused'])->toBeFalse();
 });
 
 test('tool:list --registry-only never reports paused (unverified)', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'matrix', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
@@ -692,15 +690,15 @@ test('tool:list --registry-only never reports paused (unverified)', function ():
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and(collect($output)->firstWhere('tool', 'grafana')['paused'])->toBeFalse();
+        ->and(collect($output)->firstWhere('tool', 'matrix')['paused'])->toBeFalse();
 });
 
 test('tool:list lists each kind of wiring resource once per namespace, not once per app and feature', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ['tool' => 'forgejo', 'instance' => 'git-example-com', 'host' => 'git.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'grafana', 'instance' => 'sign-example-com', 'host' => 'sign.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'matrix', 'instance' => 'notes-example-com', 'host' => 'notes.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'stalwart', 'instance' => 'sign-example-com', 'host' => 'sign.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
@@ -712,18 +710,18 @@ test('tool:list lists each kind of wiring resource once per namespace, not once 
 });
 
 test('tool:list reads wiring from the instance\'s canonical Secret names, the ones the wire commands write', function (): void {
-    // Grafana's vendor schema names 'grafana-smtp'/'grafana-oidc'; sso:wire and
+    // Matrix's schema names 'synapse-smtp'/'synapse-oidc'; sso:wire and
     // mail:wire write the instance's canonical names, so those are what count.
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'matrix', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
-        '*get secret -n larakube-shared -o name*' => Process::result(output: "secret/grafana-smtp-monitor-example-com\nsecret/grafana-oidc-monitor-example-com\n"),
+        '*get secret -n larakube-shared -o name*' => Process::result(output: "secret/synapse-smtp-monitor-example-com\nsecret/synapse-oidc-monitor-example-com\n"),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'grafana');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'matrix');
 
     expect($row['mail'])->toBe('wired')
         ->and($row['sso'])->toBe('wired');

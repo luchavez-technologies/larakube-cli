@@ -56,18 +56,17 @@ function picksSubject(string $registryJson): object
 
 test('each registered instance is its own row, labelled by the host that identifies it', function (): void {
     $subject = picksSubject((string) json_encode([
-        ['tool' => 'grafana', 'host' => 'notes.example.com'],
-        ['tool' => 'grafana', 'host' => 'team.notes.example.com'],
+        ['tool' => 'openbao', 'host' => 'notes.example.com'],
+        ['tool' => 'openbao', 'host' => 'team.notes.example.com'],
         ['tool' => 'matrix', 'host' => 'chat.example.com'],
     ]));
 
     $choices = $subject->choicesFor('kubectl', fn (ClusterTool $t): bool => $t->hasVpnWire());
 
-    // Two notes rows, distinguishable. The old bare-label list collapsed these
-    // into a single "Team Wiki & Knowledge Base" entry.
+    // Two OpenBao rows, distinguishable by host.
     expect($choices)->toHaveCount(3)
-        ->and($choices['grafana|notes.example.com'])->toContain('notes.example.com')
-        ->and($choices['grafana|team.notes.example.com'])->toContain('team.notes.example.com');
+        ->and($choices['openbao|notes.example.com'])->toContain('notes.example.com')
+        ->and($choices['openbao|team.notes.example.com'])->toContain('team.notes.example.com');
 });
 
 test('keys are strings, never integers', function (): void {
@@ -98,8 +97,8 @@ test('the capability predicate keeps out tools the pair cannot act on', function
 
 test('the wired gate narrows unwire to instances that are actually wired', function (): void {
     $subject = picksSubject((string) json_encode([
-        ['tool' => 'grafana', 'host' => 'notes.example.com'],
-        ['tool' => 'grafana', 'host' => 'team.notes.example.com'],
+        ['tool' => 'openbao', 'host' => 'notes.example.com'],
+        ['tool' => 'openbao', 'host' => 'team.notes.example.com'],
     ]));
 
     $choices = $subject->choicesFor(
@@ -108,23 +107,23 @@ test('the wired gate narrows unwire to instances that are actually wired', funct
         fn (ClusterTool $t, string $host): bool => $host === 'team.notes.example.com',
     );
 
-    expect($choices)->toBe(['grafana|team.notes.example.com' => 'Grafana (Metrics & Dashboards) (team.notes.example.com)']);
+    expect($choices)->toBe(['openbao|team.notes.example.com' => ClusterTool::OPENBAO->getLabel().' (team.notes.example.com)']);
 });
 
 test('--tool narrows the list to that tool\'s instances instead of skipping the choice', function (): void {
     // Naming a tool used to mean "and take its default instance", so on a
     // multi-instance tool it silently acted on the wrong one.
     $subject = picksSubject((string) json_encode([
-        ['tool' => 'grafana', 'host' => 'notes.example.com'],
-        ['tool' => 'grafana', 'host' => 'team.notes.example.com'],
+        ['tool' => 'openbao', 'host' => 'notes.example.com'],
+        ['tool' => 'openbao', 'host' => 'team.notes.example.com'],
         ['tool' => 'matrix', 'host' => 'chat.example.com'],
     ]));
 
     $choices = $subject->choicesFor(
         'kubectl',
-        fn (ClusterTool $t): bool => $t->hasVpnWire() && $t === ClusterTool::GRAFANA,
+        fn (ClusterTool $t): bool => $t->hasVpnWire() && $t === ClusterTool::OPENBAO,
     );
 
     expect($choices)->toHaveCount(2)
-        ->and(array_keys($choices))->each->toStartWith('grafana|');
+        ->and(array_keys($choices))->each->toStartWith('openbao|');
 });

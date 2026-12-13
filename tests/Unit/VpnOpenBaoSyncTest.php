@@ -62,12 +62,12 @@ test('the ExternalSecret maps the KV key onto the Secret key', function (): void
 test('the plain keys form still renders, for every tool that has not moved', function (): void {
     $manifest = view('k8s.openbao.tool-es', [
         'namespace' => 'larakube-shared',
-        'secretName' => 'monitor-secrets',
-        'keys' => ['GRAFANA_DB_PASSWORD'],
+        'secretName' => 'matrix-secrets',
+        'keys' => ['SYNAPSE_DB_PASSWORD'],
         'environment' => 'production',
     ])->render();
 
     expect($manifest)
-        ->toContain('secretKey: GRAFANA_DB_PASSWORD')
-        ->toContain('key: production/GRAFANA_DB_PASSWORD');
+        ->toContain('secretKey: SYNAPSE_DB_PASSWORD')
+        ->toContain('key: production/SYNAPSE_DB_PASSWORD');
 });

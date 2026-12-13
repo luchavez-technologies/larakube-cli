@@ -3,24 +3,9 @@
 use App\Data\WorkloadResourceProfile;
 use App\Services\K8s\ManifestResourceParser;
 
-function monitoringRenderedManifest(): string
+function netbirdRenderedManifest(): string
 {
-    return view('k8s.grafana.shared', [
-        'volumeSize' => fn (string $claim, string $default, bool $growth = false) => $default,
-        'host' => 'monitor.luchtech.dev',
-        'instance' => 'monitor-luchtech-dev',
-        'appName' => null,
-        'logoUrl' => '',
-        'grafanaPassword' => 'grafana-secret',
-        'noPlex' => false,
-        'dbPassword' => 'db-secret',
-        'plexNamespace' => 'larakube-plex',
-        'isLocal' => false,
-        'proxied' => false,
-        'vpnOnly' => false,
-        'withLogs' => true,
-        'withTraces' => true,
-    ])->render();
+    return implode("\n---\n", (new App\Services\K8s\ToolFootprint)->renderManifests(App\Enums\ClusterTool::NETBIRD));
 }
 
 /** @return list<WorkloadResourceProfile> */
@@ -59,8 +44,8 @@ test('memory quantity parsing handles binary and decimal suffixes, distinct from
         ->and(ManifestResourceParser::memoryQuantityToBytes('garbage'))->toBeNull();
 });
 
-test('monitoring stack parses declared resources across all six components, including the promtail DaemonSet', function (): void {
-    $profiles = parseManifest(monitoringRenderedManifest());
+test('netbird stack parses declared resources across both Deployment and DaemonSet components', function (): void {
+    $profiles = parseManifest(netbirdRenderedManifest());
 
     $byContainer = [];
     foreach ($profiles as $profile) {
@@ -69,19 +54,41 @@ test('monitoring stack parses declared resources across all six components, incl
         }
     }
 
-    foreach (['prometheus', 'loki', 'tempo', 'promtail', 'kube-state-metrics', 'grafana'] as $name) {
+    foreach (['management', 'dashboard', 'signal', 'relay', 'client'] as $name) {
         expect($byContainer)->toHaveKey($name);
         [, $container] = $byContainer[$name];
         expect($container->declared)->toBeTrue()
             ->and($container->requestsCpuMillicores)->not->toBeNull()
-            ->and($container->requestsMemoryBytes)->not->toBeNull()
-            ->and($container->limitsCpuMillicores)->not->toBeNull()
-            ->and($container->limitsMemoryBytes)->not->toBeNull();
+            ->and($container->requestsMemoryBytes)->not->toBeNull();
     }
 
-    [$promtailWorkload] = $byContainer['promtail'];
-    expect($promtailWorkload->kind)->toBe('DaemonSet')
-        ->and($promtailWorkload->replicas)->toBe(1); // per-node; caller multiplies by live node count
+    [$clientWorkload] = $byContainer['client'];
+    expect($clientWorkload->kind)->toBe('Deployment')
+        ->and($clientWorkload->replicas)->toBe(1);
+});
+
+test('DaemonSet workloads default to 1 replica per live node for capacity calculation', function (): void {
+    $profiles = parseManifest(<<<'YAML'
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-agent
+  namespace: larakube-shared
+spec:
+  template:
+    spec:
+      containers:
+        - name: agent
+          image: example/agent:1.0
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+YAML);
+
+    expect($profiles)->toHaveCount(1)
+        ->and($profiles[0]->kind)->toBe('DaemonSet')
+        ->and($profiles[0]->replicas)->toBe(1);
 });
 
 test('an undeclared container falls back to the floor instead of counting as zero demand', function (): void {

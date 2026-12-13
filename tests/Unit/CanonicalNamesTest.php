@@ -46,7 +46,7 @@ test('a Cluster Tool manifest pack takes its names from ToolInstance', function 
     // and `external-dns` (keyed by zone group) are the only packs that do not read it.
     $exempt = ['external-dns', 'wordpress'];
     $packs = ['matrix', 'stalwart',
-        'grafana', 'openbao', 'zitadel',
+        'openbao', 'zitadel',
         'netbird', ...$exempt];
 
     foreach (array_diff($packs, $exempt) as $pack) {

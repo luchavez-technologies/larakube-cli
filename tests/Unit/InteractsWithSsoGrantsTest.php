@@ -46,5 +46,5 @@ test('resolveInstanceForTool honours --domain= outright, even for a single-insta
 test('resolveInstanceForTool returns null for a multi-instance tool with no registered instances yet', function (): void {
     ssoGrantsRegistryFake([]);
 
-    expect(ssoGrantsInstanceResolver()->resolve(ClusterTool::GRAFANA, 'kubectl', ''))->toBeNull();
+    expect(ssoGrantsInstanceResolver()->resolve(ClusterTool::MATRIX, 'kubectl', ''))->toBeNull();
 });

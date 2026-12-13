@@ -85,22 +85,22 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
         nodeMemory: '2Gi',
         nodeUsedMemory: '1700Mi',
         pods: [
-            fakePod('larakube-shared', 'grafana-jobs', '500m', '1400Mi', [
-                Labels::TOOL => 'grafana',
+            fakePod('larakube-shared', 'matrix-jobs', '500m', '1400Mi', [
+                Labels::TOOL => 'matrix',
                 Labels::INSTANCE => 'jobs-example-com',
             ]),
         ],
         podMetrics: [
-            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'grafana-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
+            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'matrix-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
     $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
-        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('grafana');
+        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('matrix');
 
-    // 4. never_fits: Grafana (~1.1Gi) on a 1Gi node.
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '400Mi'));
-    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::GRAFANA);
+    // 4. never_fits: Matrix on a 256Mi node.
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '256Mi', nodeUsedMemory: '100Mi'));
+    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::MATRIX);
     expect($neverFits['verdict'])->toBe('never_fits');
 });
 
@@ -108,22 +108,22 @@ test('re-applying an app counts only what it adds on top of what already runs', 
     $deployment = [
         'apiVersion' => 'apps/v1',
         'kind' => 'Deployment',
-        'metadata' => ['name' => 'grafana-monitor-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'synapse-monitor-example-com', 'namespace' => 'larakube-shared'],
         'spec' => ['replicas' => 1, 'template' => ['spec' => ['containers' => [[
-            'name' => 'grafana',
+            'name' => 'synapse',
             'resources' => ['requests' => ['cpu' => '200m', 'memory' => '900Mi']],
         ]]]]],
     ];
 
     // A 1Gi node already busy with that very Deployment.
     Process::fake([
-        '*get deployment grafana-monitor-example-com -n larakube-shared*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
+        '*get deployment synapse-monitor-example-com -n larakube-shared*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
         ...capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '950Mi', pods: [
-            fakePod('larakube-shared', 'grafana-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'grafana']),
+            fakePod('larakube-shared', 'synapse-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'matrix']),
         ]),
     ]);
 
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::GRAFANA, renderedManifest: json_encode($deployment));
+    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::MATRIX, renderedManifest: json_encode($deployment));
 
     expect($assessment['verdict'])->toBe($verdict);
 })->with([

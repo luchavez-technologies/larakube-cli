@@ -15,7 +15,6 @@ test('apps LaraKube Cloud installs declare their images, and each declared image
         expect($templates)->toContain($image);
     }
 })->with([
-    ClusterTool::GRAFANA,
     ClusterTool::STALWART,
     ClusterTool::NETBIRD,
 ]);

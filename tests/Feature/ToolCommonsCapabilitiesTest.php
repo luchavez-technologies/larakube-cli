@@ -19,12 +19,12 @@ test('every tool declares standardized commons capabilities', function (): void 
 });
 
 test('specific tools report accurate commons capabilities', function (): void {
-    $grafana = ClusterTool::GRAFANA->commonsCapabilities();
-    expect($grafana['databases'])->toContain('postgresql', 'sqlite')
-        ->and($grafana['cache'])->toBeEmpty()
-        ->and($grafana['storage'])->toBeEmpty()
-        ->and($grafana['auth'])->toBe(['oidc'])
-        ->and($grafana['mail'])->toBe(['smtp']);
+    $stalwart = ClusterTool::STALWART->commonsCapabilities();
+    expect($stalwart['databases'])->toContain('postgresql', 'sqlite')
+        ->and($stalwart['cache'])->toBe(['redis'])
+        ->and($stalwart['storage'])->toBe(['s3'])
+        ->and($stalwart['auth'])->toBe(['oidc'])
+        ->and($stalwart['mail'])->toBeEmpty();
 });
 
 test('tool:list includes commonsCapabilities in json output', function (): void {
@@ -48,9 +48,9 @@ test('tool:list includes commonsCapabilities in json output', function (): void 
 });
 
 test('plexDatabases excludes sqlite while supportsSqlite accurately reflects standalone sqlite support', function (): void {
-    expect(ClusterTool::GRAFANA->plexDatabases())->toBe(['postgresql', 'mysql'])
-        ->and(ClusterTool::GRAFANA->supportsSqlite())->toBeTrue()
-        ->and(ClusterTool::GRAFANA->supportsNoPlex())->toBeTrue()
+    expect(ClusterTool::STALWART->plexDatabases())->toBe(['postgresql', 'mysql', 'mariadb'])
+        ->and(ClusterTool::STALWART->supportsSqlite())->toBeTrue()
+        ->and(ClusterTool::NETBIRD->supportsNoPlex())->toBeTrue()
         ->and(ClusterTool::ZITADEL->plexDatabases())->toBe(['postgresql'])
         ->and(ClusterTool::ZITADEL->supportsSqlite())->toBeFalse();
 });

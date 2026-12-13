@@ -43,14 +43,14 @@ function toolRevisionStampCommand(): ?string
 test('an install stamps its workloads with the revision that rendered them and the options it ran with', function (): void {
     Process::fake(toolRevisionStampFakes());
 
-    $this->artisan('tool:init --tool=grafana local --vpn-only --no-plex --no-interaction')->assertExitCode(0);
+    $this->artisan('tool:init --tool=matrix local --vpn-only --no-plex --no-interaction')->assertExitCode(0);
 
     $stamp = toolRevisionStampCommand();
 
     expect($stamp)->not->toBeNull()
         ->and($stamp)->toContain('deployment,statefulset,daemonset')
-        ->and($stamp)->toContain(Labels::TOOL.'=grafana')
-        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::GRAFANA))
+        ->and($stamp)->toContain(Labels::TOOL.'=matrix')
+        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::MATRIX))
         ->and($stamp)->toContain('"vpn-only":true')
         ->and($stamp)->toContain('--overwrite')
         // Mechanics are never replayed.
@@ -59,11 +59,11 @@ test('an install stamps its workloads with the revision that rendered them and t
 });
 
 test('a revision changes when the tool\'s templates or pins would render differently, and only then', function (): void {
-    $grafana = ToolRevision::for(ClusterTool::GRAFANA);
+    $matrix = ToolRevision::for(ClusterTool::MATRIX);
 
-    expect($grafana)->toMatch('/^[0-9a-f]{12}$/')
-        ->and(ToolRevision::for(ClusterTool::GRAFANA))->toBe($grafana)
-        ->and(ToolRevision::for(ClusterTool::ZITADEL))->not->toBe($grafana);
+    expect($matrix)->toMatch('/^[0-9a-f]{12}$/')
+        ->and(ToolRevision::for(ClusterTool::MATRIX))->toBe($matrix)
+        ->and(ToolRevision::for(ClusterTool::ZITADEL))->not->toBe($matrix);
 });
 
 test('credentials passed at install are never recorded in the install-options annotation', function (): void {
@@ -105,26 +105,4 @@ test('credentials passed at install are never recorded in the install-options an
         ->and(json_encode($recorded))->not->toContain('key.json')
         ->and($recorded)->not->toHaveKey('context')
         ->and($recorded)->not->toHaveKey('force');
-});
-
-test('the stamp records what an install settled on, not only what was typed', function (): void {
-    // No component flags: Grafana settles on metrics only. Both choices are
-    // recorded explicitly, so a later update never falls back to a default.
-    Process::fake(toolRevisionStampFakes());
-
-    $this->artisan('tool:init --tool=grafana local --no-plex --no-interaction')->assertExitCode(0);
-
-    expect(toolRevisionStampCommand())->toContain('"no-logs":true')
-        ->and(toolRevisionStampCommand())->toContain('"no-traces":true')
-        ->and(toolRevisionStampCommand())->not->toContain('with-logs');
-});
-
-test('a Grafana install that runs logs records it, so an update keeps Loki', function (): void {
-    Process::fake(toolRevisionStampFakes());
-
-    $this->artisan('tool:init --tool=grafana local --no-plex --with-logs --no-interaction')->assertExitCode(0);
-
-    expect(toolRevisionStampCommand())->toContain('"with-logs":true')
-        ->and(toolRevisionStampCommand())->toContain('"no-traces":true')
-        ->and(toolRevisionStampCommand())->not->toContain('"no-logs"');
 });

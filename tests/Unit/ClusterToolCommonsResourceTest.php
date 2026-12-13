@@ -3,7 +3,7 @@
 use App\Enums\ClusterTool;
 
 test('forCommonsResource resolves a tool from its Commons DB name', function (): void {
-    expect(ClusterTool::forCommonsResource('grafana'))->toBe(ClusterTool::GRAFANA)
+    expect(ClusterTool::forCommonsResource('synapse'))->toBe(ClusterTool::MATRIX)
         ->and(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
 });
 

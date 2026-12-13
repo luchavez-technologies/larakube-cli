@@ -33,7 +33,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // is excluded for the OPPOSITE reason — see its own dedicated test:
     // chat-synapse never gains an instance suffix, even when one is given.
     $expected = [
-        'stalwart' => 'stalwart', 'grafana' => 'grafana',
+        'stalwart' => 'stalwart',
         'openbao' => 'openbao',
         'zitadel' => 'zitadel',
         'external-dns' => 'external-dns',
@@ -48,8 +48,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // VPN was exempt from instance suffixing until 2026-08-29; it now follows
     // {category}-{component}-{instance} like every other tool.
     expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird')
-        ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com')
-        ->and(ClusterTool::GRAFANA->deploymentName())->toBe('grafana');
+        ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com');
 });
 
 test('MATRIX names every component per instance, with the product as the stem', function (): void {

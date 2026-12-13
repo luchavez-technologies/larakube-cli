@@ -204,8 +204,8 @@ test('plex:rotate finds a cluster-tool tenant under the BARE role name, never th
     // production: cluster tools (secrets:wire, RecordInit, SignInit, …)
     // register their static role under the bare tenant name, not "tenant-"
     // prefixed like plex:join's Application Tenants. Confirmed on the actual
-    // droplet: GET .../static-roles/tenant-grafana_record_example_com → 404, GET
-    // .../static-roles/grafana_record_example_com → 200. Checking only the prefixed name
+    // droplet: GET .../static-roles/tenant-stalwart_record_example_com → 404, GET
+    // .../static-roles/stalwart_record_example_com → 200. Checking only the prefixed name
     // and treating a miss as "not wired" would send an ALREADY OpenBao-wired
     // cluster tool through the legacy ALTER ROLE path — corrupting it.
     //
@@ -216,12 +216,12 @@ test('plex:rotate finds a cluster-tool tenant under the BARE role name, never th
             output: (string) json_encode(['version' => 1, 'services' => ['postgres' => ['enabled' => true]]]),
         ),
         '*get configmap plex-registry*' => Process::result(
-            output: (string) json_encode(['tenants' => ['grafana_record_example_com' => ['db' => 'grafana_record_example_com', 'db_service' => 'postgres']]]),
+            output: (string) json_encode(['tenants' => ['stalwart_record_example_com' => ['db' => 'stalwart_record_example_com', 'db_service' => 'postgres']]]),
         ),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*exec *' => Process::result(output: 'ALTER ROLE'),
-        '*get deployment grafana-record-example-com*' => Process::result(output: 'grafana-record-example-com'),
+        '*get deployment stalwart-record-example-com*' => Process::result(output: 'stalwart-record-example-com'),
         '*rollout restart*' => Process::result(output: 'restarted'),
         '*].status}*' => Process::result(output: 'True'),
         '*].reason}*' => Process::result(output: 'SecretSynced'),
@@ -234,27 +234,27 @@ test('plex:rotate finds a cluster-tool tenant under the BARE role name, never th
 
     $requests = [];
     $responder = plexRotateOpenBaoResponder($requests, [
-        ['/database/static-roles/tenant-grafana_record_example_com', ['errors' => ['no role found']], 404],
-        ['/database/static-roles/grafana_record_example_com', ['data' => ['db_name' => 'plex-postgres']], 200],
+        ['/database/static-roles/tenant-stalwart_record_example_com', ['errors' => ['no role found']], 404],
+        ['/database/static-roles/stalwart_record_example_com', ['data' => ['db_name' => 'plex-postgres']], 200],
     ]);
     Saloon::fake([
         DynamicRequest::class => $responder,
         DynamicNoBodyRequest::class => $responder,
     ]);
 
-    $this->artisan('plex:rotate local --only=db --tenant=grafana_record_example_com --force')
+    $this->artisan('plex:rotate local --only=db --tenant=stalwart_record_example_com --force')
         ->assertExitCode(0)
         ->expectsOutputToContain('rotated via OpenBao and restarted in larakube-shared');
 
     $methodsAndUrls = collect($requests)->map(fn ($r) => $r[0].' '.$r[1]);
 
-    expect($methodsAndUrls->contains(fn ($s) => str_contains($s, 'GET') && str_contains($s, '/database/static-roles/tenant-grafana_record_example_com')))->toBeTrue()
-        ->and($methodsAndUrls->contains(fn ($s) => str_contains($s, 'GET') && str_contains($s, '/database/static-roles/grafana_record_example_com') && ! str_contains($s, 'tenant-')))->toBeTrue()
-        ->and($methodsAndUrls->contains(fn ($s) => str_contains($s, 'POST') && str_contains($s, '/database/rotate-role/grafana_record_example_com') && ! str_contains($s, 'tenant-')))->toBeTrue();
+    expect($methodsAndUrls->contains(fn ($s) => str_contains($s, 'GET') && str_contains($s, '/database/static-roles/tenant-stalwart_record_example_com')))->toBeTrue()
+        ->and($methodsAndUrls->contains(fn ($s) => str_contains($s, 'GET') && str_contains($s, '/database/static-roles/stalwart_record_example_com') && ! str_contains($s, 'tenant-')))->toBeTrue()
+        ->and($methodsAndUrls->contains(fn ($s) => str_contains($s, 'POST') && str_contains($s, '/database/rotate-role/stalwart_record_example_com') && ! str_contains($s, 'tenant-')))->toBeTrue();
 
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'exec ')
         && str_contains($process->command, 'ALTER ROLE'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-record-example-com -n larakube-shared'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/stalwart-record-example-com -n larakube-shared'));
 });
 
 test('the per-tenant cluster secret key is namespaced so two tenants never collide', function (): void {
