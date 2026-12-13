@@ -148,6 +148,8 @@ jobs:
       # pre-commit hook already gated this commit.
       - name: Build Standalone Binaries
         if: steps.release_target.outputs.publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: SKIP_PHPSTAN=true ./build --all ${{ steps.release_target.outputs.version }}
 
       - name: Organize Artifacts
