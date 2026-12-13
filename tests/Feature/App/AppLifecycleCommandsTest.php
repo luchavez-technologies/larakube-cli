@@ -30,6 +30,7 @@ function makeLifecycleApp(array $opts = []): string
         ? "    public_client: true\n    extra_redirect_paths: [/silent-renew.html]\n    post_logout_redirect_paths: [/]\n"
         : '';
     $breaking = ($opts['breaking'] ?? false) ? "breaking: true\nupgrade_notes: Back up before upgrading to 2.0.\n" : '';
+    $appRequires = ($opts['appRequires'] ?? '') !== '' ? "  app:\n{$opts['appRequires']}\n" : '';
     $extraDeployment = ($opts['extraWorker'] ?? false)
         ? <<<'YAML'
 ---
@@ -89,7 +90,7 @@ secrets:
 requires:
   postgres:
     source: commons
-components:
+{$appRequires}components:
   - name: widget
     resources:
       requests:
@@ -677,4 +678,115 @@ test('sso:grant refuses an app role the package does not define', function (): v
     $this->artisan('sso:grant local --tool=widget --role=widget-admin --email=ops@example.com --no-interaction')
         ->assertExitCode(1)
         ->expectsOutputToContain("'widget-admin' isn't a role Widget defines");
+});
+
+test('hard requires.app refuses install before Namespace creation when no provider is installed', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp([
+        'appRequires' => "    - provides: oidc_provider\n      hard: true",
+    ]);
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('needs single sign-on (OIDC); install Zitadel first');
+
+    expect($fake->has(new ResourceRef('Namespace', 'larakube-widget', '')))->toBeFalse();
+});
+
+test('hard requires.app succeeds when Zitadel, a providing data app, or external OIDC is present', function (): void {
+    lifecycleCommonsFake();
+    ssoRegistered();
+    $fake = FakeKubectl::install();
+    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+    Saloon\Laravel\Facades\Saloon::fake([
+        App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-1']),
+        App\Http\Integrations\Zitadel\Requests\SearchProjectAppsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest::class => Saloon\Http\Faking\MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csec-1']),
+    ]);
+    $appDir = makeLifecycleApp([
+        'appRequires' => "    - provides: oidc_provider\n      hard: true",
+    ]);
+
+    $zitadelFile = tempnam(sys_get_temp_dir(), 'zitadel-');
+    file_put_contents($zitadelFile, json_encode([
+        'inputs' => ['workspace_title' => 'Acme'],
+        'oidc' => ['provider' => 'zitadel'],
+    ]));
+    try {
+        $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --inputs-file={$zitadelFile} --allow-undigested --no-interaction")
+            ->assertExitCode(0);
+    } finally {
+        @unlink($zitadelFile);
+    }
+
+    // Also accepts external OIDC credentials without Zitadel in the registry.
+    FakeToolRegistry::install();
+    Illuminate\Support\Facades\Http::fake([
+        'https://idp.example.com/.well-known/openid-configuration' => Illuminate\Support\Facades\Http::response([
+            'authorization_endpoint' => 'https://idp.example.com/auth',
+            'token_endpoint' => 'https://idp.example.com/token',
+            'userinfo_endpoint' => 'https://idp.example.com/userinfo',
+        ]),
+    ]);
+    $inputsFile = tempnam(sys_get_temp_dir(), 'oidc-');
+    file_put_contents($inputsFile, json_encode([
+        'inputs' => ['workspace_title' => 'Acme'],
+        'oidc' => ['provider' => 'external', 'issuer_url' => 'https://idp.example.com', 'client_id' => 'ext-id', 'client_secret' => 'ext-sec'],
+    ]));
+    try {
+        $this->artisan("app:install local --path={$appDir} --domain=widget-ext.example.com --inputs-file={$inputsFile} --allow-undigested --no-interaction")
+            ->assertExitCode(0);
+    } finally {
+        @unlink($inputsFile);
+    }
+
+    // And accepts an installed data app that declares `provides.oidc_provider`.
+    $idpDir = TemporaryDirectory::make()->deleteWhenDestroyed()->path();
+    mkdir("{$idpDir}/manifests", 0755, true);
+    $idpYaml = <<<'YAML'
+schema: 1
+name: Custom IdP
+slug: custom-idp
+version: 1.0.0
+category: security
+description: Test OIDC provider
+images:
+  app:
+    repository: example/idp
+    tag: 1.0.0
+provides:
+  oidc_provider: {}
+components:
+  - name: custom-idp
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+manifests:
+  - file: manifests/shared.yaml
+YAML;
+    file_put_contents("{$idpDir}/app.yaml", $idpYaml);
+    file_put_contents("{$idpDir}/manifests/shared.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: idp\n  namespace: \${namespace}\ndata:\n  ok: \"1\"\n");
+    $this->artisan("app:install local --path={$idpDir} --domain=idp.example.com --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    expect(app(App\Apps\InstalledDataApps::class)->hasCapability('kubectl', 'oidc_provider'))->toBeTrue();
+});
+
+test('soft requires.app allows install when missing and emits a note', function (): void {
+    lifecycleCommonsFake();
+    FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp([
+        'appRequires' => "    - provides: jmap\n      hard: false",
+    ]);
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0)
+        ->expectsOutputToContain('works with mail (JMAP); install Stalwart to enable it');
 });

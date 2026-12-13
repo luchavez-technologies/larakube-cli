@@ -3,6 +3,7 @@
 namespace App\Apps;
 
 use App\Data\ResourceRef;
+use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
@@ -10,6 +11,7 @@ use Closure;
 use InvalidArgumentException;
 use LaraKube\AppSchema\AppSchema;
 use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\Vocabulary;
 use RuntimeException;
 
 /**
@@ -26,6 +28,7 @@ final class AppLifecycleManager
         private readonly OidcDiscovery $oidcDiscovery = new OidcDiscovery,
         private readonly CommonsAllocator $commonsAllocator = new CommonsAllocator,
         private readonly HostClaims $hostClaims = new HostClaims,
+        private readonly ?InstalledDataApps $installedDataApps = null,
     ) {}
 
     /**
@@ -62,6 +65,9 @@ final class AppLifecycleManager
             ...$spec->reservedExtraHosts($context->host, $context->hosts),
             ...$context->aliasHosts,
         ]);
+
+        // Before creating a Namespace: check capability dependencies (ADR 0054).
+        $this->checkAppDependencies($kubectl, $spec, $oidcCredentials, $progress);
 
         $kubectl->apply(json_encode([
             'apiVersion' => 'v1',
@@ -524,6 +530,50 @@ final class AppLifecycleManager
         }
 
         return $claims;
+    }
+
+    /**
+     * Check `requires.app` capability dependencies before creating cluster resources (ADR 0054).
+     *
+     * @param  array<string, mixed>  $oidcCredentials
+     */
+    private function checkAppDependencies(
+        Kubectl $kubectl,
+        AppSpec $spec,
+        array $oidcCredentials,
+        Closure $progress,
+    ): void {
+        $deps = $spec->appDependencies();
+        if ($deps === []) {
+            return;
+        }
+
+        $installed = $this->installedDataApps ?? new InstalledDataApps($this->specStore);
+        $hasExternalOidc = ($oidcCredentials['provider'] ?? 'external') === 'external'
+            && ($oidcCredentials['client_id'] ?? '') !== '';
+
+        foreach ($deps as $dep) {
+            $capability = $dep['provides'];
+            $satisfied = $installed->hasCapability($kubectl->prefix(), $capability)
+                || ($capability === 'oidc_provider' && $hasExternalOidc);
+
+            if ($satisfied) {
+                continue;
+            }
+
+            $label = Vocabulary::capabilityLabel($capability);
+            $providers = implode(' or ', array_map(
+                static fn (string $slug): string => ClusterTool::tryFrom($slug)?->brandName() ?? ucfirst($slug),
+                Vocabulary::builtinProvidersFor($capability),
+            ));
+            $installHint = $providers !== '' ? "install {$providers}" : "install a {$label} app";
+
+            if ($dep['hard']) {
+                throw new RuntimeException("{$spec->name} needs {$label}; {$installHint} first.");
+            }
+
+            $progress("Note: {$spec->name} works with {$label}; {$installHint} to enable it.");
+        }
     }
 
     /**

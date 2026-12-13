@@ -16,13 +16,14 @@
 
 ### 1. One validator for Cloud and the CLI
 - [x] **The package:** the rules live in [`larakube/app-schema`](https://github.com/luchavez-technologies/larakube-app-schema) (`LaraKube\AppSchema`, built on Spatie's Laravel package skeleton), installed from GitHub (no Packagist). The LaraKube CLI requires it; a rule change is a release of that repo, then a version bump here and in Cloud.
-- [ ] **Cloud:** require the package, validate on save in the release form, and swap the `app.yaml` textarea for Filament's code editor (YAML).
+- [x] **Cloud:** require the package, validate on save in the release form, and swap the `app.yaml` textarea for Filament's code editor (YAML).
 - Move `AppSchema`, `AppSpec` and their helpers into a small Composer package that both the CLI and Cloud require. The CLI is public, so the package can be too.
 - Cloud's release form calls it before saving a draft and shows every error inline. Cloud's own safety checks stay as an extra layer.
 - Cloud tests: every package in `database/data/apps/` validates. This also catches mistakes in seeded packages.
 - **Done when:** a bad `hosts.service` value in the admin form is refused on save with the CLI's message.
 
 ### 2. `requires.app` (capability dependencies)
+- [x] **Schema, CLI & Cloud (`requires.app`):** `Vocabulary::PROVIDED_CAPABILITIES`, `AppSchema::validateAppDependencies()`, `InstalledDataApps::hasCapability()`, `AppLifecycleManager::checkAppDependencies()`, `Outline` migrated from `wiring.oidc.required: true` to `requires.app`, and Cloud pre-install check + install button.
 - **Schema:** `requires.app: [{ provides: oidc_provider, hard: true }]`.
   - The `provides` kinds are the ADR 0048 list plus `jmap` and `sfu`.
   - `app:validate` refuses an unknown kind.

@@ -6,6 +6,7 @@ use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
+use LaraKube\AppSchema\Vocabulary;
 use RuntimeException;
 
 /**
@@ -103,6 +104,36 @@ final class InstalledDataApps
         }
 
         return $apps;
+    }
+
+    /**
+     * Whether any installed app (built-in tool or data package) on the cluster provides $capability.
+     */
+    public function hasCapability(string $kubectl, string $capability): bool
+    {
+        $builtins = Vocabulary::builtinProvidersFor($capability);
+
+        foreach (ToolRegistry::on($kubectl)->rows() as $row) {
+            $slug = (string) ($row['tool'] ?? '');
+            if ($slug === '') {
+                continue;
+            }
+
+            if (in_array($slug, $builtins, true)) {
+                return true;
+            }
+
+            if (ClusterTool::tryFrom($slug) !== null || (string) ($row['spec_configmap'] ?? '') === '') {
+                continue;
+            }
+
+            $app = $this->load($kubectl, $slug, $row);
+            if ($app?->appSpec()?->provides($capability) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param  array<string, mixed>  $row */
