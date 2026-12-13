@@ -56,6 +56,7 @@
 - **Done when:** the LiveKit package installs on the Kiri cluster (VPS path) and its rendered Services are right for a managed cluster (render test).
 
 ### 4. `setup:` steps
+- [x] **Image, Schema & CLI (`setup:`):** `luchavez-technologies/larakube-http-step` (`v0.1.0` `FROM scratch` Go binary), `AppSchema::validateSetup()`, `ManifestRenderer::ensureSetupJob()`, and `Kubectl::waitForJob()` + `AppLifecycleManager::install()` Job recreation & error reporting.
 - **Schema:** `setup: [{ name, method, path, body?, auth: {secret_key, scheme}, skip_when: {method, path, equals|contains} }]`.
   - The base address is the app's own Service.
 - **The engine adds one Job per install or update.** It uses a small official image (curl and jq) that runs the steps in order.

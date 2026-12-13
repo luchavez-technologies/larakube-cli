@@ -22,6 +22,9 @@ final class ManifestRenderer
     /** On pod templates that mount the defaults ConfigMap: a checksum of its data. */
     public const string DEFAULTS_CHECKSUM_ANNOTATION = 'larakube.app/defaults-checksum';
 
+    /** Tiny static Go runner for idempotent in-cluster `setup:` HTTP requests. */
+    public const string HTTP_STEP_IMAGE = 'ghcr.io/luchavez-technologies/larakube-http-step:v0.1.0@sha256:b40b3520f57b1d47ee5a91bd1b1a468d12b07bb3419b80de4c63ebb4b4ccff0b';
+
     private const array OBJECT_KEYS = [
         'emptyDir', 'podSelector', 'namespaceSelector', 'selector', 'matchLabels', 'nodeSelector',
         'securityContext', 'labels', 'annotations', 'data', 'stringData', 'requests', 'limits',
@@ -87,6 +90,7 @@ final class ManifestRenderer
         $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations, $effectiveInputs, $cluster, $requires);
         $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
         $documents = $this->ensureDeclaredPorts($documents, $spec, $context, $namespace, $labels);
+        $documents = $this->ensureSetupJob($documents, $spec, $context, $namespace, $labels, $placeholders);
 
         $yamlParts = array_map(
             fn (array $doc): string => trim(Yaml::dump($this->keepEmptyMaps($doc), 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP)),
@@ -1101,5 +1105,232 @@ final class ManifestRenderer
         }
 
         return [$annotations, $loadBalancerClass];
+    }
+
+    /**
+     * Renders one ConfigMap (`steps.json`) and one hardened `batch/v1` Job per install/update
+     * when the package declares `setup:` HTTP steps.
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, string>  $labels
+     * @param  array<string, string>  $placeholders
+     * @return list<array<string, mixed>>
+     */
+    private function ensureSetupJob(
+        array $documents,
+        AppSpec $spec,
+        RenderContext $context,
+        string $namespace,
+        array $labels,
+        array $placeholders,
+    ): array {
+        $steps = $spec->setupSteps();
+        if ($steps === []) {
+            return $documents;
+        }
+
+        $primaryStem = $spec->resourceStem($context->instance);
+        $defaultPort = (int) ($spec->hosts[0]['port'] ?? 80);
+        $defaultBaseUrl = "http://{$primaryStem}.{$namespace}.svc.cluster.local:{$defaultPort}";
+        $credentialsSecret = $spec->tokenName('credentials', $context->instance);
+
+        $renderedSteps = [];
+        $secretEnvByName = [];
+
+        foreach ($steps as $step) {
+            $component = $step['component'];
+            $port = $step['port'];
+            $serviceName = $component !== null ? $spec->resourceStem($context->instance, $component) : $primaryStem;
+            $targetPort = $port ?? $defaultPort;
+            $stepBaseUrl = "http://{$serviceName}.{$namespace}.svc.cluster.local:{$targetPort}";
+
+            $payload = [
+                'name' => $step['name'],
+                'method' => $step['method'],
+                'path' => $this->interpolatePlaceholdersOnly($step['path'], $placeholders),
+            ];
+            if ($stepBaseUrl !== $defaultBaseUrl) {
+                $payload['base_url'] = $stepBaseUrl;
+            }
+            if ($step['headers'] !== []) {
+                $payload['headers'] = $this->interpolateValue($step['headers'], $placeholders);
+            }
+            if ($step['has_body']) {
+                $payload['body'] = $this->interpolateValue($step['body'], $placeholders);
+            }
+            if ($step['auth'] !== null) {
+                $secretKey = $step['auth']['secret_key'];
+                $envName = 'SETUP_SECRET_'.strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $secretKey));
+                $secretEnvByName[$envName] = $secretKey;
+                $authPayload = [
+                    'scheme' => $step['auth']['scheme'],
+                    'secret_env' => $envName,
+                ];
+                if ($step['auth']['username'] !== null) {
+                    $authPayload['username'] = $step['auth']['username'];
+                }
+                if ($step['auth']['header'] !== null) {
+                    $authPayload['header'] = $step['auth']['header'];
+                }
+                $payload['auth'] = $authPayload;
+            }
+            if ($step['skip_when'] !== null) {
+                $sw = $step['skip_when'];
+                $skipPayload = [
+                    'method' => $sw['method'],
+                    'path' => $this->interpolatePlaceholdersOnly($sw['path'], $placeholders),
+                ];
+                if ($sw['has_body']) {
+                    $skipPayload['body'] = $this->interpolateValue($sw['body'], $placeholders);
+                }
+                if ($sw['status'] !== null) {
+                    $skipPayload['status'] = $sw['status'];
+                }
+                if ($sw['json_path'] !== null) {
+                    $skipPayload['json_path'] = $sw['json_path'];
+                }
+                if ($sw['has_equals']) {
+                    $skipPayload['equals'] = $this->interpolateValue($sw['equals'], $placeholders);
+                }
+                if ($sw['contains'] !== null) {
+                    $skipPayload['contains'] = $this->interpolatePlaceholdersOnly($sw['contains'], $placeholders);
+                }
+                $payload['skip_when'] = $skipPayload;
+            }
+
+            $renderedSteps[] = $payload;
+        }
+
+        $resourceName = $spec->tokenName('setup', $context->instance);
+        $stepsJson = json_encode($renderedSteps, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $documents[] = [
+            'apiVersion' => 'v1',
+            'kind' => 'ConfigMap',
+            'metadata' => [
+                'name' => $resourceName,
+                'namespace' => $namespace,
+                'labels' => $labels,
+            ],
+            'data' => [
+                'steps.json' => ($stepsJson !== false ? $stepsJson : '[]')."\n",
+            ],
+        ];
+
+        $containerEnv = [];
+        ksort($secretEnvByName);
+        foreach ($secretEnvByName as $envName => $secretKey) {
+            $containerEnv[] = [
+                'name' => $envName,
+                'valueFrom' => [
+                    'secretKeyRef' => [
+                        'name' => $credentialsSecret,
+                        'key' => $secretKey,
+                    ],
+                ],
+            ];
+        }
+
+        $container = [
+            'name' => 'setup',
+            'image' => self::HTTP_STEP_IMAGE,
+            'args' => [
+                "--base-url={$defaultBaseUrl}",
+                '--steps=/steps/steps.json',
+            ],
+            'resources' => [
+                'requests' => ['cpu' => '10m', 'memory' => '16Mi'],
+                'limits' => ['memory' => '64Mi'],
+            ],
+            'securityContext' => [
+                'allowPrivilegeEscalation' => false,
+                'readOnlyRootFilesystem' => true,
+                'capabilities' => ['drop' => ['ALL']],
+            ],
+            'volumeMounts' => [[
+                'name' => 'steps',
+                'mountPath' => '/steps',
+                'readOnly' => true,
+            ]],
+        ];
+        if ($containerEnv !== []) {
+            $container['env'] = $containerEnv;
+        }
+
+        $documents[] = [
+            'apiVersion' => 'batch/v1',
+            'kind' => 'Job',
+            'metadata' => [
+                'name' => $resourceName,
+                'namespace' => $namespace,
+                'labels' => $labels,
+            ],
+            'spec' => [
+                'backoffLimit' => 1,
+                'activeDeadlineSeconds' => 180,
+                'ttlSecondsAfterFinished' => 600,
+                'template' => [
+                    'metadata' => [
+                        'labels' => $labels,
+                    ],
+                    'spec' => [
+                        'restartPolicy' => 'Never',
+                        'automountServiceAccountToken' => false,
+                        'securityContext' => [
+                            'runAsNonRoot' => true,
+                            'runAsUser' => 65532,
+                            'runAsGroup' => 65532,
+                            'seccompProfile' => ['type' => 'RuntimeDefault'],
+                        ],
+                        'containers' => [$container],
+                        'volumes' => [[
+                            'name' => 'steps',
+                            'configMap' => ['name' => $resourceName],
+                        ]],
+                    ],
+                ],
+            ],
+        ];
+
+        return $documents;
+    }
+
+    /** @param  array<string, string>  $placeholders */
+    private function interpolateValue(mixed $value, array $placeholders): mixed
+    {
+        if (is_string($value)) {
+            return $this->interpolatePlaceholdersOnly($value, $placeholders);
+        }
+
+        if (is_array($value)) {
+            $result = [];
+            foreach ($value as $k => $v) {
+                $result[$k] = $this->interpolateValue($v, $placeholders);
+            }
+
+            return $result;
+        }
+
+        return $value;
+    }
+
+    /** @param  array<string, string>  $placeholders */
+    private function interpolatePlaceholdersOnly(string $raw, array $placeholders): string
+    {
+        $marked = str_replace('$${', self::LITERAL_MARK, $raw);
+        $replaced = preg_replace_callback(
+            '/\$\{([^}]+)\}/',
+            function (array $matches) use ($placeholders): string {
+                $key = $matches[1];
+                if (! array_key_exists($key, $placeholders)) {
+                    throw new InvalidArgumentException("Unknown or unresolved placeholder '\${{$key}}'.");
+                }
+
+                return $placeholders[$key];
+            },
+            $marked,
+        ) ?? $marked;
+
+        return str_replace(self::LITERAL_MARK, '${', $replaced);
     }
 }

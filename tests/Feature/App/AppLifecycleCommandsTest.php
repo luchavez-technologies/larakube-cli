@@ -879,3 +879,92 @@ YAML);
     expect($svc['spec']['type'] ?? null)->toBe('LoadBalancer')
         ->and($svc['metadata']['annotations']['service.beta.kubernetes.io/aws-load-balancer-type'] ?? null)->toBe('nlb');
 });
+
+test('app:install recreates and waits for setup Job, and fails with pod logs if a step fails', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+
+    $temp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dir = $temp->path();
+    mkdir("{$dir}/manifests", 0755, true);
+    file_put_contents("{$dir}/app.yaml", <<<'YAML'
+schema: 1
+name: Mailer
+slug: mailer
+version: 1.0.0
+category: communication
+description: Setup job test app
+images:
+  app:
+    repository: example/mailer
+    tag: 1.0.0
+secrets:
+  - name: api-key
+    kind: hex
+components:
+  - name: mailer
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+setup:
+  - name: seed-domain
+    method: POST
+    path: /api/domains
+    auth:
+      scheme: bearer
+      secret_key: api-key
+    body:
+      name: ${host}
+    skip_when:
+      method: GET
+      path: /api/domains/${host}
+      status: 200
+manifests:
+  - file: manifests/app.yaml
+YAML);
+    file_put_contents("{$dir}/manifests/app.yaml", <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    ${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: mailer
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML);
+
+    $this->artisan("app:install local --path={$dir} --domain=mail.example.com --allow-undigested --no-interaction")
+        ->assertExitCode(0)
+        ->expectsOutputToContain('Installed Mailer');
+
+    $deleteCalls = array_filter(
+        $fake->calls(),
+        fn (array $args): bool => ($args[0] ?? '') === 'delete' && in_array('job/mailer-setup-mail-example-com', $args, true),
+    );
+    expect($deleteCalls)->not->toBeEmpty()
+        ->and($fake->object(new ResourceRef('Job', 'mailer-setup-mail-example-com', 'larakube-mailer')))->not->toBeNull();
+
+    $fake->failJob('larakube-mailer', 'mailer-setup-mail-example-com', '[fail] seed-domain (HTTP 500): internal error');
+    $this->artisan("app:install local --path={$dir} --domain=mail.example.com --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('[fail] seed-domain (HTTP 500): internal error');
+});

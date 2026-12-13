@@ -144,11 +144,26 @@ final class AppLifecycleManager
             cloudProvider: $context->cloudProvider,
         );
 
+        $setupSteps = $spec->setupSteps();
+        $setupJobName = $spec->tokenName('setup', $instance);
+        if ($setupSteps !== []) {
+            // Kubernetes Jobs have an immutable pod template, so recreate cleanly on update/reinstall.
+            $kubectl->delete(new ResourceRef('Job', $setupJobName, $namespace));
+        }
+
         $rendered = $this->renderer->render($spec, $effectiveContext);
         $progress('Applying its manifests...');
         $applyResult = $kubectl->apply($rendered->yaml, $namespace);
         if (! $applyResult->ok) {
             throw new RuntimeException("Failed applying manifests for '{$spec->slug}': {$applyResult->error}");
+        }
+
+        if ($setupSteps !== []) {
+            $progress('Running post-install setup steps...');
+            $waitResult = $kubectl->waitForJob($namespace, $setupJobName);
+            if (! $waitResult->ok) {
+                throw new RuntimeException("Setup steps failed for '{$spec->slug}': {$waitResult->error}");
+            }
         }
 
         $appliedRefs = $rendered->appliedResourceRefs($namespace);
