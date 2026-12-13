@@ -1,6 +1,6 @@
 # Package engine gaps: ports, app dependencies, setup steps, platform exceptions
 
-**Status:** approved, not started. Decisions: [ADR 0054](../../docs/decisions/0054-ports-dependencies-setup-steps-and-platform-exceptions.md). Parent: [apps-as-data](apps-as-data.md).
+**Status:** completed. Decisions: [ADR 0054](../../docs/decisions/0054-ports-dependencies-setup-steps-and-platform-exceptions.md). Parent: [apps-as-data](apps-as-data.md).
 
 **Why now:** LiveKit, Grafana, Matrix, Stalwart and NetBird can't become packages without these, and they all share the admin release form, so the form work is done once.
 
@@ -76,9 +76,9 @@
 - **Done when:** an app package asking for a DaemonSet is refused, and the monitoring package's exceptions show on its release page and need approval to publish.
 
 ### 6. Then the apps
-1. **LiveKit:** ports, plus the Matrix bridge and one key inside the package. `meet:wire` only points Synapse at it.
-2. **Grafana:** moves in the platform split under step 5.
-3. **Matrix**, **Stalwart** (ports, setup steps, relay on managed clusters), **NetBird** (ports, then its first-account step).
+1. - [x] **LiveKit:** ports, plus the Matrix bridge and one key inside the package. `meet:wire` only points Synapse at it.
+2. - [x] **Grafana:** moves in the platform split under step 5.
+3. - [x] **Matrix**, **Stalwart** (ports, setup steps, relay on managed clusters), **NetBird** (ports, then its first-account step).
 
 ## Open questions
 - **Which providers get firewall calls first:** DigitalOcean is the only one with a VPS path today.
