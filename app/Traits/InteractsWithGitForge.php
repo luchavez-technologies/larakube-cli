@@ -2,81 +2,47 @@
 
 namespace App\Traits;
 
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
-use App\Data\GlobalConfigData;
-use App\Data\ToolInstance;
-use App\Enums\ClusterTool;
-use App\Enums\SharedClusterService;
 use App\Services\Kubectl;
-use App\Support\ForgejoRegistryLogin;
+use App\Support\RegistryLogin;
 use Illuminate\Support\Facades\Process;
 
+/**
+ * A project's git forge and container registry, found through installed apps that declare
+ * `provides.git_forge` or `provides.container_registry` (Forgejo among them).
+ */
 trait InteractsWithGitForge
 {
     use ReadsClusterSecrets;
 
-    /** The shared namespace Forgejo lives in. */
-    protected function gitNamespace(): string
-    {
-        return ClusterTool::FORGEJO->namespace();
-    }
-
     /**
-     * Forgejo Deployment present? With an instance, probes that exact
-     * Deployment; without one, any Deployment carrying the git tool label.
-     */
-    protected function isGitInstalled(string $kubectl, string $ns, ?string $instance = null): bool
-    {
-        $target = $instance !== null
-            ? 'deployment '.ClusterTool::FORGEJO->deploymentName($instance)
-            : 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::FORGEJO);
-
-        return trim(Process::run("{$kubectl} get {$target} -n {$ns} --no-headers")->output()) !== '';
-    }
-
-    /**
-     * Read-only Forgejo host for an env: local → git.{dev tld}; a cloud env →
-     * the host persisted in .larakube.json (null when not configured yet). Never
-     * prompts or persists.
-     */
-    protected function resolveGitHostReadOnly(string $env, ?ConfigData $config): ?string
-    {
-        $service = SharedClusterService::FORGEJO;
-
-        if ($env === 'local') {
-            return $service->hostFor(GlobalConfigData::load()->getLocalTld());
-        }
-
-        return $config?->getEnvironment($env)?->hosts[$service->value] ?? null;
-    }
-
-    /**
-     * Resolve Forgejo's access details for display.
-     * Returns null when Forgejo isn't installed.
+     * The git forge installed on the env's cluster, for display: the one at the env's registry
+     * host when there is one, else the first. Null when no installed app provides a forge.
      *
      * @return array{host: ?string, label: string}|null
      */
     protected function gitAccess(string $env, ?ConfigData $config, ?string $context = null): ?array
     {
         $kubectl = Kubectl::forContext($context)->prefix();
-        $ns = $this->gitNamespace();
+        $forges = app(InstalledDataApps::class)->providing($kubectl, 'git_forge');
 
-        $host = $this->resolveGitHostReadOnly($env, $config);
-        $instance = $host !== null ? ClusterTool::FORGEJO->instanceSlugFromHost($host) : null;
-
-        if (! $this->isGitInstalled($kubectl, $ns, $instance)) {
+        if ($forges === []) {
             return null;
         }
 
+        $registryHost = $config?->getRegistry($env)?->host;
+        $forge = array_values(array_filter($forges, static fn ($app): bool => $registryHost !== null && $app->host() === $registryHost))[0] ?? $forges[0];
+
         return [
-            'host' => $host,
-            'label' => 'Forgejo',
+            'host' => $forge->host(),
+            'label' => $forge->label(),
         ];
     }
 
     /**
-     * Copy the registry credentials `tool:init --tool=forgejo` minted for the registry host, from
-     * whichever managed server runs that Forgejo, into the project namespace as `forgejo-login`.
+     * Copy the registry login of the app that provides the environment's registry host, from
+     * whichever managed server runs it, into the project namespace as `forgejo-login`.
      */
     protected function ensureForgejoPullSecret(string $context, string $namespace, string $environment): void
     {
@@ -90,15 +56,14 @@ trait InteractsWithGitForge
         }
 
         $kubectl = Kubectl::forContext($context)->prefix();
-        $login = ForgejoRegistryLogin::find(
+        $login = RegistryLogin::find(
             $registryHost,
             $context,
             fn (string $kubectl, string $namespace, string $secret, string $key): ?string => $this->readClusterSecretKey($kubectl, $namespace, $secret, $key),
         );
 
         if ($login === null) {
-            $secret = ToolInstance::forHost(ClusterTool::FORGEJO, $registryHost)->secret();
-            $this->laraKubeWarn("Skipped Forgejo pull secret — no server LaraKube manages has {$secret} for {$registryHost}.");
+            $this->laraKubeWarn("Skipped Forgejo pull secret — no server the LaraKube CLI manages has an app providing a registry at {$registryHost}.");
 
             return;
         }

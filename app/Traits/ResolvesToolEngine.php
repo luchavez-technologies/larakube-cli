@@ -12,7 +12,7 @@ use App\Services\Kubectl;
  * once a tool has more than one implementation (DATA: pocketbase|directus).
  * Before this existed, three DIFFERENT ad-hoc copies of "guess the engine"
  * lived in SsoWireCommand (CHAT+DATA only), SsoUnwireCommand (via a
- * hardcoded n8n/windmill probe, back when they shared one FLOW category),
+ * hardcoded per-tool probe),
  * and MailWireCommand/MailUnwireCommand (CHAT only) — none of them covered
  * every multi-engine tool, which is exactly how a PocketBase-only `data`
  * instance ended up handed Directus's OIDC/SMTP/db-secret schema by

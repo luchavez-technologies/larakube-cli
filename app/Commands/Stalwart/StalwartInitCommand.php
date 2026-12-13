@@ -34,9 +34,6 @@ use App\Traits\VerifiesKubernetesRollout;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
-
-use function Laravel\Prompts\confirm;
-
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 abstract class StalwartInitCommand extends AbstractToolInitCommand
@@ -212,6 +209,23 @@ abstract class StalwartInitCommand extends AbstractToolInitCommand
         // recoverable via mail:check, not a broken deploy.
         $this->stalwartTrustReverseProxy($kubectl, $ns);
 
+        // Browser mail apps (the Bulwark app) call JMAP straight from another
+        // host, so Stalwart has to allow cross-origin requests. Stalwart reads
+        // this setting only at boot, so a change needs one restart; once it is
+        // on, re-running init never restarts mail for it again.
+        $corsChanged = $this->stalwartEnsurePermissiveCors($kubectl, $ns);
+        if ($corsChanged === true) {
+            $mailDeployment = ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+            $this->withSpin('Restarting Stalwart to allow browser mail apps...', fn () => Process::run(
+                "{$kubectl} rollout restart deployment/{$mailDeployment} -n {$ns}",
+            ));
+            $this->withSpin('Waiting for Stalwart to come back...', fn () => Process::timeout(190)->run(
+                "{$kubectl} rollout status deployment/{$mailDeployment} -n {$ns} --timeout=180s",
+            )->successful());
+        } elseif ($corsChanged === null) {
+            $this->laraKubeWarn('Could not turn on cross-origin requests in Stalwart, so browser mail apps such as Bulwark will fail to sign in. Re-run this command to retry.');
+        }
+
         if ($storeBootstrap !== null) {
             $this->configureStalwartAdditionalStoresForLocal($kubectl, $ns, $storeBootstrap, $resourceInstance);
         }
@@ -307,33 +321,7 @@ abstract class StalwartInitCommand extends AbstractToolInitCommand
 
         $this->registerDeployedTool(ClusterTool::STALWART, $kubectl, $host, instance: $resourceInstance, extra: ['adminEmail' => $adminEmail]);
 
-        $this->offerWebmail($env);
-
         return 0;
-    }
-
-    /**
-     * Offer to add the Bulwark webmail UI right after tool:init --tool=stalwart — the discovery
-     * hook, mirroring tool:add's offerMailWiring()/offerSsoWiring(). Opt-in and
-     * interactive-only: webmail is NOT bundled into tool:init --tool=stalwart (not every install
-     * wants a browser UI, and we don't couple the critical mail deploy to a
-     * separate tool's failure modes), this just makes it discoverable.
-     */
-    protected function offerWebmail(string $env): void
-    {
-        if ($this->option('no-interaction')) {
-            return;
-        }
-
-        if (! confirm(label: "Also deploy a browser webmail UI (Bulwark) so your team isn't limited to Apple Mail/Thunderbird?", default: false)) {
-            $this->laraKubeLine("  <fg=gray>You can add it later:</> <fg=blue>larakube tool:init --tool=bulwark {$env}</>");
-
-            return;
-        }
-
-        // tool:init --tool=bulwark resolves its own host (local → webmail.{tld}; cloud →
-        // prompt/persist) and handles the Stalwart CORS flip + restart itself.
-        $this->call('tool:init', ['--tool' => 'bulwark', 'environment' => $env]);
     }
 
     /**

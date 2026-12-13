@@ -9,7 +9,7 @@ use App\Enums\SecretKind;
  * category (`design-`, `errors-`, `support-`...) never appears in a name.
  */
 dataset('tools on the canonical naming', [
-    'resume' => [ClusterTool::RESUME, 'reactive'],
+    'matrix' => [ClusterTool::MATRIX, 'synapse'],
 ]);
 
 test('a migrated tool names its resources after the component, then the instance', function (ClusterTool $tool, string $component): void {
@@ -42,12 +42,12 @@ test('every Cluster Tool is on the canonical naming, so a new one has to choose 
 });
 
 test('a Cluster Tool manifest pack takes its names from ToolInstance', function (): void {
-    // Hand-built names are how init and remove drift apart. Pocketbase/directus/wordpress (names passed in by
-    // their init) and `external-dns` (keyed by zone group) are the only packs that do not read it.
-    $exempt = ['external-dns', 'pocketbase', 'directus', 'wordpress'];
-    $packs = ['umami', 'matrix', 'twenty', 'headlamp', 'penpot', 'ocis', 'glitchtip', 'n8n', 'windmill', 'forgejo', 'metabase', 'kutt', 'stalwart',
-        'livekit', 'grafana', 'outline', 'yopass', 'sendrec', 'resume', 'openbao', 'teable', 'documenso', 'zitadel', 'chatwoot', 'planka',
-        'kuma', 'vaultwarden', 'netbird', 'bulwark', ...$exempt];
+    // Hand-built names are how init and remove drift apart. WordPress (names passed in by its init)
+    // and `external-dns` (keyed by zone group) are the only packs that do not read it.
+    $exempt = ['external-dns', 'wordpress'];
+    $packs = ['matrix', 'stalwart',
+        'livekit', 'grafana', 'openbao', 'zitadel',
+        'netbird', ...$exempt];
 
     foreach (array_diff($packs, $exempt) as $pack) {
         $source = '';

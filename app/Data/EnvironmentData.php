@@ -147,6 +147,13 @@ class EnvironmentData extends Data
          */
         public array $ingressAnnotations = [],
         /**
+         * Path prefixes of the web app only NetBird VPN peers may reach (e.g. `/admin`), set by
+         * `vpn:wire <env> --path=`. Rendered as a second Ingress with the VPN-only Middleware.
+         *
+         * @var list<string>
+         */
+        public array $vpnOnlyPaths = [],
+        /**
          * StorageClass name for PVCs in this env. Null = cluster default
          * (snapshot-stable). Provider-specific:
          *   DOKS: "do-block-storage"

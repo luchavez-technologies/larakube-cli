@@ -678,7 +678,7 @@ spec:
         # identity that may only read objects in those buckets: no listing, no
         # writes, and every other tenant's bucket stays private.
         # Each app's own key, from the {{ \App\Services\Storage\StorageLogins::OWNER_SECRET }} Secret,
-        # may read, write and list only its own bucket.
+        # may read, write and list only its own buckets.
         - name: s3-identities
           image: {{ $spec['services']['seaweedfs']['image'] }}
           command: ["sh", "-c"]
@@ -698,7 +698,15 @@ spec:
                 BUCKET=$(basename "$ACCESS_FILE" .access)
                 echo "$BUCKET" | grep -qE '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || continue
                 [ -f "/keys/${BUCKET}.secret" ] || continue
-                APPS="${APPS}, { \"name\": \"app-${BUCKET}\", \"credentials\": [ { \"accessKey\": \"$(cat "$ACCESS_FILE")\", \"secretKey\": \"$(cat "/keys/${BUCKET}.secret")\" } ], \"actions\": [\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"List:${BUCKET}\", \"Tagging:${BUCKET}\"] }"
+                ALLOWED="\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"List:${BUCKET}\", \"Tagging:${BUCKET}\""
+                # An app with several buckets lists the others in <bucket>.buckets, one per line.
+                if [ -f "/keys/${BUCKET}.buckets" ]; then
+                  for EXTRA in $(cat "/keys/${BUCKET}.buckets"); do
+                    echo "$EXTRA" | grep -qE '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || continue
+                    ALLOWED="${ALLOWED}, \"Read:${EXTRA}\", \"Write:${EXTRA}\", \"List:${EXTRA}\", \"Tagging:${EXTRA}\""
+                  done
+                fi
+                APPS="${APPS}, { \"name\": \"app-${BUCKET}\", \"credentials\": [ { \"accessKey\": \"$(cat "$ACCESS_FILE")\", \"secretKey\": \"$(cat "/keys/${BUCKET}.secret")\" } ], \"actions\": [${ALLOWED}] }"
               done
               cat > /s3/config.json <<JSON
               {
@@ -738,7 +746,16 @@ spec:
           # (ClusterIP) by default; tenants are isolated by their own bucket.
           # The master's own admin UI (9333) always binds too — only exposed
           # via Service/Ingress when admin_host is set (see below).
-          args: ["server", "-dir=/data", "-s3", "-s3.config=/s3/config.json"]
+          {{-- Every bucket is its own collection with its own volumes. By default the volume
+               count comes from free disk divided by the volume size (15 on a 15 GB disk), and a
+               bucket's first write takes 7 of them, so a small Commons held two written buckets.
+               One volume per growth step and a higher count ceiling fix that; volumes are sparse
+               files, so the count doesn't reserve disk, and -volume.minFreeSpace still stops
+               writes before the disk fills. --}}
+          args: ["server", "-dir=/data", "-volume.max=200", "-s3", "-s3.config=/s3/config.json"]
+          env:
+            - name: WEED_MASTER_VOLUME_GROWTH_COPY_1
+              value: "1"
           ports:
             - containerPort: {{ $spec['services']['seaweedfs']['port'] }}
             - containerPort: 9333

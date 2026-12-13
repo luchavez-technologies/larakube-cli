@@ -4,6 +4,7 @@ namespace App\Apps;
 
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
 use RuntimeException;
 
 /**
@@ -21,6 +22,18 @@ final class OidcDiscovery
         }
 
         return 'https://'.trim($host, '/').$path;
+    }
+
+    /** @return list<string> */
+    public function redirectUris(string $host, AppSpec $spec): array
+    {
+        return array_map(fn (string $path): string => 'https://'.trim($host, '/').$path, $spec->oidcRedirectPaths());
+    }
+
+    /** @return list<string> */
+    public function postLogoutRedirectUris(string $host, AppSpec $spec): array
+    {
+        return array_map(fn (string $path): string => 'https://'.trim($host, '/').$path, $spec->oidcPostLogoutPaths());
     }
 
     /**

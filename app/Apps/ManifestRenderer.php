@@ -2,8 +2,14 @@
 
 namespace App\Apps;
 
+use App\Enums\DatabaseDriver;
+use App\Enums\StorageDriver;
 use App\Support\Labels;
+use App\Support\VpnPeerRanges;
+use ArrayObject;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\ExpressionEvaluator;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -12,6 +18,18 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class ManifestRenderer
 {
+    /** Kubernetes fields that are always objects, never lists. */
+    /** On pod templates that mount the defaults ConfigMap: a checksum of its data. */
+    public const string DEFAULTS_CHECKSUM_ANNOTATION = 'larakube.app/defaults-checksum';
+
+    private const array OBJECT_KEYS = [
+        'emptyDir', 'podSelector', 'namespaceSelector', 'selector', 'matchLabels', 'nodeSelector',
+        'securityContext', 'labels', 'annotations', 'data', 'stringData', 'requests', 'limits',
+    ];
+
+    /** Stands in for a `$${` (a literal `${` in the output) while placeholders are replaced. */
+    private const string LITERAL_MARK = "\0larakube-literal-dollar-brace\0";
+
     public function __construct(
         private readonly ExpressionEvaluator $evaluator = new ExpressionEvaluator,
     ) {}
@@ -22,18 +40,19 @@ final class ManifestRenderer
             throw new InvalidArgumentException("AppSpec '{$spec->slug}' requires a directory path to render manifests.");
         }
 
-        $namespace = $spec->resolveNamespace($context->guestToken);
+        $namespace = AppNamespace::for($spec, $context->guestToken);
         $stem = $spec->resourceStem($context->instance);
         $effectiveInputs = array_merge($spec->defaultInputs(), $context->inputs);
         $labels = $this->defaultLabels($spec, $context->instance);
         $annotations = $this->ingressAnnotations($spec, $context);
         $placeholders = $this->buildPlaceholderMap($spec, $context, $namespace, $stem, $effectiveInputs);
+        [$requires, $cluster] = $this->requiresFacts($spec, $context, $placeholders);
 
         $documents = [];
         $baseReal = realpath($spec->directory) ?: $spec->directory;
 
         foreach ($spec->manifestFiles() as $entry) {
-            if ($entry['when'] !== null && ! $this->evaluator->evaluate($entry['when'], $effectiveInputs, $context->cluster)) {
+            if ($entry['when'] !== null && ! $this->evaluator->evaluate($entry['when'], $effectiveInputs, $cluster, $requires)) {
                 continue;
             }
 
@@ -60,14 +79,68 @@ final class ManifestRenderer
         }
 
         $documents = $this->ensureDefaultsConfigMap($documents, $spec, $context->instance, $namespace, $labels);
-        $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations);
+        $documents = $this->stampDefaultsChecksum($documents, $spec->tokenName('defaults', $context->instance));
+        $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations, $effectiveInputs, $cluster, $requires);
+        $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
 
         $yamlParts = array_map(
-            static fn (array $doc): string => trim(Yaml::dump($doc, 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE)),
+            fn (array $doc): string => trim(Yaml::dump($this->keepEmptyMaps($doc), 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP)),
             $documents,
         );
 
         return new RenderedManifests($documents, implode("\n---\n", $yamlParts).($yamlParts !== [] ? "\n" : ''));
+    }
+
+    /**
+     * What the Commons (or an external provider) gave the app, for `when:` guards:
+     * `requires.<key>.enabled`, `.engine` and `.source`. An optional service the Commons doesn't
+     * offer has no binding, so it isn't enabled. `cluster.has_<key>` says the same for packages
+     * written before `requires.*` guards existed.
+     *
+     * @return array{0: array<string, array{enabled: bool, engine: string, source: string}>, 1: array<string, mixed>}
+     */
+    /**
+     * YAML parses `{}` and `[]` into the same empty PHP array, and the dump writes every empty array
+     * as `[]`. Kubernetes rejects `[]` where it wants an object: `emptyDir: {}` is the common case,
+     * and `podSelector: {}` means "every pod". These keys are always objects, so an empty one is
+     * written back as `{}`.
+     *
+     * @param  array<mixed>  $node
+     * @return array<mixed>
+     */
+    private function keepEmptyMaps(array $node): array
+    {
+        foreach ($node as $key => $value) {
+            if (! is_array($value)) {
+                continue;
+            }
+
+            $node[$key] = $value === [] && is_string($key) && in_array($key, self::OBJECT_KEYS, true)
+                ? new ArrayObject
+                : $this->keepEmptyMaps($value);
+        }
+
+        return $node;
+    }
+
+    private function requiresFacts(AppSpec $spec, RenderContext $context, array $placeholders): array
+    {
+        $requires = [];
+        $cluster = $context->cluster;
+
+        foreach (array_keys($spec->requires) as $key) {
+            $binding = $context->bindings[$key] ?? null;
+            $enabled = is_array($binding);
+
+            $requires[$key] = [
+                'enabled' => $enabled,
+                'engine' => $enabled ? ($placeholders["requires.{$key}.engine"] ?? '') : '',
+                'source' => $enabled ? (string) ($binding['source'] ?? 'commons') : '',
+            ];
+            $cluster['has_'.$key] ??= $enabled;
+        }
+
+        return [$requires, $cluster];
     }
 
     /**
@@ -102,7 +175,7 @@ final class ManifestRenderer
 
         $middlewares = [];
         if ($context->vpnOnly) {
-            $vpnMiddleware = $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, $spec->resolveNamespace($context->guestToken));
+            $vpnMiddleware = $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, AppNamespace::for($spec, $context->guestToken));
             if ($vpnMiddleware !== '') {
                 $middlewares[] = $vpnMiddleware;
             }
@@ -121,15 +194,33 @@ final class ManifestRenderer
 
     private function defaultVpnMiddleware(AppSpec $spec, string $instance, string $namespace): string
     {
-        $configured = $spec->wiring['vpn']['middleware_name'] ?? null;
-        $mwName = is_string($configured) && $configured !== ''
-            ? strtr($configured, [
-                '${instance}' => $instance,
-                '${name}' => $spec->resourceStem($instance),
-            ])
-            : $spec->tokenName('vpn-only', $instance);
+        return "{$namespace}-{$spec->vpnMiddlewareName($instance)}@kubernetescrd";
+    }
 
-        return "{$namespace}-{$mwName}@kubernetescrd";
+    /**
+     * A VPN-only app ships its own Middleware, so the Ingress never points at one that doesn't
+     * exist (Traefik refuses such a route) and removing the app removes it too.
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, string>  $labels
+     * @return list<array<string, mixed>>
+     */
+    private function ensureVpnMiddleware(array $documents, AppSpec $spec, RenderContext $context, string $namespace, array $labels): array
+    {
+        if (! $context->vpnOnly || $context->vpnMiddleware !== null) {
+            return $documents;
+        }
+
+        $name = $spec->vpnMiddlewareName($context->instance);
+        foreach ($documents as $doc) {
+            if (($doc['kind'] ?? null) === 'Middleware' && ($doc['metadata']['name'] ?? null) === $name) {
+                return $documents;
+            }
+        }
+
+        $documents[] = VpnPeerRanges::middleware($name, $namespace, $labels);
+
+        return $documents;
     }
 
     /**
@@ -175,11 +266,8 @@ final class ManifestRenderer
             $map["hosts.{$prefix}"] = $hostValue;
         }
 
-        foreach ($spec->hosts as $hostSpec) {
-            $prefix = (string) ($hostSpec['prefix'] ?? '');
-            if ($prefix !== '' && ! isset($map["hosts.{$prefix}"])) {
-                $map["hosts.{$prefix}"] = $context->host;
-            }
+        foreach ($spec->hostNames($context->host, $context->hosts) as $prefix => $hostValue) {
+            $map["hosts.{$prefix}"] = $hostValue;
         }
 
         foreach ($spec->components as $component) {
@@ -222,6 +310,15 @@ final class ManifestRenderer
             foreach ($resolved as $field => $val) {
                 $map["requires.{$service}.{$field}"] = $val;
             }
+
+            // Each bucket `requires.s3.buckets` declares, by name. An external binding names its
+            // own buckets under `buckets`; otherwise they are the Commons names.
+            if ((CommonsAllocator::KINDS[$service] ?? $service) === 's3') {
+                $named = (array) ($context->bindings[$service]['buckets'] ?? []);
+                foreach (array_keys($spec->s3Buckets()) as $bucket) {
+                    $map["requires.{$service}.buckets.{$bucket}"] = (string) ($named[$bucket] ?? $spec->commonsBucket($context->instance, $bucket));
+                }
+            }
         }
 
         return $map;
@@ -236,7 +333,7 @@ final class ManifestRenderer
     {
         $binding = $context->bindings[$service] ?? [];
         $source = (string) ($binding['source'] ?? $spec->requires[$service]['source'] ?? 'commons');
-        $safeDb = str_replace('-', '_', $spec->slug).($context->instance !== '' ? '_'.str_replace('-', '_', $context->instance) : '');
+        $safeDb = $spec->commonsTenant($context->instance);
 
         if ($source === 'external') {
             $defaultPort = match ($service) {
@@ -276,65 +373,114 @@ final class ManifestRenderer
                 'url' => (string) ($binding['url'] ?? $defaultUrl),
                 'internal_url' => (string) ($binding['internal_url'] ?? ($host !== '' ? "https://{$host}" : '')),
                 'public_url' => (string) ($binding['public_url'] ?? ($host !== '' ? "https://{$host}" : '')),
-                'bucket' => (string) ($binding['bucket'] ?? "{$spec->slug}-storage-{$context->instance}"),
+                'bucket' => (string) ($binding['bucket'] ?? $spec->commonsBucket($context->instance)),
                 'db_index' => (string) ($binding['db_index'] ?? '0'),
                 'region' => (string) ($binding['region'] ?? 'us-east-1'),
+                'engine' => (string) ($binding['engine'] ?? $service),
+                'index_prefix' => (string) ($binding['index_prefix'] ?? $safeDb.'_'),
+                'credentials_secret' => (string) ($binding['credentials_secret'] ?? $spec->tokenName("external-{$service}", $context->instance)),
+                'access_key_key' => (string) ($binding['access_key_key'] ?? 'AWS_ACCESS_KEY_ID'),
+                'secret_key_key' => (string) ($binding['secret_key_key'] ?? 'AWS_SECRET_ACCESS_KEY'),
             ];
         }
 
-        $commonsHost = match ($service) {
-            'postgres' => "postgres.{$context->plexNamespace}.svc.cluster.local",
-            'mysql' => "mariadb.{$context->plexNamespace}.svc.cluster.local",
-            'redis' => "redis.{$context->plexNamespace}.svc.cluster.local",
-            's3' => "seaweedfs-s3.{$context->plexNamespace}.svc.cluster.local",
-            'headless_chrome' => "browserless.{$context->plexNamespace}.svc.cluster.local",
+        $kind = CommonsAllocator::KINDS[$service] ?? $service;
+        $requirement = $spec->requires[$service] ?? [];
+        $firstEngine = (array) ($requirement['engines'] ?? ['postgres']);
+        $engine = (string) ($binding['engine'] ?? match ($kind) {
+            'database' => $service === 'database' ? (string) ($firstEngine[0] ?? 'postgres') : $service,
+            's3' => StorageDriver::SEAWEEDFS->value,
+            'search' => 'meilisearch',
+            default => $service,
+        });
+        $ns = $context->plexNamespace;
+
+        $commonsHost = match (true) {
+            $engine === 'sqlite' => '',
+            // Published packages that say `requires.mysql` were written against the Commons MariaDB.
+            $service === 'mysql' => "mariadb.{$ns}.svc.cluster.local",
+            $kind === 'database', $kind === 's3' => "{$engine}.{$ns}.svc.cluster.local",
+            $kind === 'redis' => "redis.{$ns}.svc.cluster.local",
+            $kind === 'search' => "meilisearch.{$ns}.svc.cluster.local",
             default => '',
         };
-        $commonsPort = match ($service) {
-            'postgres' => '5432',
-            'mysql' => '3306',
-            'redis' => '6379',
-            's3' => '8333',
-            'headless_chrome' => '3000',
+        $commonsPort = match (true) {
+            $engine === 'sqlite' => '',
+            $kind === 'database' => (string) (DatabaseDriver::tryFrom($engine)?->dbPort() ?? ''),
+            $kind === 'redis' => '6379',
+            $kind === 's3' => (string) (StorageDriver::tryFrom($engine)?->port() ?? ''),
+            $kind === 'search' => '7700',
             default => '',
         };
+        $ownSecret = match ($kind) {
+            'database' => $service === 'database' ? 'database' : 'credentials',
+            'redis' => 'redis',
+            's3' => 'storage',
+            'search' => 'search',
+            default => 'credentials',
+        };
+
         $host = (string) ($binding['host'] ?? $commonsHost);
         $port = (string) ($binding['port'] ?? $commonsPort);
         $database = (string) ($binding['database'] ?? $safeDb);
         $user = (string) ($binding['user'] ?? $database);
-        $secretName = (string) ($binding['password_secret_name'] ?? $spec->tokenName('credentials', $context->instance));
-        $secretKey = (string) ($binding['password_secret_key'] ?? 'db-password');
+        $credentialsSecret = (string) ($binding['credentials_secret'] ?? $spec->tokenName($ownSecret, $context->instance));
+        $secretName = (string) ($binding['password_secret_name'] ?? ($service === 'database' ? $credentialsSecret : $spec->tokenName('credentials', $context->instance)));
+        $secretKey = (string) ($binding['password_secret_key'] ?? ($service === 'database' ? 'DB_PASSWORD' : 'db-password'));
         $sslMode = (string) ($binding['ssl_mode'] ?? 'disable');
         $sslEnabled = array_key_exists('ssl_enabled', $binding) ? ((bool) $binding['ssl_enabled'] ? 'true' : 'false') : 'false';
-        $internalUrl = (string) ($binding['internal_url'] ?? ($service === 's3' ? "http://{$host}:{$port}" : ''));
+        $internalUrl = (string) ($binding['internal_url'] ?? ($kind === 's3' ? "http://{$host}:{$port}" : ''));
         $publicUrl = (string) ($binding['public_url'] ?? $internalUrl);
-        $bucket = (string) ($binding['bucket'] ?? ($context->instance !== '' ? "{$spec->slug}-storage-{$context->instance}" : "{$spec->slug}-storage"));
+        $bucket = (string) ($binding['bucket'] ?? $spec->commonsBucket($context->instance));
         $dbIndex = (string) ($binding['db_index'] ?? '0');
         $region = (string) ($binding['region'] ?? 'us-east-1');
-        $defaultUrl = match ($service) {
-            'postgres' => "postgres://{$user}@{$host}:{$port}/{$database}?sslmode={$sslMode}",
-            'mysql' => "mysql://{$user}@{$host}:{$port}/{$database}",
-            'redis' => "redis://{$host}:{$port}/{$dbIndex}",
-            's3' => $internalUrl,
+        $defaultUrl = match (true) {
+            $engine === 'sqlite' => '',
+            $kind === 'database' && $engine === 'postgres' => "postgres://{$user}@{$host}:{$port}/{$database}?sslmode={$sslMode}",
+            $kind === 'database' => "mysql://{$user}@{$host}:{$port}/{$database}",
+            $kind === 'redis' => "redis://{$host}:{$port}/{$dbIndex}",
+            $kind === 's3' => $internalUrl,
+            $kind === 'search', $kind === 'browser' => "http://{$host}:{$port}",
             default => '',
         };
 
         return [
             'host' => $host,
             'port' => $port,
+            'engine' => $engine,
             'database' => $database,
             'user' => $user,
             'password_secret_name' => $secretName,
             'password_secret_key' => $secretKey,
             'ssl_mode' => $sslMode,
             'ssl_enabled' => $sslEnabled,
+            // Never holds a password: the app's own login is in credentials_secret.
             'url' => (string) ($binding['url'] ?? $defaultUrl),
             'internal_url' => $internalUrl,
             'public_url' => $publicUrl,
             'bucket' => $bucket,
             'db_index' => $dbIndex,
             'region' => $region,
+            'index_prefix' => (string) ($binding['index_prefix'] ?? $safeDb.'_'),
+            'credentials_secret' => $credentialsSecret,
+            'access_key_key' => 'AWS_ACCESS_KEY_ID',
+            'secret_key_key' => 'AWS_SECRET_ACCESS_KEY',
         ];
+    }
+
+    /**
+     * `$${...}` is written out as a literal `${...}`, for files shipped inside a ConfigMap that use
+     * the same syntax themselves (shell, envsubst, JavaScript template strings).
+     *
+     * @param  array<string, string>  $placeholders
+     * @param  array<string, string>  $labels
+     * @param  array<string, string>  $annotations
+     */
+    private function interpolate(string $raw, array $placeholders, array $labels, array $annotations): string
+    {
+        $marked = str_replace('$${', self::LITERAL_MARK, $raw);
+
+        return str_replace(self::LITERAL_MARK, '${', $this->interpolatePlaceholders($marked, $placeholders, $labels, $annotations));
     }
 
     /**
@@ -342,7 +488,7 @@ final class ManifestRenderer
      * @param  array<string, string>  $labels
      * @param  array<string, string>  $annotations
      */
-    private function interpolate(string $raw, array $placeholders, array $labels, array $annotations): string
+    private function interpolatePlaceholders(string $raw, array $placeholders, array $labels, array $annotations): string
     {
         $withMaps = preg_replace_callback(
             '/^([ \t]*)\$\{(labels_yaml|ingress\.annotations_yaml)\}[ \t]*$/m',
@@ -549,9 +695,57 @@ final class ManifestRenderer
     }
 
     /**
+     * Pods read their environment only when they start, so a pod that mounts the defaults
+     * ConfigMap carries a checksum of it: when a new package version changes a default, the
+     * checksum changes and the rollout restarts the pods, as for any other manifest change.
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @return list<array<string, mixed>>
+     */
+    private function stampDefaultsChecksum(array $documents, string $cmName): array
+    {
+        $data = null;
+        foreach ($documents as $doc) {
+            if (($doc['kind'] ?? '') === 'ConfigMap' && ($doc['metadata']['name'] ?? '') === $cmName) {
+                $data = (array) ($doc['data'] ?? []);
+            }
+        }
+        if ($data === null) {
+            return $documents;
+        }
+
+        ksort($data);
+        $checksum = hash('sha256', (string) json_encode($data));
+
+        foreach ($documents as $i => $doc) {
+            if (! in_array($doc['kind'] ?? '', ['Deployment', 'StatefulSet', 'DaemonSet'], true)) {
+                continue;
+            }
+
+            $mounts = false;
+            foreach ([...(array) ($doc['spec']['template']['spec']['containers'] ?? []), ...(array) ($doc['spec']['template']['spec']['initContainers'] ?? [])] as $container) {
+                foreach ((array) ($container['envFrom'] ?? []) as $source) {
+                    if (($source['configMapRef']['name'] ?? null) === $cmName) {
+                        $mounts = true;
+                    }
+                }
+            }
+
+            if ($mounts) {
+                $documents[$i]['spec']['template']['metadata']['annotations'][self::DEFAULTS_CHECKSUM_ANNOTATION] = $checksum;
+            }
+        }
+
+        return $documents;
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $documents
      * @param  array<string, string>  $labels
      * @param  array<string, string>  $annotations
+     * @param  array<string, mixed>  $inputs
+     * @param  array<string, mixed>  $cluster
+     * @param  array<string, array{enabled: bool, engine: string, source: string}>  $requires
      * @return list<array<string, mixed>>
      */
     private function ensureIngresses(
@@ -562,6 +756,9 @@ final class ManifestRenderer
         string $namespace,
         array $labels,
         array $annotations,
+        array $inputs = [],
+        array $cluster = [],
+        array $requires = [],
     ): array {
         if ($spec->hosts === []) {
             return $documents;
@@ -573,26 +770,37 @@ final class ManifestRenderer
             }
         }
 
+        $hostNames = $spec->hostNames($context->host, $context->hosts);
+
         foreach ($spec->hosts as $idx => $hostDef) {
+            $when = $hostDef['when'] ?? null;
+            if (is_string($when) && $when !== '' && ! $this->evaluator->evaluate($when, $inputs, $cluster, $requires)) {
+                continue;
+            }
+
             $prefix = (string) ($hostDef['prefix'] ?? $spec->slug);
-            $hostName = $context->hosts[$prefix] ?? $context->host;
+            $hostName = $hostNames[$prefix] ?? $context->host;
             $port = (int) ($hostDef['port'] ?? 80);
             $paths = (array) ($hostDef['paths'] ?? ['/']);
             $ingressName = $idx === 0 ? $stem : "{$stem}-{$prefix}";
+            $service = is_string($hostDef['service'] ?? null) && $hostDef['service'] !== ''
+                ? $spec->resourceStem($context->instance, $hostDef['service'])
+                : $stem;
 
             $allHosts = array_values(array_unique([$hostName, ...($idx === 0 ? $context->aliasHosts : [])]));
             $rules = [];
             foreach ($allHosts as $h) {
                 $httpPaths = [];
                 foreach ($paths as $path) {
+                    // A path is "/x", or {path: /x, port: 3001} to send it to another Service port.
                     $httpPaths[] = [
-                        'path' => (string) $path,
+                        'path' => (string) (is_array($path) ? ($path['path'] ?? '/') : $path),
                         'pathType' => 'Prefix',
                         'backend' => [
                             'service' => [
-                                'name' => $stem,
+                                'name' => $service,
                                 'port' => [
-                                    'number' => $port,
+                                    'number' => is_array($path) && isset($path['port']) ? (int) $path['port'] : $port,
                                 ],
                             ],
                         ],

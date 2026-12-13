@@ -21,6 +21,7 @@
         "illuminate/http": "^13.24",
         "illuminate/validation": "^13.24",
         "illuminate/view": "^13.24",
+        "larakube/app-schema": "^0.1",
         "laravel-zero/framework": "^13.0",
         "laravel/prompts": "^0.3.16",
         "paragonie/sodium_compat": "^2.6",
@@ -84,5 +85,11 @@
     "prefer-stable": true,
     "bin": [
         "larakube"
+    ],
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/luchavez-technologies/larakube-app-schema"
+        }
     ]
 }

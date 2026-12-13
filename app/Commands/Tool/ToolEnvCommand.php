@@ -30,7 +30,7 @@ class ToolEnvCommand extends Command
 
     protected $signature = 'tool:env
         {environment=local : Environment the tool is deployed in}
-        {--tool= : The tool to read (e.g. n8n, pocketbase, wordpress)}
+        {--tool= : The tool to read (e.g. windmill, wordpress)}
         {--domain= : The host identifying which registered instance to target. Omit for the tool\'s sole instance}
         {--context= : Target a specific kube-context}
         {--reveal : Print plaintext secret values (requires secret-read access on your context)}

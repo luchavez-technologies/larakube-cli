@@ -20,7 +20,7 @@ function vpnUnwireIngressJson(string ...$hosts): string
 {
     $items = [];
     foreach ($hosts as $host) {
-        $names = App\Data\ToolInstance::forHost(ClusterTool::OUTLINE, $host);
+        $names = App\Data\ToolInstance::forHost(ClusterTool::GRAFANA, $host);
         $items[] = [
             'metadata' => [
                 'labels' => $names->labels(),
@@ -90,8 +90,8 @@ test('the shared Middleware survives while another instance still references it'
     $subject = vpnUnwireSubject(vpnUnwireIngressJson('notes.example.com', 'team.notes.example.com'));
     vpnUnwireBoot($subject);
 
-    $target = ClusterTool::OUTLINE->vpnMiddlewareTarget();
-    $subject->testUnwire(ClusterTool::OUTLINE, $target, 'kubectl', 'production', 'notes.example.com');
+    $target = ClusterTool::GRAFANA->vpnMiddlewareTarget();
+    $subject->testUnwire(ClusterTool::GRAFANA, $target, 'kubectl', 'production', 'notes.example.com');
 
     Process::assertNotRan(fn ($p) => str_contains($p->command, 'delete middleware'));
 });
@@ -100,8 +100,8 @@ test('the shared Middleware is removed once nothing references it', function ():
     $subject = vpnUnwireSubject(vpnUnwireIngressJson());
     vpnUnwireBoot($subject);
 
-    $target = ClusterTool::OUTLINE->vpnMiddlewareTarget();
-    $subject->testUnwire(ClusterTool::OUTLINE, $target, 'kubectl', 'production');
+    $target = ClusterTool::GRAFANA->vpnMiddlewareTarget();
+    $subject->testUnwire(ClusterTool::GRAFANA, $target, 'kubectl', 'production');
 
     Process::assertRan(fn ($p) => str_contains($p->command, 'delete middleware/'.$target['name']));
 });
@@ -129,8 +129,8 @@ test('secrets:wire capability is DB rotation, not the similarly-named OpenBao sy
     // HasRotatableDatabasePassword (17) is what secrets:wire acts on. Wiring
     // the predicate to the wrong one broke every --tool= that is rotatable but
     // not sync-capable, e.g. sign.
-    expect(ClusterTool::DOCUMENSO->hasSecretsWire())->toBeTrue()
-        ->and(ClusterTool::DOCUMENSO->vendor() instanceof App\Contracts\HasOpenbaoSync)->toBeFalse();
+    expect(ClusterTool::ZITADEL->hasSecretsWire())->toBeTrue()
+        ->and(ClusterTool::ZITADEL->vendor() instanceof App\Contracts\HasOpenbaoSync)->toBeFalse();
 });
 
 test('a VPN-only ingress behind a per-instance Middleware is found through its tool label', function (): void {
@@ -139,21 +139,21 @@ test('a VPN-only ingress behind a per-instance Middleware is found through its t
     $subject = vpnUnwireSubject((string) json_encode(['items' => [
         [
             'metadata' => [
-                'labels' => [App\Support\Labels::TOOL => 'outline', App\Support\Labels::INSTANCE => 'notes-example-com'],
-                'annotations' => ['traefik.ingress.kubernetes.io/router.middlewares' => 'larakube-shared-outline-vpn-only-notes-example-com@kubernetescrd'],
+                'labels' => [App\Support\Labels::TOOL => 'grafana', App\Support\Labels::INSTANCE => 'notes-example-com'],
+                'annotations' => ['traefik.ingress.kubernetes.io/router.middlewares' => 'larakube-shared-grafana-vpn-only-notes-example-com@kubernetescrd'],
             ],
             'spec' => ['rules' => [['host' => 'notes.example.com']]],
         ],
         [
             // Public: labelled, but no VPN-only Middleware.
-            'metadata' => ['labels' => [App\Support\Labels::TOOL => 'n8n'], 'annotations' => []],
-            'spec' => ['rules' => [['host' => 'flow.example.com']]],
+            'metadata' => ['labels' => [App\Support\Labels::TOOL => 'grafana'], 'annotations' => []],
+            'spec' => ['rules' => [['host' => 'jobs.example.com']]],
         ],
     ]]));
 
     $found = $subject->testVpnOnlyIngresses('kubectl');
 
     expect($found)->toHaveCount(1)
-        ->and($found[0]['tool'])->toBe(ClusterTool::OUTLINE)
+        ->and($found[0]['tool'])->toBe(ClusterTool::GRAFANA)
         ->and($found[0]['host'])->toBe('notes.example.com');
 });

@@ -2,11 +2,11 @@
 
 namespace App\Commands\App;
 
-use App\Apps\AppSchema;
-use App\Apps\AppSpec;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 use LaravelZero\Framework\Commands\Command;
 
 /**

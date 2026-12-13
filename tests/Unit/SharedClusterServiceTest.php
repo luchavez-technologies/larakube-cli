@@ -22,16 +22,6 @@ test('every shared service renders its manifest with the resolved host', functio
     foreach (SharedClusterService::cases() as $service) {
         $host = $service->hostFor('example.test');
         $params = ['host' => $host];
-        if (in_array($service, [SharedClusterService::SHEET, SharedClusterService::INSIGHTS, SharedClusterService::DRIVE, SharedClusterService::DATA])) {
-            $params = array_merge($params, [
-                'noPlex' => true,
-                'plexNamespace' => 'larakube-system',
-                'vpnOnly' => false,
-                'dbPassword' => 'secret',
-                'redisIndex' => 1,
-                's3Creds' => null,
-            ]);
-        }
 
         if (method_exists($service, 'templatePayload')) {
             $params = array_merge($params, $service->templatePayload());
@@ -47,15 +37,9 @@ test('hostFor combines the host prefix with the given cluster domain', function 
     expect(SharedClusterService::MAILPIT->hostFor('localhost'))->toBe('mailpit.localhost')
         ->and(SharedClusterService::CONSOLE->hostFor('kube'))->toBe('console.kube')
         ->and(SharedClusterService::GRAFANA->hostFor('example.com'))->toBe('grafana.example.com')
-        ->and(SharedClusterService::UPTIME_KUMA->hostFor('example.com'))->toBe('status.example.com')
-        ->and(SharedClusterService::VAULT->hostFor('example.com'))->toBe('vault.example.com')
         ->and(SharedClusterService::VPN->hostFor('example.com'))->toBe('vpn.example.com')
-        ->and(SharedClusterService::ERRORS->hostFor('example.com'))->toBe('errors.example.com')
         ->and(SharedClusterService::SECRETS->hostFor('example.com'))->toBe('secrets.example.com')
-        ->and(SharedClusterService::FORGEJO->hostFor('example.com'))->toBe('git.example.com')
-        ->and(SharedClusterService::N8N->hostFor('example.com'))->toBe('n8n.example.com')
-        ->and(SharedClusterService::WINDMILL->hostFor('example.com'))->toBe('windmill.example.com')
-        ->and(SharedClusterService::SHEET->hostFor('example.com'))->toBe('sheet.example.com')
+        ->and(SharedClusterService::GRAFANA->hostFor('example.com'))->toBe('grafana.example.com')
         // TRAEFIK_DASHBOARD's value is the manifest name, its host label is "traefik".
         ->and(SharedClusterService::TRAEFIK_DASHBOARD->hostFor('localhost'))->toBe('traefik.localhost');
 });
@@ -64,54 +48,30 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     // The only prefix-derivation convention this codebase already has
     // (ConfigData::getSharedServiceHost()'s web-host fallback,
     // ToolAliasCommand's resource-name suffix) is dash-joined — mirrored
-    // here so a second Data/Notes instance gets a host, not a collision.
+    // here so a second grafana instance gets a host, not a collision.
     // 'main' is no longer a recognized sentinel — it's just another instance
     // name now, suffixed like any other.
-    expect(SharedClusterService::DATA->hostFor('example.com', 'blog'))->toBe('data-blog.example.com')
-        ->and(SharedClusterService::DATA->hostFor('example.com', 'main'))->toBe('data-main.example.com')
-        ->and(SharedClusterService::DATA->hostFor('example.com'))->toBe('data.example.com')
-        ->and(SharedClusterService::DATA->hostFor('example.com', null))->toBe('data.example.com')
-        ->and(SharedClusterService::DATA->hostFor('example.com', ''))->toBe('data.example.com');
+    expect(SharedClusterService::GRAFANA->hostFor('example.com', 'blog'))->toBe('grafana-blog.example.com')
+        ->and(SharedClusterService::GRAFANA->hostFor('example.com', 'main'))->toBe('grafana-main.example.com')
+        ->and(SharedClusterService::GRAFANA->hostFor('example.com', null))->toBe('grafana.example.com')
+        ->and(SharedClusterService::GRAFANA->hostFor('example.com', ''))->toBe('grafana.example.com');
 
     // Already-prefixed-for-this-instance input is used verbatim, same as the
     // existing no-instance double-prefixing guard.
-    expect(SharedClusterService::DATA->hostFor('data-blog.example.com', 'blog'))->toBe('data-blog.example.com');
+    expect(SharedClusterService::GRAFANA->hostFor('grafana-blog.example.com', 'blog'))->toBe('grafana-blog.example.com');
 });
 
-test('only Grafana, Uptime Kuma, Vaultwarden, NetBird VPN, GlitchTip, OpenBao, Forgejo, n8n, Windmill, Sheet, Insights, Mail, Chat, SSO, Webmail, Notes, Drive, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
+test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Notes, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
             SharedClusterService::GRAFANA,
-            SharedClusterService::UPTIME_KUMA,
-            SharedClusterService::VAULT,
             SharedClusterService::VPN,
-            SharedClusterService::ERRORS,
             SharedClusterService::SECRETS,
-            SharedClusterService::FORGEJO,
-            SharedClusterService::N8N,
-            SharedClusterService::WINDMILL,
-            SharedClusterService::SHEET,
-            SharedClusterService::INSIGHTS,
+            SharedClusterService::GRAFANA,
             SharedClusterService::MAIL,
             SharedClusterService::CHAT,
             SharedClusterService::SSO,
-            SharedClusterService::WEBMAIL,
-            SharedClusterService::NOTES,
-            SharedClusterService::DRIVE,
-            SharedClusterService::ANALYTICS,
-            SharedClusterService::TASKS,
-            SharedClusterService::SIGN,
-            SharedClusterService::SUPPORT,
-            SharedClusterService::LINK,
-            SharedClusterService::CRM,
-            SharedClusterService::RECORD,
-            SharedClusterService::DATA,
-            SharedClusterService::DASHBOARD,
             SharedClusterService::MEET,
-            SharedClusterService::DESIGN,
-            SharedClusterService::RESUME,
-            SharedClusterService::PASTE,
-            SharedClusterService::ERPNEXT,
         ]);
 
         expect($service->isLocalOnly())->toBe($localOnly)

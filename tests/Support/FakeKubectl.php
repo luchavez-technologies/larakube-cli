@@ -3,6 +3,7 @@
 namespace Tests\Support;
 
 use App\Data\ResourceRef;
+use Closure;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
 use Symfony\Component\Yaml\Yaml;
@@ -29,6 +30,9 @@ final class FakeKubectl
 
     /** @var list<list<string>> every argument list received */
     private array $calls = [];
+
+    /** @var (Closure(list<string>, ?string): string)|null what `exec` prints, from its command and stdin */
+    private ?Closure $execReply = null;
 
     public static function install(): self
     {
@@ -68,6 +72,14 @@ final class FakeKubectl
     public function deleted(): array
     {
         return $this->deleted;
+    }
+
+    /** @param  Closure(list<string>, ?string): string  $reply */
+    public function onExec(Closure $reply): self
+    {
+        $this->execReply = $reply;
+
+        return $this;
     }
 
     /** @return list<array{namespace: string, target: string, command: list<string>, stdin: ?string}> */
@@ -233,10 +245,11 @@ final class FakeKubectl
             });
         }
 
-        // `get KIND -n NS [-l k=v] -o json`
+        // `get KIND -n NS [-l k=v] -o json`, or every namespace with `--all-namespaces` / `-A`
         $selector = $this->option($args, '-l');
-        $items = array_values(array_filter($this->objects, function (array $object) use ($target, $namespace, $selector): bool {
-            if (strtolower($object['kind']) !== strtolower($target) || $object['metadata']['namespace'] !== $namespace) {
+        $allNamespaces = in_array('--all-namespaces', $args, true) || in_array('-A', $args, true);
+        $items = array_values(array_filter($this->objects, function (array $object) use ($target, $namespace, $selector, $allNamespaces): bool {
+            if (strtolower($object['kind']) !== strtolower($target) || (! $allNamespaces && $object['metadata']['namespace'] !== $namespace)) {
                 return false;
             }
 
@@ -267,7 +280,9 @@ final class FakeKubectl
             'stdin' => $stdin,
         ];
 
-        return Process::result(output: '');
+        $command = $separator === false ? [] : array_values(array_slice($args, $separator + 1));
+
+        return Process::result(output: $this->execReply !== null ? ($this->execReply)($command, $stdin) : '');
     }
 
     /** @param  list<string>  $args */

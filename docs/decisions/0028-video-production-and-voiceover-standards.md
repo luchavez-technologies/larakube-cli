@@ -61,6 +61,6 @@ All video remasters and production tutorials in OpenScreen must strictly adhere 
 
 ## Consequences
 
-- Zero regression in audio clarity, pacing, or mobile readability across future video releases (n8n, PocketBase, WordPress, etc.).
+- Zero regression in audio clarity, pacing, or mobile readability across future video releases (PocketBase, WordPress, etc.).
 - Complete reproducibility across OpenScreen project remasters.
 - Fast, deterministic voiceover synthesis without repeated trial-and-error re-takes.

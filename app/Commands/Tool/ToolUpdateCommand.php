@@ -33,7 +33,7 @@ class ToolUpdateCommand extends Command
     protected $signature = 'tool:update
         {environment? : The environment the tools run in}
         {--context= : Target a specific kube-context}
-        {--tool=    : The tool to update (e.g. n8n)}
+        {--tool=    : The tool to update (e.g. windmill)}
         {--domain=  : With --tool, the instance\'s host, when the tool has several}
         {--all      : Update every tool that tool:outdated lists, except paused ones}
         {--dry-run  : Print each tool:init this would run, and run nothing}

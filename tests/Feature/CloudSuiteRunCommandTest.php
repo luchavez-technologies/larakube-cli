@@ -35,7 +35,6 @@ test('cloud:suite:run rejects unlisted suites and actions', function (string $su
     Process::assertNothingRan();
 })->with([
     'unknown suite' => ['billing', 'status'],
-    'unknown drive action' => ['drive', 'wipe'],
     'unknown backups action' => ['backups', 'nuke'],
     'unknown mail action' => ['mail', 'wipe'],
     'unknown sso action' => ['sso', 'nuke'],
@@ -47,156 +46,13 @@ test('cloud:suite:run requires a kubeconfig', function (): void {
     Process::fake();
 
     expect(Artisan::call('cloud:suite:run', [
-        'suite' => 'drive',
+        'suite' => 'backups',
         '--action' => 'status',
         '--json' => true,
     ]))->toBe(1)
         ->and(cloudSuiteResult(Artisan::output())['error'])->toContain('kubeconfig');
 
     Process::assertNothingRan();
-});
-
-test('drive status collects non-secret snapshot and extensions', function (): void {
-    $directory = TemporaryDirectory::make();
-    Process::preventStrayProcesses();
-    Process::fake([
-        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
-        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
-    ]);
-
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
-        protected $signature = 'ocis:show {environment=local} {--context=} {--domain=} {--json}';
-
-        public function handle(): int
-        {
-            $this->line((string) json_encode([
-                'tool' => 'ocis',
-                'installed' => true,
-                'host' => 'drive.example.com',
-                'url' => 'https://drive.example.com',
-                'components' => [
-                    ['key' => 'ocis', 'deployment' => 'drive-ocis', 'role' => 'app', 'deployed' => true, 'ready' => true, 'replicas' => '1/1'],
-                    ['key' => 'code', 'deployment' => 'drive-code', 'role' => 'office', 'deployed' => true, 'ready' => true, 'replicas' => '1/1'],
-                ],
-                'credentials' => ['adminPassword' => 'must-never-leak'],
-            ]));
-
-            return 0;
-        }
-    });
-
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
-        protected $signature = 'drive:ext:show {environment=local} {--context=} {--json}';
-
-        public function handle(): int
-        {
-            $this->line((string) json_encode([
-                'success' => true,
-                'extensions' => [
-                    ['id' => 'com.github.lukashirt.excalidraw', 'name' => 'Excalidraw', 'version' => 'v0.1.0', 'installed' => true],
-                ],
-            ]));
-
-            return 0;
-        }
-    });
-
-    $exit = Artisan::call('cloud:suite:run', [
-        'suite' => 'drive',
-        '--action' => 'status',
-        '--kubeconfig' => cloudSuiteKubeconfig($directory),
-        '--json' => true,
-    ]);
-
-    $result = cloudSuiteResult(Artisan::output());
-
-    expect($exit)->toBe(0)
-        ->and($result['success'])->toBeTrue()
-        ->and($result['snapshot']['installed'])->toBeTrue()
-        ->and($result['snapshot']['host'])->toBe('drive.example.com')
-        ->and($result['snapshot']['office']['url'])->toBe('https://office.drive.example.com')
-        ->and($result['snapshot']['extensions'][0]['id'])->toBe('com.github.lukashirt.excalidraw')
-        ->and(json_encode($result['snapshot']))->not->toContain('must-never-leak');
-});
-
-test('drive ext-add validates extension id and runs subcommand', function (): void {
-    $directory = TemporaryDirectory::make();
-    Process::preventStrayProcesses();
-    Process::fake([
-        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
-        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
-    ]);
-
-    $badPayload = $directory->path('bad.json');
-    file_put_contents($badPayload, json_encode(['id' => 'bad; rm -rf /']));
-
-    expect(Artisan::call('cloud:suite:run', [
-        'suite' => 'drive',
-        '--action' => 'ext-add',
-        '--kubeconfig' => cloudSuiteKubeconfig($directory),
-        '--payload-file' => $badPayload,
-        '--json' => true,
-    ]))->toBe(1)
-        ->and(cloudSuiteResult(Artisan::output())['error'])->toContain('extension ID');
-
-    $added = [];
-    app(Kernel::class)->registerCommand(new class($added) extends Command
-    {
-        protected $signature = 'drive:ext:add {environment=local} {--context=} {--extension=}';
-
-        /** @param array<int, string> $added */
-        public function __construct(private array &$added)
-        {
-            parent::__construct();
-        }
-
-        public function handle(): int
-        {
-            $this->added[] = (string) $this->option('extension');
-
-            return 0;
-        }
-    });
-
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
-        protected $signature = 'ocis:show {environment=local} {--context=} {--domain=} {--json}';
-
-        public function handle(): int
-        {
-            $this->line((string) json_encode(['installed' => true, 'host' => 'drive.example.com', 'url' => 'https://drive.example.com', 'components' => []]));
-
-            return 0;
-        }
-    });
-
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
-        protected $signature = 'drive:ext:show {environment=local} {--context=} {--json}';
-
-        public function handle(): int
-        {
-            $this->line((string) json_encode(['success' => true, 'extensions' => []]));
-
-            return 0;
-        }
-    });
-
-    $goodPayload = $directory->path('good.json');
-    file_put_contents($goodPayload, json_encode(['id' => 'web-app-draw-io']));
-
-    $exit = Artisan::call('cloud:suite:run', [
-        'suite' => 'drive',
-        '--action' => 'ext-add',
-        '--kubeconfig' => cloudSuiteKubeconfig($directory),
-        '--payload-file' => $goodPayload,
-        '--json' => true,
-    ]);
-
-    expect($exit)->toBe(0)
-        ->and($added)->toBe(['web-app-draw-io']);
 });
 
 test('backups init scopes secret env vars, captures recovery passphrase into credentials, and restores env', function (): void {
@@ -428,7 +284,9 @@ test('mail status strips adminPassword and mail create-account masks password fr
     $logText = implode("\n", $lines);
     $createResult = (array) json_decode($jsonLine, true);
 
-    expect($createExit)->toBe(0)
+    // A failure names the command's own error and output, instead of an undefined 'credentials' key.
+    expect($createResult)->toHaveKey('credentials', message: 'cloud:suite:run output: '.$rawCreateOutput)
+        ->and($createExit)->toBe(0)
         ->and($createResult['credentials']['kind'])->toBe('mailbox_created')
         ->and($createResult['credentials']['email'])->toBe('bob@example.com')
         ->and(strlen((string) $createResult['credentials']['password']))->toBeGreaterThanOrEqual(20)
@@ -453,8 +311,8 @@ test('sso status and create-user capture generated password and prune/delete-org
                 'success' => true,
                 'installed' => true,
                 'org' => 'example.com',
-                'wiredTools' => [['tool' => 'Drive', 'slug' => 'ocis', 'instance' => '', 'host' => 'drive.example.com', 'wired' => true]],
-                'grants' => [['email' => 'alice@example.com', 'tool' => 'Drive', 'slug' => 'ocis', 'role' => 'ocisAdmin', 'project' => 'drive']],
+                'wiredTools' => [['tool' => 'Grafana', 'slug' => 'grafana', 'instance' => '', 'host' => 'monitor.example.com', 'wired' => true]],
+                'grants' => [['email' => 'alice@example.com', 'tool' => 'Grafana', 'slug' => 'grafana', 'role' => 'grafana-admin', 'project' => 'grafana-monitor-example-com']],
                 'orgs' => [['name' => 'partner.example', 'orgId' => '123', 'domainVerified' => true]],
                 'orphanedProjects' => [],
             ]));
@@ -630,11 +488,11 @@ test('cloud:suite:run accepts an empty JSON object payload file and rejects a JS
 
     app(Kernel::class)->registerCommand(new class extends Command
     {
-        protected $signature = 'ocis:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'backup:status {environment=local} {--context=} {--json}';
 
         public function handle(): int
         {
-            $this->line((string) json_encode(['installed' => false, 'components' => []]));
+            $this->line((string) json_encode(['success' => true, 'configured' => false]));
 
             return 0;
         }
@@ -646,7 +504,7 @@ test('cloud:suite:run accepts an empty JSON object payload file and rejects a JS
     file_put_contents($emptyObject, '{}');
 
     expect(Artisan::call('cloud:suite:run', [
-        'suite' => 'drive',
+        'suite' => 'backups',
         '--action' => 'status',
         '--kubeconfig' => $kubeconfig,
         '--payload-file' => $emptyObject,
@@ -657,7 +515,7 @@ test('cloud:suite:run accepts an empty JSON object payload file and rejects a JS
     file_put_contents($jsonArray, '[]');
 
     expect(Artisan::call('cloud:suite:run', [
-        'suite' => 'drive',
+        'suite' => 'backups',
         '--action' => 'status',
         '--kubeconfig' => $kubeconfig,
         '--payload-file' => $jsonArray,

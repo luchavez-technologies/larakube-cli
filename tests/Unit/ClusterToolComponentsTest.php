@@ -6,8 +6,7 @@ use App\Enums\ClusterToolComponentRole;
 
 /**
  * Pins the component representation introduced to formalize compound-tool
- * topology (Forgejo server+runner, Matrix synapse+cinny+coturn+bundled-db,
- * Penpot backend+frontend+exporter), which used to live only as a hand-copied
+ * topology (Matrix synapse+element+coturn+bundled-db), which used to live only as a hand-copied
  * `kubectl delete` string in each {Tool}RemoveCommand — independent of, and
  * liable to drift from, the Blade manifest that actually deploys them.
  */
@@ -34,16 +33,10 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // is excluded for the OPPOSITE reason — see its own dedicated test:
     // chat-synapse never gains an instance suffix, even when one is given.
     $expected = [
-        'umami' => 'umami', 'twenty' => 'twenty',
-        'ocis' => 'ocis', 'glitchtip' => 'glitchtip',
-        'n8n' => 'n8n', 'metabase' => 'metabase',
-        'kutt' => 'kutt', 'stalwart' => 'stalwart', 'grafana' => 'grafana',
-        'outline' => 'outline', 'vaultwarden' => 'vaultwarden', 'sendrec' => 'sendrec',
-        'openbao' => 'openbao', 'teable' => 'teable', 'documenso' => 'documenso',
-        'zitadel' => 'zitadel', 'chatwoot' => 'chatwoot', 'planka' => 'planka',
-        'kuma' => 'kuma', 'bulwark' => 'bulwark',
-        'external-dns' => 'external-dns', 'headlamp' => 'headlamp', 'livekit' => 'livekit',
-        'penpot' => 'penpot-backend',
+        'stalwart' => 'stalwart', 'grafana' => 'grafana',
+        'openbao' => 'openbao',
+        'zitadel' => 'zitadel',
+        'external-dns' => 'external-dns', 'livekit' => 'livekit',
     ];
 
     foreach ($expected as $value => $deployment) {
@@ -56,16 +49,7 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // {category}-{component}-{instance} like every other tool.
     expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird')
         ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com')
-        ->and(ClusterTool::POCKETBASE->deploymentName())->toBe('pocketbase')
-        ->and(ClusterTool::DIRECTUS->deploymentName())->toBe('directus');
-});
-
-test('GIT always requires a real instance — there is no bare/default deployment name', function (): void {
-    openBaoRegistered();
-    // Unlike every other tool, GIT's server component was rebuilt with the
-    // Postgres/OpenBao rename (2026-08-23) to have zero bare-name fallback:
-    // the instance is always the host-derived slug, never null/''.
-    expect(ClusterTool::FORGEJO->deploymentName('git-luchtech-dev'))->toBe('forgejo-git-luchtech-dev');
+        ->and(ClusterTool::GRAFANA->deploymentName())->toBe('grafana');
 });
 
 test('MATRIX names every component per instance, with the product as the stem', function (): void {
@@ -100,43 +84,10 @@ test('MATRIX names every component per instance, with the product as the stem', 
         ->and($synapseResources)->toContain('synapse-media-prune-chat-luchtech-dev');
 });
 
-test('MATRIX/FORGEJO/PENPOT component lists match today\'s hand-written Blade/teardown deployment names exactly', function (): void {
+test('MATRIX component lists match today\'s hand-written Blade/teardown deployment names exactly', function (): void {
     openBaoRegistered();
     $chatDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::MATRIX->components());
     expect($chatDeployments)->toBe(['synapse', 'element-web', 'coturn', 'synapse-db', 'mas', 'mas-db', 'element-admin']);
-
-    $gitDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::FORGEJO->components('git-luchtech-dev'));
-    expect($gitDeployments)->toBe(['forgejo-git-luchtech-dev', 'forgejo-runner-git-luchtech-dev']);
-
-    $designDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::PENPOT->components());
-    expect($designDeployments)->toBe(['penpot-backend', 'penpot-frontend', 'penpot-exporter']);
-});
-
-test('only DESIGN\'s frontend, ERRORS\' worker, and CRM\'s worker components share the primary\'s wiring secret', function (): void {
-    openBaoRegistered();
-    foreach (ClusterTool::cases() as $tool) {
-        $shared = array_values(array_filter($tool->components(), fn ($c) => $c->sharesPrimarySecret));
-
-        if ($tool === ClusterTool::PENPOT) {
-            expect($shared)->toHaveCount(1)
-                ->and($shared[0]->deployment)->toBe('penpot-frontend');
-        } elseif ($tool === ClusterTool::GLITCHTIP) {
-            expect($shared)->toHaveCount(1)
-                ->and($shared[0]->deployment)->toBe('glitchtip-worker');
-        } elseif ($tool === ClusterTool::TWENTY || $tool === ClusterTool::TWENTY) {
-            expect($shared)->toHaveCount(1)
-                ->and($shared[0]->deployment)->toBe('twenty-worker');
-        } else {
-            expect($shared)->toBeEmpty();
-        }
-    }
-
-    expect(ClusterTool::PENPOT->alsoPatchDeployments())->toBe(['penpot-frontend'])
-        ->and(ClusterTool::PENPOT->alsoPatchDeployments())->toBe(['penpot-frontend'])
-        ->and(ClusterTool::GLITCHTIP->alsoPatchDeployments())->toBe(['glitchtip-worker'])
-        ->and(ClusterTool::GLITCHTIP->alsoPatchDeployments())->toBe(['glitchtip-worker'])
-        ->and(ClusterTool::TWENTY->alsoPatchDeployments())->toBe(['twenty-worker'])
-        ->and(ClusterTool::TWENTY->alsoPatchDeployments())->toBe(['twenty-worker']);
 });
 
 test('backupVolume is only true for the components InteractsWithBackup already covers today', function (): void {
@@ -147,11 +98,6 @@ test('backupVolume is only true for the components InteractsWithBackup already c
     $expected = [
         'openbao' => ['app' => ['/openbao']],
         'openbao' => ['app' => ['/openbao']],
-        'git' => ['server' => ['/data']],
-        'forgejo' => ['server' => ['/data']],
-        'ocis' => ['app' => ['/var/lib/ocis']],
-        'ocis' => ['app' => ['/var/lib/ocis']],
-        'vaultwarden' => ['app' => ['/data']],
         'stalwart' => ['app' => ['/var/lib/stalwart']],
         'stalwart' => ['app' => ['/var/lib/stalwart']],
         'chat' => ['synapse' => ['/data/chat.luchtech.dev.signing.key']],

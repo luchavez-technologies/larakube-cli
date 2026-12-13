@@ -8,6 +8,8 @@ use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\SharedClusterService;
 use App\Services\Kubectl;
+use App\Support\Labels;
+use Illuminate\Support\Facades\Process;
 
 /**
  * Helpers for the Stalwart mail server tool.
@@ -42,6 +44,20 @@ trait InteractsWithMail
     }
 
     /**
+     * The address of the Bulwark webmail app when one is installed next to
+     * Stalwart, else null. It ships from Cloud as an app package, so it is
+     * found by its tool label rather than through a built-in tool.
+     */
+    protected function webmailUrl(string $kubectl, string $ns): ?string
+    {
+        $host = trim(Process::run(
+            "{$kubectl} get ingress -n {$ns} -l ".Labels::TOOL."=bulwark -o jsonpath='{.items[0].spec.rules[0].host}' --ignore-not-found",
+        )->output());
+
+        return $host !== '' ? "https://{$host}" : null;
+    }
+
+    /**
      * Stalwart Deployment present? Found by its identity label, which avoids
      * every caller needing to resolve the instance before it can even find the
      * pod (the Deployment is named per instance).
@@ -50,7 +66,7 @@ trait InteractsWithMail
     {
         $k = Kubectl::fromPrefix($kubectl);
 
-        return $k->hasDeploymentLabelled($ns, \App\Support\Labels::toolSelector(ClusterTool::STALWART));
+        return $k->hasDeploymentLabelled($ns, Labels::toolSelector(ClusterTool::STALWART));
     }
 
     /**

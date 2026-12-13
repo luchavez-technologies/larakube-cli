@@ -221,3 +221,17 @@ test('a Commons Postgres on plain Postgres 17 moves to the pgvector image, and n
     'a custom image' => ['registry.example.com/team/postgres:17', 'registry.example.com/team/postgres:17'],
     'already pgvector' => ['pgvector/pgvector:0.8.0-pg17', 'pgvector/pgvector:0.8.0-pg17'],
 ]);
+
+test('the Commons SeaweedFS grows one volume per bucket and allows enough volumes for many buckets', function (): void {
+    $spec = plexSpec()->normalizeCommonsSpec(['services' => ['seaweedfs' => ['enabled' => true]]]);
+    $yaml = view('k8s.plex.commons', [
+        'spec' => $spec,
+        'specJsonIndented' => '',
+        'isLocal' => true,
+        'withMonitoring' => false,
+    ])->render();
+
+    expect($yaml)
+        ->toContain('"-volume.max=200"')
+        ->toContain("- name: WEED_MASTER_VOLUME_GROWTH_COPY_1\n              value: \"1\"");
+});

@@ -2,6 +2,9 @@
 
 namespace App\Commands\Mail;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
@@ -15,7 +18,6 @@ use App\Traits\InteractsWithToolRegistry;
 use App\Traits\InteractsWithZitadelApi;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PicksRegisteredTool;
-use App\Traits\ReconcilesPenpotFlags;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\ResolvesToolEngine;
 use App\Traits\StreamsProcessOutput;
@@ -26,15 +28,16 @@ use function Laravel\Prompts\password;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 
 class MailWireCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ReconcilesPenpotFlags, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, StreamsProcessOutput, SyncsClusterSecrets;
+    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, StreamsProcessOutput, SyncsClusterSecrets;
 
     protected $signature = 'mail:wire
         {environment=local : Environment whose mail server to target}
         {--tool= : The tool to wire to Stalwart}
-        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance. Ignored with --all}
         {--all          : Wire every installed SMTP-capable tool}
         {--context=     : Target a specific kube-context}
@@ -43,7 +46,7 @@ class MailWireCommand extends Command
         {--forget       : Delete the cached sender credentials and exit}
         {--force        : Skip confirmation prompt}';
 
-    protected $description = 'Point a tool (n8n, …) at the Stalwart mail server for outbound email';
+    protected $description = 'Point a tool (Windmill, …) at the Stalwart mail server for outbound email';
 
     /** Host of the instance the picker resolved, when no --instance/--domain was given. */
     protected ?string $pickedHost = null;
@@ -112,8 +115,11 @@ class MailWireCommand extends Command
         $wired = [];
 
         foreach ($targets as $tool) {
-            if ($this->wireTool($kubectl, $tool, $endpoint, $sender, $appPassword, $env)) {
-                $wired[] = $tool->getLabel();
+            $ok = $tool instanceof InstalledApp
+                ? $this->wireDataApp($kubectl, $tool, $endpoint, $sender, $appPassword)
+                : $this->wireTool($kubectl, $tool, $endpoint, $sender, $appPassword, $env);
+            if ($ok) {
+                $wired[] = $tool instanceof InstalledApp ? $tool->label() : $tool->getLabel();
             }
         }
 
@@ -133,12 +139,37 @@ class MailWireCommand extends Command
     }
 
     /**
-     * SMTP-capable tools (smtpEnv() !== null or SSO) whose Deployment is installed.
+     * SMTP-capable tools (smtpEnv() !== null or SSO) whose Deployment is installed, and installed
+     * data apps whose package declares `wiring.smtp`.
      *
-     * @return array<int, ClusterTool>
+     * @return array<int, ClusterTool|InstalledApp>
      */
     protected function resolveTargets(string $kubectl): array
     {
+        $dataApps = app(InstalledDataApps::class);
+        $slug = $this->option('tool');
+        if (! $this->option('all') && is_string($slug) && $slug !== '' && ClusterTool::tryFrom($slug) === null) {
+            try {
+                $app = $dataApps->find($kubectl, $slug, (string) ($this->option('domain') ?: ''));
+            } catch (RuntimeException $e) {
+                $this->laraKubeError($e->getMessage());
+
+                return [];
+            }
+            if ($app === null) {
+                $this->laraKubeError("Unknown tool '{$slug}': no built-in tool or installed app has that name.");
+
+                return [];
+            }
+            if (! isset($app->appSpec()?->wiring['smtp'])) {
+                $this->laraKubeError("{$app->label()} has no SMTP settings to wire.");
+
+                return [];
+            }
+
+            return [$app];
+        }
+
         $capable = array_filter(
             ClusterTool::cases(),
             fn (ClusterTool $t) => $t->smtpEnv() !== null || $t === ClusterTool::ZITADEL,
@@ -150,7 +181,7 @@ class MailWireCommand extends Command
         ));
 
         if ($this->option('all')) {
-            return $installed;
+            return [...$installed, ...$dataApps->withWiring($kubectl, 'smtp')];
         }
 
         $slug = $this->option('tool');
@@ -201,6 +232,34 @@ class MailWireCommand extends Command
         $this->pickedHost = $picked[1];
 
         return [$picked[0]];
+    }
+
+    /**
+     * A data app gets the sender through its package's `wiring.smtp`, which names the env keys;
+     * the app's own Secret holds them and every component restarts.
+     *
+     * @param  array{host: string, port: string}  $endpoint
+     */
+    protected function wireDataApp(string $kubectl, InstalledApp $app, array $endpoint, string $sender, string $appPassword): bool
+    {
+        $spec = $app->appSpec();
+        if ($spec === null) {
+            return false;
+        }
+
+        $ok = false;
+        $this->withSpin("Wiring {$app->label()}...", function () use ($kubectl, $app, $spec, $endpoint, $sender, $appPassword, &$ok): void {
+            app(AppLifecycleManager::class)->wireSmtp(
+                Kubectl::fromPrefix($kubectl),
+                $spec,
+                $app->instance(),
+                $app->namespace(),
+                ['host' => $endpoint['host'], 'port' => $endpoint['port'], 'user' => $sender, 'password' => $appPassword, 'from' => $sender],
+            );
+            $ok = true;
+        });
+
+        return $ok;
     }
 
     /**
@@ -374,32 +433,7 @@ class MailWireCommand extends Command
             $logical['host'] = $endpoint['host'].':'.$endpoint['port'];
         }
 
-        // GlitchTip consumes one composed django-environ URL (EMAIL_URL), not
-        // per-host/port/user vars. Stalwart talks implicit TLS on 465, hence
-        // smtp+ssl://, and the credentials must be percent-encoded (the
-        // sender is an email address — an unencoded @ would break the URL).
-        if ($tool === ClusterTool::GLITCHTIP) {
-            $logical['email_url'] = 'smtp+ssl://'.rawurlencode($logical['user']).':'.rawurlencode($logical['password']).'@'.$logical['host'].':'.$logical['port'];
-        }
-
         $staticVars = $schema['static'] ?? [];
-        $isPenpot = str_starts_with($deployment, 'penpot-backend');
-        // Instance suffix (e.g. '-penpot-luchtech-dev', or '' for the bare
-        // legacy name) — derived from the deployment name so the oidc secret
-        // and frontend deployment names below always match the same instance
-        // $schema['secret']/$deployment already resolved to.
-        $penpotSuffix = $isPenpot ? substr($deployment, strlen('penpot-backend')) : '';
-
-        // PENPOT_FLAGS is reconciled from scratch by ReconcilesPenpotFlags,
-        // not carried through the generic static-var plumbing below — see
-        // docs/decisions/0013-design-init-idempotent-flags.md. Computed
-        // AFTER the secret is (re)written below, not here — see the matching
-        // comment in SsoWireCommand::applyToolEnv() (confirmed live
-        // 2026-08-17, Design) for why computing it before the write is wrong.
-        if ($isPenpot) {
-            unset($staticVars['PENPOT_FLAGS']);
-        }
-
         $data = $staticVars;
         foreach ($schema['vars'] as $key => $envName) {
             if (isset($logical[$key])) {
@@ -412,7 +446,7 @@ class MailWireCommand extends Command
         $ok = true;
         $label = $engine ? "{$tool->getLabel()} ({$engine})" : $tool->getLabel();
         $labels = $schema['labels'] ?? [];
-        $this->withSpin("Wiring {$label}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, $isPenpot, $penpotSuffix, &$ok): void {
+        $this->withSpin("Wiring {$label}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, &$ok): void {
             Kubectl::fromPrefix($kubectl)->putSecret($ns, $secret, $data, $labels);
 
             $set = Process::run("{$kubectl} set env deployment/{$deployment} --from=secret/{$secret} -n {$ns}");
@@ -429,15 +463,9 @@ class MailWireCommand extends Command
                 $this->forceExternalSecretReconcile($kubectl, $ns, $secret);
             }
 
-            if ($ok && $isPenpot) {
-                $penpotFlags = $this->resolveDesignPenpotFlags($kubectl, $ns, "penpot-backend-oidc{$penpotSuffix}", $secret, null, $deployment);
-                $this->applyDesignPenpotFlags($kubectl, $ns, "penpot-backend-oidc{$penpotSuffix}", $penpotFlags, $deployment, "penpot-frontend{$penpotSuffix}");
-            }
-
             // Secondary components that share the PRIMARY's wiring secret
             // (e.g. GlitchTip's worker, which sends the alert emails) get
-            // the same envFrom + restart — the general form of Penpot's
-            // frontend needing the same OIDC client as its backend.
+            // the same envFrom + restart.
             foreach ($schema['also_patch'] ?? [] as $secondaryDeployment) {
                 if (! $ok) {
                     break;

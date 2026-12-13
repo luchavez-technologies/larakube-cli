@@ -12,7 +12,7 @@ test('tool:catalog paginates official cluster tools with metadata and compatibil
         ->and($payload['data'])->toHaveCount(5)
         ->and($payload['meta']['current_page'])->toBe(1)
         ->and($payload['meta']['per_page'])->toBe(5)
-        ->and($payload['meta']['total'])->toBeGreaterThan(15);
+        ->and($payload['meta']['total'])->toBeGreaterThan(5);
 
     $first = $payload['data'][0];
     expect($first)->toHaveKeys([
@@ -24,26 +24,26 @@ test('tool:catalog paginates official cluster tools with metadata and compatibil
 });
 
 test('tool:catalog filters by query and category', function (): void {
-    $exit = Artisan::call('tool:catalog --q=n8n --json');
+    $exit = Artisan::call('tool:catalog --q=grafana --json');
     expect($exit)->toBe(0);
 
     $payload = json_decode(Artisan::output(), true);
     $slugs = array_column($payload['data'], 'tool');
 
-    expect($slugs)->toContain('n8n');
+    expect($slugs)->toContain('grafana');
 
-    $n8n = collect($payload['data'])->firstWhere('tool', 'n8n');
-    expect($n8n['supportsNoPlex'])->toBeTrue()
-        ->and($n8n['commonsCapabilities']['plexDatabases'])->toBe(['postgresql'])
-        ->and($n8n['commonsCapabilities']['supportsSqlite'])->toBeTrue();
+    $grafana = collect($payload['data'])->firstWhere('tool', 'grafana');
+    expect($grafana['supportsNoPlex'])->toBeTrue()
+        ->and($grafana['commonsCapabilities']['plexDatabases'])->toBe(['postgresql', 'mysql'])
+        ->and($grafana['commonsCapabilities']['supportsSqlite'])->toBeTrue();
 
-    $catExit = Artisan::call('tool:catalog --category=database --json');
+    $catExit = Artisan::call('tool:catalog --category=communication --json');
     expect($catExit)->toBe(0);
 
     $catPayload = json_decode(Artisan::output(), true);
     expect($catPayload['data'])->not->toBeEmpty();
     foreach ($catPayload['data'] as $row) {
-        expect($row['categories'])->toContain('database');
+        expect($row['categories'])->toContain('communication');
     }
 });
 
@@ -99,15 +99,4 @@ test('tool:catalog merges cached community marketplace submissions and supports 
         }
         File::deleteDirectory($tempHome);
     }
-});
-
-test('tool:catalog tells a GUI which extra panels a tool has, by id', function (): void {
-    Artisan::call('tool:catalog --q=supabase --json');
-    $supabase = collect(json_decode(Artisan::output(), true)['data'])->firstWhere('tool', 'supabase');
-
-    Artisan::call('tool:catalog --q=n8n --json');
-    $n8n = collect(json_decode(Artisan::output(), true)['data'])->firstWhere('tool', 'n8n');
-
-    expect($supabase['panels'])->toBe(['edge-functions', 'mcp'])
-        ->and($n8n['panels'])->toBe([]);
 });

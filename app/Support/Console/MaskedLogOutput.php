@@ -13,7 +13,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 final class MaskedLogOutput extends BufferedOutput
 {
-    private const CREDENTIAL = '/pass(word|phrase)?\b|secret|token|api[ _-]?key|private[ _-]?key|credential|\blogin\b/i';
+    private const CREDENTIAL = '/\bpass(word|phrase)?\b|secret|token|api[ _-]?key|private[ _-]?key|credential|\blogin\b/i';
 
     /** @var list<string> */
     private array $secrets = [];
@@ -77,9 +77,9 @@ final class MaskedLogOutput extends BufferedOutput
             // The value starts at the first colon after the credential word. When the text in
             // between is a sentence or a command (prose mentioning Secrets, then `tool:resume`),
             // that colon isn't a label's.
-            $colon = strpos($plain, ':', $match[0][1]);
+            $colon = self::labelColon($plain, $match[0][1]);
             if ($colon === false) {
-                $colon = strpos($plain, ':');
+                $colon = self::labelColon($plain, 0);
                 if ($colon === false) {
                     continue;
                 }
@@ -107,5 +107,18 @@ final class MaskedLogOutput extends BufferedOutput
         $masked = $this->mask($message);
         parent::doWrite($masked, $newline);
         $this->log->write($masked, $newline, OutputInterface::OUTPUT_RAW);
+    }
+
+    /** The first colon from $offset that ends a label: a URL's `https:` isn't one. */
+    private static function labelColon(string $line, int $offset): int|false
+    {
+        while (($colon = strpos($line, ':', $offset)) !== false) {
+            if (substr($line, $colon + 1, 2) !== '//') {
+                return $colon;
+            }
+            $offset = $colon + 1;
+        }
+
+        return false;
     }
 }

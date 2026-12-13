@@ -20,17 +20,13 @@ test('every tool declares a namespace', function (): void {
     }
 });
 
-test('dashboard requires RBAC gating — its ServiceAccount is bound to cluster-admin with no lesser tier', function (): void {
+test('grafana requires RBAC gating — every login role is declared, so sso:wire never falls back to the open-to-org project', function (): void {
     ssoRegistered();
-    // Regression guard for a real near-miss (2026-08-06): DASHBOARD had no
-    // rbacRoles(), so sso:wire would have registered it on the open-to-org
-    // "LaraKube Shared Tools" project instead of "LaraKube RBAC" — meaning
-    // ANY authenticated Zitadel org member could log into Headlamp and get
-    // full cluster-admin (it runs -in-cluster, sharing one ServiceAccount's
-    // token regardless of which user is logged in). Caught before sso:wire
-    // was ever run against it, not after.
-    expect(ClusterTool::HEADLAMP->requiresRbacGating())->toBeTrue()
-        ->and(ClusterTool::HEADLAMP->rbacRoles())->not->toBeEmpty();
+    // Regression guard: a tool with no rbacRoles() would be registered on the
+    // open-to-org "LaraKube Shared Tools" project, letting any authenticated
+    // Zitadel org member log in. A tool that gates login must declare roles.
+    expect(ClusterTool::GRAFANA->requiresRbacGating())->toBeTrue()
+        ->and(ClusterTool::GRAFANA->rbacRoles())->not->toBeEmpty();
 });
 
 test('only tools that own their namespace outright are torn down namespace-wide', function (): void {
@@ -43,7 +39,7 @@ test('only tools that own their namespace outright are torn down namespace-wide'
     ));
 
     expect(array_map(fn ($t) => $t->value, $wholesale))
-        ->toEqualCanonicalizing(['netbird', 'openbao', 'vaultwarden', 'zitadel']);
+        ->toEqualCanonicalizing(['netbird', 'openbao', 'zitadel']);
 
     foreach ($wholesale as $tool) {
         expect($tool->namespace())->not->toBe('larakube-shared');
@@ -90,11 +86,6 @@ test('every tool with engines declares a default that is one of them', function 
     }
 });
 
-test('sheets no longer has selectable engines', function (): void {
-    ssoRegistered();
-    expect(ClusterTool::TEABLE->defaultEngine())->toBeNull();
-});
-
 test('only tools that can bundle their own storage advertise --no-plex', function (): void {
     ssoRegistered();
     $noPlex = array_map(
@@ -103,17 +94,13 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
     );
 
     expect($noPlex)->toEqualCanonicalizing([
-        'matrix', 'ocis', 'glitchtip', 'n8n', 'windmill', 'forgejo', 'metabase', 'zitadel',
+        'matrix', 'zitadel',
         'grafana', 'netbird',
     ]);
 
-    // A tool that leases no Commons tenant has nothing to bypass. Drive and OCIS are the
-    // exceptions: their `--no-plex` bundles their own storage, and their Commons
-    // lease is the SeaweedFS S3 bucket — never a Postgres tenant — so they have no
-    // commonsDatabases to assert.
-    $storageLeaseOnly = [ClusterTool::OCIS];
+    // A tool that leases no Commons tenant has nothing to bypass.
     foreach (ClusterTool::cases() as $tool) {
-        if ($tool->supportsNoPlex() && ! in_array($tool, $storageLeaseOnly, true)) {
+        if ($tool->supportsNoPlex()) {
             expect($tool->commonsDatabases())->not->toBeEmpty();
         }
     }
@@ -121,10 +108,9 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
 
 test('command name helpers spell the canonical tool:action shape', function (): void {
     ssoRegistered();
-    expect(ClusterTool::DIRECTUS->initInvocation())->toBe('tool:init --tool=directus')
-        ->and(ClusterTool::DIRECTUS->removeCommand())->toBe('directus:remove')
-        ->and(ClusterTool::DIRECTUS->showCommand())->toBe('directus:show')
-        ->and(ClusterTool::VAULTWARDEN->removeCommand())->toBe('vaultwarden:remove');
+    expect(ClusterTool::GRAFANA->initInvocation())->toBe('tool:init --tool=grafana')
+        ->and(ClusterTool::GRAFANA->removeCommand())->toBe('grafana:remove')
+        ->and(ClusterTool::GRAFANA->showCommand())->toBe('grafana:show');
 });
 
 test('deploymentName() matches the actual Deployment name each tool\'s own manifest creates', function (): void {
@@ -139,71 +125,23 @@ test('deploymentName() matches the actual Deployment name each tool\'s own manif
     // SharedClusterService::presenceProbe() and the tools' own manifests,
     // not just re-asserting whatever the enum currently says.
     expect(ClusterTool::ZITADEL->deploymentName())->toBe('zitadel');
-    expect(ClusterTool::GLITCHTIP->deploymentName())->toBe('glitchtip')
-        ->and(ClusterTool::NETBIRD->deploymentName())->toBe('netbird');
-});
-
-test('tasks (Planka) does not claim OIDC wiring — it was removed from the OSS edition', function (): void {
-    ssoRegistered();
-    // Regression guard, inverted from the original: TaskTool used to claim
-    // HasOidcWiring with a working '/oidc-callback' redirect path, correct
-    // for the version pinned at the time (v2.1.1). Confirmed live 2026-08-16
-    // against the real v2.1.1 vs v2.2.1 docker-compose.yml/server source
-    // (not just docs.planka.cloud, which is run by PLANKA Software GmbH and
-    // still documents OIDC as if current): OIDC/SSO was deliberately removed
-    // from PLANKA Community in v2.2.0 and moved to PLANKA Pro (paid). We
-    // upgraded to v2.2.1 for its 2FA feature and a real path-traversal CVE
-    // fix (CWE-22, local file storage — which is what we use), so the OIDC
-    // wiring was dropped rather than left as dead config nothing reads.
-    // If TaskTool ever re-implements HasOidcWiring, it means either Planka
-    // brought OIDC back to Community, or PLANKA Pro is intentionally in use
-    // — verify against the real pinned version's source before trusting it.
-    expect(ClusterTool::PLANKA->vendor())->not->toBeInstanceOf(App\Contracts\HasOidcWiring::class);
-});
-
-test('directus SSO carries a license caveat, pocketbase does not', function (): void {
-    ssoRegistered();
-    // Directus v12 moved SSO/OIDC out of its free Core tier (MSCL license,
-    // June 2026) — the wiring is real (oidcEnv() vars are genuinely read by
-    // Directus), but login won't work without a paid license even
-    // self-hosted. sso:wire must still run and warn, not refuse.
-    expect(ClusterTool::DIRECTUS->ssoLicenseCaveat())->not->toBeNull()
-        ->and(ClusterTool::DIRECTUS->ssoLicenseCaveat())->toContain('paid')
-        ->and(ClusterTool::POCKETBASE->ssoLicenseCaveat())->toBeNull();
-});
-
-test('only DIRECTUS carries an SSO license caveat', function (): void {
-    ssoRegistered();
-    // Confirms the full 2026-08 SSO audit's conclusion: every other tool's
-    // oidcEnv() is either free (Grafana, Vaultwarden, Outline, Documenso,
-    // Kutt, Teable, oCIS, Forgejo) or has no license-gated integration at
-    // all (Sendrec is ForwardAuth-gated, not a caveat case). A new caveat
-    // showing up here unexpectedly means this test needs updating alongside
-    // whatever tool just grew a paywalled SSO tier.
-    foreach (ClusterTool::cases() as $tool) {
-        if ($tool === ClusterTool::DIRECTUS) {
-            continue;
-        }
-
-        expect($tool->ssoLicenseCaveat())->toBeNull();
-    }
+    expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird');
 });
 
 test('supportsMultipleInstances() pins the 2026-08 multi-instance capability audit', function (): void {
     ssoRegistered();
     // MATRIX/MEET bind hostPort (TURN, LiveKit SFU) — a second instance
-    // collides on the same node. GIT exposes SSH via a fixed-port
-    // LoadBalancer — same collision risk. MAIL/SSO/SECRETS/MONITOR/NETBIRD/
-    // WEBMAIL/DASHBOARD are architectural singletons every other tool's
+    // collides on the same node. MAIL/SSO/SECRETS/MONITOR/NETBIRD/
+    // DASHBOARD are architectural singletons every other tool's
     // wiring assumes exists exactly once. DNS has its own --zone-based
     // multi-tenancy, not this generic mechanism. A tool moving in or out of
     // this list is a deliberate capability change, not drift — this test
     // exists so that change has to touch this file too.
     $expectedFalse = [
-        ClusterTool::MATRIX, ClusterTool::LIVEKIT, ClusterTool::FORGEJO, ClusterTool::FORGEJO,
+        ClusterTool::MATRIX, ClusterTool::LIVEKIT,
         ClusterTool::STALWART, ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::ZITADEL, ClusterTool::OPENBAO, ClusterTool::OPENBAO,
         ClusterTool::GRAFANA, ClusterTool::NETBIRD,
-        ClusterTool::BULWARK, ClusterTool::HEADLAMP, ClusterTool::EXTERNAL_DNS,
+        ClusterTool::EXTERNAL_DNS,
     ];
 
     foreach (ClusterTool::cases() as $tool) {
@@ -217,35 +155,15 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
     ssoRegistered();
     // Deliberately narrower than supportsMultipleInstances() above: that
     // method's `true` default means "no known architectural blocker", not
-    // "already built". Only the Data and Flow engines, NOTES, CRM, PENPOT,
-    // YOPASS and SIGN actually resolve --domain to a specific registered
+    // "already built". Only the Data and Flow engines, NOTES and CRM
+    // actually resolve --domain to a specific registered
     // instance before tearing it down today — every other tool's teardown()
     // hardcodes fixed resource names and would silently ignore --domain,
     // deleting the one real installation regardless of what host was
     // passed. A tool moving in or out of this list means its :remove
     // command grew (or lost) real per-instance teardown — a deliberate
     // capability change, not drift.
-    $expectedTrue = [
-        ClusterTool::POCKETBASE, ClusterTool::SUPABASE, ClusterTool::DIRECTUS, ClusterTool::WORDPRESS,
-        ClusterTool::OUTLINE,
-        ClusterTool::TWENTY,
-        ClusterTool::PENPOT,
-        ClusterTool::YOPASS,
-        ClusterTool::DOCUMENSO,
-        ClusterTool::N8N, ClusterTool::WINDMILL,
-        ClusterTool::KUTT,
-        ClusterTool::UMAMI,
-        ClusterTool::TEABLE,
-        ClusterTool::PLANKA,
-        ClusterTool::KUMA,
-        ClusterTool::METABASE,
-        ClusterTool::GLITCHTIP,
-        ClusterTool::CHATWOOT,
-        ClusterTool::SENDREC,
-        ClusterTool::RESUME,
-        ClusterTool::OCIS,
-        ClusterTool::ERPNEXT,
-    ];
+    $expectedTrue = [];
 
     foreach (ClusterTool::cases() as $tool) {
         $expected = in_array($tool, $expectedTrue, true);
@@ -256,8 +174,8 @@ test('hasInstanceAwareRemoval() only allowlists the tools with real per-instance
 
 test('instanceSlugFromHost() derives pure host-based slug for every host', function (): void {
     ssoRegistered();
-    expect(ClusterTool::DIRECTUS->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
-        ->and(ClusterTool::DIRECTUS->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
+    expect(ClusterTool::GRAFANA->instanceSlugFromHost('data.example.com'))->toBe('data-example-com')
+        ->and(ClusterTool::GRAFANA->instanceSlugFromHost('data.luchtech.dev'))->toBe('data-luchtech-dev');
 });
 
 test('instanceSlugFromHost() never collides on the leftmost label — the incident this method exists to prevent', function (): void {
@@ -266,8 +184,8 @@ test('instanceSlugFromHost() never collides on the leftmost label — the incide
     // ("blog.example.com" -> "blog"), so two different hosts sharing that
     // label collided on the same Kubernetes resource name. The generic
     // replacement must hash the FULL host instead.
-    $siteA = ClusterTool::DIRECTUS->instanceSlugFromHost('blog.example.com');
-    $siteB = ClusterTool::DIRECTUS->instanceSlugFromHost('blog.other.com');
+    $siteA = ClusterTool::GRAFANA->instanceSlugFromHost('blog.example.com');
+    $siteB = ClusterTool::GRAFANA->instanceSlugFromHost('blog.other.com');
 
     expect($siteA)->not->toBe($siteB)
         ->and($siteA)->not->toBe('blog')
@@ -278,8 +196,8 @@ test('instanceSlugFromHost() is deterministic and Kubernetes-resource-name-safe'
     ssoRegistered();
     $host = 'a-very-long-subdomain-that-goes-on-and-on.example.com';
 
-    $first = ClusterTool::DIRECTUS->instanceSlugFromHost($host);
-    $second = ClusterTool::DIRECTUS->instanceSlugFromHost($host);
+    $first = ClusterTool::GRAFANA->instanceSlugFromHost($host);
+    $second = ClusterTool::GRAFANA->instanceSlugFromHost($host);
 
     expect($first)->toBe($second)
         ->and(strlen($first))->toBeLessThanOrEqual(40)
@@ -319,7 +237,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::VAULTWARDEN, ClusterTool::ZITADEL, ClusterTool::FORGEJO, ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::DOCUMENSO, ClusterTool::DIRECTUS, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::MATRIX, ClusterTool::GRAFANA, ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -329,15 +247,9 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     expect($names)->toBe([
         'matrix' => ['synapse-secrets-inst', 'synapse-secrets-inst'],
         'grafana' => ['grafana-secrets-inst', 'grafana-secrets-inst'],
-        'vaultwarden' => ['vaultwarden-secrets-inst', 'vaultwarden-secrets-inst'],
         'zitadel' => [null, 'zitadel-secrets-inst'],
-        // Canonical ({component}-{token}-{instance}) once a tool has migrated,
         // otherwise the shape its manifests still write.
-        'forgejo' => ['forgejo-secrets-inst', 'forgejo-secrets-inst'],
-        'outline' => ['outline-secrets-inst', 'outline-secrets-inst'],
         'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
-        'documenso' => [null, 'documenso-secrets-inst'],
-        'directus' => [null, 'directus-secrets-inst'],
         'netbird' => ['netbird-secrets-inst', 'netbird-store-inst'],
     ]);
 });
@@ -424,10 +336,8 @@ test('a migrated tool never keeps its category on any resource name', function (
 });
 
 test('remove and show commands name the tool, and the engine when there is more than one', function (): void {
-    expect(ClusterTool::YOPASS->removeCommand())->toBe('yopass:remove')
-        ->and(ClusterTool::DIRECTUS->removeCommand())->toBe('directus:remove')
-        ->and(ClusterTool::POCKETBASE->removeCommand())->toBe('pocketbase:remove')
-        ->and(ClusterTool::OUTLINE->showCommand())->toBe('outline:show');
+    expect(ClusterTool::GRAFANA->removeCommand())->toBe('grafana:remove')
+        ->and(ClusterTool::GRAFANA->showCommand())->toBe('grafana:show');
 });
 
 test('every tool describes itself for its card', function (): void {
@@ -438,6 +348,5 @@ test('every tool describes itself for its card', function (): void {
             ->and($tool->categories())->not->toBe([], "{$tool->value} has no category");
     }
 
-    expect(ClusterTool::MATRIX->stack())->toContain('Synapse')
-        ->and(ClusterTool::YOPASS->stack())->toBeEmpty();
+    expect(ClusterTool::MATRIX->stack())->toContain('Synapse');
 });

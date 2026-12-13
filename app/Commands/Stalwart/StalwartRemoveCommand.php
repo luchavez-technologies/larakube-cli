@@ -3,7 +3,6 @@
 namespace App\Commands\Stalwart;
 
 use App\Commands\Tool\AbstractToolRemoveCommand;
-use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\InteractsWithMail;
@@ -31,16 +30,6 @@ class StalwartRemoveCommand extends AbstractToolRemoveCommand
 
     protected function teardown(string $kubectl, string $namespace): bool
     {
-        // Webmail's own credentials Secret is named per instance — a
-        // best-effort lookup of its current one, so removing Stalwart doesn't
-        // leave a real, live-named Secret orphaned behind it.
-        $webmailInstance = $this->getToolHost($kubectl, ClusterTool::BULWARK) !== null
-            ? (string) ($this->getToolInstanceData($kubectl, ClusterTool::BULWARK)?->instance ?? '')
-            : '';
-        $webmailSecret = $webmailInstance !== ''
-            ? ToolInstance::forInstance(ClusterTool::BULWARK, $webmailInstance)->secret()
-            : 'webmail-secrets';
-
         // Every resource Stalwart owns comes from the vendor's component list,
         // so this can't drift from what the manifest deploys; the volume is in
         // it, and Kubernetes holds the claim until its pod is gone.
@@ -50,11 +39,6 @@ class StalwartRemoveCommand extends AbstractToolRemoveCommand
             'Removing Stalwart resources...',
             $this->teardownComponentsCommand($kubectl, $namespace, $instance),
         );
-
-        $ok = $this->removeResources(
-            'Removing the webmail credentials...',
-            "{$kubectl} delete secret/{$webmailSecret} -n {$namespace} --ignore-not-found",
-        ) && $ok;
 
         // Wait for the pod to fully terminate before reporting done.
         // Result is never read — `2>/dev/null || true` was only ever there

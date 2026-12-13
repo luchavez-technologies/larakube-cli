@@ -90,7 +90,7 @@ test('sso:status --json grants excludes secrets-* keys and resolves real emails'
 
     Saloon::fake([
         ListProjectsRequest::class => MockResponse::make(['result' => [
-            ['id' => 'proj-shared', 'name' => ClusterTool::ssoAdminProjectName()],
+            ['id' => 'proj-shared', 'name' => ClusterTool::sharedProjectName()],
             ['id' => 'proj-grafana', 'name' => 'grafana'],
         ]]),
         SearchProjectUserGrantsRequest::class => function ($pendingRequest) {
@@ -188,7 +188,7 @@ test('sso:status executes exact expected API calls without per-tool or per-user 
 
     Saloon::fake([
         ListProjectsRequest::class => MockResponse::make(['result' => [
-            ['id' => 'proj-shared', 'name' => ClusterTool::ssoAdminProjectName()],
+            ['id' => 'proj-shared', 'name' => ClusterTool::sharedProjectName()],
             ['id' => 'proj-grafana', 'name' => 'grafana'],
         ]]),
         SearchProjectUserGrantsRequest::class => MockResponse::make(['result' => [

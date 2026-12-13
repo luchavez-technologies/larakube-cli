@@ -28,7 +28,7 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0010](0010-backup-strategy.md) | Standardized backup and restore strategy | Accepted |
 | [0011](0011-dynamic-local-tld-resolution.md) | Local TLD is dynamic; hardcoding `.dev.test` is forbidden | Accepted |
 | [0012](0012-cluster-tool-registry-redesign.md) | Cluster tool registry: flat list, host-as-identity, no `--instance=` | Accepted |
-| [0013](0013-design-init-idempotent-flags.md) | Tool `:init`/`:wire` reconcile feature flags from truth, never union with history | Accepted |
+| [0013](0013-design-init-idempotent-flags.md) | Tool `:init`/`:wire` reconcile feature flags from truth, never union with history | Superseded by 0048 |
 | [0014](0014-cluster-tools-vs-project-apps-deploy-path.md) | Cluster Tools (`:init`/`:wire`) deploy by direct `kubectl apply`; project apps (`new`/`cloud:deploy`) go through CI/CD | Accepted |
 | [0015](0015-commons-storage-driver-is-runtime-resolved.md) | A tool's Commons S3 backend is resolved at runtime from `plex-commons`, never hardcoded to a specific `StorageDriver` | Accepted |
 | [0016](0016-openbao-auto-unseal-everywhere.md) | OpenBao auto-unseals in every environment, not just `local` | Accepted |
@@ -47,7 +47,7 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0029](0029-cloud-provider-connect-is-multi-account-by-design.md) | Connecting a cloud provider account is multi-account by design, keyed by the provider's own identity | Accepted |
 | [0030](0030-paused-apps-stay-paused.md) | A paused app stays paused: no install or update applies over it, even with `--force` | Accepted |
 | [0031](0031-capacity-verdicts-and-ignore-capacity.md) | Capacity verdicts (`fits`/`tight`/`wont_fit_now`/`never_fits`) and `--ignore-capacity` | Accepted |
-| [0032](0032-supabase-dedicated-postgres.md) | Dedicated per-instance `supabase/postgres` for Supabase | Accepted |
+| [0032](0032-supabase-dedicated-postgres.md) | Dedicated per-instance `supabase/postgres` for Supabase | Accepted (now in the Cloud package) |
 | [0033](0033-ubuntu-26-04-only.md) | Ubuntu 26.04 LTS is the only supported server OS; `--ubuntu-version` removed | Superseded by 0034 |
 | [0034](0034-ubuntu-24-04-until-containerd-fix.md) | Servers boot Ubuntu 24.04 LTS until k3s ships the containerd AppArmor fix | Accepted |
 | [0035](0035-commons-postgres-ships-pgvector.md) | The Commons Postgres ships pgvector; Laravel AI tenants get the extension at allocation | Accepted |
@@ -66,3 +66,6 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0048](0048-apps-are-data.md) | Apps are data: data-only signed app releases replace per-app PHP enums, vendors, Blade views, and lifecycle commands | Accepted |
 | [0051](0051-laravel-go-and-rust.md) | Laravel applications use PHP, Go, or Rust; the Laravel CLI scaffolds all three | Accepted |
 | [0052](0052-one-owner-per-database-login.md) | Every database login has one owner (OpenBao or a cluster Secret); one service creates, rotates, delivers and checks it | Accepted |
+| [0053](0053-app-specific-features-as-generic-package-blocks.md) | App-specific features become generic package blocks: signing secret kinds (`ec_keypair`, `jwt`, `jwks`, `prefixed_token`) and `files:` with `app:files:*`; app pages live in LaraKube Cloud | Accepted |
+| [0054](0054-ports-dependencies-setup-steps-and-platform-exceptions.md) | Packages declare ports (hostPort plus firewall on a VPS, a LoadBalancer on managed clusters), capability dependencies (`requires.app`, hard or soft) and setup steps (HTTP calls run by a Job); only platform packages get sandbox exceptions; Cloud validates releases with the CLI's rules | Accepted |
+| [0055](0055-random-bootstrap-credentials.md) | Data-app initial passwords are generated per installation and exposed only through Cloud's audited Credentials action | Accepted |

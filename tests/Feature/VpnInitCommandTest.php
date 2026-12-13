@@ -1074,7 +1074,7 @@ test('tool:init --tool=netbird allocates exactly the database netbird:remove --p
 test('tool:init --tool=netbird seeds the PAT into OpenBao so its ExternalSecret is green from the first install', function (): void {
     // creationPolicy: Merge means an unpopulated KV key parks the ExternalSecret
     // at SecretMissing forever — the same red noise this cluster already carries
-    // from data-secrets-db and link-kutt-secrets-db.
+    // from data-secrets-db.
     $kubectl = vpnInitKubectl();
 
     Process::fake([

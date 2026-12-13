@@ -1,5 +1,7 @@
 # Supabase cluster tool + Desktop flip card
 
+> **Superseded** by `cloud/plans/active/supabase-as-data-app.md`: Supabase moves to Cloud as a data app and its CLI code is deleted.
+
 ## Status: BUILT. Not yet installed on a live server.
 
 - **Built:** Part B (CLI `1b4d1625`, review fixes `af2a3ede`, upstream-parity fixes in the commit adding this status) and Part C (Desktop `7a02569`, sizes and fit `2634507`, focus handling in the commit after it).

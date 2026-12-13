@@ -7,33 +7,31 @@ use App\Enums\ClusterTool;
  * discovery relies on to decide whether a live Deployment is backup-worthy.
  */
 test('resolves an instance-suffixed PRIMARY component', function (): void {
-    $match = ClusterTool::forDeployment('forgejo-git-example-com');
-    expect($match['tool'])->toBe(ClusterTool::FORGEJO)
-        ->and($match['component']->key)->toBe('server');
+    $match = ClusterTool::forDeployment('netbird-vpn-example-com');
+    expect($match['tool'])->toBe(ClusterTool::NETBIRD)
+        ->and($match['component']->key)->toBe('management');
 });
 
 test('the longest component name wins, so a WORKER is not mistaken for its primary', function (): void {
-    // "forgejo-runner" is itself the runner component's own base
-    // deployment name — the exact-match-first pass must resolve it directly
-    // to GIT's "runner" component without ever falling through to the
-    // suffix-stripping pass (which has no other tool's base name to
-    // collide with here, but must not be relied on regardless).
-    $match = ClusterTool::forDeployment('forgejo-runner-git-example-com');
-    expect($match['tool'])->toBe(ClusterTool::FORGEJO)
-        ->and($match['component']->key)->toBe('runner');
+    // "netbird-client" is itself the client component's own base deployment
+    // name — the exact-match-first pass must resolve it directly to the
+    // "client" component without ever falling through to the suffix-stripping
+    // pass that would read it as the "netbird" primary.
+    $match = ClusterTool::forDeployment('netbird-client-vpn-example-com');
+    expect($match['tool'])->toBe(ClusterTool::NETBIRD)
+        ->and($match['component']->key)->toBe('client');
 });
 
 test('resolves an instance-suffixed Deployment to its base component', function (): void {
-    $match = ClusterTool::forDeployment('pocketbase-blog-example-com');
-    expect($match['tool'])->toBe(ClusterTool::POCKETBASE)
-        ->and($match['component']->key)->toBe('app');
+    $match = ClusterTool::forDeployment('grafana-blog-example-com');
+    expect($match['tool'])->toBe(ClusterTool::GRAFANA)
+        ->and($match['component']->key)->toBe('grafana');
 });
 
 test('checks every engine variant, not just the default', function (): void {
-    // N8N and WINDMILL are separate real tools; a windmill instance must
-    // resolve to its own identity, not to n8n's.
-    $match = ClusterTool::forDeployment('windmill-flow-example-com');
-    expect($match['tool'])->toBe(ClusterTool::WINDMILL);
+    // A matrix instance must resolve to its own identity.
+    $match = ClusterTool::forDeployment('synapse-flow-example-com');
+    expect($match['tool'])->toBe(ClusterTool::MATRIX);
 });
 
 test('returns null for an unmanaged Deployment — the exclusion mechanism itself', function (): void {

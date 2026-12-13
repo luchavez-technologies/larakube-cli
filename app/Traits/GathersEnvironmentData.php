@@ -2,13 +2,14 @@
 
 namespace App\Traits;
 
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Data\EnvironmentData;
 use App\Data\GlobalConfigData;
 use App\Data\RegistryData;
 use App\Enums\IngressController;
 use App\Enums\RegistryProvider;
-use App\Enums\SharedClusterService;
+use App\Services\Kubectl;
 use App\Services\PlexService;
 use Illuminate\Support\Facades\Process;
 use InvalidArgumentException;
@@ -342,21 +343,16 @@ trait GathersEnvironmentData
         $forgejoHost = null;
         if ($registryProvider === RegistryProvider::FORGEJO) {
             $envObj = $envData ?? $config->getEnvironment($envName);
-            $forgejoHost = $envObj?->hosts[SharedClusterService::FORGEJO->value] ?? null;
-            if (! $forgejoHost) {
-                if ($envName === 'local') {
-                    $forgejoHost = SharedClusterService::FORGEJO->hostFor(GlobalConfigData::load()->getLocalTld());
-                } else {
-                    $forgejoHost = $config->getSharedServiceHost(SharedClusterService::FORGEJO, $envName);
-                }
+            $forgejoHost = $envObj?->hosts['forgejo'] ?? $config->getRegistry($envName)?->host ?? null;
+            if (! $forgejoHost && $envName === 'local') {
+                // The local cluster's own forge: an installed app that provides a registry.
+                $registries = app(InstalledDataApps::class)->providing(Kubectl::forContext(null)->prefix(), 'container_registry');
+                $forgejoHost = ($registries[0] ?? null)?->host();
             }
 
-            // getSharedServiceHost() falls back to the LOCAL tld when a cloud
-            // env has no web host recorded yet, so a production registry could
-            // silently end up as `git.test` — confirmed live: the deploy only
-            // failed much later, at `docker login git.test`, after a full image
-            // build. A registry a cloud cluster cannot reach is never right, so
-            // ask rather than record a host that cannot work.
+            // A registry a cloud cluster cannot reach is never right (a production registry once
+            // ended up as `git.test` and the deploy only failed at `docker login`, after a full
+            // image build), so ask rather than record a host that cannot work.
             if ($envName !== 'local' && $this->isLocalRegistryHost((string) $forgejoHost)) {
                 $forgejoHost = trim(text(
                     label: "Forgejo registry host for '{$envName}'",

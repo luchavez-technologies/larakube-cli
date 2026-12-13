@@ -276,7 +276,7 @@ abstract class AbstractToolRemoveCommand extends Command
         ];
 
         $databases = $tool->commonsDatabases();
-        $buckets = $this->preservesBucketsOnPurge() ? [] : $tool->commonsBuckets();
+        $buckets = $tool->commonsBuckets();
 
         if ($isPurging && ($databases !== [] || $buckets !== [])) {
             if ($databases !== []) {
@@ -303,7 +303,7 @@ abstract class AbstractToolRemoveCommand extends Command
      * The bucket step used to be missing — `--purge` dropped the database but
      * silently left every tool's S3 bucket (and its contents) behind, so
      * "purge" under-delivered on its own promise for every tool that stores
-     * files in the Commons (Design, Sheet, CRM, Resume, Record, Chat, Mail,
+     * files in the Commons (Design, Sheet, CRM, Record, Chat, Mail,
      * GitForge, Sign — plus Drive, which has NO Commons database at all, so
      * the old `$databases === []` early return skipped its bucket drop
      * unconditionally, no matter what).
@@ -350,10 +350,6 @@ abstract class AbstractToolRemoveCommand extends Command
 
         if (($databases === [] && $buckets === [] && $redisTenants === []) || $this->usesBundledStorage($kubectl, $tool->namespace())) {
             return true;
-        }
-
-        if ($this->preservesBucketsOnPurge()) {
-            $buckets = [];
         }
 
         $ok = true;
@@ -485,8 +481,8 @@ abstract class AbstractToolRemoveCommand extends Command
      */
     /**
      * The Commons engine holding this tool's database: the instance's own engine
-     * when it chose one, else the only relational engine the tool supports (ERPNext
-     * runs on MariaDB alone), else Postgres, where every other Commons tenant lives.
+     * when it chose one, else the only relational engine the tool supports, else
+     * Postgres, where most Commons tenants live.
      */
     protected function commonsDatabaseDriver(?string $engine): DatabaseDriver
     {
@@ -518,21 +514,6 @@ abstract class AbstractToolRemoveCommand extends Command
      * old remove path used (looking for the bundled DB Deployment / a secret).
      */
     protected function usesBundledStorage(string $kubectl, string $namespace): bool
-    {
-        return false;
-    }
-
-    /**
-     * True when this tool's bucket contents must survive `--purge` even
-     * though it genuinely uses the Commons (unlike usesBundledStorage(),
-     * which means "there's nothing here to drop" — this means "there is,
-     * but dropping it would be unsafe"). Exists for Drive: oCIS wraps each
-     * file's encryption key with drive-secrets' rekey key, so deleting the
-     * bucket without also handling per-file re-encryption would orphan data
-     * no re-init could recover — a mistyped `ocis:remove --purge` must not
-     * be able to destroy files. Default: buckets purge normally.
-     */
-    protected function preservesBucketsOnPurge(): bool
     {
         return false;
     }

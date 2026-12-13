@@ -104,28 +104,28 @@ test('GuestSpace::ensure is idempotent and applies PSA/guest labels out-of-band 
 });
 
 test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shared namespaces without mutating owner scope', function (): void {
-    expect(ClusterTool::POCKETBASE->namespace())->toBe('larakube-shared')
-        ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-vault')
-        ->and(ClusterTool::PLANKA->removesNamespace())->toBeFalse()
-        ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeTrue();
+    expect(ClusterTool::GRAFANA->namespace())->toBe('larakube-shared')
+        ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
+        ->and(ClusterTool::GRAFANA->removesNamespace())->toBeFalse()
+        ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
 
     GuestSpace::runAs('team99aa', function (): void {
         expect(GuestSpace::activeToken())->toBe('team99aa')
-            ->and(ClusterTool::POCKETBASE->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::KUMA->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::PLANKA->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::N8N->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeFalse();
+            ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::STALWART->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::NETBIRD->removesNamespace())->toBeFalse();
     });
 
     expect(GuestSpace::activeToken())->toBeNull()
-        ->and(ClusterTool::POCKETBASE->namespace())->toBe('larakube-shared')
-        ->and(ClusterTool::VAULTWARDEN->namespace())->toBe('larakube-vault')
-        ->and(ClusterTool::VAULTWARDEN->removesNamespace())->toBeTrue();
+        ->and(ClusterTool::GRAFANA->namespace())->toBe('larakube-shared')
+        ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
+        ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
 });
 
-test('isolated shared-server apps render dynamic guest namespaces instead of hardcoded larakube-shared or larakube-vault', function (string $toolName, string $view): void {
+test('isolated shared-server apps render dynamic guest namespaces instead of hardcoded larakube-shared', function (string $toolName, string $view): void {
     $tool = ClusterTool::from($toolName);
 
     GuestSpace::runAs('demo55zz', function () use ($tool, $view): void {
@@ -138,6 +138,19 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
             'host' => 'app.demo.test',
             'instance' => 'app-demo-test',
             'adminToken' => 'test-admin-token',
+            'plexNamespace' => 'larakube-plex',
+            'allowRegistration' => false,
+            'dbName' => 'sendrec_app_demo_test',
+            's3Endpoint' => 'http://seaweedfs.larakube-plex.svc.cluster.local:8333',
+            's3PublicEndpoint' => 'https://s3.demo.test',
+            'ssoWired' => false,
+            's3AccessKey' => 'access',
+            's3SecretKey' => 'secret',
+            's3Bucket' => 'sendrec-app-demo-test',
+            'smtpSecret' => 'sendrec-smtp-app-demo-test',
+            'isLocal' => false,
+            'proxied' => false,
+            'vpnOnly' => false,
             'volumeSize' => fn (string $volume, string $default): string => $default,
             'image' => 'example/app:latest',
             'storageClass' => 'local-path',
@@ -157,27 +170,23 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
 
         expect($rendered)
             ->toContain("namespace: {$ns}")
-            ->not->toContain('namespace: larakube-shared')
-            ->not->toContain('namespace: larakube-vault');
+            ->not->toContain('namespace: larakube-shared');
     });
 })->with([
-    'vaultwarden shared' => ['vaultwarden', 'k8s.vaultwarden.shared'],
-    'vaultwarden ingress' => ['vaultwarden', 'k8s.vaultwarden.ingress'],
-    'kuma shared' => ['kuma', 'k8s.kuma.shared'],
-    'kuma ingress' => ['kuma', 'k8s.kuma.ingress'],
+    'openbao' => ['openbao', 'k8s.openbao.openbao'],
 ]);
 
 test('ToolRegistry tracks guest metadata and unregisters all entries for a departed guest', function (): void {
     $registry = FakeToolRegistry::install([
         [
-            'tool' => 'pocketbase',
+            'tool' => 'grafana',
             'host' => 'pb-owner.example.com',
             'namespace' => 'larakube-shared',
             'storage' => 'sqlite',
             'installed_at' => '2026-12-01T00:00:00Z',
         ],
         [
-            'tool' => 'pocketbase',
+            'tool' => 'grafana',
             'host' => 'pb-guest.example.com',
             'namespace' => 'larakube-guest-guest01',
             'guest' => 'guest01',
@@ -185,16 +194,16 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
             'installed_at' => '2026-12-02T00:00:00Z',
         ],
         [
-            'tool' => 'kuma',
-            'host' => 'kuma-guest.example.com',
+            'tool' => 'stalwart',
+            'host' => 'stalwart-guest.example.com',
             'namespace' => 'larakube-guest-guest01',
             'guest' => 'guest01',
             'storage' => 'sqlite',
             'installed_at' => '2026-12-02T00:00:00Z',
         ],
         [
-            'tool' => 'n8n',
-            'host' => 'n8n-other.example.com',
+            'tool' => 'grafana',
+            'host' => 'grafana-other.example.com',
             'namespace' => 'larakube-guest-guest02',
             'guest' => 'guest02',
             'storage' => 'postgres',
@@ -202,10 +211,10 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
         ],
     ]);
 
-    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['pocketbase', 'kuma'])
+    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['grafana', 'stalwart'])
         ->and($registry->unregisterGuest('guest01'))->toBeTrue()
         ->and($registry->entriesForGuest('guest01'))->toBeEmpty()
-        ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'n8n-other.example.com']);
+        ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'grafana-other.example.com']);
 });
 
 test('CloudAppsInstallCommand forwards guest and quota flags and rejects platform tools in guest mode', function (string $platformTool): void {
@@ -236,7 +245,7 @@ test('CloudAppsInstallCommand maps guest and quota flags onto delegated tool ini
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
     $command->setInput(new ArrayInput([
-        'app' => 'n8n',
+        'app' => 'grafana',
         '--guest' => 'team0001',
         '--guest-memory' => '1536Mi',
         '--guest-cpu' => '1200m',
@@ -244,10 +253,10 @@ test('CloudAppsInstallCommand maps guest and quota flags onto delegated tool ini
         '--guest-pods' => '15',
     ], $command->getDefinition()));
 
-    $arguments = (fn (): array => $this->initArguments('n8n', 'larakube-cloud-installer', 'team0001'))->call($command);
+    $arguments = (fn (): array => $this->initArguments('grafana', 'larakube-cloud-installer', 'team0001'))->call($command);
 
     expect($arguments)->toMatchArray([
-        '--tool' => 'n8n',
+        '--tool' => 'grafana',
         '--guest' => 'team0001',
         '--guest-memory' => '1536Mi',
         '--guest-cpu' => '1200m',
@@ -261,7 +270,7 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
     $kubeconfig = guestSpaceKubeconfig($directory);
     FakeToolRegistry::install([
         [
-            'tool' => 'pocketbase',
+            'tool' => 'grafana',
             'host' => 'pb-guest.example.com',
             'namespace' => 'larakube-guest-team44',
             'guest' => 'team44',
@@ -274,7 +283,7 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
     Process::fake([
         '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
         '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
-        '*scale*' => Process::result(output: "deployment.apps/larakube-pocketbase scaled\n"),
+        '*scale*' => Process::result(output: "deployment.apps/larakube-grafana scaled\n"),
         '*wait*' => Process::result(output: "condition met\n"),
         '*delete*' => Process::result(output: "deleted\n"),
         '*get*' => Process::result(output: '[]'),
@@ -301,7 +310,7 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
 
     $removeOut = new BufferedOutput;
     $removeExit = Artisan::call('cloud:apps:remove', [
-        'app' => 'pocketbase',
+        'app' => 'grafana',
         '--domain' => 'pb-guest.example.com',
         '--guest' => 'team44',
         '--kubeconfig' => $kubeconfig,
@@ -317,15 +326,15 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
 test('guest:remove requires --force when non-interactive and deletes the guest namespace when forced', function (): void {
     FakeToolRegistry::install([
         [
-            'tool' => 'pocketbase',
+            'tool' => 'grafana',
             'host' => 'pb-owner.example.com',
             'namespace' => 'larakube-shared',
             'storage' => 'sqlite',
             'installed_at' => '2026-12-01T00:00:00Z',
         ],
         [
-            'tool' => 'vaultwarden',
-            'host' => 'vw-guest.example.com',
+            'tool' => 'stalwart',
+            'host' => 'notes-guest.example.com',
             'namespace' => 'larakube-guest-departed1',
             'guest' => 'departed1',
             'storage' => 'sqlite',
@@ -421,7 +430,7 @@ test('cloud:guest:remove deletes the guest namespace with a short-lived kubeconf
     $directory = TemporaryDirectory::make();
     FakeToolRegistry::install([
         [
-            'tool' => 'pocketbase',
+            'tool' => 'grafana',
             'host' => 'pb.example.com',
             'namespace' => 'larakube-guest-team88',
             'guest' => 'team88',

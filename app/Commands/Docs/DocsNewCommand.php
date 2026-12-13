@@ -102,9 +102,8 @@ class DocsNewCommand extends Command
 
         $this->saveProjectConfig($projectDir, $config);
 
-        // No backend vars are seeded. Unlike Vite and Astro, Docusaurus has no
-        // client-env prefix at all — a .env value never reaches browser code,
-        // so data:wire has nothing useful to write here (see its own guard).
+        // No backend vars are seeded: Docusaurus has no client-env prefix, so a .env value never
+        // reaches browser code.
         $this->withSpin('Orchestrating infrastructure manifests...', function () use ($config): void {
             $this->orchestrateProjectScaffolding($config, installFeatures: false, buildImage: false);
         });

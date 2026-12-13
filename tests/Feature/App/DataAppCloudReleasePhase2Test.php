@@ -2,7 +2,6 @@
 
 use App\Apps\AppReleaseStore;
 use App\Apps\AppSecretGenerator;
-use App\Apps\AppSpec;
 use App\Data\ResourceRef;
 use App\Http\Integrations\LaraKubeCloud\Requests\ShowRelease;
 use App\Http\Integrations\LaraKubeCloud\Requests\SigningKeys;
@@ -10,6 +9,7 @@ use App\Services\Kubectl;
 use App\Support\Templates\CanonicalJson;
 use App\Support\Templates\TrustedKeys;
 use Illuminate\Support\Facades\Artisan;
+use LaraKube\AppSchema\AppSpec;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Spatie\TemporaryDirectory\TemporaryDirectory;

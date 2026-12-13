@@ -10,8 +10,9 @@ function gitLoginFakes(array $overrides = []): array
         '*logins delete*' => Process::result(),
         '*login add*' => Process::result(output: 'Login as larakube on https://git.example.com successful'),
         '*get secret larakube-tools-registry*' => base64_encode(json_encode([
-            ['tool' => 'forgejo', 'instance' => 'git-example-com', 'host' => 'git.example.com'],
+            ['tool' => 'forge', 'instance' => 'git-example-com', 'host' => 'git.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'forge-app-spec-git-example-com'],
         ])),
+        '*get configmap/forge-app-spec-git-example-com*' => providesSpecConfigMap(),
         '*' => Process::result(),
     ], $overrides);
 }
@@ -38,7 +39,7 @@ test('without tea installed, git:login refuses and instructs the user to install
         ->expectsOutputToContain('larakube setup --tools=tea');
 });
 
-test('git:login finds the Forgejo host recorded on the cluster when --domain is omitted', function (): void {
+test('git:login finds the host of the forge installed on the cluster when --domain is omitted', function (): void {
     Process::fake(gitLoginFakes());
 
     $this->artisan('git:login production --context=prod-cluster')
@@ -46,12 +47,12 @@ test('git:login finds the Forgejo host recorded on the cluster when --domain is 
         ->assertExitCode(0);
 });
 
-test('git:login stops when no Forgejo is registered on the cluster', function (): void {
+test('git:login stops when no installed app provides a git forge', function (): void {
     Process::fake(gitLoginFakes(['*get secret larakube-tools-registry*' => '']));
 
     $this->artisan('git:login production --context=prod-cluster')
         ->assertExitCode(1)
-        ->expectsOutputToContain('No Forgejo is registered');
+        ->expectsOutputToContain('No git forge is installed');
 
     Process::assertNotRan(fn (PendingProcess $process) => str_contains($process->command, 'login add'));
 });

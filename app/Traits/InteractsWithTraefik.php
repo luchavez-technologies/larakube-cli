@@ -256,7 +256,7 @@ trait InteractsWithTraefik
      * Certs first (so every shared host below is served valid HTTPS by the
      * default cert), then each registered SharedClusterService. The set of
      * shared services is the single registry in the SharedClusterService enum —
-     * add a new cluster-wide global (Uptime Kuma, a status page, …) as a case
+     * add a new cluster-wide global (a status page, …) as a case
      * there and it is reconciled here automatically, with no new method or call
      * site. Every step is internally guarded + idempotent, so this is safe to
      * run unconditionally on each local up — `up` is the single propagation

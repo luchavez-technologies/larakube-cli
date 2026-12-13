@@ -143,7 +143,7 @@ abstract class AbstractToolShowCommand extends Command
             'url' => $host !== null ? "https://{$host}" : null,
             'wirings' => $this->supportedWirings($tool),
             'components' => $this->componentSummary($tool, $instance, $kubectl),
-            // null when the tool has none (e.g. n8n, where the first
+            // null when the tool has none (e.g. windmill, where the first
             // visitor claims admin) — never guessed or left stale.
             'credentials' => $installed ? $this->credentials($host, $env, $instance) : null,
         ];

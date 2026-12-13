@@ -6,25 +6,25 @@ use Tests\Support\FakeToolRegistry;
 function toolEnvSetRegistry(array $rows = []): FakeToolRegistry
 {
     return FakeToolRegistry::install([
-        ['tool' => 'pocketbase', 'instance' => 'pb-example-com', 'host' => 'pb.example.com'],
+        ['tool' => 'grafana', 'instance' => 'pb-example-com', 'host' => 'pb.example.com'],
         ...$rows,
     ]);
 }
 
-function freshDeploymentJson(string $container = 'pocketbase'): string
+function freshDeploymentJson(string $container = 'grafana'): string
 {
     return json_encode([
-        'metadata' => ['name' => 'pocketbase-pb-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'grafana-pb-example-com', 'namespace' => 'larakube-shared'],
         'spec' => ['template' => ['spec' => ['containers' => [
             ['name' => $container, 'env' => [], 'envFrom' => []],
         ]]]],
     ]);
 }
 
-function wiredDeploymentJson(string $configMap, string $secret, string $container = 'pocketbase'): string
+function wiredDeploymentJson(string $configMap, string $secret, string $container = 'grafana'): string
 {
     return json_encode([
-        'metadata' => ['name' => 'pocketbase-pb-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'grafana-pb-example-com', 'namespace' => 'larakube-shared'],
         'spec' => ['template' => ['spec' => ['containers' => [
             ['name' => $container, 'env' => [], 'envFrom' => [
                 ['configMapRef' => ['name' => $configMap]],
@@ -46,7 +46,7 @@ test('tool:env:set creates the overlay and wires it into the Deployment on first
         '*rollout restart*' => Process::result(output: 'restarted'),
     ]);
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set' => ['FEATURE_X=true']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set' => ['FEATURE_X=true']])
         ->assertExitCode(0)
         ->expectsOutputToContain('custom environment variables');
 
@@ -55,7 +55,7 @@ test('tool:env:set creates the overlay and wires it into the Deployment on first
         && str_contains((string) $process->input, '"true"'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, '--type=strategic')
-        && str_contains((string) $process->input, 'pocketbase-custom-pb-example-com'));
+        && str_contains((string) $process->input, 'grafana-custom-pb-example-com'));
 });
 
 test('tool:env:set stores a secret value base64-encoded and masks it in the command itself', function (): void {
@@ -69,7 +69,7 @@ test('tool:env:set stores a secret value base64-encoded and masks it in the comm
         '*patch deployment*' => Process::result(output: 'patched'),
     ]);
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set-secret' => ['WEBHOOK_SECRET=super-secret']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set-secret' => ['WEBHOOK_SECRET=super-secret']])
         ->assertExitCode(0);
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f -')
@@ -81,18 +81,18 @@ test('tool:env:set patches only the delta when the overlay already exists', func
     toolEnvSetRegistry();
 
     $existingConfigMap = json_encode([
-        'metadata' => ['name' => 'pocketbase-custom-pb-example-com'],
+        'metadata' => ['name' => 'grafana-custom-pb-example-com'],
         'data' => ['FEATURE_X' => 'true'],
     ]);
 
     Process::fake([
         '*get configmap/*' => Process::result(output: $existingConfigMap),
         '*get secret/*' => Process::result(output: ''),
-        '*get deployment/*' => Process::result(output: wiredDeploymentJson('pocketbase-custom-pb-example-com', 'pocketbase-custom-pb-example-com')),
+        '*get deployment/*' => Process::result(output: wiredDeploymentJson('grafana-custom-pb-example-com', 'grafana-custom-pb-example-com')),
         '*patch configmap*' => Process::result(output: 'patched'),
     ]);
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set' => ['FEATURE_Y=false']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set' => ['FEATURE_Y=false']])
         ->assertExitCode(0);
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'patch configmap')
@@ -108,11 +108,11 @@ test('tool:env:set does not re-patch the Deployment when already wired', functio
     Process::fake([
         '*get configmap/*' => Process::result(output: ''),
         '*get secret/*' => Process::result(output: ''),
-        '*get deployment/*' => Process::result(output: wiredDeploymentJson('pocketbase-custom-pb-example-com', 'pocketbase-custom-pb-example-com')),
+        '*get deployment/*' => Process::result(output: wiredDeploymentJson('grafana-custom-pb-example-com', 'grafana-custom-pb-example-com')),
         '*apply -f *' => Process::result(output: 'applied'),
     ]);
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set' => ['FEATURE_X=true']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set' => ['FEATURE_X=true']])
         ->assertExitCode(0);
 
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'patch deployment'));
@@ -122,18 +122,18 @@ test('tool:env:set unset removes a key from whichever side holds it', function (
     toolEnvSetRegistry();
 
     $existingSecret = json_encode([
-        'metadata' => ['name' => 'pocketbase-custom-pb-example-com'],
+        'metadata' => ['name' => 'grafana-custom-pb-example-com'],
         'data' => ['WEBHOOK_SECRET' => base64_encode('super-secret')],
     ]);
 
     Process::fake([
         '*get configmap/*' => Process::result(output: ''),
         '*get secret/*' => Process::result(output: $existingSecret),
-        '*get deployment/*' => Process::result(output: wiredDeploymentJson('pocketbase-custom-pb-example-com', 'pocketbase-custom-pb-example-com')),
+        '*get deployment/*' => Process::result(output: wiredDeploymentJson('grafana-custom-pb-example-com', 'grafana-custom-pb-example-com')),
         '*patch secret*' => Process::result(output: 'patched'),
     ]);
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--unset' => ['WEBHOOK_SECRET']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--unset' => ['WEBHOOK_SECRET']])
         ->assertExitCode(0);
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'patch secret')
@@ -146,12 +146,12 @@ test('tool:env:set --restart rolls out the Deployment', function (): void {
     Process::fake([
         '*get configmap/*' => Process::result(output: ''),
         '*get secret/*' => Process::result(output: ''),
-        '*get deployment/*' => Process::result(output: wiredDeploymentJson('pocketbase-custom-pb-example-com', 'pocketbase-custom-pb-example-com')),
+        '*get deployment/*' => Process::result(output: wiredDeploymentJson('grafana-custom-pb-example-com', 'grafana-custom-pb-example-com')),
         '*apply -f *' => Process::result(output: 'applied'),
         '*rollout restart*' => Process::result(output: 'restarted'),
     ]);
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set' => ['FEATURE_X=true'], '--restart' => true])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set' => ['FEATURE_X=true'], '--restart' => true])
         ->assertExitCode(0)
         ->expectsOutputToContain('Deployment rolled out');
 
@@ -161,7 +161,7 @@ test('tool:env:set --restart rolls out the Deployment', function (): void {
 test('tool:env:set rejects a malformed KEY=VALUE pair', function (): void {
     toolEnvSetRegistry();
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set' => ['NOEQUALSSIGN']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set' => ['NOEQUALSSIGN']])
         ->assertExitCode(1)
         ->expectsOutputToContain('Malformed KEY=VALUE');
 });
@@ -169,7 +169,7 @@ test('tool:env:set rejects a malformed KEY=VALUE pair', function (): void {
 test('tool:env:set rejects a key passed to both --set and --set-secret', function (): void {
     toolEnvSetRegistry();
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set' => ['FOO=a'], '--set-secret' => ['FOO=b']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set' => ['FOO=a'], '--set-secret' => ['FOO=b']])
         ->assertExitCode(1)
         ->expectsOutputToContain('passed to both --set and --set-secret');
 });
@@ -177,7 +177,7 @@ test('tool:env:set rejects a key passed to both --set and --set-secret', functio
 test('tool:env:set requires at least one change', function (): void {
     toolEnvSetRegistry();
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase'])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana'])
         ->assertExitCode(1)
         ->expectsOutputToContain('Nothing to do');
 });
@@ -185,7 +185,7 @@ test('tool:env:set requires at least one change', function (): void {
 test('tool:env:set refuses when the tool is not registered on this cluster', function (): void {
     FakeToolRegistry::install([]);
 
-    $this->artisan('tool:env:set', ['--tool' => 'pocketbase', '--set' => ['FOO=bar']])
+    $this->artisan('tool:env:set', ['--tool' => 'grafana', '--set' => ['FOO=bar']])
         ->assertExitCode(1)
         ->expectsOutputToContain('is not registered on this cluster');
 });

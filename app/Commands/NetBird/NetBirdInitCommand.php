@@ -699,7 +699,7 @@ abstract class NetBirdInitCommand extends AbstractToolInitCommand
      * an ExternalSecret reading `{env}/VPN_{SLUG}_PAT`. With `creationPolicy:
      * Merge` an unpopulated key leaves the Secret's own value alone but parks the
      * ExternalSecret at SecretMissing forever — the same red noise this cluster
-     * already carries from data-secrets-db and link-kutt-secrets-db. Writing the
+     * already carries from data-secrets-db. Writing the
      * value we just minted means it is green from the first install, and pasting
      * a new PAT into OpenBao is then a real rotation path.
      *

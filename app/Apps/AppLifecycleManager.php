@@ -6,7 +6,10 @@ use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
+use Closure;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
 use RuntimeException;
 
 /**
@@ -21,6 +24,8 @@ final class AppLifecycleManager
         private readonly AppSpecStore $specStore = new AppSpecStore,
         private readonly AppSecretGenerator $secretGenerator = new AppSecretGenerator,
         private readonly OidcDiscovery $oidcDiscovery = new OidcDiscovery,
+        private readonly CommonsAllocator $commonsAllocator = new CommonsAllocator,
+        private readonly HostClaims $hostClaims = new HostClaims,
     ) {}
 
     /**
@@ -38,15 +43,25 @@ final class AppLifecycleManager
         array $oidcCredentials = [],
         bool $requireDigests = true,
         bool $community = false,
+        ?Closure $progress = null,
     ): array {
+        $progress ??= static function (string $step): void {};
         $validation = $this->schema->validate($spec, community: $community, requireDigests: $requireDigests);
         if (! $validation->isValid()) {
             throw new InvalidArgumentException("Invalid app '{$spec->slug}': ".implode('; ', $validation->errors));
         }
 
-        $namespace = $spec->resolveNamespace($context->guestToken);
+        $namespace = AppNamespace::for($spec, $context->guestToken);
         $instance = $context->instance;
         $labels = $this->labels($spec, $instance);
+
+        // Before anything is created: a host another app or project serves stops the install.
+        $this->hostClaims->assertFree($kubectl, $spec, $instance, [
+            $context->host,
+            ...array_values($context->hosts),
+            ...$spec->reservedExtraHosts($context->host, $context->hosts),
+            ...$context->aliasHosts,
+        ]);
 
         $kubectl->apply(json_encode([
             'apiVersion' => 'v1',
@@ -59,6 +74,7 @@ final class AppLifecycleManager
 
         $effectiveInputs = array_merge($spec->defaultInputs(), $context->inputs);
 
+        $progress('Preparing its settings and generated credentials...');
         // Ensure Layer 3 generated credentials exist idempotently.
         if ($spec->secrets !== []) {
             $this->secretGenerator->sync(
@@ -72,8 +88,14 @@ final class AppLifecycleManager
             );
         }
 
+        if ($spec->requires !== []) {
+            $progress('Creating its logins on Plex Commons (database, Valkey, storage)...');
+        }
+        // Create the Commons database login and Redis index the app requires, after its credentials Secret exists.
+        $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $context->bindings, $context->environment === 'local');
+
         // Write external backing service password Secrets without storing plaintext passwords in the ConfigMap.
-        $cleanBindings = $this->syncExternalServiceSecrets($kubectl, $namespace, $spec, $instance, $context->bindings, $labels);
+        $cleanBindings = $this->syncExternalServiceSecrets($kubectl, $namespace, $spec, $instance, $bindings, $labels);
 
         // Pre-boot OIDC provisioning (e.g. Outline).
         if ($spec->requiresPreBootOidc()) {
@@ -115,6 +137,7 @@ final class AppLifecycleManager
         );
 
         $rendered = $this->renderer->render($spec, $effectiveContext);
+        $progress('Applying its manifests...');
         $applyResult = $kubectl->apply($rendered->yaml, $namespace);
         if (! $applyResult->ok) {
             throw new RuntimeException("Failed applying manifests for '{$spec->slug}': {$applyResult->error}");
@@ -195,6 +218,10 @@ final class AppLifecycleManager
                 continue;
             }
             $toDelete[] = new ResourceRef($kind, $ref['name'], $ref['namespace']);
+
+            if (! $keepData && $kind === 'StatefulSet') {
+                array_push($toDelete, ...$this->statefulSetClaims($kubectl, $ref['namespace'], $ref['name']));
+            }
         }
 
         if ($specConfigMap !== null && $specConfigMap !== '') {
@@ -284,6 +311,10 @@ final class AppLifecycleManager
             'client_id' => (string) ($credentials['client_id'] ?? ''),
             'client_secret' => (string) ($credentials['client_secret'] ?? ''),
             ...$endpoints,
+            // For apps that take the discovery document's URL (Documenso) or their own full
+            // callback URL rather than building them.
+            'well_known' => ($endpoints['issuer'] ?? '') !== '' ? rtrim((string) $endpoints['issuer'], '/').'/.well-known/openid-configuration' : '',
+            'callback_url' => (string) $this->oidcDiscovery->redirectUri($host, $spec),
         ];
 
         $data = [];
@@ -299,7 +330,7 @@ final class AppLifecycleManager
         $kubectl->putSecret($namespace, $secretName, $data, $this->labels($spec, $instance));
 
         if ($restart) {
-            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance));
+            $this->restartComponents($kubectl, $spec, $instance, $namespace);
         }
 
         return [
@@ -326,7 +357,9 @@ final class AppLifecycleManager
         $secretName = $spec->tokenName('smtp', $instance);
         $data = [];
 
-        foreach ((array) ($smtpConfig['static'] ?? []) as $k => $v) {
+        // `static` sits beside `vars` or, in a signed release, inside it, so both places are read.
+        $static = (array) ($smtpConfig['static'] ?? []) + (array) ($smtpConfig['vars']['static'] ?? []);
+        foreach ($static as $k => $v) {
             $data[(string) $k] = (string) $v;
         }
 
@@ -341,6 +374,11 @@ final class AppLifecycleManager
             $encodedUser = rawurlencode($user);
             $encodedPass = rawurlencode($password);
             $data[$key] = "smtp+ssl://{$encodedUser}:{$encodedPass}@{$host}:{$port}";
+            // The URL holds the login; the sender address still has its own variable.
+            $fromKey = (string) ($smtpConfig['vars']['from'] ?? '');
+            if ($fromKey !== '' && $from !== '') {
+                $data[$fromKey] = $from;
+            }
         } else {
             $vars = (array) ($smtpConfig['vars'] ?? [
                 'host' => 'SMTP_HOST',
@@ -360,7 +398,7 @@ final class AppLifecycleManager
         $kubectl->putSecret($namespace, $secretName, $data, $this->labels($spec, $instance));
 
         if ($restart) {
-            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance));
+            $this->restartComponents($kubectl, $spec, $instance, $namespace);
         }
 
         return [
@@ -453,6 +491,41 @@ final class AppLifecycleManager
         return $credentials !== [] ? $credentials : null;
     }
 
+    /** Undo wireSmtp() or wireOidc(): delete the app's `smtp` or `oidc` Secret and restart every component. */
+    public function unwire(Kubectl $kubectl, AppSpec $spec, string $instance, string $namespace, string $capability): void
+    {
+        $kubectl->delete(new ResourceRef('Secret', $spec->tokenName($capability, $instance), $namespace));
+        $this->restartComponents($kubectl, $spec, $instance, $namespace);
+    }
+
+    /**
+     * The volumes a StatefulSet's volumeClaimTemplates made (`<template>-<statefulset>-<n>`).
+     * Kubernetes creates them, so they are never among the applied resources and would outlive
+     * the app, leaving old data (and its old passwords) for the next install to trip over.
+     *
+     * @return list<ResourceRef>
+     */
+    private function statefulSetClaims(Kubectl $kubectl, string $namespace, string $name): array
+    {
+        $templates = (array) ($kubectl->get(new ResourceRef('StatefulSet', $name, $namespace))['spec']['volumeClaimTemplates'] ?? []);
+        $prefixes = array_filter(array_map(fn ($t): string => (string) (is_array($t) ? ($t['metadata']['name'] ?? '') : ''), $templates));
+        if ($prefixes === []) {
+            return [];
+        }
+
+        $claims = [];
+        foreach ($kubectl->list('PersistentVolumeClaim', $namespace) as $pvc) {
+            $pvcName = (string) ($pvc['metadata']['name'] ?? '');
+            foreach ($prefixes as $template) {
+                if (preg_match('/^'.preg_quote("{$template}-{$name}-", '/').'\d+$/', $pvcName) === 1) {
+                    $claims[] = new ResourceRef('PersistentVolumeClaim', $pvcName, $namespace);
+                }
+            }
+        }
+
+        return $claims;
+    }
+
     /**
      * @return array<string, string>
      */
@@ -536,5 +609,18 @@ final class AppLifecycleManager
         }
 
         return $clean;
+    }
+
+    /** Restart every component of the app, so a worker picks up new wiring as well as the web pod. */
+    private function restartComponents(Kubectl $kubectl, AppSpec $spec, string $instance, string $namespace): void
+    {
+        $names = array_values(array_filter(array_map(
+            static fn (array $component): string => (string) ($component['name'] ?? ''),
+            $spec->components,
+        )));
+
+        foreach ($names === [] ? [null] : $names as $component) {
+            $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance, $component));
+        }
     }
 }

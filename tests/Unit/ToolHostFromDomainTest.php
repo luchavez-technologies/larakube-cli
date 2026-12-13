@@ -47,12 +47,12 @@ test('stray dots and whitespace do not create empty labels', function (): void {
 });
 
 test('the doubling guard is per-service, not global', function (): void {
-    // mail.luchtech.dev is a BASE domain as far as the vault service is
+    // mail.luchtech.dev is a BASE domain as far as the Grafana service is
     // concerned — only a matching prefix should suppress prefixing.
-    expect(domainResolver()->host(SharedClusterService::VAULT, 'mail.luchtech.dev'))
-        ->toBe('vault.mail.luchtech.dev')
-        ->and(domainResolver()->host(SharedClusterService::VAULT, 'vault.luchtech.dev'))
-        ->toBe('vault.luchtech.dev');
+    expect(domainResolver()->host(SharedClusterService::GRAFANA, 'mail.luchtech.dev'))
+        ->toBe('grafana.mail.luchtech.dev')
+        ->and(domainResolver()->host(SharedClusterService::GRAFANA, 'grafana.luchtech.dev'))
+        ->toBe('grafana.luchtech.dev');
 });
 
 test('no service doubles its own prefix for any of its two readings', function (): void {

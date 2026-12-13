@@ -38,7 +38,7 @@ test('cloud:apps:pause and cloud:apps:resume refuse a missing or invalid domain 
 test('cloud:apps:pause and cloud:apps:resume require a valid kubeconfig', function (string $command): void {
     Process::fake();
 
-    expect(Artisan::call($command, ['--domain' => 'flow.example.com', '--json' => true]))->toBe(1)
+    expect(Artisan::call($command, ['--domain' => 'jobs.example.com', '--json' => true]))->toBe(1)
         ->and(cloudAppsToggleResult(Artisan::output())['error'])->toContain('kubeconfig');
     Process::assertNothingRan();
 })->with(['cloud:apps:pause', 'cloud:apps:resume']);
@@ -47,7 +47,7 @@ test('cloud:apps:pause scales the app to zero via tool:pause and emits json', fu
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n',
+        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
     ]]);
 
     $calls = [];
@@ -70,24 +70,24 @@ test('cloud:apps:pause scales the app to zero via tool:pause and emits json', fu
 
     $outerOutput = new BufferedOutput;
     $exit = Artisan::call('cloud:apps:pause', [
-        '--domain' => 'FLOW.EXAMPLE.COM',
+        '--domain' => 'JOBS.EXAMPLE.COM',
         '--kubeconfig' => $kubeconfig,
         '--json' => true,
     ], $outerOutput);
     $result = cloudAppsToggleResult($outerOutput->fetch());
 
     expect($exit)->toBe(0)
-        ->and($result)->toBe(['success' => true, 'host' => 'flow.example.com', 'error' => null])
+        ->and($result)->toBe(['success' => true, 'host' => 'jobs.example.com', 'error' => null])
         ->and($calls)->toHaveCount(2)
-        ->and($calls[0])->toContain('annotate deployment n8n-flow-example-com -n larakube-shared larakube.app/paused-replicas=')
-        ->and($calls[1])->toContain('scale deployment/n8n-flow-example-com -n larakube-shared --replicas=0');
+        ->and($calls[0])->toContain('annotate deployment stalwart-jobs-example-com -n larakube-shared larakube.app/paused-replicas=')
+        ->and($calls[1])->toContain('scale deployment/stalwart-jobs-example-com -n larakube-shared --replicas=0');
 });
 
 test('cloud:apps:resume restores the app via tool:resume and emits json', function (): void {
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com', 'engine' => 'n8n',
+        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
     ]]);
 
     $calls = [];
@@ -111,24 +111,24 @@ test('cloud:apps:resume restores the app via tool:resume and emits json', functi
 
     $outerOutput = new BufferedOutput;
     $exit = Artisan::call('cloud:apps:resume', [
-        '--domain' => 'flow.example.com',
+        '--domain' => 'jobs.example.com',
         '--kubeconfig' => $kubeconfig,
         '--json' => true,
     ], $outerOutput);
     $result = cloudAppsToggleResult($outerOutput->fetch());
 
     expect($exit)->toBe(0)
-        ->and($result)->toBe(['success' => true, 'host' => 'flow.example.com', 'error' => null])
+        ->and($result)->toBe(['success' => true, 'host' => 'jobs.example.com', 'error' => null])
         ->and($calls)->toHaveCount(2)
-        ->and($calls[0])->toContain('scale deployment/n8n-flow-example-com -n larakube-shared --replicas=2')
-        ->and($calls[1])->toContain('annotate deployment n8n-flow-example-com -n larakube-shared larakube.app/paused-replicas-');
+        ->and($calls[0])->toContain('scale deployment/stalwart-jobs-example-com -n larakube-shared --replicas=2')
+        ->and($calls[1])->toContain('annotate deployment stalwart-jobs-example-com -n larakube-shared larakube.app/paused-replicas-');
 });
 
 test('cloud:apps:pause returns failure json when the tool is not registered', function (): void {
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'n8n', 'instance' => 'other-example-com', 'host' => 'other.example.com', 'engine' => 'n8n',
+        'tool' => 'stalwart', 'instance' => 'other-example-com', 'host' => 'other.example.com',
     ]]);
 
     Process::preventStrayProcesses();

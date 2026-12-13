@@ -3,10 +3,10 @@
 use App\Enums\ClusterTool;
 
 test('a suffixed deployment yields its tool and instance', function (): void {
-    $hit = ClusterTool::forInstancedDeployment('outline-notes-luchtech-dev');
+    $hit = ClusterTool::forInstancedDeployment('grafana-notes-luchtech-dev');
 
     expect($hit)->not->toBeNull()
-        ->and($hit['tool'])->toBe(ClusterTool::OUTLINE)
+        ->and($hit['tool'])->toBe(ClusterTool::GRAFANA)
         ->and($hit['instance'])->toBe('notes-luchtech-dev');
 });
 
@@ -21,13 +21,13 @@ test('a bare component name is deliberately NOT matched', function (): void {
 });
 
 test('the longest matching component wins', function (): void {
-    // Otherwise twenty-worker-crm-x resolves to the twenty component with the
-    // instance "worker-crm-x".
-    $hit = ClusterTool::forInstancedDeployment('twenty-worker-crm-luchtech-dev');
+    // Otherwise netbird-client-vpn-x resolves to the netbird component with the
+    // instance "client-vpn-x".
+    $hit = ClusterTool::forInstancedDeployment('netbird-client-vpn-luchtech-dev');
 
-    expect($hit['tool'])->toBe(ClusterTool::TWENTY)
-        ->and($hit['component']->deployment)->toBe('twenty-worker')
-        ->and($hit['instance'])->toBe('crm-luchtech-dev');
+    expect($hit['tool'])->toBe(ClusterTool::NETBIRD)
+        ->and($hit['component']->deployment)->toBe('netbird-client')
+        ->and($hit['instance'])->toBe('vpn-luchtech-dev');
 });
 
 test('components added to close the enum gaps are now discoverable', function (): void {
@@ -58,7 +58,7 @@ test('a headless tool is identified by a null service(), not a parallel contract
     // could disagree.
     expect(ClusterTool::EXTERNAL_DNS->service())->toBeNull();
 
-    foreach ([ClusterTool::OUTLINE, ClusterTool::STALWART, ClusterTool::GRAFANA] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::GRAFANA] as $tool) {
         expect($tool->service())->not->toBeNull();
     }
 });

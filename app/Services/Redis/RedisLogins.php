@@ -50,9 +50,15 @@ final class RedisLogins
             $password = bin2hex(random_bytes(24));
         }
 
-        $values = ["{$login->username}.password" => $password, "{$login->username}.db" => (string) $login->index, "{$login->username}.namespace" => $login->namespace];
+        $values = [
+            "{$login->username}.password" => $password,
+            "{$login->username}.db" => (string) $login->index,
+            "{$login->username}.namespace" => $login->namespace,
+            "{$login->username}.secret" => $login->secret,
+            "{$login->username}.selector" => $login->podSelector,
+        ];
         if (! $kube->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, $values)->ok
-            && ! $kube->putSecret(PlexService::NAMESPACE, self::OWNER_SECRET, $values, ['app.kubernetes.io/managed-by' => 'larakube'])->ok) {
+            && ! $kube->putSecret(PlexService::NAMESPACE, self::OWNER_SECRET, array_filter($values, static fn (?string $value): bool => $value !== null), ['app.kubernetes.io/managed-by' => 'larakube'])->ok) {
             return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'Could not save the login in '.PlexService::NAMESPACE.'/'.self::OWNER_SECRET.'.');
         }
 
@@ -79,7 +85,7 @@ final class RedisLogins
     public function revoke(string $username): void
     {
         $this->valkey("ACL DELUSER {$username}\n");
-        $this->kube()->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$username}.password" => null, "{$username}.db" => null, "{$username}.namespace" => null]);
+        $this->kube()->patchSecret(PlexService::NAMESPACE, self::OWNER_SECRET, ["{$username}.password" => null, "{$username}.db" => null, "{$username}.namespace" => null, "{$username}.secret" => null, "{$username}.selector" => null]);
         $this->syncDefault();
     }
 
@@ -141,7 +147,12 @@ final class RedisLogins
             }
 
             $namespace = base64_decode((string) ($data["{$tenant}.namespace"] ?? ''), true);
-            if (! isset($data["{$tenant}.password"]) || ! is_string($namespace) || $namespace === '' || ! $this->podsUseLogin($namespace)) {
+            $secret = base64_decode((string) ($data["{$tenant}.secret"] ?? ''), true);
+            $selector = base64_decode((string) ($data["{$tenant}.selector"] ?? ''), true);
+            $secret = is_string($secret) && $secret !== '' ? $secret : RedisLogin::DELIVERY_SECRET;
+            $selector = is_string($selector) && $selector !== '' ? $selector : null;
+
+            if (! isset($data["{$tenant}.password"]) || ! is_string($namespace) || $namespace === '' || ! $this->podsUseLogin($namespace, $secret, $selector)) {
                 $missing[] = (string) $tenant;
             }
         }
@@ -158,21 +169,22 @@ final class RedisLogins
     }
 
     /**
-     * Whether every app pod in the namespace (one that loads the app's own `laravel-secrets`; a
-     * Vite pod doesn't) runs with the delivered login: it loads `redis-login` and started after
-     * that Secret was created. Workloads load it as optional, so a pod started while it was
-     * missing (`larakube down` deletes the namespace) runs without a password until it restarts.
-     * CronJobs are checked by their template, since their next pod starts fresh.
+     * Whether every app pod runs with the delivered login: it loads $secret and started after
+     * that Secret was created. A project's app pods are the ones in its namespace that load its
+     * own `laravel-secrets` (a Vite pod doesn't); a data app's are the ones $selector matches.
+     * Workloads load the login as optional, so a pod started while it was missing (`larakube
+     * down` deletes the namespace) runs without a password until it restarts. CronJobs are
+     * checked by their template, since their next pod starts fresh.
      */
-    private function podsUseLogin(string $namespace): bool
+    private function podsUseLogin(string $namespace, string $secret = RedisLogin::DELIVERY_SECRET, ?string $selector = null): bool
     {
         $kube = $this->kube();
-        $created = trim($kube->raw(['get', 'secret', RedisLogin::DELIVERY_SECRET, '-n', $namespace, '--ignore-not-found', '-o', 'jsonpath={.metadata.creationTimestamp}'])->output);
+        $created = trim($kube->raw(['get', 'secret', $secret, '-n', $namespace, '--ignore-not-found', '-o', 'jsonpath={.metadata.creationTimestamp}'])->output);
         if ($created === '') {
             return false;
         }
 
-        $result = $kube->raw(['get', 'pods,cronjobs', '-n', $namespace, '-o', 'json']);
+        $result = $kube->raw(['get', 'pods,cronjobs', '-n', $namespace, ...($selector !== null ? ['-l', $selector] : []), '-o', 'json']);
         if (! $result->ok) {
             return false;
         }
@@ -189,13 +201,16 @@ final class RedisLogins
                 foreach ($container['envFrom'] ?? [] as $source) {
                     $secrets[] = $source['secretRef']['name'] ?? null;
                 }
+                foreach ($container['env'] ?? [] as $variable) {
+                    $secrets[] = $variable['valueFrom']['secretKeyRef']['name'] ?? null;
+                }
             }
 
-            if (! in_array('laravel-secrets', $secrets, true)) {
+            if ($selector === null && ! in_array('laravel-secrets', $secrets, true)) {
                 continue;
             }
 
-            if (! in_array(RedisLogin::DELIVERY_SECRET, $secrets, true)) {
+            if (! in_array($secret, $secrets, true)) {
                 return false;
             }
 
@@ -211,11 +226,18 @@ final class RedisLogins
     /** @return array<string, string> */
     private function delivered(RedisLogin $login, string $password): array
     {
+        $separate = ['REDIS_USERNAME' => $login->username, 'REDIS_PASSWORD' => $password];
+
+        // A data app gets both forms and its index in the URL: package manifests read either.
+        if ($login->podSelector !== null) {
+            return $separate + ['REDIS_URL' => 'redis://'.rawurlencode($login->username).':'.rawurlencode($password).'@redis.'.PlexService::NAMESPACE.'.svc.cluster.local:6379/'.$login->index];
+        }
+
         if ($login->redisUrl) {
             return ['REDIS_URL' => 'redis://'.rawurlencode($login->username).':'.rawurlencode($password).'@redis.'.PlexService::NAMESPACE.'.svc.cluster.local:6379'];
         }
 
-        return ['REDIS_USERNAME' => $login->username, 'REDIS_PASSWORD' => $password];
+        return $separate;
     }
 
     /** Log in with what the app was given, on its own index, and write a key that expires. */

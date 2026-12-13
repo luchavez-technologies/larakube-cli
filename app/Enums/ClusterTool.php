@@ -4,7 +4,6 @@ namespace App\Enums;
 
 use App\Contracts\ClusterToolVendor;
 use App\Contracts\ConfiguresViaConfigFile;
-use App\Contracts\HasBaselineFlags;
 use App\Contracts\HasClusterSecretDbKey;
 use App\Contracts\HasCommonsBuckets;
 use App\Contracts\HasCommonsDatabases;
@@ -20,7 +19,6 @@ use App\Contracts\HasToolSettings;
 use App\Contracts\HasVpnWiring;
 use App\Contracts\HasWhiteLabel;
 use App\Contracts\HasWorkloadComponents;
-use App\Contracts\UsesCliOidc;
 use App\Contracts\UsesForwardAuth;
 use App\Data\ClusterToolComponentData;
 use App\Data\ToolInstance;
@@ -28,34 +26,13 @@ use App\Data\ToolSetting;
 use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
-use App\Tools\N8n;
-use App\Tools\Supabase;
-use App\Tools\Windmill;
-use App\Vendors\AnalyticsTool;
-use App\Vendors\CrmTool;
-use App\Vendors\DashboardTool;
 use App\Vendors\DnsTool;
-use App\Vendors\ErpnextTool;
-use App\Vendors\ErrorTool;
-use App\Vendors\InsightTool;
-use App\Vendors\LinkTool;
 use App\Vendors\MailTool;
 use App\Vendors\MeetTool;
 use App\Vendors\MonitorTool;
-use App\Vendors\NoteTool;
-use App\Vendors\OcisTool;
-use App\Vendors\PasswordTool;
-use App\Vendors\RecordTool;
-use App\Vendors\ResumeTool;
 use App\Vendors\SecretTool;
-use App\Vendors\SheetTool;
-use App\Vendors\SignTool;
 use App\Vendors\SsoTool;
-use App\Vendors\SupportTool;
-use App\Vendors\UptimeTool;
 use App\Vendors\VpnTool;
-use App\Vendors\WebmailTool;
-use App\Vendors\YopassTool;
 use LogicException;
 
 enum ClusterTool: string implements HasWorkloadComponents
@@ -86,41 +63,14 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::POCKETBASE => DataTool::POCKETBASE,
-            self::SUPABASE => new Supabase,
-            self::DIRECTUS => DataTool::DIRECTUS,
-            self::WORDPRESS => DataTool::WORDPRESS,
-            self::N8N => new N8n,
-            self::WINDMILL => new Windmill,
-            self::FORGEJO => GitForgeTool::FORGEJO,
             self::MATRIX => ChatTool::MATRIX,
-            self::PENPOT => DesignTool::PENPOT,
-            self::PLANKA => TaskTool::PLANKA,
             self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
-            self::OCIS => new OcisTool,
-            self::VAULTWARDEN => new PasswordTool,
-            self::DOCUMENSO => new SignTool,
-            self::SENDREC => new RecordTool,
             self::ZITADEL => new SsoTool,
-            self::KUTT => new LinkTool,
-            self::BULWARK => new WebmailTool,
-            self::OUTLINE => new NoteTool,
-            self::TEABLE => new SheetTool,
-            self::ERPNEXT => new ErpnextTool,
             self::GRAFANA => new MonitorTool,
-            self::TWENTY => new CrmTool,
-            self::CHATWOOT => new SupportTool,
-            self::METABASE => new InsightTool,
-            self::GLITCHTIP => new ErrorTool,
-            self::UMAMI => new AnalyticsTool,
             self::LIVEKIT => new MeetTool,
             self::EXTERNAL_DNS => new DnsTool,
-            self::KUMA => new UptimeTool,
             self::NETBIRD => new VpnTool,
-            self::HEADLAMP => new DashboardTool,
-            self::RESUME => new ResumeTool,
-            self::YOPASS => new YopassTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
         };
     }
@@ -128,40 +78,13 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function getLabel(): string
     {
         return match ($this) {
-            self::POCKETBASE => 'PocketBase (Embedded SQLite)',
-            self::SUPABASE => 'Supabase (Postgres, Auth, Storage & Realtime)',
-            self::DIRECTUS => 'Directus (Headless CMS)',
-            self::WORDPRESS => 'WordPress (CMS & Website Platform)',
-            self::N8N => 'n8n (Workflow Automation)',
-            self::WINDMILL => 'Windmill (Developer Workflow Platform)',
             self::MATRIX => 'Matrix (Synapse + Element)',
-            self::TWENTY => 'Twenty (CRM)',
             self::LIVEKIT => 'LiveKit (WebRTC Meetings)',
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
-            self::VAULTWARDEN => 'Vaultwarden (Bitwarden Server)',
-            self::KUMA => 'Uptime Kuma (Status Pages)',
             self::GRAFANA => 'Grafana (Metrics & Dashboards)',
-            self::FORGEJO => 'Forgejo (Git Forge & CI/CD)',
-            self::METABASE => 'Metabase (Business Intelligence)',
-            self::GLITCHTIP => 'GlitchTip (Error Tracking)',
-            self::OCIS => 'ownCloud Infinite Scale (oCIS)',
-            self::OUTLINE => 'Outline (Team Knowledge Base)',
-            self::TEABLE => 'Teable (Spreadsheet Database)',
-            self::ERPNEXT => 'ERPNext (Accounting & ERP)',
-            self::DOCUMENSO => 'Documenso (Document Signing)',
-            self::CHATWOOT => 'Chatwoot (Customer Support)',
-            self::UMAMI => 'Umami (Web Analytics)',
-            self::HEADLAMP => 'Headlamp (Kubernetes Dashboard)',
             self::STALWART => 'Stalwart (All-in-One Mail Server)',
-            self::BULWARK => 'Bulwark (Webmail Client)',
-            self::PLANKA => 'Planka (Kanban Project Management)',
-            self::KUTT => 'Kutt (Link Shortener & Management)',
-            self::PENPOT => 'Penpot (Design & Prototyping)',
-            self::RESUME => 'Resume Builder (Reactive Resume)',
-            self::YOPASS => 'Yopass (Burn-After-Read Secret Sharing)',
-            self::SENDREC => 'Sendrec (Screen Recording & Sharing)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
 
         };
@@ -179,40 +102,13 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function icon(): string
     {
         return match ($this) {
-            self::POCKETBASE => '🗄️',
-            self::SUPABASE => '🟢',
-            self::DIRECTUS => '🐰',
-            self::WORDPRESS => '🌐',
-            self::N8N => '⚡',
-            self::WINDMILL => '💨',
             self::MATRIX => '💬',
-            self::TWENTY => '🤝',
             self::LIVEKIT => '🎥',
             self::OPENBAO => '🔒',
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
-            self::VAULTWARDEN => '🔐',
-            self::KUMA => '🟢',
             self::GRAFANA => '📡',
-            self::FORGEJO => '🦊',
-            self::METABASE => '📈',
-            self::GLITCHTIP => '🐛',
-            self::OCIS => '☁️',
-            self::OUTLINE => '📝',
-            self::TEABLE => '📋',
-            self::ERPNEXT => '📒',
-            self::DOCUMENSO => '✍️',
-            self::CHATWOOT => '💬',
-            self::UMAMI => '📊',
-            self::HEADLAMP => '☸️',
             self::STALWART => '✉️',
-            self::BULWARK => '📬',
-            self::PLANKA => '✅',
-            self::KUTT => '🔗',
-            self::PENPOT => '🎨',
-            self::RESUME => '📄',
-            self::YOPASS => '🔥',
-            self::SENDREC => '🎥',
             self::EXTERNAL_DNS => '🌐',
         };
     }
@@ -226,40 +122,13 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function brandName(): string
     {
         return match ($this) {
-            self::POCKETBASE => 'PocketBase',
-            self::SUPABASE => 'Supabase',
-            self::DIRECTUS => 'Directus',
-            self::WORDPRESS => 'WordPress',
-            self::N8N => 'n8n',
-            self::WINDMILL => 'Windmill',
             self::MATRIX => 'Matrix',
-            self::TWENTY => 'Twenty',
             self::LIVEKIT => 'LiveKit',
             self::OPENBAO => 'OpenBao',
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
-            self::VAULTWARDEN => 'Vaultwarden',
-            self::KUMA => 'Uptime Kuma',
             self::GRAFANA => 'Grafana',
-            self::FORGEJO => 'Forgejo',
-            self::METABASE => 'Metabase',
-            self::GLITCHTIP => 'GlitchTip',
-            self::OCIS => 'oCIS',
-            self::OUTLINE => 'Outline',
-            self::TEABLE => 'Teable',
-            self::ERPNEXT => 'ERPNext',
-            self::DOCUMENSO => 'Documenso',
-            self::CHATWOOT => 'Chatwoot',
-            self::UMAMI => 'Umami',
-            self::HEADLAMP => 'Headlamp',
             self::STALWART => 'Stalwart',
-            self::BULWARK => 'Bulwark',
-            self::PLANKA => 'Planka',
-            self::KUTT => 'Kutt',
-            self::PENPOT => 'Penpot',
-            self::RESUME => 'Resume',
-            self::YOPASS => 'Yopass',
-            self::SENDREC => 'Sendrec',
             self::EXTERNAL_DNS => 'ExternalDNS',
         };
     }
@@ -292,37 +161,13 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function service(): ?SharedClusterService
     {
         return match ($this) {
-            self::POCKETBASE, self::SUPABASE, self::DIRECTUS, self::WORDPRESS => SharedClusterService::DATA,
-            self::N8N => SharedClusterService::N8N,
-            self::WINDMILL => SharedClusterService::WINDMILL,
-            self::FORGEJO => SharedClusterService::FORGEJO,
             self::MATRIX => SharedClusterService::CHAT,
-            self::TWENTY => SharedClusterService::CRM,
             self::LIVEKIT => SharedClusterService::MEET,
             self::OPENBAO => SharedClusterService::SECRETS,
             self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
-            self::VAULTWARDEN => SharedClusterService::VAULT,
-            self::KUMA => SharedClusterService::UPTIME_KUMA,
             self::GRAFANA => SharedClusterService::GRAFANA,
-            self::METABASE => SharedClusterService::INSIGHTS,
-            self::GLITCHTIP => SharedClusterService::ERRORS,
-            self::OCIS => SharedClusterService::DRIVE,
-            self::OUTLINE => SharedClusterService::NOTES,
-            self::TEABLE => SharedClusterService::SHEET,
-            self::ERPNEXT => SharedClusterService::ERPNEXT,
-            self::DOCUMENSO => SharedClusterService::SIGN,
-            self::CHATWOOT => SharedClusterService::SUPPORT,
-            self::UMAMI => SharedClusterService::ANALYTICS,
-            self::HEADLAMP => SharedClusterService::DASHBOARD,
             self::STALWART => SharedClusterService::MAIL,
-            self::BULWARK => SharedClusterService::WEBMAIL,
-            self::PLANKA => SharedClusterService::TASKS,
-            self::KUTT => SharedClusterService::LINK,
-            self::PENPOT => SharedClusterService::DESIGN,
-            self::RESUME => SharedClusterService::RESUME,
-            self::YOPASS => SharedClusterService::PASTE,
-            self::SENDREC => SharedClusterService::RECORD,
             self::EXTERNAL_DNS => null,
         };
     }
@@ -342,7 +187,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::VAULTWARDEN => 'larakube-vault',
             self::OPENBAO => 'larakube-secrets',
             self::ZITADEL => 'larakube-sso',
             self::NETBIRD => 'larakube-vpn',
@@ -481,7 +325,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     /**
-     * The tool that owns a given grantableRoles() key, or null if none claims
+     * The tool that owns a given rbacRoles() key, or null if none claims
      * it. Per-app secrets grants (secrets:grant) mint dynamic role keys
      * ("secrets-{app}-{environment}-{role}") that can't appear in SECRETS's
      * static rbacRoles() map — the app name is arbitrary — but they live on
@@ -497,7 +341,7 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         foreach (self::cases() as $tool) {
-            if (array_key_exists($roleKey, $tool->grantableRoles())) {
+            if (array_key_exists($roleKey, $tool->rbacRoles())) {
                 return $tool;
             }
         }
@@ -589,8 +433,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::MATRIX => ['matrix' => 'Matrix (Synapse + Element)'],
-            self::OCIS => ['ocis' => 'oCIS'],
-            self::PLANKA => ['planka' => 'Planka'],
             default => [],
         };
     }
@@ -632,9 +474,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsNoPlex(): bool
     {
         return match ($this) {
-            self::MATRIX, self::OCIS, self::GLITCHTIP,
-            self::N8N, self::WINDMILL, self::FORGEJO,
-            self::METABASE, self::ZITADEL,
+            self::MATRIX, self::ZITADEL,
             self::GRAFANA, self::NETBIRD => true,
             default => false,
         };
@@ -687,37 +527,14 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function legacyCategoryPrefix(): ?string
     {
         return match ($this) {
-            self::POCKETBASE, self::DIRECTUS, self::WORDPRESS => 'data',
-            self::SUPABASE, self::N8N, self::WINDMILL => null,
-            self::FORGEJO => 'git',
             self::MATRIX => 'chat',
-            self::TWENTY => 'crm',
             self::LIVEKIT => 'meet',
             self::OPENBAO => 'secrets',
             self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
-            self::VAULTWARDEN => 'passwords',
-            self::KUMA => 'uptime',
             self::GRAFANA => 'monitor',
-            self::METABASE => 'insights',
-            self::GLITCHTIP => 'errors',
-            self::OCIS => 'drive',
-            self::OUTLINE => 'notes',
-            self::TEABLE => 'sheets',
-            self::ERPNEXT => null,
-            self::DOCUMENSO => 'sign',
-            self::CHATWOOT => 'support',
-            self::UMAMI => null,
-            self::HEADLAMP => 'dashboard',
             self::STALWART => 'mail',
-            self::BULWARK => 'webmail',
-            self::PLANKA => 'tasks',
-            self::KUTT => 'link',
-            self::PENPOT => 'design',
-            self::YOPASS => 'paste',
-            self::SENDREC => 'record',
             self::EXTERNAL_DNS => 'dns',
-            self::RESUME => 'resume',
         };
     }
 
@@ -740,40 +557,13 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function tagline(): string
     {
         return match ($this->canonicalTool()) {
-            self::POCKETBASE => 'Embedded SQLite & Backend API',
-            self::SUPABASE => 'Open-source Postgres, Auth, Storage & Realtime',
-            self::DIRECTUS => 'Headless CMS & Data Platform',
-            self::WORDPRESS => 'Publishing & Content Management System',
-            self::N8N => 'Workflow Automation',
-            self::WINDMILL => 'Developer Workflow Engine',
             self::MATRIX => 'Decentralized Team Chat',
-            self::TWENTY => 'CRM & Customer Management',
             self::LIVEKIT => 'WebRTC Video Meetings',
             self::OPENBAO => 'Secrets Vault & Encryption',
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
-            self::VAULTWARDEN => 'Bitwarden Password Vault',
-            self::KUMA => 'Status Pages & Monitoring',
             self::GRAFANA => 'Metrics & Observability Dashboards',
-            self::FORGEJO => 'Self-Hosted Git & CI/CD',
-            self::METABASE => 'Business Intelligence',
-            self::GLITCHTIP => 'Error Tracking & Sentry APM',
-            self::OCIS => 'Cloud Storage & File Sync',
-            self::OUTLINE => 'Team Wiki & Knowledge Base',
-            self::TEABLE => 'Spreadsheet Database',
-            self::ERPNEXT => 'Double-Entry Accounting, Invoicing & ERP',
-            self::DOCUMENSO => 'Digital Document Signing',
-            self::CHATWOOT => 'Customer Support & Live Chat',
-            self::UMAMI => 'Privacy-Focused Web Analytics',
-            self::HEADLAMP => 'Kubernetes Control Plane Dashboard',
             self::STALWART => 'All-in-One Mail Server',
-            self::BULWARK => 'Webmail Client',
-            self::PLANKA => 'Kanban Project Management',
-            self::KUTT => 'Link Shortener & Management',
-            self::PENPOT => 'Design & Prototyping',
-            self::RESUME => 'Resume & CV Builder',
-            self::YOPASS => 'Burn-After-Read Secret Sharing',
-            self::SENDREC => 'Screen Recording & Sharing',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
         };
@@ -791,12 +581,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::GRAFANA => ['Grafana', 'Prometheus', 'Loki'],
             self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
             self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
-            self::TWENTY => ['Twenty App', 'Worker'],
-            self::FORGEJO => ['Forgejo Server', 'Actions Runner'],
-            self::PENPOT => ['Backend', 'Frontend', 'Exporter'],
-            self::GLITCHTIP => ['Web API', 'Worker'],
             self::LIVEKIT => ['LiveKit Server', 'JWT Auth'],
-            self::ERPNEXT => ['Frontend', 'Backend', 'WebSocket', 'Worker', 'Scheduler'],
             default => [],
         };
     }
@@ -809,40 +594,13 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function categories(): array
     {
         return match ($this->canonicalTool()) {
-            self::POCKETBASE => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH, ToolCategory::STORAGE],
-            self::SUPABASE => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH, ToolCategory::STORAGE],
-            self::DIRECTUS => [ToolCategory::DATABASE, ToolCategory::BACKEND, ToolCategory::AUTH],
-            self::WORDPRESS => [ToolCategory::BACKEND, ToolCategory::DATABASE, ToolCategory::STORAGE],
-            self::N8N => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY, ToolCategory::COMMUNICATION],
-            self::WINDMILL => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND],
             self::MATRIX => [ToolCategory::COMMUNICATION],
-            self::TWENTY => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND, ToolCategory::DATABASE],
             self::LIVEKIT => [ToolCategory::COMMUNICATION],
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
-            self::VAULTWARDEN => [ToolCategory::SECURITY, ToolCategory::PRODUCTIVITY],
-            self::KUMA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
             self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
-            self::FORGEJO => [ToolCategory::DEVOPS, ToolCategory::PRODUCTIVITY],
-            self::METABASE => [ToolCategory::ANALYTICS, ToolCategory::DATABASE],
-            self::GLITCHTIP => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
-            self::OCIS => [ToolCategory::STORAGE, ToolCategory::PRODUCTIVITY],
-            self::OUTLINE => [ToolCategory::PRODUCTIVITY, ToolCategory::COMMUNICATION],
-            self::TEABLE => [ToolCategory::DATABASE, ToolCategory::PRODUCTIVITY, ToolCategory::BACKEND],
-            self::ERPNEXT => [ToolCategory::PRODUCTIVITY],
-            self::DOCUMENSO => [ToolCategory::PRODUCTIVITY, ToolCategory::SECURITY],
-            self::CHATWOOT => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
-            self::UMAMI => [ToolCategory::ANALYTICS],
-            self::HEADLAMP => [ToolCategory::DEVOPS],
             self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
-            self::BULWARK => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
-            self::PLANKA => [ToolCategory::PRODUCTIVITY],
-            self::KUTT => [ToolCategory::PRODUCTIVITY, ToolCategory::ANALYTICS],
-            self::PENPOT => [ToolCategory::PRODUCTIVITY],
-            self::RESUME => [ToolCategory::PRODUCTIVITY],
-            self::YOPASS => [ToolCategory::SECURITY, ToolCategory::COMMUNICATION],
-            self::SENDREC => [ToolCategory::COMMUNICATION, ToolCategory::PRODUCTIVITY],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
         };
@@ -866,145 +624,12 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::POCKETBASE => [
-                'databases' => ['sqlite'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::SUPABASE => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::DIRECTUS => [
-                'databases' => ['postgresql', 'mysql', 'mariadb', 'sqlite'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::WORDPRESS => [
-                'databases' => ['sqlite', 'mysql', 'mariadb'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::N8N => [
-                'databases' => ['postgresql', 'sqlite'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::WINDMILL => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::FORGEJO => [
-                'databases' => ['postgresql', 'mysql', 'mariadb', 'sqlite'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::TWENTY => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::GLITCHTIP => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::METABASE => [
-                'databases' => ['postgresql', 'mysql', 'mariadb'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::OUTLINE => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::CHATWOOT => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => [],
-                'mail' => ['smtp'],
-            ],
             self::STALWART => [
                 'databases' => ['sqlite', 'postgresql', 'mysql', 'mariadb'],
                 'cache' => ['redis'],
                 'storage' => ['s3'],
                 'auth' => ['oidc'],
                 'mail' => [],
-            ],
-            self::DOCUMENSO => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::PENPOT => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::PLANKA => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::KUTT => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => [],
-                'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::UMAMI => [
-                'databases' => ['postgresql', 'mysql'],
-                'cache' => ['redis'],
-                'storage' => [],
-                'auth' => [],
-                'mail' => [],
-            ],
-            self::TEABLE => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::ERPNEXT => [
-                'databases' => ['mariadb'],
-                'cache' => ['redis'],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
             ],
             self::MATRIX => [
                 'databases' => ['postgresql'],
@@ -1032,62 +657,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'databases' => ['postgresql'],
                 'cache' => [],
                 'storage' => [],
-                'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::OCIS => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::HEADLAMP => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => [],
-            ],
-            self::BULWARK => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::YOPASS => [
-                'databases' => [],
-                'cache' => ['redis'],
-                'storage' => [],
-                'auth' => [],
-                'mail' => [],
-            ],
-            self::SENDREC => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => ['s3'],
-                'auth' => [],
-                'mail' => [],
-            ],
-            self::KUMA => [
-                'databases' => ['sqlite'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => [],
-                'mail' => ['smtp'],
-            ],
-            self::VAULTWARDEN => [
-                'databases' => ['sqlite', 'postgresql', 'mysql', 'mariadb'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::RESUME => [
-                'databases' => ['postgresql'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
                 'auth' => [],
                 'mail' => ['smtp'],
             ],
@@ -1143,12 +712,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function alternatives(): array
     {
-        return match ($this) {
-            self::SUPABASE, self::DIRECTUS, self::TEABLE => [self::POCKETBASE],
-            self::N8N => [self::WINDMILL],
-            self::WINDMILL => [self::N8N],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -1184,23 +748,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             'footprint' => (new ToolFootprint)->measure($this),
             'alternatives' => array_map(fn (self $alt): string => $alt->value, $this->alternatives()),
             'initFields' => ToolInitSpec::fields($this, $engine, $isLocal),
-            'panels' => $this->panels(),
         ];
-    }
-
-    /**
-     * Extra panels a GUI shows on this tool's page, by id, so the GUI draws what it is sent instead of
-     * checking tool names. `edge-functions`: list, deploy and delete the instance's Edge Functions
-     * (supabase:functions:*). `mcp`: open the instance's MCP server on this machine (supabase:mcp).
-     *
-     * @return list<string>
-     */
-    public function panels(): array
-    {
-        return match ($this) {
-            self::SUPABASE => ['edge-functions', 'mcp'],
-            default => [],
-        };
     }
 
     /**
@@ -1229,23 +777,6 @@ enum ClusterTool: string implements HasWorkloadComponents
      *
      * @return array{deployment: string, namespace: string, secret: string, static?: array<string, string>, vars: array<string, string>}|null
      */
-    /**
-     * Feature flags this tool needs regardless of which (if any) integration
-     * gets wired — access tokens and MCP don't depend on SSO or SMTP, so
-     * :init seeds them directly rather than waiting on sso:wire/mail:wire to
-     * ever run. mail:wire's and sso:wire's own PENPOT_FLAGS defaults below
-     * fold this in too, so there's exactly one place these flag names are
-     * spelled. See docs/decisions/0013-design-init-idempotent-flags.md.
-     *
-     * @return list<string>
-     */
-    public function baselineFlags(): array
-    {
-        $vendor = $this->vendor();
-
-        return $vendor instanceof HasBaselineFlags ? $vendor->baselineFlags() : [];
-    }
-
     public function smtpEnv(?string $engine = null, ?string $instance = null): ?array
     {
         $vendor = $this->vendor($engine);
@@ -1259,16 +790,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     /**
-     * Whether `sso:wire` will register this tool as a Zitadel OIDC client.
-     *
-     * The policy layer over oidcEnv() (the wiring mechanism): a tool can carry
-     * the mechanism yet still be withheld. Bulwark (WEBMAIL) is exactly that —
-     * wiring it activates a server-wide OIDC directory on Stalwart that breaks
-     * the mail admin console, so mail stays on passwords (docs/decisions/0001).
-     *
-     * Sibling to a future hasVpnWire() for NetBird — same per-tool-policy shape.
-     */
-    /**
      * Whether this tool can be connected to the shared LiveKit SFU by
      * `meet:wire`. Only Matrix today — it is the one tool with a bridge
      * (lk-jwt-service) that translates its identity into LiveKit tokens.
@@ -1279,12 +800,10 @@ enum ClusterTool: string implements HasWorkloadComponents
         return $this->vendor() instanceof HasMeetBridge;
     }
 
+    /** Whether `sso:wire` will register this tool as a Zitadel OIDC client. */
     public function hasSsoWire(): bool
     {
-        return match ($this) {
-            self::BULWARK => false,
-            default => $this->oidcEnv() !== null,
-        };
+        return $this->oidcEnv() !== null;
     }
 
     /**
@@ -1356,66 +875,8 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'grafana-editor' => 'Can create/edit dashboards and alerts',
                 'grafana-user' => 'Can log in to Grafana (Viewer role)',
             ],
-            // Single tier, not admin/viewer like the others above: Headlamp's
-            // ServiceAccount is bound to cluster-admin with no lesser role to
-            // offer (k8s.dashboard.headlamp.blade.php's ClusterRoleBinding),
-            // and it runs -in-cluster — every logged-in session shares that
-            // one ServiceAccount's token, so OIDC login is the ONLY gate
-            // between "authenticated Zitadel user" and full cluster-admin.
-            // Must never be open-to-org.
-            self::HEADLAMP => [
-                'dashboard-admin' => 'Full cluster-admin access via the Headlamp Kubernetes dashboard',
-            ],
-            // Single login-gate role, not admin/viewer tiers: confirmed none
-            // of these six apps' native OIDC consumes a Zitadel role/group
-            // claim to set in-app permission tiers (unlike oCIS's
-            // ocisRoles-driven admin/user split) — a second Zitadel-level
-            // tier would be purely decorative. Each app's own admin panel is
-            // where finer-grained in-app roles get set once someone's in.
-            // Added 2026-08-20 after a partner org's ORG_OWNER (created by
-            // sso:org) could read internal Outline docs — every SSO-wired
-            // tool without a rbacRoles() entry admits ANY authenticated
-            // Zitadel user, regardless of which org they belong to.
-            self::OUTLINE => ['outline-user' => 'Can log in to Outline'],
-            self::VAULTWARDEN => ['vaultwarden-user' => 'Can log in to Vaultwarden'],
-            self::KUTT => ['kutt-user' => 'Can log in to Kutt'],
-            self::RESUME => ['reactive-resume-user' => 'Can log in to Reactive Resume'],
-            self::DOCUMENSO => ['documenso-user' => 'Can log in to Documenso'],
-            self::TEABLE => ['teable-user' => 'Can log in to Teable'],
-            self::ERPNEXT => ['erpnext-user' => 'Can log in to ERPNext'],
-            // Confirmed live 2026-08-21: admin@ourfridays.com (a partner-org
-            // identity, same one Outline's incident involved) hit Penpot's
-            // auto-provision-on-first-login prompt via plain Zitadel SSO —
-            // access must be something LaraKube grants, not anyone with any
-            // Zitadel account in the org.
-            self::PENPOT => ['penpot-user' => 'Can log in to Penpot'],
-            // ForwardAuth (ADR 0006), not native OIDC — wireForwardAuth()
-            // reads this to also gate the shared sso-proxy's
-            // --allowed-groups, not just to route onto rbacProjectName().
-            self::SENDREC => ['record-user' => 'Can log in to Sendrec'],
-            // Added 2026-08-20 at the user's explicit request — a git forge
-            // holding real source/CI credentials must not be reachable by
-            // every org member (a future partner-org identity included).
-            self::FORGEJO => ['git-user' => 'Can log in to Forgejo'],
-            // DRIVE keeps its ssoAdminRoles() (ocisAdmin/ocisSpaceAdmin) —
-            // this base role is the ONLY thing that changes: it's what an
-            // operator grants for plain "can log in, no admin tier" access.
-            // Genuinely coexists with ssoAdminRoles() here (see that
-            // method's docblock) — requiresRbacGating() becoming true
-            // routes BOTH sets of roles onto Drive's own rbacProjectName()
-            // project; flattenOcisRoles() (OCIS_ROLES_SCRIPT) scans a
-            // user's grants by role NAME across every project they hold,
-            // not by project id, so moving ocisAdmin/ocisSpaceAdmin here
-            // doesn't change how that Action finds them. Added 2026-08-20
-            // at the user's request — a future partner given Drive access
-            // (their stated plan) must not thereby get default access to
-            // every other open-to-org tool sharing LaraKube Shared Tools.
-            self::OCIS => ['ocisUser' => 'Can log in to oCIS (regular access, no admin)'],
             // VPN grants private NETWORK access (reach cluster-internal-only
-            // services), not just a web login — a materially higher-stakes
-            // gap than the open-to-org tools above if left ungated, so this
-            // is gated from the moment sso:wire vpn ships, not added
-            // reactively after an incident like the others above were.
+            // services), not just a web login, so it is always gated.
             self::NETBIRD => ['vpn-user' => 'Can join the VPN via SSO'],
             default => [],
         };
@@ -1427,56 +888,10 @@ enum ClusterTool: string implements HasWorkloadComponents
         return $this->rbacRoles() !== [];
     }
 
-    /**
-     * Roles that gate ADMIN privileges (not login) for open-to-org tools —
-     * the counterpart to rbacRoles(). A tool with rbacRoles() keeps its
-     * login itself gated: un-granted users are denied at the door. A tool
-     * with only ssoAdminRoles() is open to every org member and merely
-     * distinguishes elevated privileges (e.g. oCIS admin vs. regular user).
-     *
-     * sso:wire creates these on the tool's OWN project — the shared
-     * LaraKube Shared Tools project for a tool with only ssoAdminRoles(),
-     * or the tool's own rbacProjectName() project when requiresRbacGating()
-     * is also true (DRIVE) — and, unlike rbacRoles(), whose grants are a manual
-     * `sso:grant` step — accepts an --admin-email= to grant the first one
-     * right away. The claim-flattening Action (flattenOcisRoles) turns these
-     * grants into the ocisRoles claim oCIS's PROXY_ROLE_ASSIGNMENT_DRIVER=oidc
-     * re-asserts on every login.
-     *
-     * @return array<string, string>
-     */
-    public function ssoAdminRoles(): array
-    {
-        return match ($this) {
-            self::OCIS => [
-                'ocisAdmin' => 'oCIS administrator — can create and manage Spaces',
-                'ocisSpaceAdmin' => 'oCIS space administrator — create and manage Spaces, no system admin',
-            ],
-            default => [],
-        };
-    }
-
-    /** The Zitadel project open-to-org tools with ssoAdminRoles() register under, instead of the RBAC project. */
-    public static function ssoAdminProjectName(): string
+    /** The Zitadel project tools that aren't role-gated share, instead of a project of their own. */
+    public static function sharedProjectName(): string
     {
         return 'LaraKube Shared Tools';
-    }
-
-    /**
-     * Every role key this tool supports granting — rbacRoles() plus
-     * ssoAdminRoles(). Disjoint for most tools (a tool is either gated by
-     * rbacRoles or open-to-org via ssoAdminRoles) — DRIVE is the one
-     * deliberate exception (2026-08-20): it needs both simultaneously,
-     * rbacRoles() gating login itself while ssoAdminRoles() still
-     * distinguishes admin tiers once someone's granted in. requiresRbacGating()
-     * only checks rbacRoles() !== [], so this combination routes correctly:
-     * both role sets land on the tool's own rbacProjectName() project.
-     *
-     * @return array<string, string>
-     */
-    public function grantableRoles(): array
-    {
-        return $this->rbacRoles() + $this->ssoAdminRoles();
     }
 
     /**
@@ -1489,12 +904,12 @@ enum ClusterTool: string implements HasWorkloadComponents
      * per-application ("either a user has at least one role in the
      * project, or authentication fails entirely"). Sharing one project
      * meant anyone granted even a single role on it — say, just
-     * kutt-user — could already authenticate into every other tool on
+     * a single tool-user role — could already authenticate into every other tool on
      * that same project too, since the login gate never inspected WHICH
      * role existed, only that one did. Secrets/Monitor/Dashboard stayed
      * meaningfully protected only because they ALSO filter the specific
      * role claim themselves (OpenBao bound_claims, Grafana
-     * role_attribute_path); Kutt/Outline/Documenso/Vaultwarden do not, so
+     * role_attribute_path); Outline/Documenso/Vaultwarden do not, so
      * passing the coarse project-level gate was full access for those.
      *
      * The claim-flattening Action (zitadelEnsureRbacAction()) already
@@ -1551,7 +966,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      *  - An architectural singleton: MAIL/SSO/SECRETS/MONITOR/VPN are each
      *    "the one X for this cluster" that every other tool's mail:wire/
      *    sso:wire/SyncsClusterSecrets/tool:init --tool=grafana assumes exists exactly
-     *    once. WEBMAIL is 1:1 bound to the one Stalwart. DASHBOARD is one
+     *    once. DASHBOARD is one
      *    view into the one cluster. DNS already has its own multi-tenancy
      *    scheme keyed by `--zone`, not this generic `--instance` mechanism.
      *
@@ -1564,10 +979,10 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsMultipleInstances(): bool
     {
         return match ($this) {
-            self::MATRIX, self::LIVEKIT, self::FORGEJO,
+            self::MATRIX, self::LIVEKIT,
             self::STALWART, self::ZITADEL, self::OPENBAO,
-            self::GRAFANA, self::NETBIRD, self::BULWARK,
-            self::HEADLAMP, self::EXTERNAL_DNS => false,
+            self::GRAFANA, self::NETBIRD,
+            self::EXTERNAL_DNS => false,
             default => true,
         };
     }
@@ -1578,18 +993,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function requiresAdminEmail(?string $engine = null): bool
     {
         return match ($this->canonicalTool($engine)) {
-            self::POCKETBASE,
-            self::SUPABASE,
-            self::DIRECTUS,
-            self::WORDPRESS,
             self::ZITADEL,
-            self::STALWART,
-            self::METABASE,
-            self::PENPOT,
-            self::OUTLINE,
-            self::CHATWOOT,
-            self::GLITCHTIP,
-            self::FORGEJO => true,
+            self::STALWART => true,
             default => false,
         };
     }
@@ -1618,13 +1023,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function hasInstanceAwareRemoval(): bool
     {
         return match ($this) {
-            self::POCKETBASE, self::SUPABASE, self::DIRECTUS, self::WORDPRESS, self::OUTLINE, self::TWENTY,
-            self::PENPOT, self::YOPASS, self::DOCUMENSO,
-            self::N8N, self::WINDMILL, self::KUTT, self::UMAMI,
-            self::TEABLE, self::PLANKA, self::KUMA, self::METABASE,
-            self::ERPNEXT,
-            self::GLITCHTIP, self::CHATWOOT, self::SENDREC, self::RESUME,
-            self::OCIS => true,
             default => false,
         };
     }
@@ -1646,31 +1044,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function configuresViaConfigFile(?string $engine = null): bool
     {
         return $this->vendor($engine) instanceof ConfiguresViaConfigFile;
-    }
-
-    /**
-     * A short operator-facing warning when this tool's SSO integration is real
-     * (oidcEnv() vars are genuinely read by the app) but gated behind a paid
-     * license even for self-hosted use. sso:wire still runs and prepares the
-     * wiring — so nothing needs to be redone once a license is bought — but
-     * login will not work until then, and the CLI needs to say so loudly
-     * rather than let a successful "wired" message imply a working login.
-     * Null when SSO just works.
-     */
-    public function ssoLicenseCaveat(?string $engine = null): ?string
-    {
-        return $this === self::DIRECTUS ? DataTool::DIRECTUS->ssoLicenseCaveat() : null;
-    }
-
-    /**
-     * OIDC that is registered by running a command INSIDE the tool's pod rather
-     * than by setting env vars, because the tool stores login sources in its own
-     * database. Forgejo is the case: `forgejo admin auth add-oauth`. The Zitadel side
-     * is identical — only the tool-side application differs.
-     */
-    public function usesCliOidc(): bool
-    {
-        return $this->vendor() instanceof UsesCliOidc;
     }
 
     /**
@@ -1723,9 +1096,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             if ($this === self::OPENBAO) {
                 $uris[] = "https://{$h}{$basePath}";
                 $uris[] = "https://{$h}/ui/vault/auth/oidc/oidc/callback";
-            } elseif ($this === self::OCIS) {
-                $uris[] = "https://{$h}/oidc-callback.html";
-                $uris[] = "https://{$h}/oidc-silent-redirect.html";
             } else {
                 $uris[] = "https://{$h}{$basePath}";
             }
@@ -1739,20 +1109,12 @@ enum ClusterTool: string implements HasWorkloadComponents
      * accepts the OIDC RP-initiated logout redirect (post_logout_redirect_uri
      * must be pre-registered or end_session 400s with "post_logout_redirect_uri
      * invalid"). Empty for tools that don't use RP-initiated logout.
-     *
-     * oCIS web always sends its own origin root — the bundled UserManager
-     * defaults `post_logout_redirect_uri` to the site root (verified in the
-     * served web-runtime bundle: `post_logout_redirect_uri: br(Ze, "/")`, and
-     * live 2026-08-01: logout from drive 400'd exactly because
-     * https://drive.<host>/ was not registered). The tool root is IdP-agnostic,
-     * so this stays correct no matter which provider sso:wire points at.
      */
     public function oidcPostLogoutRedirectUris(string $toolHost): array
     {
         return match ($this) {
-            self::OCIS => ["https://{$toolHost}/"],
             // Fixed NetBird dashboard-frontend path (IdentityProviderModal.tsx),
-            // not derived from redirect_path — same reasoning as DRIVE above.
+            // not derived from redirect_path.
             self::NETBIRD => ["https://{$toolHost}/oauth2/logout/callback"],
             default => [],
         };
@@ -1764,7 +1126,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      * larakube-shared-desk-vpn-only@kubernetescrd → name "desk-vpn-only" in
      * "larakube-shared"). NOT derivable from $this->value — several tools'
      * ingress partials reference their SharedClusterService label instead
-     * (errors→glitchtip, git→forgejo, sheets→sheet, uptime→uptime-kuma),
+     * (errors→glitchtip, git→forgejo, sheets→sheet),
      * confirmed by reading every ingress template rather than assumed. null
      * for tools with no --vpn-only flag (Dns, Vpn itself).
      *
@@ -1870,8 +1232,7 @@ enum ClusterTool: string implements HasWorkloadComponents
 
     /**
      * Deployments that must also be patched with the PRIMARY component's
-     * oidc/smtp secret — the general form of Penpot's frontend needing the
-     * same OIDC client as its backend, so a future compound tool with a
+     * oidc/smtp secret, so a compound tool with a
      * secondary component needing the primary's credentials needs zero new
      * wire-command code, just a `sharesPrimarySecret: true` component.
      *
@@ -1939,18 +1300,13 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::GRAFANA, self::FORGEJO, self::OUTLINE,
-            self::N8N, self::WINDMILL, self::DOCUMENSO, self::POCKETBASE, self::SUPABASE,
-            self::DIRECTUS, self::WORDPRESS, self::KUTT, self::UMAMI,
-            self::TEABLE, self::PLANKA, self::HEADLAMP,
-            self::ERPNEXT,
-            self::LIVEKIT, self::BULWARK, self::OCIS, self::NETBIRD,
-            self::TWENTY, self::VAULTWARDEN, self::MATRIX, self::STALWART,
+            self::GRAFANA,
+            self::LIVEKIT, self::NETBIRD,
+            self::MATRIX, self::STALWART,
             self::OPENBAO, self::ZITADEL,
-            self::YOPASS, self::KUMA, self::METABASE,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
             // {component}-{instance}, so listing it changes no name.
-            self::EXTERNAL_DNS, self::GLITCHTIP, self::CHATWOOT, self::SENDREC, self::RESUME, self::PENPOT => ResourceNaming::CANONICAL,
+            self::EXTERNAL_DNS => ResourceNaming::CANONICAL,
             default => ResourceNaming::INSTANCE_SUFFIXED,
         };
     }
@@ -2007,8 +1363,7 @@ enum ClusterTool: string implements HasWorkloadComponents
 
         // Postgres identifiers with a hyphen need quoting everywhere they're
         // used (unquoted SQL parses `-` as subtraction) — a footgun this
-        // codebase already avoids for CRM's hand-rolled equivalent
-        // (CrmTool::commonsDatabaseList()). Instance slugs come from
+        // codebase already avoids elsewhere. Instance slugs come from
         // instanceSlugFromHost(), which is hyphen-heavy by design (dashed
         // hostnames), so convert them here too rather than leaving a mixed
         // `db_instance-with-hyphens` name.
@@ -2033,7 +1388,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     /**
      * The tool and instance a Commons database or bucket name belongs to: a bare
      * name (`sendrec`) is the tool itself, an instanced one
-     * (`sendrec_record_example_com`, `yopass-storage-paste-example-com`) is the
+     * (`sendrec_record_example_com`, `forgejo-storage-git-example-com`) is the
      * tool's base name plus the instance slug. Slugs hold only [a-z0-9-], so the
      * underscore form of a database name maps back to exactly one slug. The
      * longest matching base wins, so `forgejo-storage` is never read as another
@@ -2170,39 +1525,12 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     // Canonical Individual Tool Cases
-    case POCKETBASE = 'pocketbase';
-    case SUPABASE = 'supabase';
-    case DIRECTUS = 'directus';
-    case WORDPRESS = 'wordpress';
-    case N8N = 'n8n';
-    case WINDMILL = 'windmill';
     case MATRIX = 'matrix';
-    case TWENTY = 'twenty';
     case LIVEKIT = 'livekit';
     case OPENBAO = 'openbao';
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
-    case VAULTWARDEN = 'vaultwarden';
-    case KUMA = 'kuma';
     case GRAFANA = 'grafana';
-    case FORGEJO = 'forgejo';
-    case METABASE = 'metabase';
-    case GLITCHTIP = 'glitchtip';
-    case OCIS = 'ocis';
-    case OUTLINE = 'outline';
-    case TEABLE = 'teable';
-    case ERPNEXT = 'erpnext';
-    case DOCUMENSO = 'documenso';
-    case CHATWOOT = 'chatwoot';
-    case UMAMI = 'umami';
-    case HEADLAMP = 'headlamp';
     case STALWART = 'stalwart';
-    case BULWARK = 'bulwark';
-    case PLANKA = 'planka';
-    case KUTT = 'kutt';
-    case PENPOT = 'penpot';
-    case RESUME = 'resume';
-    case YOPASS = 'yopass';
-    case SENDREC = 'sendrec';
     case EXTERNAL_DNS = 'external-dns';
 }

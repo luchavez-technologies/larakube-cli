@@ -27,7 +27,7 @@ class SecretsUnwireCommand extends Command
         {environment=local : Environment whose secrets to unwire}
         {--tool= : The tool whose OpenBao DB static-role rotation should be unwired}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance. Ignored with --all}
-        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--all : Unwire all OpenBao-managed DB static roles}
         {--context= : Target a specific kube-context}
         {--force : Skip confirmation prompt}';

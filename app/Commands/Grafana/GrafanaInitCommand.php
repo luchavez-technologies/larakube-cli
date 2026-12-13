@@ -94,7 +94,7 @@ abstract class GrafanaInitCommand extends AbstractToolInitCommand
         // --no-plex is the fallback for a cluster with no Plex Commons at
         // all: still-persistent (a PVC survives pod recreation, unlike the
         // old ephemeral-only setup) but plain SQLite, uninvolved in any
-        // backup routine — mirrors tool:init --tool=forgejo's own --no-plex story.
+        // backup routine.
         $noPlex = (bool) $this->option('no-plex');
         $dbPassword = null;
 

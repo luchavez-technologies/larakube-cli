@@ -360,3 +360,60 @@ function storageLoginWorksFakes(): array
         '*run s3-check-*' => '',
     ];
 }
+
+/** A data-app spec named `forge` with $provides appended (tests for `provides:`). */
+function providesSpecYaml(string $provides = ''): string
+{
+    $digest = 'sha256:'.str_repeat('a', 64);
+
+    return <<<YAML
+schema: 1
+name: Forge
+slug: forge
+version: 1.0.0
+category: development
+description: A forge
+namespace: larakube-shared
+images:
+  forge:
+    repository: example/forge
+    tag: 1.0.0
+    digest: {$digest}
+secrets:
+  - name: registry-password
+    kind: password
+    length: 32
+components:
+  - name: forge
+manifests:
+  - file: manifests/forge.yaml
+{$provides}
+YAML;
+}
+
+function providesForgeSpec(): string
+{
+    return providesSpecYaml(<<<'YAML'
+provides:
+  container_registry:
+    username: larakube-registry
+    password_secret:
+      key: registry-password
+  git_forge:
+    api: forgejo
+YAML);
+}
+
+/** A forge installed at $host, as the tool registry and its spec ConfigMap describe it. */
+function providesInstallForge(string $host = 'git.example.com', string $instance = 'git-example-com'): void
+{
+    Tests\Support\FakeToolRegistry::install([
+        ['tool' => 'forge', 'instance' => $instance, 'host' => $host, 'namespace' => 'larakube-shared', 'spec_configmap' => "forge-app-spec-{$instance}"],
+        ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+    ]);
+}
+
+function providesSpecConfigMap(): string
+{
+    return (string) json_encode(['data' => ['spec.yaml' => providesForgeSpec()]]);
+}

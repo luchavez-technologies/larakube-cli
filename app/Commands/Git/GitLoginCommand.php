@@ -2,8 +2,9 @@
 
 namespace App\Commands\Git;
 
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Enums\CliTool;
-use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
@@ -115,13 +116,13 @@ class GitLoginCommand extends Command
         $kubectl = Kubectl::forContext($context)->prefix();
 
         $hosts = array_values(array_unique(array_filter(array_map(
-            fn (array $entry) => ($entry['tool'] ?? null) === ClusterTool::FORGEJO->value ? ($entry['host'] ?? null) : null,
-            $this->getRegisteredTools($kubectl),
+            fn (InstalledApp $app): ?string => $app->host(),
+            app(InstalledDataApps::class)->providing($kubectl, 'git_forge'),
         ))));
 
         if ($hosts === []) {
-            $this->line("   <fg=gray>Run</> <fg=yellow>larakube tool:init --tool=forgejo {$env}</> <fg=gray>first, or pass</> <fg=yellow>--domain=</><fg=gray>.</>");
-            $this->failed("No Forgejo is registered on '{$env}'.");
+            $this->line("   <fg=gray>Install Forgejo on '{$env}' from LaraKube Cloud first, or pass</> <fg=yellow>--domain=</><fg=gray>.</>");
+            $this->failed("No git forge is installed on '{$env}'.");
 
             return null;
         }

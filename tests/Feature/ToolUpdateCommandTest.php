@@ -47,26 +47,26 @@ test('tool:update needs exactly one of --tool or --all', function (string $argum
     $this->artisan("tool:update --context=test {$arguments}")
         ->assertExitCode(1)
         ->expectsOutputToContain('Pass either --tool=NAME or --all.');
-})->with(['neither' => [''], 'both' => ['--all --tool=n8n']]);
+})->with(['neither' => [''], 'both' => ['--all --tool=grafana']]);
 
 test('--all re-runs every instance that is behind with the options it was installed with, and skips current ones', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
-            ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com'],
+            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
+            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
         [
-            toolUpdateWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
-            toolUpdateWorkload('n8n', 'flow-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::N8N)]),
+            toolUpdateWorkload('matrix', 'chat-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
+            toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)]),
         ],
     ));
 
     $results = toolUpdateDryRun($this, '--all');
 
     expect($results)->toHaveCount(1)
-        ->and($results[0]['tool'])->toBe('headlamp')
+        ->and($results[0]['tool'])->toBe('matrix')
         ->and($results[0]['outcome'])->toBe('planned')
-        ->and($results[0]['command'])->toBe('larakube tool:init --tool=headlamp --app-name=Ops --vpn-only --domain=dash.example.com --context=test --force');
+        ->and($results[0]['command'])->toBe('larakube tool:init --tool=matrix --app-name=Ops --vpn-only --domain=chat.example.com --context=test --force');
 });
 
 test('an untracked install keeps its VPN restriction, Commons choice and admin email from what the cluster still knows', function (): void {
@@ -88,8 +88,8 @@ test('an untracked install keeps its VPN restriction, Commons choice and admin e
 
 test('a public untracked install is not made VPN-only', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
-        [toolUpdateWorkload('outline', 'notes-example-com')],
+        [['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
+        [toolUpdateWorkload('grafana', 'notes-example-com')],
         [['metadata' => ['annotations' => []], 'spec' => ['rules' => [['host' => 'notes.example.com']]]]],
     ));
 
@@ -98,31 +98,20 @@ test('a public untracked install is not made VPN-only', function (): void {
 
 test('--tool re-applies even an up-to-date instance, to repair drift', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com']],
-        [toolUpdateWorkload('n8n', 'flow-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::N8N)])],
+        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)])],
     ));
 
-    $results = toolUpdateDryRun($this, '--tool=n8n');
+    $results = toolUpdateDryRun($this, '--tool=grafana');
 
     expect($results[0]['was'])->toBe('current')
-        ->and($results[0]['command'])->toContain('--tool=n8n --domain=flow.example.com');
-});
-
-test('--tool refuses to guess between instances', function (): void {
-    Process::fake(toolUpdateFakes([
-        ['tool' => 'n8n', 'instance' => 'a-example-com', 'host' => 'a.example.com'],
-        ['tool' => 'n8n', 'instance' => 'b-example-com', 'host' => 'b.example.com'],
-    ]));
-
-    $this->artisan('tool:update --context=test --tool=n8n')
-        ->assertExitCode(1)
-        ->expectsOutputToContain('Pick one with --domain=');
+        ->and($results[0]['command'])->toContain('--tool=grafana --domain=jobs.example.com');
 });
 
 test('--all with nothing behind says so and runs nothing', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com']],
-        [toolUpdateWorkload('n8n', 'flow-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::N8N)])],
+        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)])],
     ));
 
     $this->artisan('tool:update --context=test --all')
@@ -133,13 +122,13 @@ test('--all with nothing behind says so and runs nothing', function (): void {
 test('--all carries on past an instance whose re-run throws, and reports it as failed', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'vaultwarden', 'instance' => 'vault-example-com', 'host' => 'vault.example.com'],
+            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('vaultwarden', 'vault-example-com')],
+        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
     ));
 
-    // A stand-in tool:init: Outline throws the way a missing --admin-email did live.
+    // A stand-in tool:init: Stalwart throws the way a missing --admin-email did live.
     $stub = new class extends Illuminate\Console\Command
     {
         /** @var list<string> */
@@ -151,8 +140,8 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
         {
             $this->ran[] = (string) $this->option('tool');
 
-            if ($this->option('tool') === 'outline') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Outline');
+            if ($this->option('tool') === 'stalwart') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
             }
 
             return self::SUCCESS;
@@ -164,19 +153,19 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
 
     $results = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($stub->ran)->toBe(['outline', 'vaultwarden'])
-        ->and($results['outline']['outcome'])->toBe('failed')
-        ->and($results['outline']['error'])->toContain('admin-email')
-        ->and($results['vaultwarden']['outcome'])->toBe('updated');
+    expect($stub->ran)->toBe(['grafana', 'stalwart'])
+        ->and($results['stalwart']['outcome'])->toBe('failed')
+        ->and($results['stalwart']['error'])->toContain('admin-email')
+        ->and($results['grafana']['outcome'])->toBe('updated');
 });
 
 test('each instance gets a start line and a closing line, which Desktop reads for per-app progress', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'outline', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'vaultwarden', 'instance' => 'vault-example-com', 'host' => 'vault.example.com'],
+            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
-        [toolUpdateWorkload('outline', 'notes-example-com'), toolUpdateWorkload('vaultwarden', 'vault-example-com')],
+        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
     ));
 
     app(Illuminate\Contracts\Console\Kernel::class)->registerCommand(new class extends Illuminate\Console\Command
@@ -185,8 +174,8 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
 
         public function handle(): int
         {
-            if ($this->option('tool') === 'outline') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Outline');
+            if ($this->option('tool') === 'stalwart') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
             }
 
             return self::SUCCESS;
@@ -194,10 +183,10 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
     });
 
     $this->artisan('tool:update --context=test --all')
-        ->expectsOutputToContain('Updating Outline (notes.example.com)...')
-        ->expectsOutputToContain('Update failed: Outline (notes.example.com): Missing required --admin-email')
-        ->expectsOutputToContain('Updating Vaultwarden (vault.example.com)...')
-        ->expectsOutputToContain('Updated Vaultwarden (vault.example.com).');
+        ->expectsOutputToContain('Updating Stalwart (notes.example.com)...')
+        ->expectsOutputToContain('Update failed: Stalwart (notes.example.com): Missing required --admin-email')
+        ->expectsOutputToContain('Updating Grafana (jobs.example.com)...')
+        ->expectsOutputToContain('Updated Grafana (jobs.example.com).');
 });
 
 function toolUpdatePausedWorkload(string $tool, string $instance): array
@@ -211,37 +200,26 @@ function toolUpdatePausedWorkload(string $tool, string $instance): array
 test('--all skips a paused instance instead of starting it again, and still updates the rest', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'documenso', 'instance' => 'sign-example-com', 'host' => 'sign.example.com'],
-            ['tool' => 'headlamp', 'instance' => 'dash-example-com', 'host' => 'dash.example.com'],
+            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
+            ['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com'],
         ],
         [
-            toolUpdatePausedWorkload('documenso', 'sign-example-com'),
-            toolUpdateWorkload('headlamp', 'dash-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
+            toolUpdatePausedWorkload('matrix', 'chat-example-com'),
+            toolUpdateWorkload('grafana', 'monitor-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
         ],
     ));
 
     $results = collect(toolUpdateDryRun($this, '--all'))->keyBy('tool');
 
-    expect($results['documenso']['outcome'])->toBe('skipped')
-        ->and($results['documenso']['error'])->toBe('paused')
-        ->and($results['headlamp']['outcome'])->toBe('planned');
-});
-
-test('--tool refuses to update a paused instance', function (): void {
-    Process::fake(toolUpdateFakes(
-        [['tool' => 'documenso', 'instance' => 'sign-example-com', 'host' => 'sign.example.com']],
-        [toolUpdatePausedWorkload('documenso', 'sign-example-com')],
-    ));
-
-    $this->artisan('tool:update --context=test --tool=documenso')
-        ->expectsOutputToContain('is paused. Resume it first, then update it.')
-        ->assertExitCode(1);
+    expect($results['matrix']['outcome'])->toBe('skipped')
+        ->and($results['matrix']['error'])->toBe('paused')
+        ->and($results['grafana']['outcome'])->toBe('planned');
 });
 
 test('a running Deployment that still carries a pause marker is not paused, so it updates', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'documenso', 'instance' => 'sign-example-com', 'host' => 'sign.example.com']],
-        [array_replace_recursive(toolUpdatePausedWorkload('documenso', 'sign-example-com'), ['spec' => ['replicas' => 1]])],
+        [['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com']],
+        [array_replace_recursive(toolUpdatePausedWorkload('grafana', 'monitor-example-com'), ['spec' => ['replicas' => 1]])],
     ));
 
     expect(toolUpdateDryRun($this, '--all')[0]['outcome'])->toBe('planned');

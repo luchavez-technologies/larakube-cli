@@ -10,17 +10,20 @@ use App\Traits\InteractsWithVpn;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PicksRegisteredTool;
 use App\Traits\ResolvesToolHost;
+use App\Traits\SetsDataAppVpn;
+use App\Traits\SetsProjectVpnPaths;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
 
 class VpnWireCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithVpn, LaraKubeOutput, PicksRegisteredTool, ResolvesToolHost;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithVpn, LaraKubeOutput, PicksRegisteredTool, ResolvesToolHost, SetsDataAppVpn, SetsProjectVpnPaths;
 
     protected $signature = 'vpn:wire
         {environment=local : Environment whose deployment to wire}
         {--tool= : The tool to restrict to NetBird VPN peers only}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance}
+        {--path= : Restrict a path of this project to NetBird VPN peers (e.g. /admin), instead of a tool}
         {--context= : Target a specific kube-context}
         {--force : Skip confirmation prompt}';
 
@@ -31,8 +34,19 @@ class VpnWireCommand extends Command
         $this->renderHeader();
 
         $env = (string) $this->argument('environment');
+        // A project path is saved on the environment; it needs no cluster until its last unwire.
+        $projectPath = $this->setProjectVpnPath($env, restrict: true);
+        if ($projectPath !== null) {
+            return $projectPath;
+        }
+
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
+
+        $dataApp = $this->setDataAppVpn($env, $context, $kubectl, vpnOnly: true);
+        if ($dataApp !== null) {
+            return $dataApp;
+        }
 
         // kubectl first: the picker reads the cluster registry, so it cannot
         // run before there is a cluster to read.

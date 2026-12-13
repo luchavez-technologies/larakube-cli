@@ -130,7 +130,7 @@ test('mail:create creates account with given args', function (): void {
         '*get secret stalwart-secrets*' => Process::result(output: base64_encode('test-admin-pass')),
         '*port-forward*' => Process::result(output: ''),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: ''),
-        '*-l luchtech.dev/tool=bulwark --no-headers*' => Process::result(output: ''),
+        '*get ingress*luchtech.dev/tool=bulwark*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
 
@@ -158,7 +158,7 @@ test('mail:create shows the webmail URL when Bulwark is installed', function ():
         '*get secret stalwart-secrets*' => Process::result(output: base64_encode('test-admin-pass')),
         '*port-forward*' => Process::result(output: ''),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: ''),
-        '*-l luchtech.dev/tool=bulwark --no-headers*' => Process::result(output: 'bulwark-webmail-example-com   1/1   1   1   10d'),
+        '*get ingress*luchtech.dev/tool=bulwark*' => Process::result(output: 'webmail.example.com'),
         '*' => Process::result(),
     ]);
 

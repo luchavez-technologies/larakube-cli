@@ -218,7 +218,7 @@ class SsoPruneCommand extends Command
      */
     protected function protectedProjectNames(string $kubectl): array
     {
-        $names = ['ZITADEL', ClusterTool::ssoAdminProjectName()];
+        $names = ['ZITADEL', ClusterTool::sharedProjectName()];
 
         foreach ($this->getRegisteredTools($kubectl) as $entry) {
             $tool = ClusterTool::tryFrom((string) ($entry['tool'] ?? ''));

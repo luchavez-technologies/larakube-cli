@@ -4,6 +4,7 @@ namespace App\Apps;
 
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
+use LaraKube\AppSchema\AppSpec;
 use RuntimeException;
 
 /**
@@ -22,6 +23,7 @@ final class AppSpecStore
         'Ingress',
         'ConfigMap',
         'Job',
+        'Middleware',
     ];
 
     /** @var list<string> */

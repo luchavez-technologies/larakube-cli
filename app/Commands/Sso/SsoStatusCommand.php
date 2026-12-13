@@ -254,7 +254,7 @@ class SsoStatusCommand extends Command
         // which quickly blows past job timeouts in automation and Desktop.
         $targetProjects = [];
 
-        $sharedProjectName = ClusterTool::ssoAdminProjectName();
+        $sharedProjectName = ClusterTool::sharedProjectName();
         if (isset($projectsByName[$sharedProjectName])) {
             $targetProjects[$projectsByName[$sharedProjectName]['id']] = $sharedProjectName;
         }
@@ -336,7 +336,7 @@ class SsoStatusCommand extends Command
                 $referenced[] = $tool->rbacProjectName($wired['instance'] !== '' ? $wired['instance'] : null);
                 $referenced[] = $tool->rbacProjectName();
             } else {
-                $referenced[] = ClusterTool::ssoAdminProjectName();
+                $referenced[] = ClusterTool::sharedProjectName();
             }
 
             if (! empty($wired['projectId']) && isset($projectsById[$wired['projectId']])) {

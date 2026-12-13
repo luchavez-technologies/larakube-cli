@@ -240,7 +240,7 @@ class CloudDeployCommand extends Command
         if (! file_exists($envFilePath) && file_exists($projectPath.'/.env')) {
             copy($projectPath.'/.env', $envFilePath);
             $this->laraKubeWarn("Created .env.{$environment} from .env — it still points at LOCAL hosts.");
-            $this->line("   <fg=gray>Run</> <fg=yellow>larakube data:wire {$environment}</> <fg=gray>before deploying.</>");
+            $this->line("   <fg=gray>Point its values at the {$environment} hosts before deploying.</>");
         }
 
         [$config, $context] = $this->resolveEnvironmentContext($config, $environment, $projectPath);

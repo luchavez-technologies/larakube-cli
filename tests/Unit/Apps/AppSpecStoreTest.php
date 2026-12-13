@@ -1,9 +1,9 @@
 <?php
 
-use App\Apps\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Data\ResourceRef;
 use App\Services\Kubectl;
+use LaraKube\AppSchema\AppSpec;
 use Tests\Support\FakeKubectl;
 
 test('AppSpecStore saves and loads per-instance spec ConfigMap while stripping secret inputs', function (): void {
@@ -13,23 +13,23 @@ test('AppSpecStore saves and loads per-instance spec ConfigMap while stripping s
 
     $spec = AppSpec::fromYaml(<<<'YAML'
 schema: 1
-name: n8n
-slug: n8n
+name: photon
+slug: photon
 version: 1.2.0
-category: automation
-description: Workflow automation
+category: media
+description: Photo gallery
 inputs:
   - key: db
     type: select
   - key: oidc_client_secret
     type: secret
 images:
-  n8n:
-    repository: n8nio/n8n
-    tag: 2.47.7
+  photon:
+    repository: example/photon
+    tag: 1.4.0
     digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 components:
-  - name: n8n
+  - name: photon
 manifests:
   - file: manifests/shared.yaml
 YAML);
@@ -38,7 +38,7 @@ YAML);
         kubectl: $kubectl,
         namespace: 'larakube-shared',
         spec: $spec,
-        instance: 'flow-example-com',
+        instance: 'photon-example-com',
         meta: [
             'version' => '1.2.0',
             'inputs' => [
@@ -49,18 +49,18 @@ YAML);
                 'postgres' => ['source' => 'commons'],
             ],
             'appliedResources' => [
-                ['kind' => 'Deployment', 'name' => 'n8n-flow-example-com', 'namespace' => 'larakube-shared'],
+                ['kind' => 'Deployment', 'name' => 'photon-photon-example-com', 'namespace' => 'larakube-shared'],
             ],
         ],
     );
 
     expect($ok)->toBeTrue()
-        ->and($fake->has(new ResourceRef('ConfigMap', 'n8n-app-spec-flow-example-com', 'larakube-shared')))->toBeTrue();
+        ->and($fake->has(new ResourceRef('ConfigMap', 'photon-app-spec-photon-example-com', 'larakube-shared')))->toBeTrue();
 
-    $loaded = $store->load($kubectl, 'larakube-shared', 'n8n-app-spec-flow-example-com');
+    $loaded = $store->load($kubectl, 'larakube-shared', 'photon-app-spec-photon-example-com');
 
     expect($loaded)->not->toBeNull()
-        ->and($loaded['spec']->slug)->toBe('n8n')
+        ->and($loaded['spec']->slug)->toBe('photon')
         ->and($loaded['spec']->version)->toBe('1.2.0')
         ->and($loaded['meta']['inputs'])->toBe(['db' => 'postgres'])
         ->and($loaded['meta']['inputs'])->not->toHaveKey('oidc_client_secret')

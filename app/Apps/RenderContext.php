@@ -2,6 +2,8 @@
 
 namespace App\Apps;
 
+use LaraKube\AppSchema\AppSpec;
+
 /**
  * Runtime inputs and cluster bindings supplied when rendering an AppSpec.
  */

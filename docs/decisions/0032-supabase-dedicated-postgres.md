@@ -1,6 +1,6 @@
 # 0032: Dedicated Per-Instance `supabase/postgres` for Supabase
 
-**Status:** Accepted
+**Status:** Accepted. The decision carries over to Supabase's data app package in LaraKube Cloud (`cloud/database/data/apps/supabase/`); `supabase:init` and the CLI's templates are gone (ADR 0048).
 
 ## Context
 

@@ -6,7 +6,6 @@ use App\Data\ConfigData;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
-use App\Traits\InteractsWithBulwark;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMail;
 use App\Traits\InteractsWithPlex;
@@ -19,7 +18,7 @@ use LaravelZero\Framework\Commands\Command;
 
 class StalwartShowCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithBulwark, InteractsWithClusterContext, InteractsWithMail, InteractsWithPlex, InteractsWithSso, InteractsWithStalwartApi, InteractsWithZitadelApi, LaraKubeOutput;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithMail, InteractsWithPlex, InteractsWithSso, InteractsWithStalwartApi, InteractsWithZitadelApi, LaraKubeOutput;
 
     protected $signature = 'stalwart:show
         {environment=local : Environment whose mail server to show}
@@ -87,7 +86,7 @@ class StalwartShowCommand extends Command
             return 1;
         }
 
-        $webmail = $this->webmailUrl($kubectl, $ns, $env, $config);
+        $webmail = $this->webmailUrl($kubectl, $ns);
         $queued = $this->stalwartQueueCount($kubectl, $ns);
         $relay = $this->resolveActiveMailRelay($kubectl, $ns);
 
@@ -147,7 +146,7 @@ class StalwartShowCommand extends Command
             $this->newLine();
         }
 
-        $webmail = $this->webmailUrl($kubectl, $ns, $env, $config);
+        $webmail = $this->webmailUrl($kubectl, $ns);
         if ($webmail !== null) {
             $this->line("  <fg=gray>Webmail:</>       <fg=blue>{$webmail}</>  (browser client for the team)");
             $this->newLine();
@@ -262,7 +261,7 @@ class StalwartShowCommand extends Command
                 'host' => $host,
                 'imap' => $host ? ['host' => $host, 'port' => 993, 'tls' => true] : null,
                 'smtp' => $host ? ['host' => $host, 'port' => 465, 'tls' => true] : null,
-                'webmailUrl' => $this->webmailUrl($kubectl, $ns, $env, $config),
+                'webmailUrl' => $this->webmailUrl($kubectl, $ns),
             ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
             return 0;
@@ -282,7 +281,7 @@ class StalwartShowCommand extends Command
             $this->line("     Username: <fg=blue>{$email}</>");
         }
 
-        $webmail = $this->webmailUrl($kubectl, $ns, $env, $config);
+        $webmail = $this->webmailUrl($kubectl, $ns);
         if ($webmail !== null) {
             $this->line("  <fg=yellow>Webmail:</> <fg=blue>{$webmail}</>  — log in with this address + password");
         }
@@ -328,21 +327,6 @@ class StalwartShowCommand extends Command
         return $userId !== null
             ? "  <fg=gray>SSO:</>     <fg=green>yes</> — log in at <fg=blue>https://{$host}</>"
             : '  <fg=gray>SSO:</>     <fg=gray>no</>';
-    }
-
-    /**
-     * The Bulwark webmail URL for this environment, or null when Bulwark isn't
-     * installed. Bulwark shares Stalwart's namespace, so the mail kubectl works.
-     */
-    protected function webmailUrl(string $kubectl, string $ns, string $env, ?ConfigData $config): ?string
-    {
-        if (! $this->isBulwarkInstalled($kubectl, $ns)) {
-            return null;
-        }
-
-        $host = $this->resolveBulwarkHostReadOnly($env, $config, $kubectl);
-
-        return $host !== null ? "https://{$host}" : null;
     }
 
     /**

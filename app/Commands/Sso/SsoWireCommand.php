@@ -2,6 +2,9 @@
 
 namespace App\Commands\Sso;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\InstalledDataApps;
+use App\Apps\OidcDiscovery;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Data\ToolInstance;
@@ -19,7 +22,6 @@ use App\Traits\InteractsWithVpn;
 use App\Traits\InteractsWithZitadelApi;
 use App\Traits\LaraKubeOutput;
 use App\Traits\PicksRegisteredTool;
-use App\Traits\ReconcilesPenpotFlags;
 use App\Traits\ResolvesToolEngine;
 use App\Traits\ResolvesToolHost;
 use App\Traits\SyncsClusterSecrets;
@@ -29,20 +31,20 @@ use Illuminate\Support\Str;
 use function Laravel\Prompts\confirm;
 
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class SsoWireCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithChat, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ReconcilesPenpotFlags, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
+    use DeploysClusterTool, InteractsWithChat, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
 
     protected $signature = 'sso:wire
         {environment=local : Environment whose deployment to wire}
         {--tool= : The tool to wire to Zitadel}
-        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine= : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--domain= : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance}
         {--context= : Target a specific kube-context}
         {--project= : Zitadel project name to register the OIDC app under (default: LaraKube Shared Tools)}
-        {--admin-email= : Email of the user to grant the tool\'s admin role to (tools with ssoAdminRoles(), e.g. drive)}
         {--sso-only : Enforce SSO-only login and disable local password authentication}
         {--force : Skip confirmation prompt}';
 
@@ -61,6 +63,11 @@ class SsoWireCommand extends Command
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
         $ssoNs = $this->ssoNamespace();
+
+        $slug = (string) ($this->option('tool') ?: '');
+        if ($slug !== '' && ClusterTool::tryFrom($slug) === null) {
+            return $this->wireDataApp($slug, $env, $config, $kubectl, $ssoNs);
+        }
 
         $selection = $this->resolveTool($kubectl);
         if ($selection === null) {
@@ -127,6 +134,137 @@ class SsoWireCommand extends Command
         return $this->wire($tool, $schema, $kubectl, $ssoNs, $ssoHost, $toolHost, $pat, $env, $engine, $instance);
     }
 
+    /**
+     * A data app: register it in Zitadel with the redirect path its package declares, then let
+     * the package's `wiring.oidc` write the client into the app's own Secret.
+     */
+    protected function wireDataApp(string $slug, string $env, ?ConfigData $config, string $kubectl, string $ssoNs): int
+    {
+        try {
+            $app = app(InstalledDataApps::class)->find($kubectl, $slug, (string) ($this->option('domain') ?: ''));
+        } catch (RuntimeException $e) {
+            $this->laraKubeError($e->getMessage());
+
+            return 1;
+        }
+        if ($app === null) {
+            $this->laraKubeError("Unknown tool '{$slug}': no built-in tool or installed app has that name.");
+
+            return 1;
+        }
+
+        $spec = $app->appSpec();
+        $host = $app->host();
+        $redirectUri = $spec !== null && $host !== null ? app(OidcDiscovery::class)->redirectUri($host, $spec) : null;
+        if ($spec === null || $host === null || $redirectUri === null) {
+            $this->laraKubeError("{$app->label()} has no OIDC login to wire.");
+
+            return 1;
+        }
+
+        if (! $this->isSsoInstalled($kubectl, $ssoNs)) {
+            $this->laraKubeError('Zitadel is not installed. Run `larakube tool:init --tool=zitadel` first.');
+
+            return 1;
+        }
+        $ssoHost = $this->resolveSsoHostReadOnly($env, $config, $kubectl);
+        $pat = $this->readSsoSecret($kubectl, $ssoNs, 'machine-pat');
+        if ($ssoHost === null || $pat === null) {
+            $this->laraKubeError('Could not reach Zitadel\'s host or automation credentials — re-run `larakube tool:init --tool=zitadel` to recapture them.');
+
+            return 1;
+        }
+
+        $instance = $app->instance();
+        $appSecret = $spec->tokenName('sso', $instance);
+        $clientId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-id');
+        $clientSecret = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-secret');
+        // An app with rbac_roles owns its project, so the login check applies to it alone.
+        $roles = $spec->oidcRbacRoles();
+        $gated = $roles !== [];
+        $projectName = (string) ($this->option('project') ?: ($gated ? $spec->rbacProjectName($instance) : 'LaraKube Shared Tools'));
+        $storedProjectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
+        // Only an id this app recorded as its own: one wired before gating points at the shared
+        // project, and adopting that would rename it and lock every other tool in it.
+        $ownsStoredProject = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'owns-project') === 'true';
+        $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $projectName, $gated && $ownsStoredProject ? $storedProjectId : null);
+        if ($projectId === null) {
+            $this->laraKubeError("Could not create or find the '{$projectName}' project in Zitadel.");
+
+            return 1;
+        }
+        if ($gated && ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $app->label(), $roles, $spec->slug, $instance !== '' ? $host : null)) {
+            $this->laraKubeError("Could not set up role-gated access for {$app->label()}: the claim Action, the project roles or the role check failed to apply, so nothing was wired.");
+
+            return 1;
+        }
+
+        $redirectUris = app(OidcDiscovery::class)->redirectUris($host, $spec);
+        $postLogoutUris = app(OidcDiscovery::class)->postLogoutRedirectUris($host, $spec);
+        $publicClient = $spec->oidcPublicClient();
+
+        // Reuse the registered client only while it is in this project and still has the package's redirect URIs.
+        $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
+        $reusable = false;
+        if ($clientId !== null && $clientSecret !== null && $appId !== null && $appId !== '' && $storedProjectId === $projectId) {
+            $existing = ZitadelConnector::make($ssoHost, $pat)->send(GetProjectAppRequest::make($projectId, $appId));
+            $sameSet = fn (array $a, array $b): bool => count($a) === count($b) && array_diff($a, $b) === [];
+            $reusable = $existing->successful()
+                && $sameSet((array) $existing->json('app.oidcConfig.redirectUris'), $redirectUris)
+                && $sameSet((array) ($existing->json('app.oidcConfig.postLogoutRedirectUris') ?? []), $postLogoutUris);
+        }
+
+        if (! $reusable) {
+            $registered = null;
+            $this->withSpin("Registering {$app->label()} as an OIDC client in Zitadel...", function () use (&$registered, $ssoHost, $pat, $projectId, $app, $redirectUris, $postLogoutUris, $publicClient): void {
+                $registered = $this->zitadelCreateOidcApp($ssoHost, $pat, $projectId, $app->label(), $redirectUris, $publicClient, $postLogoutUris);
+            });
+            if ($registered === null) {
+                $this->laraKubeError("Could not register {$app->label()} in Zitadel — check the automation credentials and Zitadel's own logs.");
+
+                return 1;
+            }
+
+            Kubectl::fromPrefix($kubectl)->putSecret($ssoNs, $appSecret, [
+                'project-id' => $projectId, 'app-id' => $registered['appId'],
+                'client-id' => $registered['clientId'], 'client-secret' => $registered['clientSecret'],
+                'owns-project' => $gated ? 'true' : 'false',
+            ]);
+            if ($this->secretsBackendAvailable($kubectl)) {
+                $prefix = strtoupper(str_replace('-', '_', $spec->slug));
+                $clusterEnv = $env === 'local' ? 'dev' : $env;
+                $this->pushClusterSecret($kubectl, "{$prefix}_OIDC_CLIENT_ID", $registered['clientId'], $clusterEnv);
+                if (! $publicClient) {
+                    $this->pushClusterSecret($kubectl, "{$prefix}_OIDC_CLIENT_SECRET", $registered['clientSecret'], $clusterEnv);
+                }
+            }
+            $clientId = $registered['clientId'];
+            $clientSecret = $registered['clientSecret'];
+        } else {
+            $this->laraKubeInfo("Reusing {$app->label()}'s existing Zitadel OIDC client (run `sso:unwire` then re-wire to rotate it).");
+        }
+
+        $ok = $this->withSpin("Wiring {$app->label()}'s login to Zitadel...", fn () => (bool) app(AppLifecycleManager::class)->wireOidc(
+            Kubectl::fromPrefix($kubectl),
+            $spec,
+            $instance,
+            $app->namespace(),
+            $host,
+            'zitadel',
+            ['client_id' => $clientId, 'client_secret' => $clientSecret, 'sso_host' => $ssoHost],
+        ));
+        if (! $ok) {
+            return 1;
+        }
+
+        $this->laraKubeInfo("✅ {$app->label()} now signs in through Zitadel.");
+        foreach ($redirectUris as $uri) {
+            $this->line("  <fg=gray>Redirect URI registered:</> <fg=blue>{$uri}</>");
+        }
+
+        return 0;
+    }
+
     protected function wire(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $toolHost, string $pat, string $env, ?string $engine, string $instance): int
     {
         // ForwardAuth tools have no native OIDC to configure — gating happens at
@@ -150,38 +288,13 @@ class SsoWireCommand extends Command
         $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $projectName, $ownedProject);
 
         if ($tool->requiresRbacGating()) {
-            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool, $instance !== null ? $toolHost : null)) {
+            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool->getLabel(), $tool->rbacRoles(), $tool->value, $instance !== null ? $toolHost : null)) {
                 $this->laraKubeError(
                     "Could not set up role-gated access for {$tool->getLabel()} — the claim-flattening Action, ".
                     'project roles, or role assertion failed to apply. Wiring bound_claims/role_attribute_path '.
                     'against unconfirmed infrastructure would risk denying every login, so this stops here.',
                 );
 
-                return 1;
-            }
-        }
-
-        // Open-to-org tools with ssoAdminRoles() (e.g. drive's ocisAdmin)
-        // ship PROXY_ROLE_ASSIGNMENT_DRIVER=oidc, which re-asserts the role
-        // from the `ocisRoles` claim on every login and DENIES a token with
-        // no such claim. Installing the claim-flattening Action + the admin
-        // role is therefore NOT optional — it's the safety precondition that
-        // makes driver=oidc safe, exactly like ensureRbacGating() for
-        // RBAC-gated tools. Without it, sso:wire would turn off the only
-        // thing that keeps open-to-org logins working.
-        if ($tool->ssoAdminRoles() !== []) {
-            if ($projectId === null || ! $this->ensureSsoAdminGating($ssoHost, $pat, $projectId, $tool)) {
-                $this->laraKubeError(
-                    "Could not set up admin-role claims for {$tool->getLabel()} — the claim-flattening Action or ".
-                    'project role failed to apply. PROXY_ROLE_ASSIGNMENT_DRIVER=oidc depends on the ocisRoles '.
-                    'claim, so this stops here rather than deny every login.',
-                );
-
-                return 1;
-            }
-
-            $adminEmail = trim((string) ($this->option('admin-email') ?: ''));
-            if ($adminEmail !== '' && ! $this->ensureSsoAdminGrant($ssoHost, $pat, $projectId, $tool, $adminEmail)) {
                 return 1;
             }
         }
@@ -322,9 +435,7 @@ class SsoWireCommand extends Command
         } elseif ($tool === ClusterTool::NETBIRD) {
             $ok = $this->wireNetbirdOidc($kubectl, $schema['namespace'], $toolHost, $ssoHost, $clientId, $clientSecret);
         } else {
-            $ok = $tool->usesCliOidc()
-                ? $this->applyCliOidc($kubectl, $schema, $ssoHost, $clientId, $clientSecret)
-                : $this->applyToolEnv($kubectl, $schema, $logical);
+            $ok = $this->applyToolEnv($kubectl, $schema, $logical);
         }
 
         if (! $ok) {
@@ -375,20 +486,23 @@ class SsoWireCommand extends Command
      * being per-instance now means omitting it there would target a
      * DIFFERENT (empty) project than the one just configured here.
      */
-    protected function ensureRbacGating(string $ssoHost, string $pat, string $projectId, ClusterTool $tool, ?string $domainHint = null): bool
+    /**
+     * @param  array<string, string>  $roles  role key => label
+     */
+    protected function ensureRbacGating(string $ssoHost, string $pat, string $projectId, string $label, array $roles, string $toolSlug, ?string $domainHint = null): bool
     {
         $ok = true;
-        $this->withSpin("Configuring role-gated access for {$tool->getLabel()}...", function () use ($ssoHost, $pat, $projectId, $tool, &$ok): void {
+        $this->withSpin("Configuring role-gated access for {$label}...", function () use ($ssoHost, $pat, $projectId, $roles, &$ok): void {
             $ok = $this->zitadelEnsureRbacProjectSettings($ssoHost, $pat, $projectId);
             if ($ok) {
                 $ok = $this->zitadelEnsureRbacAction($ssoHost, $pat);
             }
 
-            foreach ($tool->rbacRoles() as $roleKey => $label) {
+            foreach ($roles as $roleKey => $roleLabel) {
                 if (! $ok) {
                     break;
                 }
-                $ok = $this->zitadelEnsureProjectRole($ssoHost, $pat, $projectId, $roleKey, $label);
+                $ok = $this->zitadelEnsureProjectRole($ssoHost, $pat, $projectId, $roleKey, $roleLabel);
             }
         });
 
@@ -400,98 +514,12 @@ class SsoWireCommand extends Command
 
         $this->newLine();
         $this->line('  <fg=yellow>⚠ Role-gated tool — login is denied until you grant a role:</>');
-        foreach ($tool->rbacRoles() as $roleKey => $label) {
-            $this->line("    <fg=blue>{$roleKey}</> — {$label}");
+        foreach ($roles as $roleKey => $roleLabel) {
+            $this->line("    <fg=blue>{$roleKey}</> — {$roleLabel}");
         }
-        $this->line("  <fg=gray>larakube sso:grant --tool={$tool->value}{$domainFlag} --role=<role> --email=<user></>");
-        $this->line("  <fg=gray>Nobody, including you, can SSO into {$tool->getLabel()} until then — its own non-SSO admin access (if any) is unaffected.</>");
+        $this->line("  <fg=gray>larakube sso:grant --tool={$toolSlug}{$domainFlag} --role=<role> --email=<user></>");
+        $this->line("  <fg=gray>Nobody, including you, can SSO into {$label} until then — its own non-SSO admin access (if any) is unaffected.</>");
         $this->newLine();
-
-        return true;
-    }
-
-    /**
-     * Safety precondition for open-to-org tools that ship
-     * PROXY_ROLE_ASSIGNMENT_DRIVER=oidc: the org-wide flattenOcisRoles
-     * Action (always-emit ocisRoles claim) plus every ssoAdminRoles() role
-     * on the tool's own project. Unlike ensureRbacGating() this does NOT
-     * deny anyone login — the Action's ocisUser fallback keeps every org
-     * member in — but without it driver=oidc would lock everyone out, so a
-     * failure must stop the wire before the statics are applied.
-     *
-     * The tool's project must also carry projectRoleAssertion: Zitadel only
-     * populates the Action's ctx.v1.user.grants for projects in the role
-     * audience, and without the flag the grants resolve empty at runtime —
-     * the Action falls back to ocisUser and every grantee silently lands on
-     * the plain "user" role (the live "no + New Space button" bug on Drive,
-     * 2026-08-02).
-     *
-     * Prints the admin roles and the sso:grant incantation for the operator.
-     */
-    protected function ensureSsoAdminGating(string $ssoHost, string $pat, string $projectId, ClusterTool $tool): bool
-    {
-        $ok = true;
-        $this->withSpin("Configuring admin-role claims for {$tool->getLabel()}...", function () use ($ssoHost, $pat, $projectId, $tool, &$ok): void {
-            $ok = $this->zitadelEnsureSsoAdminProjectSettings($ssoHost, $pat, $projectId);
-
-            if ($ok) {
-                $ok = $this->zitadelEnsureOcisRolesAction($ssoHost, $pat);
-            }
-
-            foreach ($tool->ssoAdminRoles() as $roleKey => $label) {
-                if (! $ok) {
-                    break;
-                }
-                $ok = $this->zitadelEnsureProjectRole($ssoHost, $pat, $projectId, $roleKey, $label);
-            }
-        });
-
-        if (! $ok) {
-            return false;
-        }
-
-        // "Open to org" is only true when this tool has NO rbacRoles() of its
-        // own — Drive (2026-08-20) is the exception that has both: login
-        // itself is already closed by the rbacRoles() gate printed above,
-        // these are just the elevated tiers on top of it.
-        $this->newLine();
-        $this->line($tool->requiresRbacGating()
-            ? '  <fg=blue>Admin tiers on top of the role-gated login above:</>'
-            : '  <fg=blue>Open-to-org tool — every org member can log in. Admin roles:</>');
-        foreach ($tool->ssoAdminRoles() as $roleKey => $label) {
-            $this->line("    <fg=blue>{$roleKey}</> — {$label}");
-        }
-        $this->line("  <fg=gray>larakube sso:grant --tool={$tool->value} --role=<role> --email=<user> — or re-wire with --admin-email=</>");
-        $this->newLine();
-
-        return true;
-    }
-
-    /**
-     * Grant --admin-email every ssoAdminRoles() role on the tool's own
-     * project. Hard-fails (instead of warning and continuing) when the
-     * email resolves to no Zitadel user — the whole point of --admin-email
-     * is that this person IS the admin, so a typo'd address must surface.
-     */
-    protected function ensureSsoAdminGrant(string $ssoHost, string $pat, string $projectId, ClusterTool $tool, string $adminEmail): bool
-    {
-        $userId = $this->zitadelFindUserByEmail($ssoHost, $pat, $adminEmail);
-        if ($userId === null) {
-            $this->laraKubeError("No Zitadel user found for '{$adminEmail}' — create the user in Zitadel or fix --admin-email, then re-run.");
-
-            return false;
-        }
-
-        foreach (array_keys($tool->ssoAdminRoles()) as $roleKey) {
-            if (! $this->zitadelGrantRole($ssoHost, $pat, $userId, $projectId, $roleKey)) {
-                $this->laraKubeError("Failed to grant '{$roleKey}' to {$adminEmail}.");
-
-                return false;
-            }
-        }
-
-        $granted = implode(', ', array_map(fn (string $k) => "'{$k}'", array_keys($tool->ssoAdminRoles())));
-        $this->laraKubeInfo("✅ Granted {$granted} to {$adminEmail}.");
 
         return true;
     }
@@ -540,20 +568,6 @@ class SsoWireCommand extends Command
             $unset = array_merge($unset, array_keys($schema['sso_only_vars']));
         }
 
-        // CLI-wired tools hold the login source in their own DB — there is no env
-        // to unset, so delete it the same way it was created.
-        if ($tool->usesCliOidc()) {
-            $exec = "{$kubectl} exec deploy/{$schema['deployment']} -n {$schema['namespace']} -- su-exec git forgejo --config /data/gitea/conf/app.ini admin auth";
-            $sourceId = $this->findForgejoOidcSourceId($exec);
-            if ($sourceId !== null) {
-                $this->withSpin("Removing the Zitadel login source from {$tool->getLabel()}...", fn () => Process::run("{$exec} delete --id {$sourceId}")->successful());
-            }
-
-            $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
-
-            return 0;
-        }
-
         $pairs = implode(' ', array_map(fn (string $key) => $key.'-', $unset));
 
         $ok = true;
@@ -573,76 +587,6 @@ class SsoWireCommand extends Command
         $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
 
         return 0;
-    }
-
-    /**
-     * Register the OIDC login source inside the tool itself (Forgejo keeps them in
-     * its database, not in env). Idempotent: updates the existing source in
-     * place when one is already present — matching the canonical `zitadel` name
-     * as well as the legacy `Login with SSO` label, and renaming any legacy
-     * source to `zitadel` so the callback path agrees with the redirect URI
-     * registered in Zitadel. Mirrors how tool:init --tool=forgejo checks `admin user list`
-     * before creating its admin.
-     *
-     * @param  array{deployment: string, namespace: string, secret: string, vars: array<string, string>, redirect_path: string}  $schema
-     */
-    protected function applyCliOidc(string $kubectl, array $schema, string $ssoHost, string $clientId, string $clientSecret): bool
-    {
-        $ns = $schema['namespace'];
-        $exec = "{$kubectl} exec deploy/{$schema['deployment']} -n {$ns} -- su-exec git forgejo --config /data/gitea/conf/app.ini admin auth";
-
-        $existingId = $this->findForgejoOidcSourceId($exec);
-
-        $args = '--name '.escapeshellarg('zitadel').' --provider openidConnect '
-            .'--key '.escapeshellarg($clientId).' '
-            .'--secret '.escapeshellarg($clientSecret).' '
-            .'--auto-discover-url '.escapeshellarg("https://{$ssoHost}/.well-known/openid-configuration")
-            // Without explicit scopes the login source requests only the
-            // implicit `openid` scope, so Zitadel's userinfo response carries
-            // nothing but `sub` — no email claim. Forgejo's auto-link path
-            // requires an email (it falls back from username lookup to email
-            // lookup), so every login silently landed on the "Link to an
-            // existing account" screen instead (live incident 2026-08-24).
-            // `openid` itself is added implicitly by the forgejo CLI.
-            .' --scopes profile --scopes email';
-
-        $ok = false;
-        $this->withSpin('Registering the Zitadel login source in Forgejo...', function () use ($exec, $args, $existingId, &$ok) {
-            $result = $existingId === null
-                ? Process::run("{$exec} add-oauth {$args}")
-                : Process::run("{$exec} update-oauth --id {$existingId} {$args}");
-
-            $ok = $result->successful();
-            if (! $ok) {
-                $this->laraKubeLine('    '.trim($result->errorOutput() ?: $result->output()));
-            }
-
-            return $ok;
-        });
-
-        if ($ok) {
-            // tool:list marks an OIDC tool as SSO-wired by probing for the
-            // `{tool}-oidc` Secret (e.g. grafana-oidc) — every env-var-wired
-            // tool gets one via applyToolEnv(). Forgejo's config lives in its
-            // DB, so this CLI path was the only wiring that never wrote it,
-            // and tool:list permanently reported a wired Forgejo as unwired.
-            // Record the registration the same way, idempotently.
-            Kubectl::fromPrefix($kubectl)->putSecret($ns, $schema['secret'], ['client-id' => $clientId, 'client-secret' => $clientSecret], $schema['labels'] ?? []);
-
-            // Forgejo/Forgejo caches login sources in memory (a periodic
-            // background sync, not an immediate reload) — update-oauth/
-            // add-oauth only writes the DB row. Confirmed live 2026-08-21:
-            // a freshly-rotated client-id 400'd with Zitadel's
-            // "Errors.App.NotFound" for a real, unknown stretch of time
-            // after the CLI reported success, because the running process
-            // kept authorizing against the OLD client id it already had
-            // cached. Every other OIDC-wired tool in this codebase restarts
-            // after a config change for exactly this reason — this path
-            // was the one exception.
-            Process::run("{$kubectl} rollout restart deployment/{$schema['deployment']} -n {$ns}");
-        }
-
-        return $ok;
     }
 
     /** Namespace that hosts the one shared OAuth2-Proxy. */
@@ -707,7 +651,7 @@ class SsoWireCommand extends Command
         $rbacRole = null;
         if ($tool->requiresRbacGating()) {
             $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $tool->rbacProjectName($instance));
-            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool, $instance !== null ? $toolHost : null)) {
+            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool->getLabel(), $tool->rbacRoles(), $tool->value, $instance !== null ? $toolHost : null)) {
                 $this->laraKubeError(
                     "Could not set up role-gated access for {$tool->getLabel()} — the claim-flattening Action, ".
                     'project roles, or role assertion failed to apply. Gating the shared SSO proxy without '.
@@ -1014,29 +958,7 @@ class SsoWireCommand extends Command
     protected function applyToolEnv(string $kubectl, array $schema, array $logical): bool
     {
         $staticVars = $schema['static'] ?? [];
-        $isPenpot = str_starts_with($schema['deployment'], 'penpot-backend');
-        // Instance suffix (e.g. '-penpot-luchtech-dev', or '' for the bare
-        // legacy name) — derived from the deployment name so the smtp/oidc
-        // secret and frontend deployment names below always match the same
-        // instance $schema['secret']/$schema['deployment'] already resolved to.
-        $penpotSuffix = $isPenpot ? substr($schema['deployment'], strlen('penpot-backend')) : '';
-
-        // PENPOT_FLAGS is reconciled from scratch by ReconcilesPenpotFlags,
-        // not carried through the generic static-var plumbing below — see
-        // docs/decisions/0013-design-init-idempotent-flags.md. Computed
-        // AFTER the secret is (re)written below, not here — this secret may
-        // not have real OIDC credentials yet on a first-ever wire (or after
-        // a rename/recreate), and resolveDesignPenpotFlags() reads the
-        // secret's current state, so computing it before the write below
-        // would see stale/empty data and silently omit
-        // 'enable-login-with-oidc' — confirmed live 2026-08-17 (Design).
         $ssoOnlyOption = (bool) $this->option('sso-only');
-
-        // PENPOT_FLAGS is reconciled separately (ReconcilesPenpotFlags,
-        // below) — excluded from the generic static-var plumbing so its
-        // computed-fresh-every-time value is never shadowed by a stale
-        // literal here.
-        unset($staticVars['PENPOT_FLAGS']);
 
         // sso_only_vars must be folded into $staticVars BEFORE $data is
         // built below — see docs/decisions/0018-wire-commands-never-literal-env.md
@@ -1081,7 +1003,7 @@ class SsoWireCommand extends Command
 
         $ok = true;
         $labels = $schema['labels'] ?? [];
-        $this->withSpin("Wiring {$deployment}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, $isPenpot, $penpotSuffix, $ssoOnlyOption, $unsetPairs, &$ok): void {
+        $this->withSpin("Wiring {$deployment}...", function () use ($kubectl, $ns, $secret, $data, $labels, $deployment, $schema, $unsetPairs, &$ok): void {
             Kubectl::fromPrefix($kubectl)->putSecret($ns, $secret, $data, $labels);
 
             $set = Process::run("{$kubectl} set env deployment/{$deployment} --from=secret/{$secret} -n {$ns}");
@@ -1111,18 +1033,6 @@ class SsoWireCommand extends Command
             if ($ok) {
                 Process::run("{$kubectl} rollout restart deployment/{$deployment} -n {$ns}");
                 $this->forceExternalSecretReconcile($kubectl, $ns, $secret);
-            }
-
-            if ($ok && $isPenpot) {
-                $penpotFlags = $this->resolveDesignPenpotFlags(
-                    $kubectl,
-                    $ns,
-                    $secret,
-                    "penpot-backend-smtp{$penpotSuffix}",
-                    $ssoOnlyOption,
-                    $deployment,
-                );
-                $this->applyDesignPenpotFlags($kubectl, $ns, $secret, $penpotFlags, $deployment, ...($schema['also_patch'] ?? ["penpot-frontend{$penpotSuffix}"]));
             }
         });
 

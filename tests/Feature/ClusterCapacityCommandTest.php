@@ -47,14 +47,14 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
         nodeUsedMemory: '800Mi',
         pods: [
             fakePod('traefik', 'traefik-1', '50m', '64Mi'),
-            fakePod('larakube-shared', 'pocketbase-1', '50m', '64Mi', [
-                Labels::TOOL => 'pocketbase',
+            fakePod('larakube-shared', 'wordpress-1', '50m', '64Mi', [
+                Labels::TOOL => 'wordpress',
                 Labels::INSTANCE => 'pb-example-com',
             ]),
         ],
         podMetrics: [
             ['metadata' => ['namespace' => 'traefik', 'name' => 'traefik-1'], 'containers' => [['usage' => ['cpu' => '10m', 'memory' => '64Mi']]]],
-            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'pocketbase-1'], 'containers' => [['usage' => ['cpu' => '10m', 'memory' => '64Mi']]]],
+            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'wordpress-1'], 'containers' => [['usage' => ['cpu' => '10m', 'memory' => '64Mi']]]],
         ],
     ));
 
@@ -64,39 +64,39 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
 
     expect($exit)->toBe(0)
         ->and($output['node']['basis'])->toBe('usage')
-        ->and($output['breakdown']['apps'][0]['tool'])->toBe('pocketbase');
+        ->and($output['breakdown']['apps'][0]['tool'])->toBe('wordpress');
 });
 
 test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits verdicts accurately', function (): void {
-    // 1. fits: PocketBase (~64Mi) on 2Gi node with 600Mi used -> plenty of free RAM.
+    // 1. fits: Netbird on a 2Gi node with 600Mi used -> plenty of free RAM.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '2Gi', nodeUsedMemory: '600Mi'));
-    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::POCKETBASE);
+    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
     expect($fits['verdict'])->toBe('fits');
 
-    // 2. tight: 1Gi usable (~922Mi), 800Mi used (122Mi free), PocketBase leaves <15% of 922Mi (138Mi).
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '800Mi'));
-    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::POCKETBASE);
+    // 2. tight: 1Gi usable (~922Mi), 600Mi used (~322Mi free); Netbird plus the Commons it starts
+    // fits but leaves less than 15% of 922Mi (138Mi).
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '600Mi'));
+    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
     expect($tight['verdict'])->toBe('tight');
 
-    // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Directus (~256Mi+) vs running n8n (1400Mi) -> pausing n8n frees room!
+    // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Netbird (~224Mi), 1700Mi used (~143Mi free) vs running grafana (1400Mi) -> pausing grafana frees room!
     Process::fake(capacityFakes(
         nodeCpu: '4',
         nodeMemory: '2Gi',
-        nodeUsedMemory: '1600Mi',
+        nodeUsedMemory: '1700Mi',
         pods: [
-            fakePod('larakube-shared', 'n8n-flow', '500m', '1400Mi', [
-                Labels::TOOL => 'n8n',
-                Labels::INSTANCE => 'flow-example-com',
+            fakePod('larakube-shared', 'grafana-jobs', '500m', '1400Mi', [
+                Labels::TOOL => 'grafana',
+                Labels::INSTANCE => 'jobs-example-com',
             ]),
         ],
         podMetrics: [
-            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'n8n-flow'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
+            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'grafana-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
-    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::DIRECTUS);
+    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
-        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('n8n')
-        ->and($wontFitNow['alternatives_that_fit'][0]['tool'])->toBe('pocketbase');
+        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('grafana');
 
     // 4. never_fits: Grafana (~1.1Gi) on a 1Gi node.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '400Mi'));
@@ -137,9 +137,9 @@ test('an app with buckets on a cluster with no Commons object store also counts 
         ...capacityFakes(nodeCpu: '4', nodeMemory: '8Gi', nodeUsedMemory: '1Gi'),
     ]);
 
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::SUPABASE, $options);
+    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::STALWART, $options);
     $commonsParts = array_filter($assessment['demand']['components'], fn (array $c): bool => str_starts_with($c['name'], 'Plex Commons '));
-    $app = (new App\Services\K8s\ToolFootprint)->measure(ClusterTool::SUPABASE, $options);
+    $app = (new App\Services\K8s\ToolFootprint)->measure(ClusterTool::STALWART, $options);
 
     expect($commonsParts !== [])->toBe($counted)
         ->and($assessment['demand']['memory_bytes'])->toBe($app['memory_bytes'] + ($counted ? 256 * 1024 * 1024 : 0));

@@ -9,23 +9,23 @@ test('InstanceData round-trips a raw registry entry onto its properties', functi
     // ConfigData/GlobalConfigData's convention of no name translation
     // between the Data class and its persisted JSON.
     $data = InstanceData::from([
-        'tool' => 'directus',
+        'tool' => 'grafana',
         'host' => 'data.example.com',
         'instance' => 'main',
         'aliases' => ['alt.example.com'],
         'adminEmail' => 'admin@example.com',
-        'engine' => 'directus',
+        'engine' => 'grafana',
         'installedAt' => '2026-08-01T09:00:00+00:00',
         'updatedAt' => '2026-08-09T12:00:00+00:00',
     ]);
 
-    expect($data->tool)->toBe('directus')
-        ->and($data->getTool())->toBe(ClusterTool::DIRECTUS)
+    expect($data->tool)->toBe('grafana')
+        ->and($data->getTool())->toBe(ClusterTool::GRAFANA)
         ->and($data->host)->toBe('data.example.com')
         ->and($data->instance)->toBe('main')
         ->and($data->aliases)->toBe(['alt.example.com'])
         ->and($data->adminEmail)->toBe('admin@example.com')
-        ->and($data->engine)->toBe('directus')
+        ->and($data->engine)->toBe('grafana')
         ->and($data->installedAt)->toBe('2026-08-01T09:00:00+00:00')
         ->and($data->updatedAt)->toBe('2026-08-09T12:00:00+00:00');
 });

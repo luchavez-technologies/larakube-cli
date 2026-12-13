@@ -29,7 +29,7 @@ function cloudAppsInstallResult(string $output): array
 test('only listed apps can be installed', function (string $unlisted): void {
     expect(Artisan::call('cloud:apps:install', ['app' => $unlisted, '--json' => true]))->toBe(1)
         ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain("cannot install {$unlisted}");
-})->with(['external-dns', 'nonexistent']);
+})->with(['external-dns']);
 
 test('a kubeconfig is required, and nothing runs without one', function (): void {
     Process::fake();
@@ -53,8 +53,8 @@ test('hosts, emails, storage choices and Commons services are checked before any
     Process::assertDidntRun(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, 'apply'));
 })->with([
     'bad host' => [['app' => 'openbao', '--domain' => 'not a host'], 'not a valid host'],
-    'bad email' => [['app' => 'wordpress', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
-    'unknown storage choice' => [['app' => 'wordpress', '--domain' => 'blog.example.com', '--db' => 'oracle'], 'storage choice'],
+    'bad email' => [['app' => 'zitadel', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
+    'unknown storage choice' => [['app' => 'netbird', '--domain' => 'vpn.example.com', '--db' => 'oracle'], 'storage choice'],
     'no Commons services' => [['app' => 'plex'], 'Commons services'],
     'unknown Commons service' => [['app' => 'plex', '--plex-services' => 'postgres,mongodb'], 'Commons services'],
 ]);
@@ -81,11 +81,11 @@ test('the given kubeconfig is merged into the default one, never replacing other
 test('an app install confirms Commons restarts, since the Install click in LaraKube Cloud is the confirmation', function (): void {
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
-    $command->setInput(new ArrayInput(['app' => 'umami'], $command->getDefinition()));
+    $command->setInput(new ArrayInput(['app' => 'grafana'], $command->getDefinition()));
 
-    $arguments = (fn (): array => $this->initArguments('umami', 'larakube-cloud-installer'))->call($command);
+    $arguments = (fn (): array => $this->initArguments('grafana', 'larakube-cloud-installer'))->call($command);
 
-    expect($arguments)->toMatchArray(['--tool' => 'umami', '--confirm-commons-restart' => true, '--no-interaction' => true]);
+    expect($arguments)->toMatchArray(['--tool' => 'grafana', '--confirm-commons-restart' => true, '--no-interaction' => true]);
 });
 
 test('Plex Commons accepts every engine the LaraKube CLI can provision, and refuses planned ones', function (): void {
@@ -107,11 +107,11 @@ test('--ignore-capacity is omitted by default and forwarded only when requested'
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
 
-    $command->setInput(new ArrayInput(['app' => 'n8n', '--domain' => 'n8n.example.com'], $command->getDefinition()));
-    $defaultArgs = (fn (): array => $this->initArguments('n8n', 'larakube-cloud-installer'))->call($command);
+    $command->setInput(new ArrayInput(['app' => 'grafana', '--domain' => 'jobs.example.com'], $command->getDefinition()));
+    $defaultArgs = (fn (): array => $this->initArguments('grafana', 'larakube-cloud-installer'))->call($command);
 
-    $command->setInput(new ArrayInput(['app' => 'n8n', '--domain' => 'n8n.example.com', '--ignore-capacity' => true], $command->getDefinition()));
-    $overrideArgs = (fn (): array => $this->initArguments('n8n', 'larakube-cloud-installer'))->call($command);
+    $command->setInput(new ArrayInput(['app' => 'grafana', '--domain' => 'jobs.example.com', '--ignore-capacity' => true], $command->getDefinition()));
+    $overrideArgs = (fn (): array => $this->initArguments('grafana', 'larakube-cloud-installer'))->call($command);
 
     expect($defaultArgs)->not->toHaveKey('--ignore-capacity')
         ->and($overrideArgs['--ignore-capacity'] ?? null)->toBeTrue();
@@ -132,7 +132,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
         public function handle(): int
         {
-            $this->line('Installed pocketbase.');
+            $this->line('Installed grafana.');
 
             return 0;
         }
@@ -140,7 +140,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     app(Kernel::class)->registerCommand(new class($showCalls) extends Command
     {
-        protected $signature = 'pocketbase:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'grafana:show {environment=local} {--context=} {--domain=} {--json}';
 
         /** @param  array<int, array<string, mixed>>  $calls */
         public function __construct(private array &$calls)
@@ -157,7 +157,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
             ];
 
             $this->line((string) json_encode([
-                'tool' => 'pocketbase',
+                'tool' => 'grafana',
                 'instance' => 'pb2',
                 'environment' => 'production',
                 'installed' => true,
@@ -174,7 +174,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     $outerOutput = new BufferedOutput;
     $exit = Artisan::call('cloud:apps:install', [
-        'app' => 'pocketbase',
+        'app' => 'grafana',
         '--domain' => 'pb2.example.com',
         '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
         '--json' => true,
@@ -209,7 +209,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
     $payload = [];
     app(Kernel::class)->registerCommand(new class($payload) extends Command
     {
-        protected $signature = 'pocketbase:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'grafana:show {environment=local} {--context=} {--domain=} {--json}';
 
         public function __construct(private mixed &$payload)
         {
@@ -230,7 +230,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ]];
-    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::POCKETBASE, 'ctx', 'pb1.example.com'))->call($command);
+    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::GRAFANA, 'ctx', 'pb1.example.com'))->call($command);
 
     // Mismatched host must be rejected
     $payload = [
@@ -238,7 +238,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ];
-    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::POCKETBASE, 'ctx', 'pb2.example.com'))->call($command);
+    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::GRAFANA, 'ctx', 'pb2.example.com'))->call($command);
 
     expect($listResult)->toBeNull()
         ->and($mismatchResult)->toBeNull();
@@ -261,50 +261,42 @@ test('safe install options are forwarded per tool spec and unsupported options a
         return (fn (): array => $this->initArguments((string) $argv['app'], 'larakube-cloud-installer'))->call($command);
     };
 
-    $n8nSqlite = $buildArgs([
-        'app' => 'n8n',
-        '--domain' => 'flow.example.com',
+    $netbirdSqlite = $buildArgs([
+        'app' => 'netbird',
+        '--domain' => 'vpn.example.com',
         '--db' => 'sqlite',
+    ]);
+    $grafanaPrivate = $buildArgs([
+        'app' => 'grafana',
+        '--domain' => 'monitor.example.com',
         '--vpn-only' => true,
         '--proxied' => '1',
     ]);
 
-    expect($n8nSqlite['--db'] ?? null)->toBe('sqlite')
-        ->and($n8nSqlite['--vpn-only'] ?? null)->toBeTrue()
-        ->and($n8nSqlite['--proxied'] ?? null)->toBeTrue();
+    expect($netbirdSqlite['--db'] ?? null)->toBe('sqlite')
+        ->and($grafanaPrivate['--vpn-only'] ?? null)->toBeTrue()
+        ->and($grafanaPrivate['--proxied'] ?? null)->toBeTrue();
 
-    $wordpressOptOut = $buildArgs([
-        'app' => 'wordpress',
+    $optOut = $buildArgs([
+        'app' => 'grafana',
         '--domain' => 'blog.example.com',
         '--proxied' => '0',
     ]);
 
-    expect($wordpressOptOut['--proxied'] ?? null)->toBe('0');
-
-    $supabaseLight = $buildArgs([
-        'app' => 'supabase',
-        '--domain' => 'supa.example.com',
-        '--no-realtime' => true,
-        '--no-functions' => true,
-    ]);
-
-    expect($supabaseLight['--no-realtime'] ?? null)->toBeTrue()
-        ->and($supabaseLight['--no-functions'] ?? null)->toBeTrue()
+    expect($optOut)->not->toHaveKey('--proxied')
         ->and(fn (): array => $buildArgs([
-            'app' => 'pocketbase',
-            '--domain' => 'pb.example.com',
+            'app' => 'zitadel',
+            '--domain' => 'monitor.example.com',
             '--db' => 'sqlite',
         ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
         ->and(fn (): array => $buildArgs([
-            'app' => 'n8n',
-            '--domain' => 'flow.example.com',
-            '--no-realtime' => true,
-        ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-realtime');
+            'app' => 'zitadel',
+            '--domain' => 'monitor.example.com',
+            '--no-logs' => true,
+        ]))->toThrow(InvalidArgumentException::class, 'does not accept --no-logs');
 });
 
 test('a release, path or inputs file installs a built-in tool from Cloud\'s data release, and no flags keep tool:init', function (): void {
-    // Found live: Cloud sent `kuma --release=2.5.12 --inputs-file=…`, but kuma is still a built-in
-    // tool, so the release was ignored and tool:init ran with a downloaded legacy template.
     $command = app(CloudAppsInstallCommand::class);
     $isDataApp = function (array $argv) use ($command): bool {
         $setInput = (function (ArrayInput $in): void {
@@ -315,10 +307,28 @@ test('a release, path or inputs file installs a built-in tool from Cloud\'s data
         return (fn (): bool => $this->isDataAppRequest((string) $argv['app']))->call($command);
     };
 
-    expect(ClusterTool::tryFrom('kuma'))->not->toBeNull()
-        ->and($isDataApp(['app' => 'kuma', '--release' => '2.5.12', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
-        ->and($isDataApp(['app' => 'kuma', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
-        ->and($isDataApp(['app' => 'kuma']))->toBeFalse()
+    expect(ClusterTool::tryFrom('grafana'))->not->toBeNull()
+        ->and($isDataApp(['app' => 'grafana', '--release' => '1.0.0', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
+        ->and($isDataApp(['app' => 'grafana', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
+        ->and($isDataApp(['app' => 'grafana']))->toBeFalse()
         // The Commons and platform installs never take the data path.
         ->and($isDataApp(['app' => 'plex', '--release' => '1.0.0']))->toBeFalse();
+});
+
+test('a slug that is not a built-in tool always takes the data path, and fails without a release instead of running tool:init', function (): void {
+    $command = app(CloudAppsInstallCommand::class);
+    $setInput = (function (ArrayInput $in): void {
+        $this->input = $in;
+    })->bindTo($command, CloudAppsInstallCommand::class);
+    $setInput(new ArrayInput(['app' => 'photon'], $command->getDefinition()));
+
+    expect(ClusterTool::tryFrom('photon'))->toBeNull()
+        ->and((fn (): bool => $this->isDataAppRequest('photon'))->call($command))->toBeTrue();
+
+    Process::preventStrayProcesses();
+    Process::fake();
+
+    expect(Artisan::call('cloud:apps:install', ['app' => 'photon', '--json' => true]))->toBe(1)
+        ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain('has no release to install');
+    Process::assertNothingRan();
 });

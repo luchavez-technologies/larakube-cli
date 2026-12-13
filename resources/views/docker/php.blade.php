@@ -63,9 +63,12 @@ FROM base AS assets
 USER root
 RUN {{ $config->getOs()->getNodeInstallCommand() }}
 WORKDIR /var/www/html
+# Packages first, in their own layer: a build reuses it until package-lock.json changes.
+COPY --chown=www-data:www-data package.json package-lock.json ./
+RUN npm ci
 COPY --chown=www-data:www-data . .
 RUN --mount=type=secret,id=dotenv,target=/var/www/html/.env \
-    npm ci && npm run build
+    npm run build
 @endunless
 
 ############################################

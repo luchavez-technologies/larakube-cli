@@ -108,7 +108,7 @@ test('a static workflow logs in to a non-GHCR registry with the uploaded registr
 test('only the variables the framework compiles into the browser bundle reach the workflow', function (): void {
     $directory = TemporaryDirectory::make();
     file_put_contents($directory->path('.env.production'), implode("\n", [
-        'PUBLIC_POCKETBASE_URL="https://data.example.com"',
+        'PUBLIC_WORDPRESS_URL="https://data.example.com"',
         "PUBLIC_SITE_NAME='Portal'",
         'VITE_IGNORED=1',
         'DB_PASSWORD=never-in-ci',
@@ -123,7 +123,7 @@ test('only the variables the framework compiles into the browser bundle reach th
     $script = staticCiRunner()->staticEnv($astro, 'production');
 
     expect($script)
-        ->toContain("echo 'PUBLIC_POCKETBASE_URL=https://data.example.com' >> .env")
+        ->toContain("echo 'PUBLIC_WORDPRESS_URL=https://data.example.com' >> .env")
         ->toContain("echo 'PUBLIC_SITE_NAME=Portal' >> .env")
         ->not->toContain('VITE_IGNORED')
         ->not->toContain('DB_PASSWORD')

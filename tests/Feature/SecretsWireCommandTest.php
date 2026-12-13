@@ -36,7 +36,7 @@ test('secrets:wire fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:wire local --tool=documenso --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -53,7 +53,7 @@ test('secrets:wire fails when the database engine is not mounted', function (): 
         MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=documenso --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -73,23 +73,23 @@ test('secrets:wire fails when Vault Kubernetes auth is not configured', function
         MockResponse::make(['data' => ['token/' => ['type' => 'token']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=documenso --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('Vault Kubernetes auth is not configured');
 });
 
-test('secrets:wire --tool=documenso registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
+test('secrets:wire --tool=grafana registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
     // fakeSyncedExternalSecret()'s patterns must come BEFORE the catch-all
     // '*' below — Process::fake() matches in array declaration order, and a
     // '*' listed first would swallow the more specific refreshTime/status/
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret documenso-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment documenso*' => Process::result(output: 'documenso-sign-kube'),
+        '*get secret grafana-secrets*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment grafana*' => Process::result(output: 'grafana-sign-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'documenso', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
+            ['tool' => 'grafana', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
         ]))),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
@@ -102,143 +102,27 @@ test('secrets:wire --tool=documenso registers a static role, wires the ExternalS
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
         // kubernetesAuthEnabled()
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        // registerStaticRole() -> POST /v1/database/static-roles/documenso
+        // registerStaticRole() -> POST /v1/database/static-roles/grafana
         MockResponse::make([]),
-        // rotateStaticRole() -> POST /v1/database/rotate-role/documenso
+        // rotateStaticRole() -> POST /v1/database/rotate-role/grafana
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=documenso --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Documenso (Document Signing)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Grafana (Metrics & Dashboards)'s DB password is now rotated by OpenBao every 168h");
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/documenso_sign_kube')
-        && ($request->body()->get('username') ?? null) === 'documenso_sign_kube'
+        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/grafana_sign_kube')
+        && ($request->body()->get('username') ?? null) === 'grafana_sign_kube'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/documenso_sign_kube'));
+        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/grafana_sign_kube'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret documenso-secrets-sign-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/documenso-sign-kube'));
-});
-
-test('secrets:wire --tool=kutt registers a static role for kutt and restarts kutt', function (): void {
-    // fakeSyncedExternalSecret()'s patterns must come BEFORE the catch-all
-    // '*' below — Process::fake() matches in array declaration order, and a
-    // '*' listed first would swallow the more specific refreshTime/status/
-    // reason patterns before they ever get a chance to match.
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret kutt-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment kutt*' => Process::result(output: 'kutt-link-kube'),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            openBaoRegistryRow(),
-            ['tool' => 'kutt', 'instance' => 'link-kube', 'host' => 'link.kube'],
-        ]))),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        // databaseEngineMounted()
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // kubernetesAuthEnabled()
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        // registerStaticRole() -> POST /v1/database/static-roles/kutt_link_kube
-        MockResponse::make([]),
-        // rotateStaticRole() -> POST /v1/database/rotate-role/kutt_link_kube
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=kutt --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Kutt (Link Shortener & Management)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/kutt_link_kube')
-        && ($request->body()->get('username') ?? null) === 'kutt_link_kube'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/kutt_link_kube'));
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret kutt-secrets-link-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/kutt-link-kube'));
-});
-
-test('secrets:wire --tool=chatwoot registers a static role for chatwoot and restarts chatwoot', function (): void {
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret chatwoot-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment chatwoot*' => Process::result(output: 'chatwoot-support-kube'),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            openBaoRegistryRow(),
-            ['tool' => 'chatwoot', 'instance' => 'support-kube', 'host' => 'support.kube'],
-        ]))),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        MockResponse::make([]),
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=chatwoot --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Chatwoot (Customer Support)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/chatwoot_support_kube')
-        && ($request->body()->get('username') ?? null) === 'chatwoot_support_kube'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret chatwoot-secrets-support-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/chatwoot-support-kube'));
-});
-
-test('secrets:wire --tool=planka registers a static role for planka and restarts planka', function (): void {
-    openBaoRegistered();
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret planka-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment planka*' => Process::result(output: 'planka'),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        MockResponse::make([]),
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=planka --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Planka (Kanban Project Management)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/planka')
-        && ($request->body()->get('username') ?? null) === 'planka'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret planka-secrets-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/planka'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret grafana-secrets-sign-kube-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-sign-kube'));
 });
 
 test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND a fresh refreshTime', function (): void {
@@ -280,34 +164,11 @@ test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND
     expect($command->wait('kubectl', 'larakube-shared', 'x-db', '2026-07-30T22:40:49Z', 2))->toBeTrue();
 });
 
-test('secrets:wire rejects a tool with no wireable Commons database password', function (): void {
-    openBaoRegistered();
-    // Insights (Metabase) has a Commons database (HasCommonsDatabases) but no
-    // simple single-key password to hand OpenBao (no HasDbSecretRef) — the
-    // other reason a tool can be rejected here, distinct from Drive's "no
-    // Commons DB at all" case covered separately below.
-    Process::fake([
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment insights-metabase*' => Process::result(output: 'insights-metabase'),
-        '*port-forward*' => Process::result(output: ''),
-        '*' => Process::result(),
-    ]);
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=insights --force')
-        ->assertExitCode(1)
-        ->expectsOutputToContain('does not have a Commons database password OpenBao can rotate');
-});
-
 test('secrets:wire rejects a tool that is not installed', function (): void {
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment documenso*' => Process::result(output: '', exitCode: 1),
+        '*get deployment grafana*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -317,7 +178,7 @@ test('secrets:wire rejects a tool that is not installed', function (): void {
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=documenso --force')
+    $this->artisan('secrets:wire local --tool=grafana --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('is not installed');
 });
@@ -329,13 +190,13 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret documenso-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment documenso*' => Process::result(output: 'documenso-sign-kube'),
+        '*get secret grafana-secrets*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment grafana*' => Process::result(output: 'grafana-sign-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'documenso', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
+            ['tool' => 'grafana', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
         ]))),
-        '*get deployment record-sendrec*' => Process::result(output: '', exitCode: 1),
+        '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
@@ -352,10 +213,10 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
 
     $this->artisan('secrets:wire local --all --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Documenso (Document Signing)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Grafana (Metrics & Dashboards)'s DB password is now rotated by OpenBao every 168h");
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/documenso-sign-kube'));
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/record-sendrec'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-sign-kube'));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-record'));
 });
 
 test('secrets:wire rejects Drive (oCIS has no Commons database password to rotate)', function (): void {
@@ -363,7 +224,7 @@ test('secrets:wire rejects Drive (oCIS has no Commons database password to rotat
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
         '*get deployment drive-ocis*' => Process::result(output: 'drive-ocis'),
-        '*get secret drive-secrets*' => Process::result(output: '', exitCode: 1),
+        '*get secret bulwark-secrets*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -373,9 +234,9 @@ test('secrets:wire rejects Drive (oCIS has no Commons database password to rotat
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=ocis --force')
+    $this->artisan('secrets:wire local --tool=bulwark --force')
         ->assertExitCode(1)
-        ->expectsOutputToContain("'ocis' does not have a Commons database password OpenBao can rotate.");
+        ->expectsOutputToContain("'bulwark' does not have a Commons database password OpenBao can rotate.");
 
     Saloon::assertNotSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/static-roles/drive'));
 });
@@ -384,8 +245,8 @@ test('secrets:wire requires --tool or --all when it cannot prompt', function ():
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment documenso*' => Process::result(output: 'documenso'),
-        '*get deployment record-sendrec*' => Process::result(output: '', exitCode: 1),
+        '*get deployment grafana*' => Process::result(output: 'grafana'),
+        '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
@@ -471,45 +332,9 @@ test('secrets:wire --tool=stalwart does not restart the deployment when the forc
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart'));
 });
 
-test('secrets:wire --tool=vaultwarden registers a static role for vaultwarden with templated database URL and restarts vaultwarden deployment', function (): void {
-    Process::fake(array_merge(fakeSyncedExternalSecret(), [
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret vaultwarden-secrets*' => Process::result(output: base64_encode('postgresql://vaultwarden_vault_dev_test:pw@postgres:5432/vaultwarden_vault_dev_test')),
-        '*get deployment*vaultwarden*' => Process::result(output: 'vaultwarden-vault-dev-test'),
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            openBaoRegistryRow(),
-            ['tool' => 'vaultwarden', 'instance' => 'vault-dev-test', 'host' => 'vault.dev.test'],
-        ]))),
-        '*port-forward*' => Process::result(output: ''),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*' => Process::result(),
-    ]));
-
-    Saloon::fake([
-        MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        MockResponse::make([]),
-        MockResponse::make([]),
-    ]);
-
-    $this->artisan('secrets:wire local --tool=vaultwarden --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Vaultwarden (Bitwarden Server)'s DB password is now rotated by OpenBao every 168h");
-
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/vaultwarden_vault_dev_test')
-        && ($request->body()->get('username') ?? null) === 'vaultwarden_vault_dev_test'
-        && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret vaultwarden-secrets-vault-dev-test-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/vaultwarden-vault-dev-test'));
-});
-
-test('secrets:wire supports git, notes, sheets, and matrix tools', function (): void {
+test('secrets:wire supports notes and matrix tools', function (): void {
     openBaoRegistered();
-    foreach (['forgejo' => 'forgejo', 'outline' => 'outline-secrets', 'teable' => 'sheet-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
+    foreach (['grafana' => 'grafana-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
         expect(App\Enums\ClusterTool::from($toolSlug)->dbSecretRef())->not->toBeNull();
     }
 });

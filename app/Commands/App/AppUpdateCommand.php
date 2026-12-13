@@ -3,7 +3,6 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
-use App\Apps\AppSpec;
 use App\Apps\AppSpecStore;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
@@ -15,6 +14,7 @@ use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
 
@@ -116,10 +116,21 @@ class AppUpdateCommand extends Command
         $savedInputs = is_array($prior['meta']['inputs'] ?? null) ? $prior['meta']['inputs'] : [];
         $savedBindings = is_array($prior['meta']['bindings'] ?? null) ? $prior['meta']['bindings'] : [];
 
-        $fileInputs = is_array($filePayload['inputs'] ?? null) ? $filePayload['inputs'] : (isset($filePayload['bindings']) ? [] : $filePayload);
+        // A file without an `inputs:` section is all inputs, except the `bindings` and `oidc` sections.
+        $fileInputs = is_array($filePayload['inputs'] ?? null)
+            ? $filePayload['inputs']
+            : array_diff_key($filePayload, ['bindings' => true, 'oidc' => true]);
         $newBindings = is_array($filePayload['bindings'] ?? null) ? $filePayload['bindings'] : [];
 
         $mergedInputs = array_merge($spec->defaultInputs(), $savedInputs, $fileInputs, $cliInputs);
+        // A service moved to another source (Commons to an external provider, say) starts from the
+        // new binding alone: the old one's names and Secrets belong to the old source.
+        foreach ($newBindings as $service => $binding) {
+            if (is_array($binding) && isset($binding['source'], $savedBindings[$service]) && ($savedBindings[$service]['source'] ?? 'commons') !== $binding['source']) {
+                unset($savedBindings[$service]);
+            }
+        }
+
         /** @var array<string, array<string, mixed>> $mergedBindings */
         $mergedBindings = array_replace_recursive($savedBindings, $newBindings);
 
@@ -129,6 +140,8 @@ class AppUpdateCommand extends Command
             environment: $env,
             inputs: $mergedInputs,
             bindings: $mergedBindings,
+            vpnOnly: (bool) ($mergedInputs['vpn_only'] ?? false),
+            proxied: (bool) ($mergedInputs['proxied'] ?? false),
             guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
         );
@@ -139,6 +152,7 @@ class AppUpdateCommand extends Command
                 spec: $spec,
                 context: $renderContext,
                 requireDigests: ! (bool) $this->option('allow-undigested'),
+                progress: $json ? null : fn (string $step) => $this->line("  {$step}"),
             );
         } catch (InvalidArgumentException|RuntimeException $e) {
             return $this->failOut($json, $e->getMessage());

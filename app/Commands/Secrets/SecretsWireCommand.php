@@ -29,7 +29,7 @@ class SecretsWireCommand extends Command
         {environment=local : Environment whose deployment(s) to wire}
         {--tool=                : The tool whose Commons DB password OpenBao should take over rotating}
         {--domain=              : The instance to target (e.g. --domain=blog.example.com). Omit for the default instance. Ignored with --all}
-        {--engine=              : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=pocketbase)}
+        {--engine=              : Specific engine to target explicitly, skipping auto-detection (e.g. --engine=wordpress)}
         {--all                  : Wire every installed, DB-rotatable tool (each at its default instance)}
         {--context=             : Target a specific kube-context}
         {--rotation-period=168h : How often OpenBao rotates the password (default: 7 days)}

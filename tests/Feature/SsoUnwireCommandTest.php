@@ -26,27 +26,23 @@ test('sso:unwire --domain= targets a specific instance instead of always the def
     // before — it always unwired the tool's single default instance,
     // resolved via oidcEnv($engine) with no $instance argument. This proves
     // it now derives the instance from --domain= the same way sso:wire does.
-    // Uses PocketBase because its oidcEnv() schema is the one that
-    // correctly threads $instance through both 'deployment' and 'secret' —
-    // Directus's schema has a separate, pre-existing (unrelated) gap where
-    // its 'deployment'/'secret' keys are instance-invariant literals.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment pocketbase-blog-example-com*' => Process::result(output: 'pocketbase-blog-example-com   1/1   1   1   10d'),
+        '*get deployment grafana-docs-example-com*' => Process::result(output: 'grafana-docs-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*delete secret pocketbase-oidc-blog-example-com*' => Process::result(output: 'secret deleted'),
-        '*set env deployment/pocketbase-blog-example-com*' => Process::result(output: 'env updated'),
+        '*delete secret grafana-oidc-docs-example-com*' => Process::result(output: 'secret deleted'),
+        '*set env deployment/grafana-docs-example-com*' => Process::result(output: 'env updated'),
         '*rollout restart*' => Process::result(output: 'restarted'),
     ]);
 
     Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
 
-    $this->artisan('sso:unwire', ['--tool' => 'pocketbase', '--domain' => 'blog.example.com', '--no-interaction' => true])
+    $this->artisan('sso:unwire', ['--tool' => 'grafana', '--domain' => 'docs.example.com', '--no-interaction' => true])
         ->assertExitCode(0)
         ->expectsOutputToContain('no longer uses Zitadel SSO');
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/pocketbase-blog-example-com'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret pocketbase-oidc-blog-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/grafana-docs-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret grafana-oidc-docs-example-com'));
 });
 
 test('sso:unwire delegates to sso:wire --remove', function (): void {
@@ -67,28 +63,6 @@ test('sso:unwire delegates to sso:wire --remove', function (): void {
     $this->artisan('sso:unwire', ['--tool' => 'grafana'])
         ->assertExitCode(0)
         ->expectsOutputToContain('no longer uses Zitadel SSO');
-});
-
-test('sso:unwire deletes a legacy "Login with SSO" Forgejo source', function (): void {
-    ssoRegistered();
-    // The unwire matcher used to look for the canonical `zitadel` name only,
-    // so a source left behind by an older wiring (named after the display
-    // label) was never deleted — `sso:unwire` silently did nothing.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment forgejo*' => Process::result(output: 'forgejo   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*admin auth list*' => Process::result(output: "ID\tName\tType\tEnabled\n".'4'."\t"."Login with SSO\t".'OpenID Connect'."\t".'true'),
-        '*admin auth delete*' => Process::result(output: 'source deleted'),
-    ]);
-
-    Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
-
-    $this->artisan('sso:unwire', ['--tool' => 'forgejo', '--no-interaction' => true])
-        ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
-
-    Process::assertRan(fn ($process) => str_contains($process->command, 'admin auth delete --id 4'));
 });
 
 test('sso:unwire deregisters NetBird\'s Zitadel identity provider via its own REST API', function (): void {
@@ -171,7 +145,7 @@ test('sso:unwire lists only tools that are actually wired, by host', function ()
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
             ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
-            ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+            ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
         ]))),
         // Only VPN's marker exists, so only VPN is offered.
         '*get secret netbird-oidc-vpn-luchtech-dev*' => Process::result(output: 'netbird-oidc-vpn-luchtech-dev  Opaque  2  1d'),

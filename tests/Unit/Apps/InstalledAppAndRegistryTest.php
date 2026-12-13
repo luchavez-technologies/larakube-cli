@@ -1,13 +1,13 @@
 <?php
 
-use App\Apps\AppSpec;
 use App\Apps\InstalledApp;
 use App\Enums\ClusterTool;
+use LaraKube\AppSchema\AppSpec;
 use Tests\Support\FakeToolRegistry;
 
 test('ToolRegistry manages data app rows by slug alongside built-in ClusterTool rows', function (): void {
     $registry = FakeToolRegistry::install([
-        ['tool' => 'n8n', 'instance' => 'flow-example-com', 'host' => 'flow.example.com'],
+        ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
     ]);
 
     expect($registry->registerSlug('custom-hermes', [
@@ -18,37 +18,37 @@ test('ToolRegistry manages data app rows by slug alongside built-in ClusterTool 
         'spec_configmap' => 'custom-hermes-app-spec-hermes-example-com',
     ], 'hermes-example-com'))->toBeTrue()
         ->and($registry->hasSlug('custom-hermes', 'hermes-example-com'))->toBeTrue()
-        ->and($registry->hasSlug('n8n', 'flow-example-com'))->toBeTrue()
-        ->and($registry->has(ClusterTool::N8N, 'flow-example-com'))->toBeTrue()
+        ->and($registry->hasSlug('grafana', 'jobs-example-com'))->toBeTrue()
+        ->and($registry->has(ClusterTool::GRAFANA, 'jobs-example-com'))->toBeTrue()
         ->and($registry->entriesBySlug('custom-hermes'))->toHaveCount(1)
         ->and($registry->entryBySlug('custom-hermes')['version'])->toBe('1.0.0')
         ->and($registry->unregisterSlug('custom-hermes', 'hermes-example-com'))->toBeTrue()
         ->and($registry->hasSlug('custom-hermes'))->toBeFalse()
-        ->and($registry->has(ClusterTool::N8N, 'flow-example-com'))->toBeTrue();
+        ->and($registry->has(ClusterTool::GRAFANA, 'jobs-example-com'))->toBeTrue();
 });
 
 test('InstalledApp provides uniform metadata across built-in and data apps', function (): void {
-    $builtIn = InstalledApp::fromClusterTool(ClusterTool::KUMA, [
-        'tool' => 'kuma',
-        'instance' => 'status-example-com',
-        'host' => 'status.example.com',
+    $builtIn = InstalledApp::fromClusterTool(ClusterTool::GRAFANA, [
+        'tool' => 'grafana',
+        'instance' => 'jobs-example-com',
+        'host' => 'jobs.example.com',
     ]);
 
     $spec = AppSpec::fromYaml(<<<'YAML'
 schema: 1
-name: Uptime Kuma
-slug: kuma
-version: 2.5.12
-category: uptime
-description: Monitoring and status pages
+name: Photon
+slug: photon
+version: 1.4.0
+category: media
+description: Photo gallery
 namespace: larakube-shared
 images:
-  kuma:
-    repository: louislam/uptime-kuma
-    tag: 2.5.12
+  photon:
+    repository: example/photon
+    tag: 1.4.0
     digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 components:
-  - name: kuma
+  - name: photon
     resources:
       requests:
         cpu: 50m
@@ -58,24 +58,24 @@ manifests:
 YAML);
 
     $dataApp = InstalledApp::fromDataApp($spec, [
-        'tool' => 'kuma',
-        'instance' => 'status-example-com',
-        'host' => 'status.example.com',
+        'tool' => 'photon',
+        'instance' => 'gallery-example-com',
+        'host' => 'gallery.example.com',
         'namespace' => 'larakube-shared',
-        'version' => '2.5.12',
+        'version' => '1.4.0',
     ], [
         'bindings' => ['postgres' => ['source' => 'external', 'host' => 'rds.example.com']],
     ]);
 
     expect($builtIn->isBuiltIn())->toBeTrue()
         ->and($builtIn->isDataApp())->toBeFalse()
-        ->and($builtIn->slug())->toBe('kuma')
-        ->and($builtIn->deploymentName())->toBe('kuma-status-example-com')
+        ->and($builtIn->slug())->toBe('grafana')
+        ->and($builtIn->deploymentName())->toBe('grafana-jobs-example-com')
         ->and($builtIn->namespace())->toBe('larakube-shared')
         ->and($dataApp->isDataApp())->toBeTrue()
         ->and($dataApp->isBuiltIn())->toBeFalse()
-        ->and($dataApp->deploymentName())->toBe('kuma-status-example-com')
+        ->and($dataApp->deploymentName())->toBe('photon-gallery-example-com')
         ->and($dataApp->namespace())->toBe('larakube-shared')
-        ->and($dataApp->customEnvConfigMapName())->toBe('kuma-custom-status-example-com')
+        ->and($dataApp->customEnvConfigMapName())->toBe('photon-custom-gallery-example-com')
         ->and($dataApp->bindings()['postgres']['host'])->toBe('rds.example.com');
 });

@@ -50,3 +50,12 @@ test('a credential after a colon later in the line is still masked', function ()
 
     expect($log)->not->toContain('Gr4f4na-9')->not->toContain('Pw-777777')->toContain('https://grafana.example.com');
 });
+
+test('an app whose name or address only looks like a credential word keeps its address', function (string $line): void {
+    [$log] = maskedLogOutputRun([$line]);
+
+    expect($log)->not->toContain('••••••')->toContain('larakube.app');
+})->with([
+    'pass inside a name' => ['  Installed Yopass v14.8.1 at https://paste.larakube.app (larakube-shared).'],
+    'secret inside a host' => ['  Installed OpenBao v2.4.0 at https://secrets.larakube.app (larakube-secrets).'],
+]);

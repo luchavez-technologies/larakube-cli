@@ -64,18 +64,18 @@ test('mail:wire labels the cached Stalwart sender Secret and target SMTP Secret'
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
             ['tool' => 'stalwart', 'host' => 'mail.example.com', 'instance' => 'mail-example-com'],
-            ['tool' => 'directus', 'host' => 'cms.example.com', 'instance' => 'cms-example-com'],
+            ['tool' => 'grafana', 'host' => 'cms.example.com', 'instance' => 'cms-example-com'],
         ]))),
         '*get secret stalwart-sender-mail-example-com*' => Process::result(output: ''),
-        '*get deployment directus-cms-example-com*' => Process::result(output: 'directus-cms-example-com 1/1'),
+        '*get deployment grafana-cms-example-com*' => Process::result(output: 'grafana-cms-example-com 1/1'),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart-mail-example-com 1/1'),
         '*exec deploy/stalwart-mail-example-com*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
         '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/directus-cms-example-com*' => Process::result(output: 'updated'),
-        '*rollout restart deployment/directus-cms-example-com*' => Process::result(output: 'restarted'),
+        '*set env deployment/grafana-cms-example-com*' => Process::result(output: 'updated'),
+        '*rollout restart deployment/grafana-cms-example-com*' => Process::result(output: 'restarted'),
     ]);
 
-    $this->artisan('mail:wire local --tool=directus --sender=noreply@example.com --app-password=secret')
+    $this->artisan('mail:wire local --tool=grafana --sender=noreply@example.com --app-password=secret')
         ->assertExitCode(0);
 
     Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
@@ -84,8 +84,8 @@ test('mail:wire labels the cached Stalwart sender Secret and target SMTP Secret'
         && ($secret['labels'][Labels::INSTANCE] ?? null) === 'mail-example-com');
 
     Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
-        && $secret['name'] === 'directus-smtp-cms-example-com'
-        && ($secret['labels'][Labels::TOOL] ?? null) === ClusterTool::DIRECTUS->value
+        && $secret['name'] === 'grafana-smtp-cms-example-com'
+        && ($secret['labels'][Labels::TOOL] ?? null) === ClusterTool::GRAFANA->value
         && ($secret['labels'][Labels::INSTANCE] ?? null) === 'cms-example-com');
 });
 
@@ -139,16 +139,16 @@ test('secrets:wire labels VaultDynamicSecret, ExternalSecret, and target Secret 
     $rendered = view('k8s.openbao.eso-db-static', [
         'namespace' => 'larakube-shared',
         'openbaoServer' => 'http://openbao.larakube-secrets.svc.cluster.local:8200',
-        'secretName' => 'documenso-secrets-sign-example-com',
-        'roleName' => 'documenso_sign_example_com',
+        'secretName' => 'grafana-secrets-design-example-com',
+        'roleName' => 'grafana_design_example_com',
         'passwordKey' => 'db-password',
         'labels' => [
-            Labels::TOOL => ClusterTool::DOCUMENSO->value,
-            Labels::INSTANCE => 'sign-example-com',
+            Labels::TOOL => ClusterTool::GRAFANA->value,
+            Labels::INSTANCE => 'design-example-com',
         ],
     ])->render();
 
-    $expected = [Labels::TOOL => 'documenso', Labels::INSTANCE => 'sign-example-com'];
+    $expected = [Labels::TOOL => 'grafana', Labels::INSTANCE => 'design-example-com'];
     [$generator, $externalSecret] = array_map(
         fn (string $doc): array => Symfony\Component\Yaml\Yaml::parse($doc),
         preg_split('/^---$/m', $rendered) ?: [],

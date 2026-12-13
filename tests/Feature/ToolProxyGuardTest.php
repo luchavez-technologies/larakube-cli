@@ -14,9 +14,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
 /**
  * `{tool}:init --proxied` gets cloud:proxy's checks before anything deploys,
  * and tools that can't sit behind Cloudflare refuse it. Exercised through
- * tool:init --tool=n8n, which has both --proxied and --vpn-only like most tools.
+ * tool:init --tool=grafana, which has both --proxied and --vpn-only like most tools.
  */
-function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::N8N): object
+function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::GRAFANA): object
 {
     $command = App\Services\Tools\ToolInitCommands::for($tool);
     $input = new ArrayInput($options, $command->getDefinition());
@@ -46,7 +46,7 @@ function proxyGuardCluster(bool $dnsChallenge = true, string $sslMode = 'strict'
     ]);
 }
 
-function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::N8N): void
+function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::GRAFANA): void
 {
     (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, $tool, 'production', 'kubectl', $host);
 }
@@ -68,7 +68,7 @@ test('tools that can\'t sit behind Cloudflare refuse --proxied', function (Clust
     proxyGuardCluster();
 
     guardProxy(proxyGuardCommand(['--proxied' => true]), 'x.example.com', $tool);
-})->with([ClusterTool::FORGEJO, ClusterTool::STALWART, ClusterTool::NETBIRD, ClusterTool::LIVEKIT])
+})->with([ClusterTool::STALWART, ClusterTool::NETBIRD, ClusterTool::LIVEKIT])
     ->throws(RuntimeException::class, 'Not proxying x.example.com');
 
 test('--vpn-only with --proxied is refused', function (): void {
@@ -99,20 +99,10 @@ test('local installs are never checked or proxied', function (): void {
     Process::fake(['*' => Process::result(output: '')]);
     $command = proxyGuardCommand(['--proxied' => true]);
 
-    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, ClusterTool::FORGEJO, 'local', 'kubectl', 'git.test');
+    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, ClusterTool::STALWART, 'local', 'kubectl', 'mail.test');
 
     expect($command->resolveProxied(true))->toBeFalse();
     Process::assertNothingRan();
-});
-
-test('a tool whose proxy is on by default falls back to DNS-only instead of failing', function (): void {
-    proxyGuardCluster(dnsChallenge: false);
-    // No --proxied on the command line: Link's default of 1 applies.
-    $command = proxyGuardCommand([], ClusterTool::KUTT);
-
-    guardProxy($command, 'link.example.com', ClusterTool::KUTT);
-
-    expect($command->resolveProxied(false))->toBeFalse();
 });
 
 test('a token that cannot read the zone\'s SSL mode still passes the guard (warning only, never a refusal)', function (): void {

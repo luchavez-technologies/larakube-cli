@@ -134,7 +134,6 @@ final class ClusterAppDiscovery
         return match ($namespace) {
             'larakube-secrets' => ClusterTool::OPENBAO->value,
             'larakube-sso' => ClusterTool::ZITADEL->value,
-            'larakube-vault' => ClusterTool::VAULTWARDEN->value,
             'larakube-vpn' => ClusterTool::NETBIRD->value,
             default => null,
         };

@@ -79,39 +79,32 @@ test('what a tool says it needs matches what its init accepts', function (): voi
 });
 
 test('the form fields leave out the command mechanics and use the new:frameworks vocabulary', function (): void {
-    $fields = collect(ToolInitSpec::fields(ClusterTool::OUTLINE))->keyBy('key');
+    $fields = collect(ToolInitSpec::fields(ClusterTool::STALWART))->keyBy('key');
 
-    expect($fields->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'proxied'])
+    expect($fields->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'hostPort', 'noHostPort', 'proxied'])
         ->and($fields['domain']['type'])->toBe('text')
         ->and($fields['domain']['flag'])->toBe('--domain=')
         ->and($fields['alias']['multiple'])->toBeTrue()
         ->and($fields['vpnOnly']['type'])->toBe('confirm')
         ->and($fields['vpnOnly']['flag'])->toBe('--vpn-only')
         ->and($fields['adminEmail']['label'])->toBe('Admin email')
-        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'alias' => 'host', 'adminEmail' => 'account', 'vpnOnly' => 'access', 'proxied' => 'access'])
+        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'alias' => 'host', 'adminEmail' => 'account', 'vpnOnly' => 'access', 'hostPort' => 'option', 'noHostPort' => 'option', 'proxied' => 'access'])
         ->and(collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->firstWhere('key', 'noLogs')['role'])->toBe('option');
 });
 
-test('a proxied that defaults on is still a checkbox, not a bare text field', function (): void {
-    $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE))->keyBy('key')['proxied'];
-    $pocketbase = collect(ToolInitSpec::fields(ClusterTool::POCKETBASE))->keyBy('key')['proxied'];
+test('proxied is a checkbox, not a bare text field', function (): void {
+    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key')['proxied'];
 
-    expect($outline['type'])->toBe('confirm')
-        ->and($outline['flag'])->toBe('--proxied')
-        ->and($outline['default'])->toBeFalse()
-        ->and($pocketbase['type'])->toBe('confirm')
-        ->and($pocketbase['flag'])->toBe('--proxied=')
-        ->and($pocketbase['default'])->toBe('1');
+    expect($grafana['type'])->toBe('confirm')
+        ->and($grafana['flag'])->toBe('--proxied')
+        ->and($grafana['default'])->toBeFalse();
 });
 
 test('proxied defaults to off for local clusters', function (): void {
-    $outline = collect(ToolInitSpec::fields(ClusterTool::OUTLINE, isLocal: true))->keyBy('key')['proxied'];
-    $pocketbase = collect(ToolInitSpec::fields(ClusterTool::POCKETBASE, isLocal: true))->keyBy('key')['proxied'];
-    $wordpress = collect(ToolInitSpec::fields(ClusterTool::WORDPRESS, isLocal: true))->keyBy('key')['proxied'];
+    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA, isLocal: true))->keyBy('key')['proxied'];
 
-    expect($outline['default'])->toBeFalse()
-        ->and($pocketbase['default'])->toBe('0')
-        ->and($wordpress['default'])->toBe('0');
+    expect($grafana['default'])->toBeFalse()
+        ->and($grafana['default'])->toBeFalse();
 });
 
 test('an option builds the signature fragment the init commands use', function (): void {
@@ -120,23 +113,6 @@ test('an option builds the signature fragment the init commands use', function (
         ->and(InitOption::value('media-retention', 'Keep', '30d')->signature())->toBe('{--media-retention=30d : Keep}')
         ->and(InitOption::select('db', 'Storage', ['sqlite' => 'SQLite', 'mysql' => 'MySQL'], 'sqlite')->signature())->toBe('{--db=sqlite : Storage}')
         ->and(InitOption::list('alias', 'More')->signature())->toBe('{--alias=* : More}');
-});
-
-test('wordpress init spec provides select choices for db and visibleWhen condition for no-plex', function (): void {
-    $fields = collect(ToolInitSpec::fields(ClusterTool::WORDPRESS))->keyBy('key');
-
-    expect($fields->has('db'))->toBeTrue()
-        ->and($fields['db']['type'])->toBe('select')
-        ->and($fields['db']['label'])->toBe('Database Engine')
-        ->and($fields['db']['default'])->toBe('sqlite')
-        ->and($fields['db']['options'])->toBe([
-            ['value' => 'sqlite', 'label' => 'SQLite (Embedded, 0 RAM, Instant)'],
-            ['value' => 'mysql', 'label' => 'MySQL / MariaDB (Plex Commons)'],
-        ])
-        ->and($fields->has('noPlex'))->toBeTrue()
-        ->and($fields['noPlex']['type'])->toBe('confirm')
-        ->and($fields['noPlex']['label'])->toBe('No Plex Commons')
-        ->and($fields['noPlex']['visibleWhen'])->toBe(['db' => 'mysql']);
 });
 
 test('sqlite-capable tools expose a db select in fields() and hide duplicate no-plex from forms', function (string $toolName): void {
@@ -150,16 +126,11 @@ test('sqlite-capable tools expose a db select in fields() and hide duplicate no-
 
     $specOptions = collect(ToolInitSpec::for($tool))->keyBy('name');
     expect($specOptions->get('no-plex')?->hiddenFromForm)->toBeTrue();
-})->with(['n8n', 'netbird', 'ocis']);
+})->with(['netbird']);
 
 test('ram-saving flags carry savesMemoryMb estimates for capacity checks', function (): void {
-    $supabase = collect(ToolInitSpec::fields(ClusterTool::SUPABASE))->keyBy('key');
     $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key');
 
-    expect($supabase->get('noRealtime')['savesMemoryMb'] ?? null)->toBe(256)
-        ->and($supabase->get('noFunctions')['savesMemoryMb'] ?? null)->toBe(256)
-        ->and($supabase->get('noImgproxy')['savesMemoryMb'] ?? null)->toBe(128)
-        ->and($supabase->get('noPooler')['savesMemoryMb'] ?? null)->toBe(256)
-        ->and($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
+    expect($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
         ->and($grafana->get('noTraces')['savesMemoryMb'] ?? null)->toBe(450);
 });

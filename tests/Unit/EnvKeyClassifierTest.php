@@ -167,7 +167,7 @@ test('static SPAs mark every key as non-secret and build-time with framework-pre
 
     $algoliaId = $docsClassifier->classify('ALGOLIA_APP_ID', 'L42693MTAB');
     $algoliaKey = $docsClassifier->classify('ALGOLIA_API_KEY', 'search-only-key');
-    $astroPublic = $astroClassifier->classify('PUBLIC_POCKETBASE_URL', 'https://data.example.com');
+    $astroPublic = $astroClassifier->classify('PUBLIC_WORDPRESS_URL', 'https://data.example.com');
     $astroOther = $astroClassifier->classify('VITE_IGNORED', '1');
 
     expect($algoliaId->secret)->toBeFalse()

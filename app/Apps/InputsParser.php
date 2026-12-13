@@ -3,6 +3,7 @@
 namespace App\Apps;
 
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
 use Symfony\Component\Yaml\Yaml;
 use Throwable;
 

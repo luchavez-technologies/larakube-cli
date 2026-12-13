@@ -26,7 +26,7 @@ function ssoPruneProjects(): array
         // Registered multi-instance project — unreferenced by any sso-app
         // secret YET, but its instance sits in the tools registry, so the
         // per-instance rbacProjectName() must protect it.
-        ['id' => 'p-notes', 'name' => 'outline-notes-luchtech-dev'],
+        ['id' => 'p-notes', 'name' => 'grafana-notes-luchtech-dev'],
         ['id' => 'p-stale', 'name' => 'git-forgejo'],
     ];
 }
@@ -35,7 +35,7 @@ function ssoPruneRegistryJson(): string
 {
     return (string) json_encode([
         ssoRegistryRow(),
-        ['tool' => 'outline', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+        ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
     ]);
 }
 
@@ -219,20 +219,20 @@ test('a project named after a tool nobody installed is prunable', function (): v
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        // Only notes is registered; resume is not installed at all.
+        // Only notes is registered; twenty is not installed at all.
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(ssoPruneRegistryJson())),
         '*get secrets -n larakube-sso -o json*' => Process::result(output: ssoPruneSecretsJson()),
     ]);
 
     Saloon::fake([
         ListProjectsRequest::class => MockResponse::make(['result' => [
-            ['id' => '111', 'name' => 'resume-reactive'],
-            ['id' => '222', 'name' => 'outline-notes-luchtech-dev'],
+            ['id' => '111', 'name' => 'twenty-crm-luchtech-dev'],
+            ['id' => '222', 'name' => 'grafana-notes-luchtech-dev'],
         ]]),
         DeleteProjectRequest::class => MockResponse::make([]),
     ]);
 
-    $this->artisan('sso:prune', ['--context' => 'ctx', '--project' => ['resume-reactive'], '--force' => true])
+    $this->artisan('sso:prune', ['--context' => 'ctx', '--project' => ['twenty-crm-luchtech-dev'], '--force' => true])
         ->assertExitCode(0);
 
     Saloon::assertSent(fn ($request) => $request instanceof DeleteProjectRequest
@@ -244,7 +244,7 @@ test('a registered tool keeps its project even with no sso-app secret yet', func
     // per-instance project names stay protected whether or not it is wired.
     ssoPruneFakes();
 
-    $this->artisan('sso:prune', ['--context' => 'ctx', '--project' => ['outline-notes-luchtech-dev'], '--force' => true])
+    $this->artisan('sso:prune', ['--context' => 'ctx', '--project' => ['grafana-notes-luchtech-dev'], '--force' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain('not a prunable project');
 });

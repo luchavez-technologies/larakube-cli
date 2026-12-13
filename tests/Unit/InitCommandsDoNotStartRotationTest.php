@@ -11,10 +11,7 @@
  * their own sync inside the same command.
  */
 dataset('tool inits that must not start rotation', [
-    'sign' => 'Documenso/DocumensoInitCommand.php',
-    'record' => 'Sendrec/SendrecInitCommand.php',
-    'resume' => 'Resume/ResumeInitCommand.php',
-    'design' => 'Penpot/PenpotInitCommand.php',
+    'matrix' => 'Matrix/MatrixInitCommand.php',
 ]);
 
 test('a tool init never registers an OpenBao static role', function (string $file): void {

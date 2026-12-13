@@ -88,9 +88,9 @@ YAML;
 test('tool:logs --json also supports built-in ClusterTool apps and rejects unknown slugs', function (): void {
     FakeToolRegistry::install([
         [
-            'tool' => 'kuma',
-            'instance' => 'kuma-dev-test',
-            'host' => 'kuma.dev.test',
+            'tool' => 'outline',
+            'instance' => 'notes-dev-test',
+            'host' => 'notes.dev.test',
         ],
     ]);
 
@@ -98,11 +98,11 @@ test('tool:logs --json also supports built-in ClusterTool apps and rejects unkno
         'items' => [
             [
                 'metadata' => [
-                    'name' => 'kuma-kuma-dev-test-xyz',
+                    'name' => 'outline-notes-dev-test-xyz',
                     'labels' => [
-                        Labels::TOOL => 'kuma',
-                        Labels::INSTANCE => 'kuma-dev-test',
-                        Labels::COMPONENT => 'kuma',
+                        Labels::TOOL => 'outline',
+                        Labels::INSTANCE => 'notes-dev-test',
+                        Labels::COMPONENT => 'outline',
                     ],
                 ],
             ],
@@ -111,15 +111,15 @@ test('tool:logs --json also supports built-in ClusterTool apps and rejects unkno
 
     Process::fake([
         '*get pods*' => Process::result(output: (string) $podsJson),
-        '* logs *' => Process::result(output: "[pod/kuma-kuma-dev-test-xyz/uptime-kuma] 2026-12-08T00:11:00Z Listening\n"),
+        '* logs *' => Process::result(output: "[pod/outline-notes-dev-test-xyz/outline] 2026-12-08T00:11:00Z Listening\n"),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('tool:logs', ['environment' => 'local', '--tool' => 'kuma', '--json' => true]);
+    $exit = Artisan::call('tool:logs', ['environment' => 'local', '--tool' => 'outline', '--json' => true]);
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(Command::SUCCESS)
-        ->and($payload['components'])->toBe(['kuma'])
+        ->and($payload['components'])->toBe(['outline'])
         ->and($payload['lines'][0]['line'] ?? null)->toBe('Listening');
 
     $badExit = Artisan::call('tool:logs', ['environment' => 'local', '--tool' => 'does-not-exist', '--json' => true]);

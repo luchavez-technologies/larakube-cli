@@ -7,7 +7,7 @@
 Nine commands provision a Commons Postgres role AND separately register that
 same role as an OpenBao database-secrets-engine static role: `Passwords`
 (Vaultwarden), `Sign` (Documenso), `Record` (Sendrec), `Design` (Penpot),
-`Resume` (Reactive Resume), `Sso` (Zitadel), `Git` (Forgejo), `Mail`
+`Sso` (Zitadel), `Git` (Forgejo), `Mail`
 (Stalwart), and `Plex\PlexJoinCommand` (application tenant databases). All
 nine shared the same latent bug, present since the OpenBao static-role
 integration first shipped (2026-07-31, see ADR-adjacent history in

@@ -3,7 +3,6 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
-use App\Apps\AppSpec;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
 use App\Exceptions\MissingFlagException;
@@ -15,6 +14,7 @@ use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\SyncsClusterSecrets;
 use InvalidArgumentException;
+use LaraKube\AppSchema\AppSpec;
 
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
@@ -79,9 +79,19 @@ class AppInstallCommand extends Command
             return $this->failOut($json, $e->getMessage());
         }
 
-        $fileInputs = is_array($filePayload['inputs'] ?? null) ? $filePayload['inputs'] : $filePayload;
+        // A file without an `inputs:` section is all inputs, except the `bindings` and `oidc` sections.
+        $fileInputs = is_array($filePayload['inputs'] ?? null)
+            ? $filePayload['inputs']
+            : array_diff_key($filePayload, ['bindings' => true, 'oidc' => true]);
         $inputs = array_merge($spec->defaultInputs(), $fileInputs, $cliInputs);
         $inputs = $this->resolveRequiredInputs($spec, $inputs);
+        // The flags are saved as inputs, so app:update and vpn:wire see what the install chose.
+        if ((bool) $this->option('vpn-only')) {
+            $inputs['vpn_only'] = true;
+        }
+        if ((bool) $this->option('proxied')) {
+            $inputs['proxied'] = true;
+        }
 
         $host = trim((string) ($this->option('domain') ?: ($inputs['host'] ?? '')));
         if ($host === '') {
@@ -103,8 +113,8 @@ class AppInstallCommand extends Command
             environment: $env,
             inputs: $inputs,
             bindings: $bindings,
-            vpnOnly: (bool) $this->option('vpn-only') || (bool) ($inputs['vpn_only'] ?? false),
-            proxied: (bool) $this->option('proxied') || (bool) ($inputs['proxied'] ?? false),
+            vpnOnly: (bool) ($inputs['vpn_only'] ?? false),
+            proxied: (bool) ($inputs['proxied'] ?? false),
             guestToken: ((string) ($this->option('guest') ?? '')) ?: null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
         );
@@ -118,6 +128,7 @@ class AppInstallCommand extends Command
                 customEnvSecrets: $customEnvSecrets,
                 oidcCredentials: $oidcCredentials,
                 requireDigests: ! (bool) $this->option('allow-undigested'),
+                progress: $json ? null : fn (string $step) => $this->line("  {$step}"),
             );
         } catch (InvalidArgumentException|RuntimeException $e) {
             return $this->failOut($json, $e->getMessage());

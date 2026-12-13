@@ -1,9 +1,9 @@
 # Apps are data: take the apps out of the LaraKube CLI and install them from LaraKube Cloud
 
-**Status:** Approved for building. Not started. Rewritten on 2026-12-07 for Antigravity, after checking the code. This is the one plan for moving apps out of the LaraKube CLI. The older plans listed under "Supersedes" are background only.
-**Spans:** mostly the LaraKube CLI, then LaraKube Cloud, the runner and a new `larakube-apps` repo. A pointer lives in `cloud/plans/active/apps-as-data.md`.
+**Status:** Building. Phases 0 to 2 are done and live on staging and production (2026-12-11); next is the Commons allocation gap, then batch 1. Rewritten on 2026-12-07 for Antigravity, after checking the code. This is the one plan for moving apps out of the LaraKube CLI. The older plans listed under "Supersedes" are background only.
+**Spans:** mostly the LaraKube CLI, then LaraKube Cloud and the runner. Official app packages live in LaraKube Cloud (`cloud/database/data/apps/`, then Cloud Admin); the `larakube-apps` repo was dropped (decision 9). A pointer lives in `cloud/plans/active/apps-as-data.md`.
 
-**Done means:** adding an official app is a release in `larakube-apps` plus a Cloud catalog entry. No LaraKube CLI code, no CLI release, no runner rebuild. The acceptance test is Hermes, the next app, built only this way.
+**Done means:** adding an official app is a folder in `cloud/database/data/apps/` (published by the next Cloud deploy) or a release authored in Cloud Admin. No LaraKube CLI code, no CLI release, no runner rebuild. The acceptance test is Hermes, the next app, built only this way.
 
 **Read first:**
 - `AGENTS.md` at the workspace root, especially:
@@ -50,10 +50,10 @@ This is why the earlier plans stalled. Moving only the templates can never make 
 3. **No code hooks in releases, ever.**
    - An app that needs setup the format can't express stays a **built-in app** (code in the CLI) until the engine gains a general capability for it.
    - Built-in is an explicit short list, not the default.
-4. **Platform components stay in the CLI:** OpenBao, ExternalDNS and Plex Commons.
-   - They are part of `cloud:init` and of the engine itself.
-   - They come off the `downloadable` list and stop being "apps" in this sense.
-   - Cloud still installs Plex and OpenBao on request, through `cloud:apps:install`.
+4. **Platform components ship as packages too** (ADR 0048 decision 3, amended 2026-12-12): ExternalDNS, Zitadel, OpenBao and the Plex Commons parts.
+   - Their packages carry versions, digests and manifests; the CLI keeps one general capability per kind they `provide`, never code for a named app.
+   - They are **critical**: an update is never automatic, waits for the operator's approval per cluster, and is health-checked before and after.
+   - Cloud idea (to plan in `cloud/plans/active/`): an AI check that reads the new release's notes and changelog and reports risks before the operator approves a critical update.
 5. **An app leaves the CLI completely when it moves.**
    - In the same change that makes its data release the source, delete its:
      - enum case;
@@ -83,11 +83,11 @@ This is why the earlier plans stalled. Moving only the templates can never make 
    - Commons tenant.
    - Running `app:install` over an install made by the old code must change nothing that matters (see "Adopting live installs").
    - This replaces any migration code, which the "no one-time migration code" rule forbids anyway.
-9. **App sources live in a new repo, `larakube-apps` (private, GitHub, branch `main`).**
-   - Layout: one folder per app, `apps/<slug>/app.yaml` plus `apps/<slug>/manifests/*.yaml`.
-   - Its CI validates and signs releases, then uploads them to Cloud. This replaces the CLI's `templates.yml` for moved apps.
-   - The CLI repo keeps no app sources, so its Conventional Commits never cut a CLI release for an app change.
-   - **The owner creates the repo** and its secrets (`LARAKUBE_TEMPLATE_SIGNING_KEY`, `LARAKUBE_RELEASE_UPLOAD_TOKEN`, and the `LARAKUBE_TEMPLATE_SIGNING_KEY_ID` variable). They then add it to the mother repo's `repos.json`. Antigravity doesn't create repos or secrets.
+9. **App sources live in LaraKube Cloud, not a separate repo.** (Changed from the original `larakube-apps` repo idea.)
+   - Official apps start as `cloud/database/data/apps/<slug>/app.yaml` plus `manifests/*.yaml`.
+   - `DatabaseSeeder` runs `OfficialPilotReleasesSeeder` with `publish: true` on every Cloud deploy: it validates, signs with the active OpenBao key and publishes each package that isn't published yet.
+   - After that, new versions and brand-new apps are authored in Cloud Admin (`AppReleaseResource`).
+   - The LaraKube CLI repo keeps no app sources, so an app change never cuts a CLI release or a runner rebuild.
 10. **Record decisions 1 to 9 as ADR 0048, "Apps are data".**
     - Put it in `cli/docs/decisions/` and add it to the README index.
     - The number 0047 is taken by the guest-isolation plan.
@@ -447,8 +447,77 @@ These are kept as background:
   - [x] Phase 1A (`2026-12-08`): `AppSpec`, `AppSchema`, `ExpressionEvaluator`, `ManifestRenderer`, `AppSpecStore`, `InstalledApp`, slug-aware `ToolRegistry`, `app:validate`, `app:render`, `tool:logs`, and `kuma` Golden Adoption Diff tests (`08821fc3`).
   - [x] Phase 1B (`2026-12-08`): `AppLifecycleManager`, `AppSecretGenerator`, `OidcDiscovery`, `InputsParser`, `app:install`/`update`/`remove`/`wire`/`export`, `InstalledApp` support in `tool:*` commands, frozen JSON contracts, and 5-pilot Golden Adoption Diff tests (`4cae1a0d`).
   - [x] Phase 1C (`2026-12-08`): `tool:show`/`tool:rebind`/`tool:catalog` data-app support, self-contained `AppSpecStore` manifest storage, `cloud:apps:install` data-release delegation, real `larakube-apps` repository (`kuma`, `umami`, `kutt`, `yopass`, `n8n` + `validate.yml`), and real-package Golden Adoption Diff tests; legacy pilot PHP/Blade classes stay intact until Phase 2 lands Cloud's `app.yaml` `ReleaseImporter` and staging publish.
-- [x] Phase 2 (`2026-12-08`): Cloud installs from the catalog — `cloud`'s `ReleaseImporter`, `AppReleaseController` (`GET /api/v1/apps/{app}/releases/{version}`), `AppInstallSchema`, `InstallableApps`, `AppFootprintResolver`, `InstallServerAppRequest`, and `OperationLauncher` (`--release=<version> --inputs-file=/secrets/inputs.json`) now ingest and install `app.yaml` packages natively while keeping built-in flags intact; `cli` adds `AppReleaseStore` signed downloads, `InputsParser` remote resolution, conditional `AppSecretGenerator`, and `access:` credential capture in `CloudAppsInstallCommand` (awaiting owner staging publish & `cloud.test` dev-runner test before retiring the 5 pilot PHP/Blade classes).
-  - Official app definitions live inside `cloud/database/data/apps/` (`OfficialPilotReleasesSeeder` + `catalog:seed-pilots`) and are authored, cloned/bumped, and signed directly from Cloud Admin (Filament) using OpenBao Ed25519 keys, retiring the separate local `larakube-apps` repo.
-- [ ] Phase 3: Zero-CLI-commit release proof & next simple wave (`planka`, `pocketbase`)
+- [x] Phase 2 (`2026-12-08`): Cloud installs from the catalog (`4135100` in `cloud/`, `923c4821` & `04aa42f2` in `cli/`) plus Cloud Admin Filament release authoring, OpenBao signing (`0e41590`), sidebar/dashboard/tabbed authoring UX (`700701b`, `b1f3c6a`, `355de38`), OpenBao `platform/*` policy fix (`cc65995`), and Horizon `256` MB master `memory_limit` fix (`ba3bc0a`). Official app packages now live in `cloud/database/data/apps/` (`OfficialPilotReleasesSeeder` + `catalog:seed-pilots`), retiring the separate local `larakube-apps` repo. First live `kuma` install (`01m9ah8fnzr9aqze1b078fwdzn`) & remove (`01m9azn7h1mzy9m5ed1t5f41z1`) succeeded on `hello-cloud` (`cloud-local`).
+- [x] Rollout (`2026-12-11`): signed pilots live on staging and production, runner trust labels, sodium-free verification (LaraKube CLI v0.37.1), Kuma installed from a signed release on production. Details in the handoff below.
+- [ ] Commons allocation in `app:install`: first version committed (`30e8ab30`); handlers, per-app Valkey logins and engine choice next (see `data-app-commons-allocation.md`).
+- [x] Batch 1: `planka`, `metabase`, `chatwoot`, `resume` are packages in `cloud/database/data/apps/` (see `data-app-commons-allocation.md`).
+- [x] Supabase and Vaultwarden are packages in Cloud, and their built-in code is gone from `develop` (plan: `cloud/plans/active/supabase-as-data-app.md`). New engine pieces: signing secret kinds, `files:` folder sets, literal `${...}` in package files, StatefulSet volume cleanup.
+- [x] `app:install` refuses a host another app, instance or project already serves, so no package needs its own collision check.
+- [x] `pocketbase`, `directus`, `twenty` and `glitchtip` are packages in Cloud, and their built-in code is gone, with `data:wire`/`data:unwire` and the `pocketbase:backup`/`restore`/`shell` commands. Twenty's worker waits for the server; GlitchTip's migrations Job is named per release and removes itself. Directus ships without SSO wiring: since version 12 its SSO needs a paid licence key. `wiring.smtp` mode `email_url` now also writes the sender address.
+- [x] `wordpress` is a package in Cloud, with SQLite on its volume or MySQL/MariaDB on the Commons (`requires.database.engines`). Its SQLite plugin is pinned and checked against a SHA-256 instead of downloading "latest" on every start. `wordpress:init`/`show`/`remove`, `DataTool` and the shared `DATA` slot are gone; `wordpress:new` (projects) stays.
+- [x] Packages can declare several buckets under one key (`requires.s3.buckets`, optionally `public`); see `docs/apps/app-yaml.md`. `teable` is a package using it (its public bucket is now publicly readable, as Teable's docs require; the built-in never did that), and its built-in code is gone. Next to use it: `forgejo` (storage, packages, LFS).
+- [x] `forgejo` is a package (16.0.7: server with a setup init container, Actions runner on rootless Podman, three buckets, HTTPS-only git), live-tested on Kiri; its built-in code is gone. Packages now declare `provides:` (`container_registry`, `git_forge`), and deploy pull secrets, `cloud:configure`'s CI login, `git:login` and `about` find the forge through it instead of the built-in. The in-pod SSO path (`forgejo admin auth add-oauth` from `sso:wire`) went with it: the package's setup step reads the SSO secret instead. Desktop's Forgejo quick-launch must move to the Cloud package before release.
+- [x] `windmill` is a package (1.908.1, LSP 1.603.4), live-tested on Kiri (job ran, LSP WebSocket upgrades); its built-in code is gone. New engine pieces: `requires.database.roles` (shared NOLOGIN Postgres roles, `<slug>_` names only, never a login role) and per-path Service ports in `hosts.paths`. The built-in left Windmill's default `admin@windmill.dev` / `changeme` superadmin in place and never routed `/ws/` to its LSP; the package creates the admin from the installer's email through `SUPERADMIN_SECRET`, deletes the default account, and routes the LSP.
+- [x] `sendrec` is a package (v1.98.1). Public sign-up is off; a setup sidecar (Postgres client image) adds the administrator with a pgcrypto bcrypt hash once SendRec has migrated. SendRec now has native OIDC (`/api/auth/sso/oidc/callback`), so SSO is wired in the app rather than through the forward-auth gate the built-in used. SendRec publishes **amd64 only**, so it can't run on an arm64 dev cluster such as Kiri; it was tested in Docker under emulation (migrations, admin login 200, sign-up 403, existing bucket used without CreateBucket).
+- [x] `outline` is a package (1.13.0), live-tested on Kiri with a placeholder OIDC client (boot, migrations, Redis, SSO redirect to the right callback). Sign-in and uploads need a real identity provider, so they're for the user's live test. Fixed on the way: an `--inputs-file` without an `inputs:` section treated its `oidc` (and, for app:install, `bindings`) section as inputs.
+- [x] `documenso` is a package (v2.22.0: v2.23.0 is released but has no image yet), live-tested on Kiri: admin sign-in with the ADMIN role, email sign-up refused, Commons Chrome reachable from the pod, Documenso's own P12Signer loads the certificate, re-install idempotent. Email sign-up is off (the built-in left it open to anyone) and telemetry is off. Engine pieces: `requires.headless_chrome` (bound by cluster IP), `well_known`/`callback_url` OIDC values for data apps, and a defaults checksum on pod templates so a changed default restarts pods. Sealing a real document is for the user's live test. Desktop's Plex topology marked Documenso as needing the renderer (`requiresRender`); data apps that need Chrome aren't marked yet.
+- [x] `headlamp` is a package (v0.46.0, up from v0.29.0), live-tested on Kiri: the page loads and reaches the API in-cluster, the placeholder OIDC client switches it to single sign-on with the right callback and `groups` scope, and removal deletes both ClusterRoleBindings. Its bindings use the official `exceptions:` entry. Sign-in needs the `headlamp-admin` role (was `dashboard-admin`), bound as the group `-headlamp-admin`. `dashboard:trust` stays in the CLI and finds the app through the new `provides: kubernetes_login`. The unused `--app-name`/`--logo-url` flags are gone.
+- [x] Role-gated sign-in for data apps: `wiring.oidc.rbac_roles` was documented but never applied, so Outline, Documenso and Vaultwarden from Cloud admitted everyone in the Zitadel organisation. `sso:wire` now gives such an app its own project with the role check on, and `sso:grant`/`sso:revoke`/`sso:org-grant` find its roles. Live servers: re-run `sso:wire` for those apps, then `sso:grant`.
+- [x] `erpnext` is a package (v16.62.0: v16.63.0 has no arm64 image yet), tested in Docker against MariaDB 11.8 and Valkey 9.2.2 with logins scoped as the Commons scopes them (Kiri had no memory to spare): site creation, migrate on restart, Administrator sign-in, websocket, worker, scheduler, the SSO button's authorize URL and callback, mail settings, and SSO turning off when unwired. Fixed on the way: the Social Login Key's name must match its provider name (the redirect path depends on it); the SMTP login went to a field ERPNext ignores; a mail server ERPNext can't reach rolled back SSO too; RQ's worker crashed on the Commons refusing CLIENT LIST, now shimmed inside the package rather than loosening the Commons. Real Zitadel sign-in and sending mail are for the user's live test.
+- [x] `penpot` is a package (v2.20.0, up from the built-in's 2.17.2), tested in Docker against Postgres, Valkey with a scoped login, SeaweedFS and Mailpit: migrations, the administrator created once through Penpot's local admin port (sign-up is closed), password sign-in, an upload stored in S3 and served back, team invitation mail, and the SSO button's discovery and callback. The start script rebuilds `PENPOT_FLAGS` from what's wired on every start, which retires ADR 0013's CLI code. Found on the way: 2.20's exporter won't start without the secret key, and its web server and app server both stop unless the new admin console is turned off. The built-in used storage and userinfo setting names Penpot had renamed. Real Zitadel sign-in is for the user's live test.
+- [x] `ocis` is a package (8.2.4, up from the built-in's 8.0.6; plan: [ocis-package](ocis-package.md)), tested in Docker against SeaweedFS: upload to S3, extensions checked by SHA-256 (a tampered zip is refused and oCIS still starts), SSO wiring and CSP, and office end to end through Collabora 26.04.6. New engine pieces: a second hostname (`hosts[].subdomain`, `service`, `when`), and browser-app sign-in (`public_client`, `extra_redirect_paths`, `post_logout_redirect_paths`). Roles come from the flattened `groups` claim through oCIS's own role mapping, which retired the `flattenOcisRoles` Action and `ssoAdminRoles()` with `sso:wire --admin-email`; the roles are now `ocis-admin`, `ocis-space-admin` and `ocis-user`. Office and extensions are inputs, so `drive:*`, the `drive` suite of `cloud:suite:run` and Cloud's experimental Drive page are gone; Cloud needs a general screen to change an installed app's inputs. Real Zitadel sign-in and editing in the browser are for the user's live test.
+- [x] `bulwark` is a package (1.22.2, up from the built-in's 1.7.8), tested in Docker: boots on a fresh volume with the pod's group, skips the setup wizard, admin sign-in accepts the right password and refuses a wrong one, and survives a restart. The Stalwart address is an input until Stalwart is a package with a `provides` kind. Turning on Stalwart's cross-origin setting moved into `stalwart:init`, which writes it and restarts mail only when it is off, so the package never reaches into another app. Bulwark's OAuth sign-in is left off: Stalwart would have to trust the identity provider first.
+- [ ] Engine gaps before the rest ([package-engine-gaps](package-engine-gaps.md), ADR 0054): one validator for Cloud and the CLI, `requires.app`, `ports:`, `setup:` steps, platform-only exceptions. LiveKit, Matrix, Stalwart and NetBird wait on it; Grafana moves in the platform split under the exceptions rule.
+- [ ] Phase 3: Zero-CLI-commit release proof (Kuma image bump from Cloud Admin).
+- [ ] Platform split (after oCIS, Bulwark, LiveKit and Grafana): ExternalDNS first, then Zitadel, OpenBao and the Plex Commons parts, each as a package with a `provides` kind and the `critical` update gate.
 - [ ] Phase 4: move the rest
 - [ ] Phase 5: community submissions
+
+---
+
+## Handoff: Current State & Remaining Steps (2026-12-11)
+
+### Live state
+
+- **Staging and production run the signed-release path.** The five pilots are published on both, signed with `staging-2026-12-11` / `production-2026-12-11`; the `-2026-11` keys are revoked.
+- **LaraKube CLI v0.37.1** is the stable runner on production. It trusts `production-2026-11` and `production-2026-12-11`, and verifies signatures without the sodium extension.
+- **Kuma** installed twice from a signed release on production (`demo-server`). It is the only pilot installed live through `app:install`.
+- The "Untrusted signing key" handoff is resolved: see [`apps-as-data-untrusted-key-handoff.md`](apps-as-data-untrusted-key-handoff.md).
+
+### Gap found: `app:install` never allocates Commons resources (blocks every app that needs Postgres, Redis or S3)
+
+**Plan:** [`data-app-commons-allocation.md`](data-app-commons-allocation.md) covers this gap and batch 1.
+
+- `requires.postgres|redis|s3` with `source: commons` only feeds placeholders (`${requires.postgres.database}` and so on). Nothing creates the Commons database and login, the Redis index, or the bucket.
+- `AppInstallCommand` takes bindings only from `--inputs-file`, and Cloud sends none. The built-in commands allocate through `InteractsWithPlex::allocateDatabase()` / `PlexService::allocateRedisIndex()`.
+- So Umami, Kutt, Yopass and n8n would install from a signed release and then fail to connect. Their parity tests pass because they compare manifests only.
+- **Fix, before batch 1:**
+  1. In `AppLifecycleManager` (install and update), for each `requires.*` with `source: commons`: ensure the Commons service is running, then allocate idempotently, reusing an existing database password (from the app's credentials Secret or OpenBao) before generating one, as `*:init` commands do.
+  2. **Names must match the built-in commands** (`ToolInstance::database()`, e.g. `tasks_planka`, and the built-in Redis tenant), so adopting a live install made by the old code finds its data. Today the renderer defaults to `<slug>_<instance>`. Decide one rule and record it in ADR 0048: the package declares its database and tenant names (for example `requires.postgres.databases: [tasks_planka]`), and the renderer uses them.
+  3. Write the resulting bindings into the install record (`meta.bindings`), so `app:update` and `app:remove` (which drops Commons tenants) use the same names.
+  4. Tests: allocation is idempotent, keeps an existing password, uses the declared names, and every pilot's binding matches its built-in names.
+  5. Owner live check: install Umami from Cloud on a test server, log in, remove it.
+
+### Batch 1 (after the gap is fixed)
+
+`planka`, `metabase`, `chatwoot`, `resume`: they need Postgres, Redis or S3 and SMTP/OIDC/VPN wiring, all of which the engine already expresses. For each:
+1. Add `cloud/database/data/apps/<slug>/` (app.yaml with pinned digests, manifests with placeholders), keeping the built-in image version.
+2. Add it to the CLI parity test (`PilotGoldenAdoptionDiffTest`, the real-package dataset).
+3. Deploy Cloud; the seeder publishes it.
+4. Owner live check on production: install, open, remove.
+
+Notes for this batch:
+- Planka has SMTP wiring and **no OIDC**: Planka moved SSO to its paid edition in v2.2.0 (see `TaskTool`).
+- Vaultwarden waits for an engine capability: its admin token must be stored argon2id-hashed (`secrets.kind: argon2id`).
+- Pocketbase (the plan's Phase 3 partner) waits for `DataTool` collision checks and `data:wire` metadata.
+
+### Still open from Phases 1 and 2
+
+- Retire the five pilots' legacy PHP and Blade code (step 3 of the earlier list): only after the Commons gap is fixed and each pilot has been installed live through `app:install`.
+- Phase 3's zero-CLI-commit proof: publish a Kuma image bump from Cloud Admin with no CLI commit or runner rebuild.
+
+### Operational reminders
+
+- **Never run `./build`** in `cli/` (the owner builds); never `--no-verify` unless the owner asks; never ad-hoc `kubectl` changes on live clusters.
+- **Full suites before done:** `composer test` in `cli/`, `php artisan test` (with Pint and PHPStan through the hook) in `cloud/`.
+- Pushing the CLI's `main` cuts a stable release, and pushing the runner's `main` republishes the `stable` runner: ask the owner first. The owner pushes Cloud.

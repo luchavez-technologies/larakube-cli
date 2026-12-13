@@ -35,38 +35,11 @@ class CloudAppsInstallCommand extends Command
     public const APPS = [
         'plex',
         'openbao',
-        'n8n',
-        'pocketbase',
-        'wordpress',
-        'erpnext',
-        'kuma',
-        'vaultwarden',
-        'outline',
-        'umami',
-        'yopass',
-        'planka',
-        'kutt',
-        'teable',
-        'documenso',
-        'resume',
-        'supabase',
-        'directus',
-        'windmill',
-        'twenty',
         'grafana',
-        'forgejo',
-        'metabase',
-        'glitchtip',
-        'penpot',
-        'chatwoot',
-        'sendrec',
         'zitadel',
         'stalwart',
-        'bulwark',
         'netbird',
-        'headlamp',
         'livekit',
-        'ocis',
         'matrix',
     ];
 
@@ -80,13 +53,8 @@ class CloudAppsInstallCommand extends Command
         {--no-plex : Bypass Plex Commons for apps that support standalone storage}
         {--vpn-only : Restrict access via NetBird VPN IP whitelisting}
         {--proxied= : Route through Cloudflare Proxy (1 or 0)}
-        {--no-realtime : Skip Supabase Realtime}
-        {--no-functions : Skip Supabase Edge Functions}
-        {--no-imgproxy : Skip Supabase imgproxy}
-        {--no-pooler : Skip Supabase connection pooler}
         {--no-logs : Skip Grafana Loki/Promtail}
         {--no-traces : Skip Grafana Tempo}
-        {--with-exporter : Include Penpot Exporter}
         {--app-name= : Custom branding name}
         {--logo-url= : Custom logo URL}
         {--allow-registration : Allow public sign-up (Sendrec)}
@@ -116,6 +84,9 @@ class CloudAppsInstallCommand extends Command
         try {
             $isDataApp = $this->isDataAppRequest($app);
             in_array($app, self::APPS, true) || $isDataApp || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
+            if ($isDataApp && ! $this->hasDataAppSource($app)) {
+                throw new InvalidArgumentException("{$app} has no release to install: pass --release, --path or --inputs-file, or install it from LaraKube Cloud first.");
+            }
             $guestRaw = trim((string) ($this->option('guest') ?: ''));
             $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
             if ($guestToken !== null) {
@@ -254,7 +225,7 @@ class CloudAppsInstallCommand extends Command
             throw new InvalidArgumentException("{$app} does not accept --db.");
         }
 
-        foreach (['no-plex', 'vpn-only', 'no-realtime', 'no-functions', 'no-imgproxy', 'no-pooler', 'no-logs', 'no-traces', 'with-exporter', 'allow-registration'] as $flag) {
+        foreach (['no-plex', 'vpn-only', 'no-logs', 'no-traces', 'allow-registration'] as $flag) {
             if ((bool) $this->option($flag)) {
                 if (! in_array($flag, $accepted, true)) {
                     throw new InvalidArgumentException("{$app} does not accept --{$flag}.");
@@ -371,9 +342,9 @@ class CloudAppsInstallCommand extends Command
 
     /**
      * Whether to install from a data release (app:install) rather than the built-in tool:init.
-     * A release, path or inputs file asks for the data path even for an app that is still a
-     * built-in tool, so Cloud's chosen release is what installs. Without them, a built-in tool
-     * keeps the tool:init path that older Cloud versions and Desktop use.
+     * A slug that is not a built-in tool always takes the data path. A release, path or inputs
+     * file also asks for it for a built-in tool; without them, a built-in tool keeps the
+     * tool:init path.
      */
     private function isDataAppRequest(string $app): bool
     {
@@ -385,11 +356,17 @@ class CloudAppsInstallCommand extends Command
             || trim((string) ($this->option('path') ?? '')) !== ''
             || trim((string) ($this->option('inputs-file') ?? '')) !== '';
 
-        if (ClusterTool::tryFrom($app) !== null) {
-            return $explicit;
-        }
+        // A slug that is not a built-in tool only ever installs from a data release.
+        return ClusterTool::tryFrom($app) === null || $explicit;
+    }
 
-        return $explicit || is_dir(home_path(".larakube/apps/{$app}"));
+    /** Whether the request names a release, a path or an inputs file, or the app is already cached locally. */
+    private function hasDataAppSource(string $app): bool
+    {
+        return trim((string) ($this->option('release') ?? '')) !== ''
+            || trim((string) ($this->option('path') ?? '')) !== ''
+            || trim((string) ($this->option('inputs-file') ?? '')) !== ''
+            || is_dir(home_path(".larakube/apps/{$app}"));
     }
 
     /** @return array<string, mixed> */

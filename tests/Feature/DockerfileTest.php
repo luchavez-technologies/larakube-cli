@@ -68,6 +68,16 @@ test('Node is included in the deploy stage only when SSR is enabled', function (
         ->not->toContain('nodejs npm');
 });
 
+test('the assets stage installs packages before copying the source, so the install layer survives code changes', function (): void {
+    $assets = renderDockerfile();
+    $assets = substr($assets, strpos($assets, 'AS assets'), strpos($assets, 'AS deploy') - strpos($assets, 'AS assets'));
+
+    expect(strpos($assets, 'COPY --chown=www-data:www-data package.json package-lock.json ./'))
+        ->toBeLessThan(strpos($assets, 'RUN npm ci'))
+        ->and(strpos($assets, 'RUN npm ci'))->toBeLessThan(strpos($assets, 'COPY --chown=www-data:www-data . .'))
+        ->and(strpos($assets, 'COPY --chown=www-data:www-data . .'))->toBeLessThan(strpos($assets, 'npm run build'));
+});
+
 test('Node is no longer baked into the base stage', function (): void {
     foreach ([['features' => ['ssr']], ['features' => ['horizon']]] as $overrides) {
         $dockerfile = renderDockerfile($overrides);

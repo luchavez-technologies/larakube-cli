@@ -7,6 +7,7 @@ use App\Enums\SecretKind;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\Vocabulary;
 use LogicException;
 
 /**
@@ -28,11 +29,7 @@ final readonly class ToolInstance
     /** A host as typed or pasted (scheme, path, port, stray dots) reduced to the bare host. */
     public static function normalizeHost(string $host): string
     {
-        $host = strtolower(trim($host));
-        $host = (string) preg_replace('#^[a-z]+://#', '', $host);
-        $host = (string) preg_replace('#[/:].*$#', '', $host);
-
-        return trim($host, ". \t");
+        return Vocabulary::normalizeHost($host);
     }
 
     public static function forHost(ClusterTool $tool, string $host, ?string $engine = null): self
