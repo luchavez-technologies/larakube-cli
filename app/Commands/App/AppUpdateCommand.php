@@ -35,6 +35,8 @@ class AppUpdateCommand extends Command
         {--domain= : Host or instance identifying the installed target}
         {--input=* : KEY=VALUE input overrides}
         {--inputs-file= : Path to JSON or YAML overrides (supports inputs and bindings)}
+        {--cluster-type= : Cluster kind ("vps" or "managed")}
+        {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
         {--context= : Target a specific kube-context}
         {--allow-undigested : Allow container images without @sha256 digest during local authoring}
         {--force : Proceed across breaking releases without interactive confirmation}
@@ -134,6 +136,16 @@ class AppUpdateCommand extends Command
         /** @var array<string, array<string, mixed>> $mergedBindings */
         $mergedBindings = array_replace_recursive($savedBindings, $newBindings);
 
+        $explicitType = strtolower(trim((string) ($this->option('cluster-type') ?? '')));
+        $priorType = is_string($prior['meta']['clusterType'] ?? null) ? $prior['meta']['clusterType'] : 'vps';
+        $clusterType = $explicitType !== '' ? $explicitType : $priorType;
+
+        $explicitProvider = strtolower(trim((string) ($this->option('cloud-provider') ?? '')));
+        $priorProvider = is_string($prior['meta']['cloudProvider'] ?? null) && $prior['meta']['cloudProvider'] !== ''
+            ? $prior['meta']['cloudProvider']
+            : null;
+        $cloudProvider = $explicitProvider !== '' ? $explicitProvider : $priorProvider;
+
         $renderContext = new RenderContext(
             host: $host,
             instance: $instance,
@@ -144,6 +156,8 @@ class AppUpdateCommand extends Command
             proxied: (bool) ($mergedInputs['proxied'] ?? false),
             guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
+            clusterType: $clusterType,
+            cloudProvider: $cloudProvider,
         );
 
         try {

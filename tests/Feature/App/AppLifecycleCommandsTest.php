@@ -790,3 +790,92 @@ test('soft requires.app allows install when missing and emits a note', function 
         ->assertExitCode(0)
         ->expectsOutputToContain('works with mail (JMAP); install Stalwart to enable it');
 });
+
+test('app:install enforces cluster-type flag when ports exist on non-local env and preserves topology on update', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+
+    $tempDir = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dir = $tempDir->path();
+    mkdir("{$dir}/manifests", 0755, true);
+    file_put_contents("{$dir}/app.yaml", <<<'YAML'
+schema: 1
+name: Voice
+slug: voice
+version: 1.0.0
+category: communication
+description: Voice test app
+images:
+  app:
+    repository: example/voice
+    tag: 1.0.0
+components:
+  - name: voice
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+ports:
+  - name: media
+    protocol: udp
+    port: 7882
+    component: voice
+manifests:
+  - file: manifests/app.yaml
+YAML);
+    file_put_contents("{$dir}/manifests/app.yaml", <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    ${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: voice
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML);
+
+    $origCwd = getcwd();
+    $emptyTemp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $emptyCwd = $emptyTemp->path();
+    chdir($emptyCwd);
+    try {
+        expect(fn () => $this->artisan("app:install production --path={$dir} --domain=voice.example.com --context=kiri --allow-undigested --no-interaction"))
+            ->toThrow(MissingFlagException::class);
+    } finally {
+        if (is_string($origCwd)) {
+            chdir($origCwd);
+        }
+    }
+
+    $this->artisan("app:install production --path={$dir} --domain=voice.example.com --context=kiri --cluster-type=managed --cloud-provider=eks --skip-firewall --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'voice-app-spec-voice-example-com', 'larakube-voice'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['clusterType'] ?? null)->toBe('managed')
+        ->and($specCm['cloudProvider'] ?? null)->toBe('eks');
+
+    $this->artisan("app:update production --app=voice --path={$dir} --domain=voice.example.com --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $svc = $fake->object(new ResourceRef('Service', 'voice-ports-voice-example-com', 'larakube-voice'));
+    expect($svc['spec']['type'] ?? null)->toBe('LoadBalancer')
+        ->and($svc['metadata']['annotations']['service.beta.kubernetes.io/aws-load-balancer-type'] ?? null)->toBe('nlb');
+});

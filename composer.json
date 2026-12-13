@@ -21,7 +21,7 @@
         "illuminate/http": "^13.24",
         "illuminate/validation": "^13.24",
         "illuminate/view": "^13.24",
-        "larakube/app-schema": "^0.2",
+        "larakube/app-schema": "^0.3",
         "laravel-zero/framework": "^13.0",
         "laravel/prompts": "^0.3.16",
         "paragonie/sodium_compat": "^2.6",

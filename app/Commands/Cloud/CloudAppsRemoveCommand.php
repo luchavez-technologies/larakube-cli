@@ -115,7 +115,7 @@ class CloudAppsRemoveCommand extends Command
         }
 
         $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
-        $arguments = ['environment' => 'production', '--app' => $app, '--context' => $context, '--force' => true, '--no-interaction' => true];
+        $arguments = ['environment' => 'production', '--app' => $app, '--context' => $context, '--force' => true, '--no-interaction' => true, '--skip-firewall' => true];
 
         $domain = strtolower(trim((string) $this->option('domain')));
         if ($domain !== '') {

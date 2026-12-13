@@ -67,6 +67,8 @@ class CloudAppsInstallCommand extends Command
         {--release= : Data-app release version when installing a declarative release}
         {--path= : Local app.yaml directory when installing a declarative release}
         {--inputs-file= : Path to JSON or YAML inputs/bindings/oidc file for data-app releases}
+        {--cluster-type= : Cluster kind ("vps" or "managed")}
+        {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'Install an app for LaraKube Cloud with a short-lived kubeconfig';
@@ -379,12 +381,13 @@ class CloudAppsInstallCommand extends Command
             '--no-interaction' => true,
         ];
 
-        foreach (['release', 'path', 'inputs-file'] as $option) {
+        foreach (['release', 'path', 'inputs-file', 'cluster-type', 'cloud-provider'] as $option) {
             $value = trim((string) ($this->option($option) ?? ''));
             if ($value !== '') {
                 $arguments["--{$option}"] = $value;
             }
         }
+        $arguments['--skip-firewall'] = true;
 
         $domain = strtolower(trim((string) $this->option('domain')));
         if ($domain !== '') {

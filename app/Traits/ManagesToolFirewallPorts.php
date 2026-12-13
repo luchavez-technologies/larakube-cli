@@ -51,14 +51,17 @@ trait ManagesToolFirewallPorts
      * Normalize a raw firewallPorts() entry into a structured spec: a bare int
      * is a single TCP port (the common case); a "<port-or-range>/<protocol>"
      * string carries its own protocol and, optionally, a "start-end" range —
-     * e.g. "3478/udp" or "49160-49179/udp".
+     * e.g. "3478/udp" or "49160-49179/udp" — or an already-normalized pair.
      *
-     * @param  array<int, int|string>  $raw
+     * @param  array<int, int|string|array{ports: string, protocol: string}>  $raw
      * @return array<int, array{ports: string, protocol: string}>
      */
     protected function normalizePortSpecs(array $raw): array
     {
-        return array_map(function (int|string $spec): array {
+        return array_map(function (int|string|array $spec): array {
+            if (is_array($spec)) {
+                return $spec;
+            }
             if (is_int($spec)) {
                 return ['ports' => (string) $spec, 'protocol' => 'tcp'];
             }
@@ -76,17 +79,32 @@ trait ManagesToolFirewallPorts
      */
     protected function openToolPorts(SharedClusterService $service, string $env): void
     {
-        $ports = $this->normalizePortSpecs($service->firewallPorts());
+        $this->openCustomToolPorts(
+            $this->firewallKey($service),
+            $service->label(),
+            $service->firewallPorts(),
+            $env,
+            $service === SharedClusterService::CHAT,
+        );
+    }
+
+    /**
+     * Open arbitrary declared ports (e.g. a data app's `ports:` block) at the
+     * cloud edge and in the host UFW on a VPS target.
+     *
+     * @param  array<int, int|string|array{ports: string, protocol: string}>  $rawPorts
+     */
+    protected function openCustomToolPorts(string $firewallKey, string $label, array $rawPorts, string $env, bool $tuneUdpBuffers = false): void
+    {
+        $ports = $this->normalizePortSpecs($rawPorts);
         $cloud = $this->toolFirewallCloud($env);
 
         if ($ports === [] || $cloud === null) {
             return;
         }
 
-        $label = $service->label();
-
         // 1. Cloud edge — skipped silently on a non-cloud host / when no token.
-        if ($this->ensureCloudFirewallPorts($this->firewallKey($service), $cloud->ip, $ports)) {
+        if ($this->ensureCloudFirewallPorts($firewallKey, $cloud->ip, $ports)) {
             $this->laraKubeInfo("Opened {$label} ports on the DigitalOcean cloud firewall.");
         }
 
@@ -97,7 +115,7 @@ trait ManagesToolFirewallPorts
 
         // ufw's own range syntax uses ':' ("49160:49179/udp"), not the '-' DO's
         // API expects ("49160-49179") — the only place the two need to diverge.
-        $sysctl = ($service === SharedClusterService::CHAT)
+        $sysctl = $tuneUdpBuffers
             ? "sysctl -w net.core.rmem_max=5000000 && sysctl -w net.core.wmem_max=5000000\n"
             : '';
 
@@ -117,14 +135,24 @@ trait ManagesToolFirewallPorts
      */
     protected function closeToolPorts(SharedClusterService $service, string $env): void
     {
-        $ports = $this->normalizePortSpecs($service->firewallPorts());
+        $this->closeCustomToolPorts($this->firewallKey($service), $service->firewallPorts(), $env);
+    }
+
+    /**
+     * Close arbitrary declared ports at the cloud edge and in the host UFW.
+     *
+     * @param  array<int, int|string|array{ports: string, protocol: string}>  $rawPorts
+     */
+    protected function closeCustomToolPorts(string $firewallKey, array $rawPorts, string $env): void
+    {
+        $ports = $this->normalizePortSpecs($rawPorts);
         $cloud = $this->toolFirewallCloud($env);
 
         if ($ports === [] || $cloud === null) {
             return;
         }
 
-        $this->removeCloudFirewall($this->firewallKey($service), $cloud->ip);
+        $this->removeCloudFirewall($firewallKey, $cloud->ip);
 
         if (! $this->canReachHost($cloud)) {
             return;

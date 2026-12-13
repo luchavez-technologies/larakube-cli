@@ -5,16 +5,19 @@ namespace App\Commands\App;
 use App\Apps\AppLifecycleManager;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
+use App\Data\ConfigData;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\LaraKubeOutput;
+use App\Traits\ManagesToolFirewallPorts;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\SyncsClusterSecrets;
 use InvalidArgumentException;
 use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\Vocabulary;
 
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
@@ -27,7 +30,7 @@ use RuntimeException;
  */
 class AppInstallCommand extends Command
 {
-    use DeploysClusterTool, EmitsJsonOutput, InteractsWithClusterContext, LaraKubeOutput, RequiresFlagsWhenNonInteractive, SyncsClusterSecrets;
+    use DeploysClusterTool, EmitsJsonOutput, InteractsWithClusterContext, LaraKubeOutput, ManagesToolFirewallPorts, RequiresFlagsWhenNonInteractive, SyncsClusterSecrets;
 
     protected $signature = 'app:install
         {environment=local : Target environment ("local" or cloud environment)}
@@ -42,6 +45,9 @@ class AppInstallCommand extends Command
         {--custom-env-secret=* : Secret custom KEY=VALUE environment variables}
         {--vpn-only : Attach VPN-only Traefik middleware}
         {--proxied : Add Cloudflare proxied DNS annotation on non-local environments}
+        {--cluster-type= : Cluster kind ("vps" or "managed")}
+        {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
+        {--skip-firewall : Skip opening VPS firewall ports over provider API / SSH}
         {--guest= : Isolated ADR 0047 guest token}
         {--context= : Target a specific kube-context}
         {--allow-undigested : Allow container images without @sha256 digest during local authoring}
@@ -102,6 +108,8 @@ class AppInstallCommand extends Command
         $instanceOption = trim((string) ($this->option('instance') ?? ''));
         $instance = $instanceOption !== '' ? $instanceOption : AppSpec::instanceSlugFromHost($host);
 
+        [$clusterType, $cloudProvider] = $this->resolveClusterTopology($env, $spec);
+
         /** @var array<string, array<string, mixed>> $bindings */
         $bindings = is_array($filePayload['bindings'] ?? null) ? $filePayload['bindings'] : [];
         /** @var array<string, mixed> $oidcCredentials */
@@ -117,6 +125,8 @@ class AppInstallCommand extends Command
             proxied: (bool) ($inputs['proxied'] ?? false),
             guestToken: ((string) ($this->option('guest') ?? '')) ?: null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
+            clusterType: $clusterType,
+            cloudProvider: $cloudProvider,
         );
 
         try {
@@ -132,6 +142,10 @@ class AppInstallCommand extends Command
             );
         } catch (InvalidArgumentException|RuntimeException $e) {
             return $this->failOut($json, $e->getMessage());
+        }
+
+        if ($clusterType === 'vps' && ! (bool) $this->option('skip-firewall') && $summary['ports'] !== []) {
+            $this->openCustomToolPorts($spec->slug, $spec->name, $summary['ports'], $env);
         }
 
         if ($customEnvSecrets !== [] && $this->secretsBackendAvailable($kubectlPrefix)) {
@@ -196,6 +210,78 @@ class AppInstallCommand extends Command
             'the domain to serve this app under',
             "--domain={$prefix}.example.com",
         );
+    }
+
+    /**
+     * Resolves the cluster topology (`vps` or `managed`) and optional cloud provider from flags,
+     * `.larakube.json`, or interactive prompt when `ports:` / `vps_only` makes it matter.
+     *
+     * @return array{0: string, 1: ?string}
+     */
+    private function resolveClusterTopology(string $env, AppSpec $spec): array
+    {
+        $explicitType = strtolower(trim((string) ($this->option('cluster-type') ?? '')));
+        $explicitProvider = strtolower(trim((string) ($this->option('cloud-provider') ?? '')));
+        $provider = $explicitProvider !== '' ? $explicitProvider : null;
+
+        if ($explicitType !== '') {
+            if (! in_array($explicitType, Vocabulary::CLUSTER_TYPES, true)) {
+                throw new InvalidArgumentException("Unknown --cluster-type '{$explicitType}'. Use one of: ".implode(', ', Vocabulary::CLUSTER_TYPES).'.');
+            }
+
+            return [$explicitType, $provider];
+        }
+
+        if ($env === 'local') {
+            return ['vps', $provider];
+        }
+
+        $cloud = $this->toolFirewallCloud($env);
+        if ($cloud !== null) {
+            return [$cloud->isManaged() ? 'managed' : 'vps', $provider ?? ($cloud->provider ?: null)];
+        }
+
+        $projectPath = getcwd();
+        if (is_string($projectPath) && file_exists($projectPath.'/'.ConfigData::CONFIG_FILE)) {
+            $envCloud = ConfigData::loadFromFile($projectPath)->getCloud($env);
+            if ($envCloud !== null && $envCloud->isManaged()) {
+                return ['managed', $provider ?? ($envCloud->provider ?: null)];
+            }
+        }
+
+        if ($spec->declaredPorts() === [] && ! $spec->requiresVps()) {
+            return ['vps', $provider];
+        }
+
+        $clusterType = $this->flagOrPrompt(
+            'cluster-type',
+            fn (): string => (string) select(
+                label: 'Target cluster type (needed to expose declared ports)',
+                options: [
+                    'vps' => 'Single VPS (hostPort + firewall)',
+                    'managed' => 'Managed Kubernetes (EKS / GKE / DOKS / AKS)',
+                ],
+                default: 'vps',
+            ),
+            'the cluster type (vps or managed) when exposing declared ports',
+            '--cluster-type=vps',
+        );
+
+        if ($clusterType === 'managed' && $provider === null && ! $this->cannotPrompt()) {
+            $provider = (string) select(
+                label: 'Managed Kubernetes provider',
+                options: [
+                    'doks' => 'DigitalOcean Kubernetes (DOKS)',
+                    'eks' => 'Amazon EKS',
+                    'gke' => 'Google GKE',
+                    'aks' => 'Azure AKS',
+                    'custom' => 'Other / Generic',
+                ],
+                default: 'doks',
+            );
+        }
+
+        return [$clusterType, $provider];
     }
 
     private function failOut(bool $json, string $message): int

@@ -40,6 +40,10 @@ final class ManifestRenderer
             throw new InvalidArgumentException("AppSpec '{$spec->slug}' requires a directory path to render manifests.");
         }
 
+        if ($spec->requiresVps() && $context->clusterType === 'managed') {
+            throw new InvalidArgumentException("{$spec->name} requires a VPS server (port ranges cannot be exposed on managed Kubernetes clusters).");
+        }
+
         $namespace = AppNamespace::for($spec, $context->guestToken);
         $stem = $spec->resourceStem($context->instance);
         $effectiveInputs = array_merge($spec->defaultInputs(), $context->inputs);
@@ -82,6 +86,7 @@ final class ManifestRenderer
         $documents = $this->stampDefaultsChecksum($documents, $spec->tokenName('defaults', $context->instance));
         $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations, $effectiveInputs, $cluster, $requires);
         $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
+        $documents = $this->ensureDeclaredPorts($documents, $spec, $context, $namespace, $labels);
 
         $yamlParts = array_map(
             fn (array $doc): string => trim(Yaml::dump($this->keepEmptyMaps($doc), 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP)),
@@ -127,6 +132,8 @@ final class ManifestRenderer
     {
         $requires = [];
         $cluster = $context->cluster;
+        $cluster['type'] ??= $context->clusterType;
+        $cluster['provider'] ??= (string) ($context->cloudProvider ?? '');
 
         foreach (array_keys($spec->requires) as $key) {
             $binding = $context->bindings[$key] ?? null;
@@ -833,5 +840,266 @@ final class ManifestRenderer
         }
 
         return $documents;
+    }
+
+    /**
+     * Expands top-level `ports:` declarations into container ports (with `hostPort` on VPS)
+     * and one L4 Service per component (`ClusterIP` on VPS, provider-tuned `LoadBalancer` on managed).
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, string>  $labels
+     * @return list<array<string, mixed>>
+     */
+    private function ensureDeclaredPorts(
+        array $documents,
+        AppSpec $spec,
+        RenderContext $context,
+        string $namespace,
+        array $labels,
+    ): array {
+        $declared = $spec->declaredPorts();
+        if ($declared === []) {
+            return $documents;
+        }
+
+        $grouped = [];
+        foreach ($declared as $entry) {
+            $grouped[$entry['component']][] = $entry;
+        }
+
+        $isVps = $context->clusterType !== 'managed';
+        $primaryStem = $spec->resourceStem($context->instance);
+        $singleComponent = count($spec->components) === 1;
+
+        foreach ($grouped as $componentName => $entries) {
+            $expanded = $this->expandComponentPorts($entries);
+            if ($expanded === []) {
+                continue;
+            }
+
+            $componentStem = $spec->resourceStem($context->instance, $componentName);
+            $selector = ['app' => $componentStem];
+
+            foreach ($documents as $i => $doc) {
+                $kind = (string) ($doc['kind'] ?? '');
+                $docName = (string) ($doc['metadata']['name'] ?? '');
+                if (! in_array($kind, ['Deployment', 'StatefulSet'], true)) {
+                    continue;
+                }
+                if ($docName !== $componentStem && ! ($singleComponent && $docName === $primaryStem)) {
+                    continue;
+                }
+
+                if (is_array($doc['spec']['selector']['matchLabels'] ?? null) && $doc['spec']['selector']['matchLabels'] !== []) {
+                    /** @var array<string, string> $selector */
+                    $selector = $doc['spec']['selector']['matchLabels'];
+                }
+
+                $containers = (array) ($doc['spec']['template']['spec']['containers'] ?? []);
+                if ($containers === []) {
+                    break;
+                }
+
+                $targetIdx = 0;
+                foreach ($containers as $idx => $container) {
+                    if (is_array($container) && ($container['name'] ?? null) === $componentName) {
+                        $targetIdx = $idx;
+                        break;
+                    }
+                }
+
+                if (is_array($containers[$targetIdx] ?? null)) {
+                    $existingPorts = is_array($containers[$targetIdx]['ports'] ?? null) ? $containers[$targetIdx]['ports'] : [];
+                    $containers[$targetIdx]['ports'] = $this->mergeContainerPorts($existingPorts, $expanded, $isVps);
+                    $documents[$i]['spec']['template']['spec']['containers'] = $containers;
+                }
+                break;
+            }
+
+            $serviceName = $spec->tokenName('ports', $context->instance, $componentName);
+            $alreadyExists = false;
+            foreach ($documents as $doc) {
+                if (($doc['kind'] ?? '') === 'Service' && ($doc['metadata']['name'] ?? '') === $serviceName) {
+                    $alreadyExists = true;
+                    break;
+                }
+            }
+            if ($alreadyExists) {
+                continue;
+            }
+
+            $servicePorts = array_map(static fn (array $p): array => [
+                'name' => $p['name'],
+                'protocol' => $p['protocol'],
+                'port' => $p['port'],
+                'targetPort' => $p['targetPort'],
+            ], $expanded);
+
+            $serviceLabels = [...$labels, Labels::COMPONENT => $componentName];
+            $metadata = [
+                'name' => $serviceName,
+                'namespace' => $namespace,
+                'labels' => $serviceLabels,
+            ];
+            $serviceSpec = [
+                'type' => $isVps ? 'ClusterIP' : 'LoadBalancer',
+                'selector' => $selector,
+                'ports' => $servicePorts,
+            ];
+
+            if (! $isVps) {
+                if (array_any($expanded, static fn (array $p): bool => $p['preserveClientIp'])) {
+                    $serviceSpec['externalTrafficPolicy'] = 'Local';
+                }
+
+                $provider = strtolower((string) ($context->cloudProvider ?? ''));
+                [$serviceAnnotations, $loadBalancerClass] = $this->managedServiceProviderConfig($provider, $expanded);
+                if ($serviceAnnotations !== []) {
+                    $metadata['annotations'] = $serviceAnnotations;
+                }
+                if ($loadBalancerClass !== null) {
+                    $serviceSpec['loadBalancerClass'] = $loadBalancerClass;
+                }
+            }
+
+            $documents[] = [
+                'apiVersion' => 'v1',
+                'kind' => 'Service',
+                'metadata' => $metadata,
+                'spec' => $serviceSpec,
+            ];
+        }
+
+        return $documents;
+    }
+
+    /**
+     * @param  list<array{name: string, protocol: string, port: ?int, target_port: ?int, range: ?string, component: string, preserve_client_ip: bool}>  $entries
+     * @return list<array{name: string, protocol: 'TCP'|'UDP', port: int, targetPort: int, preserveClientIp: bool}>
+     */
+    private function expandComponentPorts(array $entries): array
+    {
+        $expanded = [];
+        foreach ($entries as $entry) {
+            $protocol = $entry['protocol'] === 'udp' ? 'UDP' : 'TCP';
+            if ($entry['range'] !== null && preg_match('/^(\d+)-(\d+)$/', $entry['range'], $m) === 1) {
+                $start = (int) $m[1];
+                $end = (int) $m[2];
+                for ($p = $start; $p <= $end; $p++) {
+                    $suffix = "-{$p}";
+                    $base = substr($entry['name'], 0, max(1, 15 - strlen($suffix)));
+                    $expanded[] = [
+                        'name' => rtrim($base, '-').$suffix,
+                        'protocol' => $protocol,
+                        'port' => $p,
+                        'targetPort' => $p,
+                        'preserveClientIp' => $entry['preserve_client_ip'],
+                    ];
+                }
+
+                continue;
+            }
+
+            if ($entry['port'] !== null) {
+                $expanded[] = [
+                    'name' => $entry['name'],
+                    'protocol' => $protocol,
+                    'port' => $entry['port'],
+                    'targetPort' => $entry['target_port'] ?? $entry['port'],
+                    'preserveClientIp' => $entry['preserve_client_ip'],
+                ];
+            }
+        }
+
+        return $expanded;
+    }
+
+    /**
+     * @param  array<int, mixed>  $existingPorts
+     * @param  list<array{name: string, protocol: 'TCP'|'UDP', port: int, targetPort: int, preserveClientIp: bool}>  $expanded
+     * @return list<array<string, mixed>>
+     */
+    private function mergeContainerPorts(array $existingPorts, array $expanded, bool $setHostPort): array
+    {
+        $result = [];
+        foreach ($existingPorts as $item) {
+            if (is_array($item)) {
+                $result[] = $item;
+            }
+        }
+
+        foreach ($expanded as $port) {
+            $matchedIdx = null;
+            foreach ($result as $idx => $existing) {
+                $existingContainerPort = $existing['containerPort'] ?? null;
+                $existingProto = strtoupper((string) ($existing['protocol'] ?? 'TCP'));
+                if ($existingContainerPort === $port['targetPort'] && $existingProto === $port['protocol']) {
+                    $matchedIdx = $idx;
+                    break;
+                }
+            }
+
+            $entry = [
+                'name' => $port['name'],
+                'containerPort' => $port['targetPort'],
+                'protocol' => $port['protocol'],
+            ];
+            if ($setHostPort) {
+                $entry['hostPort'] = $port['port'];
+            }
+
+            if ($matchedIdx !== null) {
+                $result[$matchedIdx] = $entry;
+            } else {
+                $result[] = $entry;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<array{name: string, protocol: 'TCP'|'UDP', port: int, targetPort: int, preserveClientIp: bool}>  $expanded
+     * @return array{0: array<string, string>, 1: ?string}
+     */
+    private function managedServiceProviderConfig(string $provider, array $expanded): array
+    {
+        $hasUdp = false;
+        $hasTcp = false;
+        $tcpPorts = [];
+        $udpPorts = [];
+
+        foreach ($expanded as $port) {
+            if ($port['protocol'] === 'UDP') {
+                $hasUdp = true;
+                $udpPorts[$port['port']] = true;
+            } else {
+                $hasTcp = true;
+                $tcpPorts[$port['port']] = true;
+            }
+        }
+
+        $hasSamePortTcpUdp = array_intersect_key($tcpPorts, $udpPorts) !== [];
+        $annotations = [];
+        $loadBalancerClass = null;
+
+        if (in_array($provider, ['eks', 'aws'], true)) {
+            if ($hasUdp) {
+                $annotations['service.beta.kubernetes.io/aws-load-balancer-type'] = 'nlb';
+            }
+            if ($hasSamePortTcpUdp) {
+                $annotations['service.beta.kubernetes.io/aws-load-balancer-enable-tcp-udp-listener'] = 'true';
+            }
+        } elseif (in_array($provider, ['gke', 'gcp'], true)) {
+            if ($hasUdp && $hasTcp) {
+                $loadBalancerClass = 'networking.gke.io/l4-regional-external';
+            }
+        } elseif (in_array($provider, ['doks', 'do'], true)) {
+            if ($hasUdp) {
+                $annotations['service.beta.kubernetes.io/do-loadbalancer-healthcheck-protocol'] = 'tcp';
+            }
+        }
+
+        return [$annotations, $loadBalancerClass];
     }
 }

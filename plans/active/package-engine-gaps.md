@@ -40,6 +40,7 @@
 - **Done when:** installing Outline on a server without Zitadel is stopped in Cloud with an "Install Zitadel" action, and the CLI refuses the same install.
 
 ### 3. `ports:`
+- [x] **Schema, CLI & Cloud (`ports:`):** `Vocabulary::CLUSTER_TYPES`/`PORT_PROTOCOLS`/`MAX_PORT_RANGE_SPAN`, `AppSchema::validatePorts()` + `hostPort` refusal in manifests, `ManifestRenderer::ensureDeclaredPorts()` (VPS `hostPort` + `ClusterIP` vs Managed `LoadBalancer` + EKS/GKE/DOKS provider annotations + `externalTrafficPolicy: Local`), `app:install`/`remove`/`update`/`render` + `cloud:apps:install` topology wiring, and Cloud `ServerPortFirewall` + `vps_only` UI/install guards.
 - **Schema:** `ports: [{ name, protocol: tcp|udp, port, component, range?: "49152-49200" }]`.
   - A range is allowed only with `vps_only: true`.
   - The manifest doesn't bind ports itself; `app:validate` refuses `hostPort` in a package manifest.

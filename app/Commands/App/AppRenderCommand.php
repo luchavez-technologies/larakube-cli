@@ -24,6 +24,8 @@ class AppRenderCommand extends Command
         {--domain= : Hostname to render for (e.g. status.example.com)}
         {--instance= : Explicit instance slug (defaults to host-derived slug)}
         {--environment=local : Target environment (local or cloud)}
+        {--cluster-type=vps : Cluster kind ("vps" or "managed")}
+        {--cloud-provider= : Managed cloud provider ("doks", "eks", "gke", "aks")}
         {--input=* : KEY=VALUE input overrides}
         {--inputs-file= : Path to JSON or YAML inputs file}
         {--vpn-only : Attach VPN-only Traefik middleware}
@@ -79,6 +81,9 @@ class AppRenderCommand extends Command
             return 1;
         }
 
+        $clusterType = strtolower(trim((string) ($this->option('cluster-type') ?: 'vps')));
+        $cloudProvider = strtolower(trim((string) ($this->option('cloud-provider') ?? '')));
+
         $context = new RenderContext(
             host: $host,
             instance: $instance,
@@ -88,6 +93,8 @@ class AppRenderCommand extends Command
             proxied: (bool) $this->option('proxied'),
             guestToken: ((string) ($this->option('guest') ?? '')) ?: null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
+            clusterType: $clusterType,
+            cloudProvider: $cloudProvider !== '' ? $cloudProvider : null,
         );
 
         try {

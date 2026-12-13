@@ -35,7 +35,7 @@ final class AppLifecycleManager
      * @param  array<string, string>  $customEnv
      * @param  array<string, string>  $customEnvSecrets
      * @param  array<string, mixed>  $oidcCredentials
-     * @return array{namespace: string, instance: string, host: string, version: string, specConfigMap: string, appliedResources: list<array{kind: string, name: string, namespace: string}>, prunedResources: list<string>}
+     * @return array{namespace: string, instance: string, host: string, version: string, specConfigMap: string, appliedResources: list<array{kind: string, name: string, namespace: string}>, prunedResources: list<string>, ports: list<array{ports: string, protocol: string}>}
      */
     public function install(
         Kubectl $kubectl,
@@ -140,6 +140,8 @@ final class AppLifecycleManager
             vpnMiddleware: $context->vpnMiddleware,
             forwardAuthMiddleware: $context->forwardAuthMiddleware,
             includeDigests: $context->includeDigests,
+            clusterType: $context->clusterType,
+            cloudProvider: $context->cloudProvider,
         );
 
         $rendered = $this->renderer->render($spec, $effectiveContext);
@@ -162,6 +164,8 @@ final class AppLifecycleManager
             'version' => $spec->version,
             'inputs' => $context->inputs,
             'bindings' => $cleanBindings,
+            'clusterType' => $context->clusterType,
+            'cloudProvider' => $context->cloudProvider,
             'appliedResources' => $appliedRefs,
         ], $labels);
 
@@ -186,6 +190,7 @@ final class AppLifecycleManager
             'specConfigMap' => $specCmName,
             'appliedResources' => $appliedRefs,
             'prunedResources' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $prunedRefs),
+            'ports' => $spec->firewallPortSpecs(),
         ];
     }
 
@@ -193,7 +198,7 @@ final class AppLifecycleManager
      * Removes a data app safely: drops stateless resources unconditionally, preserves
      * PVCs and Secrets when $keepData is true, and never drops external DBs/Redis/S3.
      *
-     * @return array{deleted: list<string>, keptData: bool, commonsTenantsToDrop: list<string>, skippedExternalServices: list<string>}
+     * @return array{deleted: list<string>, keptData: bool, commonsTenantsToDrop: list<string>, skippedExternalServices: list<string>, ports: list<array{ports: string, protocol: string}>}
      */
     public function remove(
         Kubectl $kubectl,
@@ -265,6 +270,7 @@ final class AppLifecycleManager
             'keptData' => $keepData,
             'commonsTenantsToDrop' => $commonsTenantsToDrop,
             'skippedExternalServices' => $skippedExternalServices,
+            'ports' => $loaded !== null ? $loaded['spec']->firewallPortSpecs() : [],
         ];
     }
 
