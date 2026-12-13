@@ -67,6 +67,7 @@
 - **Done when:** a test package's setup Job runs twice and the second run skips every step.
 
 ### 5. Platform exceptions
+- [x] **Schema, CLI & Cloud (`exceptions:`):** `Vocabulary::PLATFORM_CAPABILITIES`/`ALLOWED_EXCEPTION_KINDS`, platform-only `DaemonSet`/read-only `hostPath`/ClusterRole validation in `AppSchema`, `AppRelease` approval tracking + migration, and Filament `ViewAppRelease` visibility + `publish` approval checklist.
 - `exceptions:` may list DaemonSet, read-only `hostPath` (path prefixes, e.g. `/var/log/pods`) and ClusterRole/ClusterRoleBinding, but only in a package that provides a platform kind.
 - `app:validate` refuses exceptions anywhere else.
 - **Cloud:**
