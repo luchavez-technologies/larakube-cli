@@ -36,7 +36,6 @@ class CloudAppsInstallCommand extends Command
         'plex',
         'openbao',
         'zitadel',
-        'stalwart',
         'netbird',
     ];
 

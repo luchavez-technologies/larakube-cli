@@ -23,12 +23,12 @@ test('cloud:attach exchanges token, connects read-only SA, configures OIDC over 
             'items' => [['status' => ['nodeInfo' => ['kubeletVersion' => 'v1.31.2+k3s1']]]],
         ])),
         '*get deployments,statefulsets*' => Process::result(output: json_encode([
-            'items' => [['metadata' => ['namespace' => 'larakube-shared', 'name' => 'stalwart-mail-luctech-dev', 'labels' => ['app.kubernetes.io/component' => 'stalwart']]]],
+            'items' => [['metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel-sso-luctech-dev', 'labels' => ['app.kubernetes.io/component' => 'zitadel']]]],
         ])),
         '*get ingresses*' => Process::result(output: json_encode([
             'items' => [[
-                'metadata' => ['namespace' => 'larakube-shared', 'name' => 'stalwart-mail-luctech-dev', 'labels' => ['app.kubernetes.io/component' => 'stalwart']],
-                'spec' => ['rules' => [['host' => 'mail.luctech.dev']]],
+                'metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel-sso-luctech-dev', 'labels' => ['app.kubernetes.io/component' => 'zitadel']],
+                'spec' => ['rules' => [['host' => 'sso.luctech.dev']]],
             ]],
         ])),
     ]);
@@ -84,7 +84,7 @@ test('cloud:attach exchanges token, connects read-only SA, configures OIDC over 
     expect($result['success'] ?? null)->toBeTrue($raw)
         ->and($exit)->toBe(0)
         ->and($result['installer_configured'])->toBeTrue()
-        ->and($result['installed_apps'])->toBe([['app' => 'stalwart', 'host' => 'mail.luctech.dev']]);
+        ->and($result['installed_apps'])->toBe([['app' => 'zitadel', 'host' => 'sso.luctech.dev']]);
 
     Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/api/v1/servers/attach/complete')
         && $request->data()['installer_configured'] === true

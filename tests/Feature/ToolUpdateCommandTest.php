@@ -71,11 +71,11 @@ test('--all re-runs every instance that is behind with the options it was instal
 
 test('an untracked install keeps its VPN restriction, Commons choice and admin email from what the cluster still knows', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'stalwart', 'instance' => 'send-example-com', 'host' => 'send.example.com', 'noPlex' => true, 'adminEmail' => 'admin@example.com']],
-        [toolUpdateWorkload('stalwart', 'send-example-com')],
+        [['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com', 'noPlex' => true, 'adminEmail' => 'admin@example.com']],
+        [toolUpdateWorkload('zitadel', 'sso-example-com')],
         [[
-            'metadata' => ['annotations' => ['traefik.ingress.kubernetes.io/router.middlewares' => 'larakube-shared-stalwart-vpn-only-send-example-com@kubernetescrd']],
-            'spec' => ['rules' => [['host' => 'send.example.com']]],
+            'metadata' => ['annotations' => ['traefik.ingress.kubernetes.io/router.middlewares' => 'larakube-sso-zitadel-vpn-only-sso-example-com@kubernetescrd']],
+            'spec' => ['rules' => [['host' => 'sso.example.com']]],
         ]],
     ));
 
@@ -83,7 +83,8 @@ test('an untracked install keeps its VPN restriction, Commons choice and admin e
 
     expect($command)->toContain('--admin-email=admin@example.com')
         ->and($command)->toContain('--vpn-only')
-        ->and($command)->toContain('--domain=send.example.com');
+        ->and($command)->toContain('--no-plex')
+        ->and($command)->toContain('--domain=sso.example.com');
 });
 
 test('a public untracked install is not made VPN-only', function (): void {
@@ -122,13 +123,13 @@ test('--all with nothing behind says so and runs nothing', function (): void {
 test('--all carries on past an instance whose re-run throws, and reports it as failed', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
         ],
-        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('zitadel', 'jobs-example-com')],
+        [toolUpdateWorkload('zitadel', 'notes-example-com'), toolUpdateWorkload('openbao', 'secrets-example-com')],
     ));
 
-    // A stand-in tool:init: Stalwart throws the way a missing --admin-email did live.
+    // A stand-in tool:init: Zitadel throws the way a missing --admin-email did live.
     $stub = new class extends Illuminate\Console\Command
     {
         /** @var list<string> */
@@ -140,8 +141,8 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
         {
             $this->ran[] = (string) $this->option('tool');
 
-            if ($this->option('tool') === 'stalwart') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
+            if ($this->option('tool') === 'zitadel') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Zitadel');
             }
 
             return self::SUCCESS;
@@ -153,19 +154,19 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
 
     $results = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($stub->ran)->toBe(['stalwart', 'zitadel'])
-        ->and($results['stalwart']['outcome'])->toBe('failed')
-        ->and($results['stalwart']['error'])->toContain('admin-email')
-        ->and($results['zitadel']['outcome'])->toBe('updated');
+    expect($stub->ran)->toBe(['openbao', 'zitadel'])
+        ->and($results['zitadel']['outcome'])->toBe('failed')
+        ->and($results['zitadel']['error'])->toContain('admin-email')
+        ->and($results['openbao']['outcome'])->toBe('updated');
 });
 
 test('each instance gets a start line and a closing line, which Desktop reads for per-app progress', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
         ],
-        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('zitadel', 'jobs-example-com')],
+        [toolUpdateWorkload('zitadel', 'notes-example-com'), toolUpdateWorkload('openbao', 'secrets-example-com')],
     ));
 
     app(Illuminate\Contracts\Console\Kernel::class)->registerCommand(new class extends Illuminate\Console\Command
@@ -174,8 +175,8 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
 
         public function handle(): int
         {
-            if ($this->option('tool') === 'stalwart') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
+            if ($this->option('tool') === 'zitadel') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Zitadel');
             }
 
             return self::SUCCESS;
@@ -183,10 +184,10 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
     });
 
     $this->artisan('tool:update --context=test --all')
-        ->expectsOutputToContain('Updating Stalwart (notes.example.com)...')
-        ->expectsOutputToContain('Update failed: Stalwart (notes.example.com): Missing required --admin-email')
-        ->expectsOutputToContain('Updating Zitadel (jobs.example.com)...')
-        ->expectsOutputToContain('Updated Zitadel (jobs.example.com).');
+        ->expectsOutputToContain('Updating Zitadel (notes.example.com)...')
+        ->expectsOutputToContain('Update failed: Zitadel (notes.example.com): Missing required --admin-email')
+        ->expectsOutputToContain('Updating OpenBao (secrets.example.com)...')
+        ->expectsOutputToContain('Updated OpenBao (secrets.example.com).');
 });
 
 function toolUpdatePausedWorkload(string $tool, string $instance): array

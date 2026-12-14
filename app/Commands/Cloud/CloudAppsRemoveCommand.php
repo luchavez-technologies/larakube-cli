@@ -125,6 +125,11 @@ class CloudAppsRemoveCommand extends Command
             $arguments['--domain'] = $domain;
             $result['host'] = $domain;
         }
+        $guestRaw = trim((string) ($this->option('guest') ?: ''));
+        $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
+        if ($guestToken !== null) {
+            $result['namespace'] = GuestSpace::namespace($guestToken);
+        }
         if (! $this->option('purge')) {
             $arguments['--keep-data'] = true;
         }

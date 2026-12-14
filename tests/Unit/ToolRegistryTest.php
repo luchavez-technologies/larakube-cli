@@ -9,7 +9,7 @@ use Tests\Support\FakeToolRegistry;
 function toolRegistryRows(): array
 {
     return [
-        ['tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
+        ['tool' => 'openbao', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
         ['tool' => 'netbird', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
         ['tool' => 'netbird', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
     ];
@@ -34,7 +34,7 @@ test('a missing Secret reads as an empty registry', function (): void {
 test('no instance given means the tool\'s sole row, never a guess between several', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    expect($registry->host(ClusterTool::STALWART))->toBe('jobs.example.com')
+    expect($registry->host(ClusterTool::OPENBAO))->toBe('jobs.example.com')
         ->and($registry->entry(ClusterTool::NETBIRD))->toBeNull()
         ->and($registry->host(ClusterTool::NETBIRD, 'cms-example-com'))->toBe('cms.example.com');
 });
@@ -49,13 +49,13 @@ test('a host resolves to its registered instance, or derives one when unregister
 });
 
 test('register heals a legacy row but never overwrites a different instance', function (): void {
-    $registry = FakeToolRegistry::install([['tool' => 'stalwart', 'instance' => '', 'host' => 'send.example.com']]);
-    $registry->register(ClusterTool::STALWART, ['host' => 'send.example.com'], 'send-example-com');
+    $registry = FakeToolRegistry::install([['tool' => 'openbao', 'instance' => '', 'host' => 'secrets.example.com']]);
+    $registry->register(ClusterTool::OPENBAO, ['host' => 'secrets.example.com'], 'secrets-example-com');
 
     expect($registry->stored)->toHaveCount(1)
-        ->and($registry->stored[0]['instance'])->toBe('send-example-com');
+        ->and($registry->stored[0]['instance'])->toBe('secrets-example-com');
 
-    $registry->register(ClusterTool::STALWART, ['host' => 'other.example.com'], 'other-example-com');
+    $registry->register(ClusterTool::OPENBAO, ['host' => 'other.example.com'], 'other-example-com');
 
     expect($registry->stored)->toHaveCount(2);
 });
@@ -63,10 +63,10 @@ test('register heals a legacy row but never overwrites a different instance', fu
 test('aliases and unregistering change only the matched row', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    $registry->addAlias(ClusterTool::STALWART, 'sso.example.com');
+    $registry->addAlias(ClusterTool::OPENBAO, 'sso.example.com');
     $registry->unregister(ClusterTool::NETBIRD, 'cms-example-com');
 
-    expect($registry->aliases(ClusterTool::STALWART))->toBe(['sso.example.com'])
+    expect($registry->aliases(ClusterTool::OPENBAO))->toBe(['sso.example.com'])
         ->and($registry->instanceSlugs(ClusterTool::NETBIRD))->toBe(['data-example-com'])
         ->and($registry->writes)->toHaveCount(2);
 });

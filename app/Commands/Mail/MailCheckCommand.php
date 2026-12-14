@@ -3,7 +3,6 @@
 namespace App\Commands\Mail;
 
 use App\Data\ConfigData;
-use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMail;
@@ -88,7 +87,7 @@ class MailCheckCommand extends Command
         }
 
         // --- Cluster -------------------------------------------------------
-        $deployment = ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+        $deployment = $this->mailDeploymentName($kubectl);
         $ready = trim(Process::run(
             "{$kubectl} get deployment {$deployment} -n {$ns} -o jsonpath=".escapeshellarg('{.status.readyReplicas}'),
         )->output());

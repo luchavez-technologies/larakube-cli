@@ -79,17 +79,16 @@ test('what a tool says it needs matches what its init accepts', function (): voi
 });
 
 test('the form fields leave out the command mechanics and use the new:frameworks vocabulary', function (): void {
-    $fields = collect(ToolInitSpec::fields(ClusterTool::STALWART))->keyBy('key');
+    $fields = collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->keyBy('key');
 
-    expect($fields->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'hostPort', 'noHostPort', 'proxied'])
+    expect($fields->keys()->all())->toBe(['domain', 'adminEmail', 'noPlex', 'vpnOnly', 'proxied'])
         ->and($fields['domain']['type'])->toBe('text')
         ->and($fields['domain']['flag'])->toBe('--domain=')
-        ->and($fields['alias']['multiple'])->toBeTrue()
         ->and($fields['vpnOnly']['type'])->toBe('confirm')
         ->and($fields['vpnOnly']['flag'])->toBe('--vpn-only')
         ->and($fields['adminEmail']['label'])->toBe('Admin email')
-        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'alias' => 'host', 'adminEmail' => 'account', 'vpnOnly' => 'access', 'hostPort' => 'option', 'noHostPort' => 'option', 'proxied' => 'access'])
-        ->and(collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->firstWhere('key', 'noPlex')['role'])->toBe('option');
+        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'adminEmail' => 'account', 'noPlex' => 'option', 'vpnOnly' => 'access', 'proxied' => 'access'])
+        ->and(collect(ToolInitSpec::fields(ClusterTool::ZITADEL, null, false))->firstWhere('key', 'domain')['role'])->toBe('host');
 });
 
 test('proxied is a checkbox, not a bare text field', function (): void {

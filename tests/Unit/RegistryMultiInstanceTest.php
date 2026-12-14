@@ -34,13 +34,13 @@ test('a legacy sentinel row is still healed in place, not duplicated', function 
     // This is what selfHeal exists for: a pre-ADR-0012 row whose instance is ''
     // is the same install, just recorded before instances had real slugs.
     $holder = registryHolder([
-        ['tool' => 'stalwart', 'instance' => '', 'host' => 'send.test'],
+        ['tool' => 'openbao', 'instance' => '', 'host' => 'secrets.test'],
     ]);
 
-    $holder->register(ClusterTool::STALWART, ['host' => 'send.test'], 'send-test');
+    $holder->register(ClusterTool::OPENBAO, ['host' => 'secrets.test'], 'secrets-test');
 
     expect($holder->stored)->toHaveCount(1)
-        ->and($holder->stored[0]['instance'])->toBe('send-test');
+        ->and($holder->stored[0]['instance'])->toBe('secrets-test');
 });
 
 test('re-registering the same instance updates in place', function (): void {

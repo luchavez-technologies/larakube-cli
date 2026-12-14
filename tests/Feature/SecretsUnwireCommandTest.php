@@ -35,14 +35,14 @@ test('secrets:unwire is registered and unwires OpenBao DB rotation for a tool', 
     fakeOpenBaoUnwireHttp();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('root-token')),
-        '*get secret stalwart-store*' => Process::result(output: 'found'),
+        '*get secret netbird-store*' => Process::result(output: 'found'),
         '*exec deploy/openbao-secrets-example-com*' => Process::result(output: '{"data":{"rotation_period":"86400s"}}'),
         '*delete externalsecret*' => Process::result(output: 'deleted'),
         '*delete vaultdynamicsecret*' => Process::result(output: 'deleted'),
         '*bao delete database/static-roles*' => Process::result(output: 'deleted'),
     ]);
 
-    $this->artisan('secrets:unwire local --tool=stalwart --force')
+    $this->artisan('secrets:unwire local --tool=netbird --force')
         ->assertExitCode(0)
         ->expectsOutputToContain('DB password is now static');
 });
@@ -53,14 +53,14 @@ test('secrets:unwire errors when OpenBao is not deployed', function (): void {
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: '', exitCode: 1),
     ]);
 
-    $this->artisan('secrets:unwire local --tool=stalwart --force')
+    $this->artisan('secrets:unwire local --tool=netbird --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed on this cluster');
 });
 
-test('secrets:unwire supports unwiring stalwart and netbird tools', function (): void {
+test('secrets:unwire supports unwiring zitadel and netbird tools', function (): void {
     openBaoRegistered();
-    foreach (['stalwart' => 'stalwart-store', 'netbird' => 'netbird-store'] as $toolSlug => $secretName) {
+    foreach (['zitadel' => 'zitadel-secrets', 'netbird' => 'netbird-store'] as $toolSlug => $secretName) {
         fakeOpenBaoUnwireHttp();
         Process::fake([
             '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('root-token')),
@@ -82,14 +82,14 @@ test('secrets:unwire resolves environment context correctly for non-local enviro
     fakeOpenBaoUnwireHttp();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('root-token')),
-        '*get secret stalwart-store*' => Process::result(output: 'found'),
+        '*get secret netbird-store*' => Process::result(output: 'found'),
         '*exec deploy/openbao-secrets-example-com*' => Process::result(output: '{"data":{"rotation_period":"86400s"}}'),
         '*delete externalsecret*' => Process::result(output: 'deleted'),
         '*delete vaultdynamicsecret*' => Process::result(output: 'deleted'),
         '*bao delete database/static-roles*' => Process::result(output: 'deleted'),
     ]);
 
-    $this->artisan('secrets:unwire production --tool=stalwart --force')
+    $this->artisan('secrets:unwire production --tool=netbird --force')
         ->assertExitCode(0)
         ->expectsOutputToContain('DB password is now static');
 });

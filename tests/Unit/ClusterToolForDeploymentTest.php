@@ -44,8 +44,7 @@ test('a compound tool\'s component resolves by its own exact name', function ():
 });
 
 test('a canonical tool\'s bare, instance-less name resolves to nothing', function (): void {
-    // A dead `deployment/stalwart` once aborted backup:run by claiming to be Mail.
-    expect(ClusterTool::forDeployment('stalwart'))->toBeNull()
+    expect(ClusterTool::forDeployment('zitadel'))->toBeNull()
         ->and(ClusterTool::forDeployment('vaultwarden'))->toBeNull()
-        ->and(ClusterTool::forDeployment('stalwart-mail-example-com'))->not->toBeNull();
+        ->and(ClusterTool::forDeployment('zitadel-sso-example-com'))->not->toBeNull();
 });

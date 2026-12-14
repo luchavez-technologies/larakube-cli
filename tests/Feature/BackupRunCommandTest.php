@@ -38,7 +38,7 @@ function backupRunFakes(array $overrides = []): array
         '*get deployment -n larakube-vault -o jsonpath*' => Process::result(output: 'vaultwarden-vault-luchtech-dev'),
         '*get deployment -n larakube-secrets -o jsonpath*' => Process::result(output: 'openbao-secrets-example-com'),
         '*get deployment -n larakube-sso -o jsonpath*' => Process::result(output: 'zitadel-sso-example-com'),
-        '*get deployment -n larakube-vpn -o jsonpath*' => Process::result(output: 'netbird-vpn-luchtech-dev netbird-signal-vpn-luchtech-dev'),
+        '*get deployment -n larakube-vpn -o jsonpath*' => Process::result(output: 'netbird-vpn-luchtech-dev netbird-vpn-example-com netbird-signal-vpn-luchtech-dev'),
         '*get deployment -n larakube-plex -o jsonpath*' => Process::result(output: 'seaweedfs postgres'),
     ], $overrides, ['*' => Process::result(output: '')]);
 }
@@ -105,8 +105,8 @@ test('the inventory excludes Prometheus and includes multi-file NetBird mounts',
         // under ADR 0021. The hand-maintained legacy-name map is gone — archives
         // predating it were disposable and keeping a fallback would be exactly
         // the temporary compatibility code this repo refuses elsewhere.
-        ->and($names)->toContain('stalwart-mail-example-com')
-        ->and($names)->toContain('stalwart-mail-luchtech-dev')
+        ->and($names)->toContain('netbird-vpn-example-com')
+        ->and($names)->toContain('netbird-vpn-luchtech-dev')
         // Still the unmigrated Deployment name; it becomes
         // secrets-openbao-{instance} the moment SecretTool adopts the
         // convention, with no separate rename here.
@@ -144,8 +144,8 @@ test('archive names are the Deployment name, so they cannot collide', function (
     expect($names)->toContain('openbao-secrets-example-com')
         ->and($names)->not->toContain('openbao')
         // A Deployment carrying an instance carries it into the archive name.
-        ->and($names)->toContain('stalwart-mail-luchtech-dev')
-        ->and($names)->not->toContain('stalwart-mail');
+        ->and($names)->toContain('netbird-vpn-luchtech-dev')
+        ->and($names)->not->toContain('netbird');
 
     // The whole point: no two targets can collide on a name.
     expect($names)->toHaveSameSize(array_unique($names));

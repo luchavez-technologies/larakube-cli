@@ -195,15 +195,15 @@ test('plex:evict refuses a tenant an installed Cluster Tool still owns', functio
     Process::fake(plexEvictFakes([
         '*get configmap plex-registry*' => Process::result(
             output: (string) json_encode(['tenants' => [
-                'stalwart_notes_luchtech_dev' => ['db' => 'stalwart_notes_luchtech_dev', 'db_service' => 'postgres'],
+                'zitadel_notes_luchtech_dev' => ['db' => 'zitadel_notes_luchtech_dev', 'db_service' => 'postgres'],
             ]]),
         ),
     ]));
     Tests\Support\FakeToolRegistry::install([
-        ['tool' => 'stalwart', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+        ['tool' => 'zitadel', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
     ]);
 
-    $this->artisan('plex:evict local --tenant=stalwart_notes_luchtech_dev')
+    $this->artisan('plex:evict local --tenant=zitadel_notes_luchtech_dev')
         ->assertExitCode(1)
         ->expectsOutputToContain('is installed on this cluster');
 
@@ -217,15 +217,15 @@ test('plex:evict still removes a tenant no installed instance claims', function 
     Process::fake(plexEvictFakes([
         '*get configmap plex-registry*' => Process::result(
             output: (string) json_encode(['tenants' => [
-                'stalwart_main' => ['db' => 'stalwart_main', 'db_service' => 'postgres', 'redis_index' => 9],
+                'zitadel_main' => ['db' => 'zitadel_main', 'db_service' => 'postgres', 'redis_index' => 9],
             ]]),
         ),
     ]));
     Tests\Support\FakeToolRegistry::install([
-        ['tool' => 'stalwart', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+        ['tool' => 'zitadel', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
     ]);
 
-    $this->artisan('plex:evict local --tenant=stalwart_main --force --no-backup')
+    $this->artisan('plex:evict local --tenant=zitadel_main --force --no-backup')
         ->assertExitCode(0);
 });
 

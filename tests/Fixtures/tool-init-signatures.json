@@ -89,44 +89,6 @@
    "kind": "flag"
   }
  },
- "stalwart:init": {
-  "admin-email": {
-   "default": null,
-   "kind": "value"
-  },
-  "alias": {
-   "default": [],
-   "kind": "list"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "host-port": {
-   "default": false,
-   "kind": "flag"
-  },
-  "no-host-port": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "zitadel:init": {
   "admin-email": {
    "default": null,

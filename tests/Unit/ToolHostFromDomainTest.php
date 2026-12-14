@@ -47,12 +47,12 @@ test('stray dots and whitespace do not create empty labels', function (): void {
 });
 
 test('the doubling guard is per-service, not global', function (): void {
-    // sso.luchtech.dev is a BASE domain as far as the Mail service is
-    // concerned — only a matching prefix (`send.`) should suppress prefixing.
-    expect(domainResolver()->host(SharedClusterService::MAIL, 'sso.luchtech.dev'))
-        ->toBe('send.sso.luchtech.dev')
-        ->and(domainResolver()->host(SharedClusterService::MAIL, 'send.luchtech.dev'))
-        ->toBe('send.luchtech.dev');
+    // sso.luchtech.dev is a BASE domain as far as the Secrets service is
+    // concerned — only a matching prefix (`secrets.`) should suppress prefixing.
+    expect(domainResolver()->host(SharedClusterService::SECRETS, 'sso.luchtech.dev'))
+        ->toBe('secrets.sso.luchtech.dev')
+        ->and(domainResolver()->host(SharedClusterService::SECRETS, 'secrets.luchtech.dev'))
+        ->toBe('secrets.luchtech.dev');
 });
 
 test('no service doubles its own prefix for any of its two readings', function (): void {
@@ -94,20 +94,17 @@ function domainResolverRegisteredAt(?string $registeredHost): object
 }
 
 test('a host the tool already serves is used as-is, whatever its prefix looks like', function (): void {
-    // stalwart's prefix is `send`, so its own registered host does not start
-    // with it — prefixing turned `tool:init --tool=stalwart --domain=mail.luchtech.dev`
-    // into send.mail.luchtech.dev and built a second, parallel instance.
-    expect(domainResolverRegisteredAt('mail.luchtech.dev')
-        ->host(SharedClusterService::MAIL, ClusterTool::STALWART, 'mail.luchtech.dev'))
-        ->toBe('mail.luchtech.dev');
+    expect(domainResolverRegisteredAt('vault.luchtech.dev')
+        ->host(SharedClusterService::SECRETS, ClusterTool::OPENBAO, 'vault.luchtech.dev'))
+        ->toBe('vault.luchtech.dev');
 });
 
 test('an unregistered domain is still treated as a base domain', function (): void {
     // The registry check must not swallow the normal reading.
-    expect(domainResolverRegisteredAt('mail.luchtech.dev')
-        ->host(SharedClusterService::MAIL, ClusterTool::STALWART, 'example.com'))
-        ->toBe('send.example.com')
+    expect(domainResolverRegisteredAt('vault.luchtech.dev')
+        ->host(SharedClusterService::SECRETS, ClusterTool::OPENBAO, 'example.com'))
+        ->toBe('secrets.example.com')
         ->and(domainResolverRegisteredAt(null)
-            ->host(SharedClusterService::MAIL, ClusterTool::STALWART, 'luchtech.dev'))
-        ->toBe('send.luchtech.dev');
+            ->host(SharedClusterService::SECRETS, ClusterTool::OPENBAO, 'luchtech.dev'))
+        ->toBe('secrets.luchtech.dev');
 });

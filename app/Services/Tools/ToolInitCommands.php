@@ -5,7 +5,6 @@ namespace App\Services\Tools;
 use App\Commands\ExternalDns\ExternalDnsInitCommand;
 use App\Commands\NetBird\NetBirdInitCommand;
 use App\Commands\OpenBao\OpenBaoInitCommand;
-use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
 use App\Enums\ClusterTool;
@@ -23,7 +22,6 @@ final class ToolInitCommands
 
         return match ($base) {
             ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
-            StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
             ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
             NetBirdInitCommand::class => new class($tool) extends NetBirdInitCommand {},
@@ -40,7 +38,6 @@ final class ToolInitCommands
             ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
             ClusterTool::NETBIRD => NetBirdInitCommand::class,
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
-            ClusterTool::STALWART => StalwartInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),
         };

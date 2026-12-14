@@ -33,7 +33,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // is excluded for the OPPOSITE reason — see its own dedicated test:
     // chat-synapse never gains an instance suffix, even when one is given.
     $expected = [
-        'stalwart' => 'stalwart',
         'openbao' => 'openbao',
         'zitadel' => 'zitadel',
         'external-dns' => 'external-dns',
@@ -58,7 +57,6 @@ test('backupVolume is only true for the components InteractsWithBackup already c
     // silently start (or stop) a backup as a side effect of this refactor.
     $expected = [
         'openbao' => ['app' => ['/openbao']],
-        'stalwart' => ['app' => ['/var/lib/stalwart']],
         // Two files from one mount — the case backupPaths became a list for.
         // Everything else on that volume is re-downloaded on boot.
         'netbird' => ['management' => ['/var/lib/netbird/idp.db', '/var/lib/netbird/events.db']],

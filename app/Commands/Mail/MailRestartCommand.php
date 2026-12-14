@@ -3,7 +3,6 @@
 namespace App\Commands\Mail;
 
 use App\Data\ConfigData;
-use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMail;
@@ -51,7 +50,7 @@ class MailRestartCommand extends Command
             return 1;
         }
 
-        $deployment = ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+        $deployment = $this->mailDeploymentName($kubectl);
 
         $this->withSpin('Restarting Stalwart...', fn () => Process::run(
             "{$kubectl} rollout restart deployment/{$deployment} -n {$ns}",

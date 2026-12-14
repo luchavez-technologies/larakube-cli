@@ -98,9 +98,9 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
         ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('stalwart');
 
-    // 4. never_fits: Stalwart on a 128Mi node.
+    // 4. never_fits: Zitadel on a 128Mi node.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '128Mi', nodeUsedMemory: '50Mi'));
-    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::STALWART);
+    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($neverFits['verdict'])->toBe('never_fits');
 });
 
@@ -108,44 +108,25 @@ test('re-applying an app counts only what it adds on top of what already runs', 
     $deployment = [
         'apiVersion' => 'apps/v1',
         'kind' => 'Deployment',
-        'metadata' => ['name' => 'stalwart-monitor-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'zitadel-monitor-example-com', 'namespace' => 'larakube-sso'],
         'spec' => ['replicas' => 1, 'template' => ['spec' => ['containers' => [[
-            'name' => 'stalwart',
+            'name' => 'zitadel',
             'resources' => ['requests' => ['cpu' => '200m', 'memory' => '900Mi']],
         ]]]]],
     ];
 
     // A 1Gi node already busy with that very Deployment.
     Process::fake([
-        '*get deployment stalwart-monitor-example-com -n larakube-shared*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
+        '*get deployment zitadel-monitor-example-com -n larakube-sso*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
         ...capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '950Mi', pods: [
-            fakePod('larakube-shared', 'stalwart-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'stalwart']),
+            fakePod('larakube-sso', 'zitadel-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'zitadel']),
         ]),
     ]);
 
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::STALWART, renderedManifest: json_encode($deployment));
+    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL, renderedManifest: json_encode($deployment));
 
     expect($assessment['verdict'])->toBe($verdict);
 })->with([
     'an unchanged re-apply adds nothing, so it fits' => [true, 'fits'],
     'the same manifest with nothing running is new demand' => [false, 'never_fits'],
-]);
-
-test('an app with buckets on a cluster with no Commons object store also counts the SeaweedFS its install creates', function (?array $commons, array $options, bool $counted): void {
-    Process::fake([
-        '*get configmap plex-commons*' => Process::result(output: $commons === null ? '' : json_encode($commons)),
-        ...capacityFakes(nodeCpu: '4', nodeMemory: '8Gi', nodeUsedMemory: '1Gi'),
-    ]);
-
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::STALWART, $options);
-    $commonsParts = array_filter($assessment['demand']['components'], fn (array $c): bool => str_starts_with($c['name'], 'Plex Commons '));
-    $app = (new App\Services\K8s\ToolFootprint)->measure(ClusterTool::STALWART, $options);
-
-    expect($commonsParts !== [])->toBe($counted)
-        ->and($assessment['demand']['memory_bytes'])->toBe($app['memory_bytes'] + ($counted ? 256 * 1024 * 1024 : 0));
-})->with([
-    'no Commons yet' => [null, [], true],
-    'Commons without an object store' => [['services' => ['postgres' => ['enabled' => true]]], [], true],
-    'Commons already runs SeaweedFS' => [['services' => ['seaweedfs' => ['enabled' => true]]], [], false],
-    '--no-plex keeps files on a volume' => [null, ['no-plex' => true], false],
 ]);

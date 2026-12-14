@@ -23,8 +23,6 @@ function toolNamingKnownDrift(): array
         'ocis' => $refusesDomain,
         'git' => $refusesDomain,
         'forgejo' => $refusesDomain,
-        'mail' => $refusesDomain,
-        'stalwart' => $refusesDomain,
         'monitor' => $refusesDomain,
         'grafana' => $refusesDomain,
         'passwords' => $refusesDomain,

@@ -12,24 +12,22 @@ test('the instance is derived from the host, never passed in', function (): void
 });
 
 test('every name comes from the same ClusterTool derivation :init and :remove use', function (): void {
-    $instance = ToolInstance::forHost(ClusterTool::OPENBAO, 'docs.example.com');
-    // OpenBao uses its own instance naming, while Stalwart owns both Redis and S3.
-    $stalwart = ToolInstance::forHost(ClusterTool::STALWART, 'docs.example.com');
+    $openbao = ToolInstance::forHost(ClusterTool::OPENBAO, 'docs.example.com');
+    $zitadel = ToolInstance::forHost(ClusterTool::ZITADEL, 'docs.example.com');
 
-    expect($instance->deployment())->toBe(ClusterTool::OPENBAO->deploymentName('docs-example-com'))
-        ->and($stalwart->commonsRedisTenants())->toBe(['stalwart_docs_example_com'])
-        ->and($stalwart->commonsBuckets())->toBe(['stalwart-storage-docs-example-com'])
-        ->and(ToolInstance::forHost(ClusterTool::OPENBAO, 'docs.example.com')->vpnMiddleware())
+    expect($openbao->deployment())->toBe(ClusterTool::OPENBAO->deploymentName('docs-example-com'))
+        ->and($zitadel->database())->toBe('zitadel_docs_example_com')
+        ->and($openbao->vpnMiddleware())
         ->toEqual(new ResourceRef('Middleware', 'openbao-vpn-only-docs-example-com', 'larakube-secrets'));
 });
 
 test('two hosts never share a name', function (): void {
-    $a = ToolInstance::forHost(ClusterTool::OPENBAO, 'a.example.com');
-    $b = ToolInstance::forHost(ClusterTool::OPENBAO, 'b.example.com');
+    $a = ToolInstance::forHost(ClusterTool::ZITADEL, 'a.example.com');
+    $b = ToolInstance::forHost(ClusterTool::ZITADEL, 'b.example.com');
 
     expect($a->deployment())->not->toBe($b->deployment())
-        ->and(array_intersect($a->commonsRedisTenants(), $b->commonsRedisTenants()))->toBeEmpty()
-        ->and(array_intersect($a->commonsBuckets(), $b->commonsBuckets()))->toBeEmpty();
+        ->and($a->database())->not->toBe($b->database())
+        ->and($a->secret())->not->toBe($b->secret());
 });
 
 test('an unknown component is an error, not a guessed name', function (): void {

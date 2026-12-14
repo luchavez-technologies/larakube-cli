@@ -70,17 +70,6 @@ final class ToolInitSpec
                 InitOption::vpnOnly(),
                 InitOption::force(),
             ],
-            ClusterTool::STALWART => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Stalwart (example.com → prefix.example.com)'),
-                InitOption::list('alias', 'Additional domain alias(es) to register on the Ingress'),
-                InitOption::value('admin-email', 'Primary postmaster / admin email address for Stalwart'),
-                InitOption::vpnOnly('Restrict the admin UI via NetBird VPN IP whitelisting'),
-                InitOption::flag('host-port', 'Bind mail ports directly to the node (default on single-node k3s)'),
-                InitOption::flag('no-host-port', 'Skip hostPort — use on managed K8s with a real LoadBalancer'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::ZITADEL => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for Zitadel (example.com → prefix.example.com)'),
@@ -130,7 +119,6 @@ final class ToolInitSpec
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
             ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
-            ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',
         };

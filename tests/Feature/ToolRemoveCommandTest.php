@@ -38,7 +38,7 @@ test('every tool has a remove command and none of them still accept --remove on 
  * A registered grafana instance at jobs.example.com, as the live cluster reports
  * it to App\Services\Kubectl (quoted arguments).
  */
-function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool = 'stalwart'): array
+function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool = 'zitadel'): array
 {
     $deployment = "{$tool}-jobs-example-com";
 
@@ -55,29 +55,29 @@ function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool 
 }
 
 test('a removal keeps the database, the passwords and the data volume by default', function (): void {
-    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'stalwart'));
+    Process::fake(flowRemoveFakes(['* delete *' => Process::result(output: 'deleted')], false, 'zitadel'));
 
-    $this->artisan('stalwart:remove local --force')
+    $this->artisan('zitadel:remove local --force')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database')
         ->expectsOutputToContain('Its data (database, files and volumes) was kept.');
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'stalwart-jobs-example-com'));
+    Process::assertRan(fn ($p) => str_contains($p->command, 'delete namespace larakube-sso'));
     Process::assertNotRan(fn ($p) => str_contains($p->command, 'DROP DATABASE'));
 });
 
-test('stalwart:remove --purge drops its Commons database and its key', function (): void {
+test('zitadel:remove --purge drops its Commons database and its key', function (): void {
     Process::fake(flowRemoveFakes([
         '*exec *' => Process::result(output: 'dropped'),
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('stalwart:remove local --force --purge')
+    $this->artisan('zitadel:remove local --force --purge')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Dropping database 'stalwart_jobs_example_com' from Plex Commons")
+        ->expectsOutputToContain("Dropping database 'zitadel_jobs_example_com' from Plex Commons")
         ->doesntExpectOutputToContain("Dropping database 'other");
 
-    Process::assertRan(fn ($p) => str_contains($p->command, 'stalwart-store-jobs-example-com'));
+    Process::assertRan(fn ($p) => str_contains($p->command, 'zitadel-secrets-jobs-example-com'));
 });
 
 test('an unreachable Postgres is reported as unreachable, not as a missing database', function (): void {
@@ -87,8 +87,8 @@ test('an unreachable Postgres is reported as unreachable, not as a missing datab
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('stalwart:remove local --force --purge')
-        ->expectsOutputToContain("Could not check whether Commons database 'stalwart_jobs_example_com' exists")
+    $this->artisan('zitadel:remove local --force --purge')
+        ->expectsOutputToContain("Could not check whether Commons database 'zitadel_jobs_example_com' exists")
         ->doesntExpectOutputToContain('nothing to drop');
 });
 
@@ -99,8 +99,8 @@ test('a database the probe confirms is absent is reported as nothing to drop', f
         '* delete *' => Process::result(output: 'deleted'),
     ]));
 
-    $this->artisan('stalwart:remove local --force --purge')
-        ->expectsOutputToContain("No Commons database named 'stalwart_jobs_example_com' — nothing to drop.")
+    $this->artisan('zitadel:remove local --force --purge')
+        ->expectsOutputToContain("No Commons database named 'zitadel_jobs_example_com' — nothing to drop.")
         ->doesntExpectOutputToContain('Could not check whether');
 });
 
@@ -133,31 +133,11 @@ test('a failed database drop does not delete the OpenBao static role for a still
         '*' => Process::result(output: ''),
     ]));
 
-    $this->artisan('stalwart:remove local --force --purge');
+    $this->artisan('zitadel:remove local --force --purge');
 
     // deleteStaticRole() only ever reaches OpenBao via a port-forward — none
     // should have been attempted for either database once their drops failed.
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'port-forward'));
-});
-
-test('a bucket drop falls back to the Commons spec\'s enabled S3 backend when the registry has no record for it', function (): void {
-    // A pre-registry install (bucket created before the tenant registry
-    // tracked s3_service) has nothing to read the backend from — fall back
-    // to whichever S3 service the live Commons spec has enabled, the same
-    // discovery order every {tool}:init uses to pick one in the first place.
-    Process::fake([...registeredToolRemoveFakes('stalwart:remove', 'notes-example-com', 'notes.example.com'),
-        '*get configmap plex-registry*' => Process::result(output: json_encode(['tenants' => []])),
-        '*get configmap plex-commons*' => Process::result(output: json_encode([
-            'services' => ['seaweedfs' => ['enabled' => true]],
-        ])),
-        '*exec *' => Process::result(output: 'dropped'),
-        '*delete *' => Process::result(output: 'deleted'),
-        '*' => Process::result(output: ''),
-    ]);
-
-    $this->artisan('stalwart:remove local --force --purge')
-        ->assertExitCode(0)
-        ->expectsOutputToContain("Dropping object-storage bucket 'stalwart-storage-notes-example-com' from Plex Commons");
 });
 
 test('a failed delete exits non-zero instead of reporting success', function (): void {
@@ -167,7 +147,7 @@ test('a failed delete exits non-zero instead of reporting success', function ():
         '* delete *' => Process::result(output: '', errorOutput: 'forbidden', exitCode: 1),
     ]));
 
-    $this->artisan('stalwart:remove local --force')
+    $this->artisan('zitadel:remove local --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('failed to remove');
 });
@@ -186,33 +166,8 @@ test('namespace-wholesale tools delete their own namespace and nothing shared', 
     }
 });
 
-test('stalwart:remove closes the firewall ports it opened', function (): void {
-    Process::fake([...registeredToolRemoveFakes('stalwart:remove'),
-        '*delete *' => Process::result(output: 'deleted'),
-        '*wait *' => Process::result(output: ''),
-        '*get secrets*' => Process::result(output: ''),
-        '*' => Process::result(output: ''),
-    ]);
-
-    // A mail server that's gone but whose SMTP ports stay open is a real
-    // exposure, so teardown must reach the firewall too.
-    $this->artisan('stalwart:remove local --force')->assertExitCode(0);
-
-    Process::assertRan(fn ($job) => str_contains($job->command, 'wait --for=delete pod -l luchtech.dev/tool=stalwart'));
-    Process::assertRan(fn ($job) => str_contains($job->command, 'wait --for=delete pod -l luchtech.dev/tool=stalwart'));
-});
-
 test('--domain on a single-instance tool errors instead of silently no-opping', function (): void {
-    // zitadel:remove/stalwart:remove/etc. inherit --domain from the shared base
-    // unconditionally, but SSO/MAIL's teardown targets fixed resource names
-    // — --domain=foo.example.com would do nothing (or a misleading partial
-    // removal) rather than what it implies. hasInstanceAwareRemoval() guards
-    // this for every tool where it's false, not just these two.
     $this->artisan('zitadel:remove local --domain=foo.example.com --force')
-        ->assertExitCode(1)
-        ->expectsOutputToContain('does not support multiple instances');
-
-    $this->artisan('stalwart:remove local --domain=foo.example.com --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('does not support multiple instances');
 });
@@ -254,7 +209,7 @@ test('a tool with no registered instance reports nothing to remove and deletes n
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('stalwart:remove local')
+    $this->artisan('zitadel:remove local')
         ->expectsOutputToContain("instances are registered in 'local', so there is nothing to remove.")
         ->assertExitCode(0);
 
@@ -262,30 +217,29 @@ test('a tool with no registered instance reports nothing to remove and deletes n
 });
 
 test('the confirmation names the host of the registered instance being removed', function (): void {
-    Process::fake([...registeredToolRemoveFakes('stalwart:remove', 'notes-example-com', 'notes.example.com'),
+    Process::fake([...registeredToolRemoveFakes('zitadel:remove', 'notes-example-com', 'notes.example.com'),
         '*delete*' => Process::result(output: 'deleted'),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('stalwart:remove local')
+    $this->artisan('zitadel:remove local')
         ->expectsOutputToContain('Instance(s): notes.example.com')
         ->expectsQuestion('Type confirm to proceed', 'confirm')
         ->assertExitCode(0);
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete')
-        && str_contains($process->command, 'stalwart-notes-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete namespace larakube-sso'));
 });
 
 test('removing a tool also removes its secrets:wire database-password sync', function (): void {
-    Process::fake([...registeredToolRemoveFakes('stalwart:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret stalwart-store*' => Process::result(output: 'secret/stalwart-store-sign-example-com'),
+    Process::fake([...registeredToolRemoveFakes('netbird:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret netbird-store*' => Process::result(output: 'secret/netbird-store-sign-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('stalwart:remove local --force')->assertExitCode(0);
+    $this->artisan('netbird:remove local --force')->assertExitCode(0);
 
     // Both objects secrets:wire creates, for this instance's DB secret.
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io stalwart-store-sign-example-com-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io netbird-store-sign-example-com-db'));
 });
 
 test('removing an SSO-wired tool deletes its Zitadel app, then the Secret recording it', function (): void {
@@ -323,22 +277,22 @@ test('if Zitadel can\'t be reached, removal keeps the Secret so the app can stil
 test('removal keeps the Commons tenant registered when dropping its database fails', function (): void {
     $plexRegistry = json_encode([
         'tenants' => [
-            'stalwart_sign_example_com' => ['databases' => ['stalwart_sign_example_com']],
+            'zitadel_sign_example_com' => ['databases' => ['zitadel_sign_example_com']],
         ],
     ]);
 
     Process::fake([
-        ...registeredToolRemoveFakes('stalwart:remove', 'sign-example-com', 'sign.example.com'),
+        ...registeredToolRemoveFakes('zitadel:remove', 'sign-example-com', 'sign.example.com'),
         '*get configmap plex-registry*' => Process::result(output: (string) $plexRegistry),
         '*exec -i -n larakube-plex deploy/postgres*' => Process::result(
-            errorOutput: 'ERROR: database "stalwart_sign_example_com" is being accessed by other users',
+            errorOutput: 'ERROR: database "zitadel_sign_example_com" is being accessed by other users',
             exitCode: 1,
         ),
         '*' => Process::result(output: ''),
     ]);
 
     // The drop fails, so the removal reports failure...
-    $this->artisan('stalwart:remove local --force --purge')
+    $this->artisan('zitadel:remove local --force --purge')
         ->assertExitCode(1);
 
     // ...and the tenant stays registered so a retry can still find it.

@@ -4,15 +4,15 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 
 test('tool:catalog paginates official cluster tools with metadata and compatibility fields', function (): void {
-    $exit = Artisan::call('tool:catalog --page=1 --per-page=5 --json');
+    $exit = Artisan::call('tool:catalog --page=1 --per-page=3 --json');
     expect($exit)->toBe(0);
 
     $payload = json_decode(Artisan::output(), true);
     expect($payload)->toHaveKeys(['data', 'meta'])
-        ->and($payload['data'])->toHaveCount(5)
+        ->and($payload['data'])->toHaveCount(3)
         ->and($payload['meta']['current_page'])->toBe(1)
-        ->and($payload['meta']['per_page'])->toBe(5)
-        ->and($payload['meta']['total'])->toBeGreaterThanOrEqual(5);
+        ->and($payload['meta']['per_page'])->toBe(3)
+        ->and($payload['meta']['total'])->toBeGreaterThanOrEqual(4);
 
     $first = $payload['data'][0];
     expect($first)->toHaveKeys([
@@ -24,26 +24,26 @@ test('tool:catalog paginates official cluster tools with metadata and compatibil
 });
 
 test('tool:catalog filters by query and category', function (): void {
-    $exit = Artisan::call('tool:catalog --q=stalwart --json');
+    $exit = Artisan::call('tool:catalog --q=netbird --json');
     expect($exit)->toBe(0);
 
     $payload = json_decode(Artisan::output(), true);
     $slugs = array_column($payload['data'], 'tool');
 
-    expect($slugs)->toContain('stalwart');
+    expect($slugs)->toContain('netbird');
 
-    $stalwart = collect($payload['data'])->firstWhere('tool', 'stalwart');
-    expect($stalwart['supportsNoPlex'])->toBeFalse()
-        ->and($stalwart['commonsCapabilities']['plexDatabases'])->toBe(['postgresql', 'mysql', 'mariadb'])
-        ->and($stalwart['commonsCapabilities']['supportsSqlite'])->toBeTrue();
+    $netbird = collect($payload['data'])->firstWhere('tool', 'netbird');
+    expect($netbird['supportsNoPlex'])->toBeTrue()
+        ->and($netbird['commonsCapabilities']['plexDatabases'])->toBe(['postgresql'])
+        ->and($netbird['commonsCapabilities']['supportsSqlite'])->toBeTrue();
 
-    $catExit = Artisan::call('tool:catalog --category=communication --json');
+    $catExit = Artisan::call('tool:catalog --category=security --json');
     expect($catExit)->toBe(0);
 
     $catPayload = json_decode(Artisan::output(), true);
     expect($catPayload['data'])->not->toBeEmpty();
     foreach ($catPayload['data'] as $row) {
-        expect($row['categories'])->toContain('communication');
+        expect($row['categories'])->toContain('security');
     }
 });
 

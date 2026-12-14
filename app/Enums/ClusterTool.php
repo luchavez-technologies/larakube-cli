@@ -26,7 +26,6 @@ use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
 use App\Vendors\DnsTool;
-use App\Vendors\MailTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
 use App\Vendors\VpnTool;
@@ -60,7 +59,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
             self::ZITADEL => new SsoTool,
             self::EXTERNAL_DNS => new DnsTool,
@@ -75,9 +73,7 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
             self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
-            self::STALWART => 'Stalwart (All-in-One Mail Server)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
-
         };
     }
 
@@ -96,7 +92,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => '🔒',
             self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
-            self::STALWART => '✉️',
             self::EXTERNAL_DNS => '🌐',
         };
     }
@@ -113,7 +108,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'OpenBao',
             self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
-            self::STALWART => 'Stalwart',
             self::EXTERNAL_DNS => 'ExternalDNS',
         };
     }
@@ -149,7 +143,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => SharedClusterService::SECRETS,
             self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
-            self::STALWART => SharedClusterService::MAIL,
             self::EXTERNAL_DNS => null,
         };
     }
@@ -509,7 +502,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'secrets',
             self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
-            self::STALWART => 'mail',
             self::EXTERNAL_DNS => 'dns',
         };
     }
@@ -536,7 +528,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => 'Secrets Vault & Encryption',
             self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
-            self::STALWART => 'All-in-One Mail Server',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
         };
@@ -567,7 +558,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
-            self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
         };
@@ -591,13 +581,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::STALWART => [
-                'databases' => ['sqlite', 'postgresql', 'mysql', 'mariadb'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => [],
-            ],
             // Commons Postgres credentials live in OpenBao, so it must never depend on Commons itself.
             self::OPENBAO => [
                 'databases' => [],
@@ -920,7 +903,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsMultipleInstances(): bool
     {
         return match ($this) {
-            self::STALWART, self::ZITADEL, self::OPENBAO,
+            self::ZITADEL, self::OPENBAO,
             self::NETBIRD,
             self::EXTERNAL_DNS => false,
             default => true,
@@ -933,8 +916,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function requiresAdminEmail(?string $engine = null): bool
     {
         return match ($this->canonicalTool($engine)) {
-            self::ZITADEL,
-            self::STALWART => true,
+            self::ZITADEL => true,
             default => false,
         };
     }
@@ -1222,7 +1204,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::NETBIRD,
-            self::STALWART,
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
             // {component}-{instance}, so listing it changes no name.
@@ -1448,6 +1429,5 @@ enum ClusterTool: string implements HasWorkloadComponents
     case OPENBAO = 'openbao';
     case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
-    case STALWART = 'stalwart';
     case EXTERNAL_DNS = 'external-dns';
 }

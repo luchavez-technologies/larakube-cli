@@ -146,7 +146,7 @@ YAML;
 
     Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
         && $secret['name'] === 'stalwart-sender-mail-example-com'
-        && ($secret['labels'][Labels::TOOL] ?? null) === ClusterTool::STALWART->value
+        && ($secret['labels'][Labels::TOOL] ?? null) === 'stalwart'
         && ($secret['labels'][Labels::INSTANCE] ?? null) === 'mail-example-com');
 
     Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
@@ -211,7 +211,7 @@ test('secrets:wire labels VaultDynamicSecret, ExternalSecret, and target Secret 
         'roleName' => 'stalwart_design_example_com',
         'passwordKey' => 'db-password',
         'labels' => [
-            Labels::TOOL => ClusterTool::STALWART->value,
+            Labels::TOOL => 'stalwart',
             Labels::INSTANCE => 'design-example-com',
         ],
     ])->render();

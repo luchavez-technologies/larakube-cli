@@ -19,12 +19,12 @@ test('every tool declares standardized commons capabilities', function (): void 
 });
 
 test('specific tools report accurate commons capabilities', function (): void {
-    $stalwart = ClusterTool::STALWART->commonsCapabilities();
-    expect($stalwart['databases'])->toContain('postgresql', 'sqlite')
-        ->and($stalwart['cache'])->toBe(['redis'])
-        ->and($stalwart['storage'])->toBe(['s3'])
-        ->and($stalwart['auth'])->toBe(['oidc'])
-        ->and($stalwart['mail'])->toBeEmpty();
+    $netbird = ClusterTool::NETBIRD->commonsCapabilities();
+    expect($netbird['databases'])->toBe(['sqlite', 'postgresql'])
+        ->and($netbird['cache'])->toBeEmpty()
+        ->and($netbird['storage'])->toBeEmpty()
+        ->and($netbird['auth'])->toBe(['oidc'])
+        ->and($netbird['mail'])->toBeEmpty();
 });
 
 test('tool:list includes commonsCapabilities in json output', function (): void {
@@ -48,8 +48,8 @@ test('tool:list includes commonsCapabilities in json output', function (): void 
 });
 
 test('plexDatabases excludes sqlite while supportsSqlite accurately reflects standalone sqlite support', function (): void {
-    expect(ClusterTool::STALWART->plexDatabases())->toBe(['postgresql', 'mysql', 'mariadb'])
-        ->and(ClusterTool::STALWART->supportsSqlite())->toBeTrue()
+    expect(ClusterTool::NETBIRD->plexDatabases())->toBe(['postgresql'])
+        ->and(ClusterTool::NETBIRD->supportsSqlite())->toBeTrue()
         ->and(ClusterTool::NETBIRD->supportsNoPlex())->toBeTrue()
         ->and(ClusterTool::ZITADEL->plexDatabases())->toBe(['postgresql'])
         ->and(ClusterTool::ZITADEL->supportsSqlite())->toBeFalse();

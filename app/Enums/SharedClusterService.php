@@ -32,7 +32,6 @@ enum SharedClusterService: string
             self::CONSOLE => 'k8s.console-ingress',
             self::VPN => 'k8s.netbird.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
-            self::MAIL => 'k8s.stalwart.ingress',
             self::SSO => 'k8s.zitadel.ingress',
         };
     }
@@ -53,7 +52,6 @@ enum SharedClusterService: string
     {
         return match ($this) {
             self::TRAEFIK_DASHBOARD => 'traefik',
-            self::MAIL => 'send',
             default => $this->value,
         };
     }
@@ -95,7 +93,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::VPN, self::SECRETS, self::MAIL, self::SSO => false,
+            self::VPN, self::SECRETS, self::SSO => false,
             default => true,
         };
     }
@@ -115,7 +113,6 @@ enum SharedClusterService: string
             self::CONSOLE => 'LaraKube Console',
             self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
-            self::MAIL => 'Stalwart',
             self::SSO => 'Zitadel',
         };
     }
@@ -140,8 +137,6 @@ enum SharedClusterService: string
             self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
-            // By label: Stalwart's Deployment is named per instance.
-            self::MAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::STALWART).' -n larakube-shared',
             // By label: Zitadel's Deployment is named per instance.
             self::SSO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ZITADEL, 'zitadel').' -n larakube-sso',
         };
@@ -163,10 +158,7 @@ enum SharedClusterService: string
      */
     public function firewallPorts(): array
     {
-        return match ($this) {
-            self::MAIL => [25, 465, 587, 993, 4190],
-            default => [],
-        };
+        return [];
     }
 
     /** Namespace to auto-create for always-on services (presenceProbe() === null). */
@@ -219,7 +211,6 @@ enum SharedClusterService: string
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
-            self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
         };
     }
@@ -237,6 +228,5 @@ enum SharedClusterService: string
     case CONSOLE = 'console';
     case VPN = 'vpn';
     case SECRETS = 'secrets';
-    case MAIL = 'mail';
     case SSO = 'sso';
 }

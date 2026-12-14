@@ -232,27 +232,18 @@ test('unregisterTool removes only the matching tool entry and saves it', functio
 });
 
 test('resolveInstanceForDomain derives a fresh slug instead of returning a stale empty-string registry entry', function (): void {
-    // Regression: MAIL's own registry entry (registered 2026-07-22, before
-    // host-derived instances existed) recorded instance: '' and was never
-    // corrected since — resolveInstanceTargetsForDomain() found this match
-    // and returned [''] unconditionally, so every caller of the singular
-    // resolveInstanceForDomain() (secrets:wire, secrets:rotate, tool:init --tool=stalwart)
-    // kept resolving to '' and targeting bare resource names against an
-    // install that had already been renamed to a real instance-suffixed
-    // slug, with no way to recover short of re-registering successfully —
-    // which itself depended on the very resolution this bug broke.
     $trait = toolRegistryHarness();
 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'stalwart', 'host' => 'send.luchtech.dev', 'instance' => ''],
+                ['tool' => 'openbao', 'host' => 'secrets.luchtech.dev', 'instance' => ''],
             ])),
         ),
     ]);
 
-    expect($trait->forDomain('kubectl', ClusterTool::STALWART, 'send.luchtech.dev'))
-        ->toBe('send-luchtech-dev');
+    expect($trait->forDomain('kubectl', ClusterTool::OPENBAO, 'secrets.luchtech.dev'))
+        ->toBe('secrets-luchtech-dev');
 });
 
 test('resolveInstanceForDomain prefers a real registered instance over a stale duplicate empty-string entry', function (): void {
@@ -261,14 +252,14 @@ test('resolveInstanceForDomain prefers a real registered instance over a stale d
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'stalwart', 'host' => 'send.luchtech.dev', 'instance' => ''],
-                ['tool' => 'stalwart', 'host' => 'send.luchtech.dev', 'instance' => 'send-luchtech-dev'],
+                ['tool' => 'openbao', 'host' => 'secrets.luchtech.dev', 'instance' => ''],
+                ['tool' => 'openbao', 'host' => 'secrets.luchtech.dev', 'instance' => 'secrets-luchtech-dev'],
             ])),
         ),
     ]);
 
-    expect($trait->forDomain('kubectl', ClusterTool::STALWART, 'send.luchtech.dev'))
-        ->toBe('send-luchtech-dev');
+    expect($trait->forDomain('kubectl', ClusterTool::OPENBAO, 'secrets.luchtech.dev'))
+        ->toBe('secrets-luchtech-dev');
 });
 
 test('two different tools coexist in the same flat list without colliding', function (): void {

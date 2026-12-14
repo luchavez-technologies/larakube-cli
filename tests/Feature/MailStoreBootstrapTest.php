@@ -20,132 +20,6 @@ function stalwartJmapBody(mixed $pendingRequest): array
     return json_decode(json_encode($pendingRequest->getRequest()->body()->all()), true);
 }
 
-test('tool:init --tool=stalwart local wires BlobStore, InMemoryStore, and SearchStore via JMAP when Commons offers seaweedfs, redis, and meilisearch', function (): void {
-    $captured = [];
-
-    Process::fake([
-        '*get configmap plex-commons*' => json_encode([
-            'version' => 1,
-            'services' => [
-                'postgres' => ['enabled' => true],
-                'redis' => ['enabled' => true],
-                'seaweedfs' => ['enabled' => true],
-                'meilisearch' => ['enabled' => true],
-            ],
-        ]),
-        '*get secret plex-admin*S3_ACCESS_KEY*' => Process::result(output: base64_encode('larakube')),
-        '*get secret plex-admin*S3_SECRET_KEY*' => Process::result(output: base64_encode('s3-secret')),
-        '*get secret plex-admin*MEILI_MASTER_KEY*' => Process::result(output: base64_encode('meili-secret')),
-        '*get secret stalwart-secrets*api-key*' => Process::result(output: base64_encode('already-minted-key')),
-        '*get secret stalwart-secrets*' => Process::result(output: '', exitCode: 1),
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: '', exitCode: 1),
-        '*port-forward*' => Process::result(output: ''),
-        '*create namespace*' => Process::result(output: 'namespace created'),
-        '*create secret generic stalwart-secrets*' => Process::result(output: 'secret created'),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout *' => Process::result(output: 'rollout success'),
-        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   1s'),
-        '*exec *' => Process::result(output: 'success'),
-        '*' => Process::result(),
-    ]);
-
-    Saloon::fake([
-        JmapRequest::class => function ($pendingRequest) use (&$captured) {
-            $body = stalwartJmapBody($pendingRequest);
-            $method = $body['methodCalls'][0][0] ?? '';
-            $captured[$method] = $body['methodCalls'][0][1] ?? [];
-
-            return match ($method) {
-                'x:BlobStore/set', 'x:InMemoryStore/set', 'x:SearchStore/set', 'x:Http/set' => MockResponse::make(
-                    ['methodResponses' => [[$method, ['updated' => ['singleton' => null]], 'c1']]],
-                ),
-                default => MockResponse::make(
-                    ['methodResponses' => [[$method, ['created' => ['r1' => ['id' => 'a1']]], 'c1']]],
-                ),
-            };
-        },
-    ]);
-
-    $this->artisan('tool:init --tool=stalwart local --admin-email=admin@luchtech.dev --no-interaction')
-        ->assertExitCode(0)
-        ->expectsOutputToContain('Stalwart mail server is live.')
-        // Every store Commons offers got auto-configured (real-time ✔ above)
-        // — printPlexHint()'s "already configured" section would be pure
-        // noise here, so tool:init --tool=stalwart skips it entirely in this case.
-        ->doesntExpectOutputToContain('Configure remaining stores');
-
-    expect($captured)->toHaveKeys(['x:BlobStore/set', 'x:InMemoryStore/set', 'x:SearchStore/set']);
-
-    $blob = $captured['x:BlobStore/set']['update']['singleton'];
-    expect($blob['@type'])->toBe('S3')
-        ->and($blob['bucket'])->toStartWith('stalwart-storage-')
-        ->and($blob['accessKey'])->toBe('larakube')
-        ->and($blob['secretKey'])->toBe(['@type' => 'EnvironmentVariable', 'variableName' => 'STALWART_S3_SECRET_KEY'])
-        ->and($blob['region'])->toBe(['@type' => 'Custom', 'customEndpoint' => 'http://seaweedfs.larakube-plex.svc.cluster.local:8333', 'customRegion' => 'us-east-1']);
-
-    $redis = $captured['x:InMemoryStore/set']['update']['singleton'];
-    expect($redis)->toBe(['@type' => 'Redis', 'url' => 'redis://redis.larakube-plex.svc.cluster.local:6379/0']);
-
-    $search = $captured['x:SearchStore/set']['update']['singleton'];
-    expect($search['@type'])->toBe('Meilisearch')
-        ->and($search['url'])->toBe('http://meilisearch.larakube-plex.svc.cluster.local:7700')
-        ->and($search['httpAuth'])->toBe(['@type' => 'Bearer', 'bearerToken' => ['@type' => 'EnvironmentVariable', 'variableName' => 'STALWART_SEARCH_MEILI_KEY']]);
-});
-
-test('tool:init --tool=stalwart local falls back to SearchStore "Default" (reuse Data store) when Meilisearch is not enabled', function (): void {
-    $captured = [];
-
-    Process::fake([
-        '*get configmap plex-commons*' => json_encode([
-            'version' => 1,
-            'services' => ['postgres' => ['enabled' => true]],
-        ]),
-        '*get secret stalwart-secrets*api-key*' => Process::result(output: base64_encode('already-minted-key')),
-        '*get secret stalwart-secrets*' => Process::result(output: '', exitCode: 1),
-        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: '', exitCode: 1),
-        '*port-forward*' => Process::result(output: ''),
-        '*create namespace*' => Process::result(output: 'namespace created'),
-        '*create secret generic stalwart-secrets*' => Process::result(output: 'secret created'),
-        '*apply -f *' => Process::result(output: 'applied'),
-        '*rollout *' => Process::result(output: 'rollout success'),
-        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   1s'),
-        '*exec *' => Process::result(output: 'success'),
-        '*' => Process::result(),
-    ]);
-
-    Saloon::fake([
-        JmapRequest::class => function ($pendingRequest) use (&$captured) {
-            $body = stalwartJmapBody($pendingRequest);
-            $method = $body['methodCalls'][0][0] ?? '';
-            $captured[$method] = $body['methodCalls'][0][1] ?? [];
-
-            return MockResponse::make(['methodResponses' => [[$method, ['updated' => ['singleton' => null]], 'c1']]]);
-        },
-    ]);
-
-    $this->artisan('tool:init --tool=stalwart local --admin-email=admin@luchtech.dev --no-interaction')
-        ->assertExitCode(0);
-
-    expect($captured)->toHaveKey('x:SearchStore/set')
-        ->and($captured)->not->toHaveKeys(['x:BlobStore/set', 'x:InMemoryStore/set'])
-        ->and($captured['x:SearchStore/set']['update']['singleton'])->toBe(['@type' => 'Default']);
-});
-
-test('tool:init --tool=stalwart explains why it skipped Commons store auto-config instead of staying silent', function (): void {
-    // No plex-commons ConfigMap on the cluster: a legitimate skip, but it used
-    // to print nothing at all, which is indistinguishable from a broken run.
-    Process::fake([
-        '*get configmap plex-commons*' => Process::result(output: '', exitCode: 1),
-        '*get secret stalwart-secrets*' => Process::result(output: base64_encode('pw')),
-        '*rollout*' => Process::result(output: 'rolled out'),
-        '*' => Process::result(output: ''),
-    ]);
-
-    $this->artisan('tool:init --tool=stalwart local --domain=example.com --no-interaction --force')
-        ->expectsOutputToContain('no Plex Commons')
-        ->expectsOutputToContain('plex:init');
-});
-
 test('stalwart:show detects a local wizard-skip install and shows "already configured" instead of wizard instructions', function (): void {
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   1d'),
@@ -230,4 +104,52 @@ test('the store hint warns that switching stores empties the directory', functio
 
     expect($source)->toContain('EMPTY directory')
         ->and($source)->toContain('are NOT migrated');
+});
+
+test('stalwart:show discovers Stalwart via InstalledDataApps::providing("mail") without a built-in deployment probe', function (): void {
+    $specYaml = <<<'YAML'
+schema: 1
+name: Stalwart
+slug: stalwart
+version: 0.15.0
+category: communication
+description: All-in-one mail server
+namespace: larakube-shared
+images:
+  stalwart:
+    repository: stalwartlabs/stalwart
+    tag: v0.15.0
+components:
+  - name: stalwart
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+provides:
+  mail: {}
+manifests:
+  - file: manifests/stalwart.yaml
+YAML;
+
+    Process::fake([
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            [
+                'tool' => 'stalwart',
+                'source' => 'data',
+                'instance' => 'mail-example-com',
+                'host' => 'mail.example.com',
+                'namespace' => 'larakube-shared',
+                'spec_configmap' => 'stalwart-app-spec-mail-example-com',
+            ],
+        ]))),
+        '*get configmap/stalwart-app-spec-mail-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $specYaml]])),
+        '*get secret stalwart-secrets-mail-example-com*' => Process::result(output: base64_encode('super-secret-pass')),
+        '*' => Process::result(output: ''),
+    ]);
+
+    expect(Illuminate\Support\Facades\Artisan::call('stalwart:show local --json'))->toBe(0);
+
+    $payload = json_decode(Illuminate\Support\Facades\Artisan::output(), true);
+    expect($payload)->toBeArray()
+        ->and($payload['installed'])->toBeTrue()
+        ->and($payload['host'])->toBe('mail.example.com')
+        ->and($payload['adminPassword'])->toBe('super-secret-pass');
 });

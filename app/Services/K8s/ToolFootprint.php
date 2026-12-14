@@ -94,7 +94,6 @@ final class ToolFootprint
                 ['name' => 'netbird-client', 'view' => 'k8s.netbird.client', 'optional' => false],
             ],
             ClusterTool::ZITADEL => [['name' => 'zitadel', 'view' => 'k8s.zitadel.zitadel', 'optional' => false]],
-            ClusterTool::STALWART => [['name' => 'stalwart', 'view' => 'k8s.stalwart.stalwart', 'optional' => false]],
             ClusterTool::EXTERNAL_DNS => [['name' => 'external-dns', 'view' => 'k8s.external-dns.zone', 'optional' => false]],
             default => throw new RuntimeException("No footprint manifest mapping for {$tool->value}"),
         };

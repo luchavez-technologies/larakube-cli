@@ -104,21 +104,21 @@ test('GuestSpace::ensure is idempotent and applies PSA/guest labels out-of-band 
 });
 
 test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shared namespaces without mutating owner scope', function (): void {
-    expect(ClusterTool::STALWART->namespace())->toBe('larakube-shared')
+    expect(ClusterTool::ZITADEL->namespace())->toBe('larakube-sso')
         ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
-        ->and(ClusterTool::STALWART->removesNamespace())->toBeFalse()
+        ->and(ClusterTool::ZITADEL->removesNamespace())->toBeTrue()
         ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
 
     GuestSpace::runAs('team99aa', function (): void {
         expect(GuestSpace::activeToken())->toBe('team99aa')
-            ->and(ClusterTool::STALWART->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::ZITADEL->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::OPENBAO->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::NETBIRD->removesNamespace())->toBeFalse();
     });
 
     expect(GuestSpace::activeToken())->toBeNull()
-        ->and(ClusterTool::STALWART->namespace())->toBe('larakube-shared')
+        ->and(ClusterTool::ZITADEL->namespace())->toBe('larakube-sso')
         ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
         ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
 });
@@ -177,14 +177,14 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
 test('ToolRegistry tracks guest metadata and unregisters all entries for a departed guest', function (): void {
     $registry = FakeToolRegistry::install([
         [
-            'tool' => 'stalwart',
+            'tool' => 'zitadel',
             'host' => 'pb-owner.example.com',
-            'namespace' => 'larakube-shared',
+            'namespace' => 'larakube-sso',
             'storage' => 'sqlite',
             'installed_at' => '2026-12-01T00:00:00Z',
         ],
         [
-            'tool' => 'stalwart',
+            'tool' => 'zitadel',
             'host' => 'pb-guest.example.com',
             'namespace' => 'larakube-guest-guest01',
             'guest' => 'guest01',
@@ -209,7 +209,7 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
         ],
     ]);
 
-    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['stalwart', 'external-dns'])
+    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['zitadel', 'external-dns'])
         ->and($registry->unregisterGuest('guest01'))->toBeTrue()
         ->and($registry->entriesForGuest('guest01'))->toBeEmpty()
         ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'other-guest.example.com']);
@@ -239,27 +239,22 @@ test('CloudAppsInstallCommand forwards guest and quota flags and rejects platfor
         ->and((string) $result['error'])->toContain('cannot be installed in a guest namespace');
 })->with(['plex', 'openbao', 'zitadel', 'netbird']);
 
-test('CloudAppsInstallCommand maps guest and quota flags onto delegated tool init arguments', function (): void {
+test('CloudAppsInstallCommand maps guest and quota flags onto delegated data-app install arguments', function (): void {
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
     $command->setInput(new ArrayInput([
         'app' => 'stalwart',
+        '--domain' => 'mail.guest.example.com',
         '--guest' => 'team0001',
-        '--guest-memory' => '1536Mi',
-        '--guest-cpu' => '1200m',
-        '--guest-storage' => '6Gi',
-        '--guest-pods' => '15',
     ], $command->getDefinition()));
 
-    $arguments = (fn (): array => $this->initArguments('stalwart', 'larakube-cloud-installer', 'team0001'))->call($command);
+    $arguments = (fn (): array => $this->dataInstallArguments('stalwart', 'larakube-cloud-installer', 'team0001'))->call($command);
 
     expect($arguments)->toMatchArray([
-        '--tool' => 'stalwart',
+        'environment' => 'production',
+        '--app' => 'stalwart',
+        '--domain' => 'mail.guest.example.com',
         '--guest' => 'team0001',
-        '--guest-memory' => '1536Mi',
-        '--guest-cpu' => '1200m',
-        '--guest-storage' => '6Gi',
-        '--guest-pods' => '15',
     ]);
 });
 

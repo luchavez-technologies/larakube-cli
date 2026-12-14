@@ -33,7 +33,7 @@ test('SupportedDriversTrait resolves database driver for tool', function (): voi
 
 test('SupportedDriversTrait respects explicit database driver option', function (): void {
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::STALWART, 'mysql');
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::ZITADEL, 'mysql');
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 
@@ -48,7 +48,7 @@ test('SupportedDriversTrait resolves active database driver from cluster probe',
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::STALWART);
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::ZITADEL);
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 
@@ -59,7 +59,7 @@ test('SupportedDriversTrait resolves cache driver for tool', function (): void {
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::STALWART);
+    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::NETBIRD);
     expect($driver)->toBe(CacheDriver::REDIS);
 });
 
@@ -70,7 +70,7 @@ test('SupportedDriversTrait resolves storage driver for tool', function (): void
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::STALWART);
+    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::NETBIRD);
     expect($driver)->toBe(StorageDriver::SEAWEEDFS);
 });
 

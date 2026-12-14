@@ -59,12 +59,11 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     expect(SharedClusterService::SSO->hostFor('sso-blog.example.com', 'blog'))->toBe('sso-blog.example.com');
 });
 
-test('only NetBird VPN, OpenBao, Mail, and SSO target non-local environments; the rest are local-only', function (): void {
+test('only NetBird VPN, OpenBao, and SSO target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
             SharedClusterService::VPN,
             SharedClusterService::SECRETS,
-            SharedClusterService::MAIL,
             SharedClusterService::SSO,
         ]);
 

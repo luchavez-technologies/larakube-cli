@@ -138,7 +138,7 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
     // this list is a deliberate capability change, not drift — this test
     // exists so that change has to touch this file too.
     $expectedFalse = [
-        ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::OPENBAO,
+        ClusterTool::ZITADEL, ClusterTool::OPENBAO,
         ClusterTool::NETBIRD,
         ClusterTool::EXTERNAL_DNS,
     ];
@@ -236,7 +236,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -246,7 +246,6 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     expect($names)->toBe([
         'zitadel' => [null, 'zitadel-secrets-inst'],
         // otherwise the shape its manifests still write.
-        'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
         'netbird' => ['netbird-secrets-inst', 'netbird-store-inst'],
     ]);
 });

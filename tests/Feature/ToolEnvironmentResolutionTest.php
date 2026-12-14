@@ -103,10 +103,10 @@ test('a bare --no-interaction run still defaults to local', function (): void {
 
 test('the refusal names the command and the domain so the fix is copy-pasteable', function (): void {
     try {
-        envResolver([], ['domain' => 'example.com'])->resolve(ClusterTool::STALWART);
+        envResolver([], ['domain' => 'example.com'])->resolve(ClusterTool::OPENBAO);
         $this->fail('expected AmbiguousEnvironmentException');
     } catch (AmbiguousEnvironmentException $e) {
-        expect($e->command)->toBe('tool:init --tool=stalwart')
+        expect($e->command)->toBe('tool:init --tool=openbao')
             ->and($e->domain)->toBe('example.com');
     }
 });

@@ -331,7 +331,7 @@ class MailWireCommand extends Command
                 $ns,
                 $this->mailSenderSecretName($kubectl),
                 ['sender' => $sender, 'app-password' => $appPassword],
-                $this->mailNames($kubectl)?->labels() ?? [],
+                $this->mailLabels($kubectl),
             );
 
             if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
@@ -358,7 +358,7 @@ class MailWireCommand extends Command
         // NO -crlf: the convo already uses \r\n; -crlf would double it to \r\r\n,
         // which strict servers reject (RFC 2821 §2.7.1).
         $script = 'echo '.base64_encode($convo).' | base64 -d | openssl s_client -quiet -connect 127.0.0.1:465 2>/dev/null';
-        $deployment = ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+        $deployment = $this->mailDeploymentName($kubectl);
         $out = Process::timeout(30)->run(
             "{$kubectl} exec deploy/{$deployment} -n {$ns} -- sh -c ".escapeshellarg($script),
         )->output();

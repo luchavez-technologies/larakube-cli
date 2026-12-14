@@ -177,10 +177,6 @@ class ToolRebindCommand extends Command
 
         $this->line('  <fg=gray>Note: any Deployment env var baked with the old public URL (e.g. a dashboard base URL) is NOT refreshed by this command.</>');
 
-        if ($tool === ClusterTool::STALWART) {
-            $this->line("  <fg=gray>Mail: stale DKIM/SPF/MX records for {$currentHost} are not cleaned up automatically — no cleanup command exists for that yet.</>");
-        }
-
         $this->newLine();
 
         return 0;

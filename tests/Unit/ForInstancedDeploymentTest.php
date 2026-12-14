@@ -57,7 +57,7 @@ test('a headless tool is identified by a null service(), not a parallel contract
     // could disagree.
     expect(ClusterTool::EXTERNAL_DNS->service())->toBeNull();
 
-    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::OPENBAO] as $tool) {
         expect($tool->service())->not->toBeNull();
     }
 });

@@ -63,7 +63,7 @@ test('a revision changes when the tool\'s templates or pins would render differe
 
     expect($zitadel)->toMatch('/^[0-9a-f]{12}$/')
         ->and(ToolRevision::for(ClusterTool::ZITADEL))->toBe($zitadel)
-        ->and(ToolRevision::for(ClusterTool::STALWART))->not->toBe($zitadel);
+        ->and(ToolRevision::for(ClusterTool::OPENBAO))->not->toBe($zitadel);
 });
 
 test('credentials passed at install are never recorded in the install-options annotation', function (): void {

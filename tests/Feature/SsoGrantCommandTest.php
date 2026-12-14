@@ -36,9 +36,9 @@ test('sso:grant rejects a tool with no role-gated access', function (): void {
         SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
     ]);
 
-    // mail has no rbacRoles() — genuinely open,
-    // unlike passwords (gated 2026-08-20 after the Grafana incident).
-    $this->artisan('sso:grant', ['--tool' => 'stalwart', '--role' => 'whatever', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
+    // zitadel has no rbacRoles() — genuinely open,
+    // unlike openbao.
+    $this->artisan('sso:grant', ['--tool' => 'zitadel', '--role' => 'whatever', '--email' => 'james@luchtech.dev', '--no-interaction' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain('has no role-gated access to grant');
 });

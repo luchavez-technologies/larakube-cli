@@ -15,10 +15,10 @@ test('tool:list detects tools live on the cluster even if missing from registry 
     Process::fake([
         // Empty registry secret
         '*get secret larakube-tools-registry*' => Process::result(output: ''),
-        // Stalwart (Mail) is present on cluster
-        '*deployment -l luchtech.dev/tool=stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart created'),
-        // Ingress holds send.luchtech.dev
-        '*get ingress -n larakube-shared -o jsonpath*' => Process::result(output: 'send.luchtech.dev'),
+        // OpenBao is present on cluster
+        '*deployment -l luchtech.dev/tool=openbao -n larakube-secrets*' => Process::result(output: 'deployment.apps/openbao created'),
+        // Ingress holds secrets.luchtech.dev
+        '*get ingress -n larakube-secrets -o jsonpath*' => Process::result(output: 'secrets.luchtech.dev'),
         // Catch-all process
         '*' => Process::result(output: ''),
     ]);
@@ -27,11 +27,11 @@ test('tool:list detects tools live on the cluster even if missing from registry 
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $mailRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'stalwart'))[0] ?? null;
+    $row = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao'))[0] ?? null;
 
-    expect($mailRow)->not->toBeNull()
-        ->and($mailRow['installed'])->toBeTrue()
-        ->and($mailRow['url'])->toBe('https://send.luchtech.dev');
+    expect($row)->not->toBeNull()
+        ->and($row['installed'])->toBeTrue()
+        ->and($row['url'])->toBe('https://secrets.luchtech.dev');
 });
 
 test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool', function (): void {
@@ -43,10 +43,10 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'stalwart', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'send.luchtech.dev'],
+                ['tool' => 'netbird', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.luchtech.dev'],
             ])),
         ),
-        '*deployment stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart created'),
+        '*deployment netbird -n larakube-vpn*' => Process::result(output: 'deployment.apps/netbird created'),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -55,7 +55,7 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
     Saloon::fake([
         DynamicNoBodyRequest::class => openBaoFake([
             // One listing answers every row; no per-role lookup.
-            '*/database/static-roles?list=true' => ['data' => ['keys' => ['stalwart']]],
+            '*/database/static-roles?list=true' => ['data' => ['keys' => ['netbird']]],
         ]),
     ]);
 
@@ -63,11 +63,11 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $mailRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'stalwart'))[0] ?? null;
+    $vpnRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'netbird'))[0] ?? null;
 
-    expect($mailRow)->not->toBeNull()
-        ->and($mailRow['db_role'])->toBe('stalwart')
-        ->and($mailRow['rotation'])->toContain('OpenBao');
+    expect($vpnRow)->not->toBeNull()
+        ->and($vpnRow['db_role'])->toBe('netbird')
+        ->and($vpnRow['rotation'])->toContain('OpenBao');
 
     // A tool with no Commons database at all (e.g. DNS) never even checks —
     // no per-row port-forward for something that can never have a schedule.
@@ -81,10 +81,10 @@ test('tool:list tells no static roles at all apart from OpenBao being unreachabl
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'stalwart', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'send.luchtech.dev'],
+                ['tool' => 'netbird', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.luchtech.dev'],
             ])),
         ),
-        '*deployment stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart created'),
+        '*deployment netbird -n larakube-vpn*' => Process::result(output: 'deployment.apps/netbird created'),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -98,7 +98,7 @@ test('tool:list tells no static roles at all apart from OpenBao being unreachabl
 
     Artisan::call('tool:list local --json');
 
-    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'stalwart')['rotation'])->toBe($rotation);
+    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'netbird')['rotation'])->toBe($rotation);
 })->with([
     'no roles yet (404)' => [404, 'manual (.env)'],
     'sealed or erroring (503)' => [503, 'unreachable'],
@@ -132,13 +132,13 @@ test('tool:list surfaces OpenBao KV secret sync status for wired and unwired too
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'stalwart', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'send.luchtech.dev'],
                 ['tool' => 'netbird', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.luchtech.dev'],
+                ['tool' => 'netbird', 'instance' => 'edge', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'edge.luchtech.dev'],
             ])),
         ),
-        // Stalwart (Mail) has its OpenBao KV sync ExternalSecret on the cluster;
-        // NetBird never got its KV sync wired, so it isn't listed.
-        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/stalwart-store-main\n"),
+        // The main NetBird instance has its OpenBao KV sync ExternalSecret on the cluster;
+        // edge never got its KV sync wired, so it isn't listed.
+        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/netbird-secrets-main\n"),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -154,11 +154,11 @@ test('tool:list surfaces OpenBao KV secret sync status for wired and unwired too
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $mailRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'stalwart'))[0] ?? null;
-    $vpnRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'netbird'))[0] ?? null;
+    $mainRow = collect($output)->firstWhere('instance', 'main');
+    $edgeRow = collect($output)->firstWhere('instance', 'edge');
 
-    expect($mailRow['sync'])->toBe('synced')
-        ->and($vpnRow['sync'])->toBe('unsynced');
+    expect($mainRow['sync'])->toBe('synced')
+        ->and($edgeRow['sync'])->toBe('unsynced');
 
     // A tool with no OpenBao KV sync surface (e.g. DNS) never even checks.
     $dnsRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'external-dns'))[0] ?? null;
@@ -205,8 +205,8 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ['tool' => 'netbird', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'vpn.example.com'],
         ]))),
-        // Stalwart is live on the cluster but unregistered: only the full check may find it.
-        '*deployment stalwart -n larakube-shared*' => Process::result(output: 'deployment.apps/stalwart'),
+        // Zitadel is live on the cluster but unregistered: only the full check may find it.
+        '*deployment zitadel -n larakube-sso*' => Process::result(output: 'deployment.apps/zitadel'),
         '*' => Process::result(output: ''),
     ]);
 
@@ -217,11 +217,11 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
         ->and($rows['netbird']['host'])->toBe('vpn.example.com')
         ->and($rows['netbird']['verified'])->toBeFalse()
         ->and($rows['netbird']['sso'])->toBe('unverified')
-        ->and($rows['stalwart']['installed'])->toBeFalse()
-        ->and($rows['stalwart']['verified'])->toBeFalse()
-        ->and($rows['stalwart']['sso'])->toBe('unverified');
+        ->and($rows['zitadel']['installed'])->toBeFalse()
+        ->and($rows['zitadel']['verified'])->toBeFalse()
+        ->and($rows['zitadel']['sso'])->toBe('unverified');
 
-    Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'deployment stalwart'));
+    Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'deployment zitadel'));
     Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'get ingress'));
 });
 
@@ -237,7 +237,7 @@ test('tool:list --installed filters out uninstalled tools', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'stalwart', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'send.luchtech.dev'],
+                ['tool' => 'openbao', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'secrets.luchtech.dev'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -248,7 +248,7 @@ test('tool:list --installed filters out uninstalled tools', function (): void {
 
     expect($exit)->toBe(0);
     $tools = array_column($output, 'tool');
-    expect($tools)->toContain('stalwart')
+    expect($tools)->toContain('openbao')
         ->not->toContain('analytics');
 });
 
@@ -277,15 +277,15 @@ function toolListRefreshFakes(string $registryJson = ''): void
 {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: $registryJson),
-        '*get deployment *larakube-shared*' => Process::result(output: implode("\n", [
-            'stalwart-notes-luchtech-dev',   // conforms
-            'external-dns-luchtech-dev',     // conforms, but DNS is headless
-            'stalwart',                      // no suffix -> skipped
+        '*get deployment *larakube-secrets*' => Process::result(output: implode("\n", [
+            'openbao-notes-luchtech-dev',    // conforms
+            'openbao',                       // no suffix -> skipped
             'kube-state-metrics',            // not a tool at all
         ])),
+        '*get deployment *larakube-shared*' => Process::result(output: 'external-dns-luchtech-dev'),
         '*get deployment *larakube-vpn*' => Process::result(output: 'netbird-relay-monitor-luchtech-dev'),
         '*get deployment -n*' => Process::result(output: ''),
-        "*get ingress -n 'larakube-shared'*" => Process::result(
+        "*get ingress -n 'larakube-secrets'*" => Process::result(
             output: 'notes.luchtech.dev',
         ),
         "*get ingress -n 'larakube-vpn'*" => Process::result(
@@ -324,14 +324,14 @@ test('a full tool:list adopts live, unregistered convention tools into the regis
     expect(Artisan::call('tool:list local --json --no-interaction'))->toBe(0);
 
     $stored = collect($registry->stored)->keyBy(fn (array $row): string => $row['tool'].'|'.$row['instance']);
-    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'stalwart');
+    $notes = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'openbao');
 
     // Adopted with the identity --refresh derives, so the registry-only view sees it next time.
-    expect($stored['stalwart|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
+    expect($stored['openbao|notes-luchtech-dev']['host'] ?? null)->toBe('notes.luchtech.dev')
         ->and($notes['installed'])->toBeTrue()
         ->and($notes['instance'])->toBe('notes-luchtech-dev')
         // An unsuffixed Deployment is never registered under a guessed instance.
-        ->and($stored->keys()->filter(fn (string $key): bool => str_starts_with($key, 'stalwart|') && $key !== 'stalwart|notes-luchtech-dev')->all())->toBeEmpty();
+        ->and($stored->keys()->filter(fn (string $key): bool => str_starts_with($key, 'openbao|') && $key !== 'openbao|notes-luchtech-dev')->all())->toBeEmpty();
 });
 
 test('tool:list --registry-only never writes to the registry', function (): void {
@@ -363,10 +363,10 @@ test('tool:list --refresh skips unsuffixed deployments and reports them as a mig
     // A bare `stalwart` carries no recoverable identity, so it is listed for migration
     // rather than silently registered under a guessed instance.
     expect($termwind)->toContain('no instance suffix')
-        ->and($output)->toContain('stalwart')
+        ->and($output)->toContain('openbao')
         ->toContain('kube-state-metrics')
         // ...and never becomes a registry row.
-        ->and($output)->not->toContain('stalwart  ');
+        ->and($output)->not->toContain('openbao  ');
 });
 
 test('tool:list --refresh excludes headless tools by design, not as a migration failure', function (): void {
@@ -568,7 +568,7 @@ test('each tool row says whether it can run as more than one instance, so a GUI 
     Artisan::call('tool:list local --registry-only --json');
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($rows['stalwart']['multiInstance'])->toBeFalse();
+    expect($rows['zitadel']['multiInstance'])->toBeFalse();
     foreach ($rows as $row) {
         expect($row['multiInstance'])->toBeBool();
     }
@@ -663,10 +663,10 @@ YAML;
 
     expect($exit)->toBe(0);
     $matrixRow = collect($output)->firstWhere('tool', 'matrix');
-    $stalwartRow = collect($output)->firstWhere('tool', 'stalwart');
+    $openbaoRow = collect($output)->firstWhere('tool', 'openbao');
 
     expect($matrixRow['meet'])->toBe('wired')
-        ->and($stalwartRow['meet'])->toBe('N/A');
+        ->and($openbaoRow['meet'])->toBe('N/A');
 });
 
 test('tool:list reports a row paused when its Deployment is scaled to zero with the pause-replicas annotation', function (): void {
@@ -733,7 +733,7 @@ test('tool:list lists each kind of wiring resource once per namespace, not once 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ['tool' => 'openbao', 'instance' => 'git-example-com', 'host' => 'git.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
-            ['tool' => 'stalwart', 'instance' => 'sign-example-com', 'host' => 'sign.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
+            ['tool' => 'zitadel', 'instance' => 'sign-example-com', 'host' => 'sign.example.com', 'installedAt' => '2026-09-01T00:00:00+00:00'],
         ]))),
         '*' => Process::result(output: ''),
     ]);
