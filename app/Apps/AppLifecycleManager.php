@@ -29,6 +29,7 @@ final class AppLifecycleManager
         private readonly CommonsAllocator $commonsAllocator = new CommonsAllocator,
         private readonly HostClaims $hostClaims = new HostClaims,
         private readonly ?InstalledDataApps $installedDataApps = null,
+        private readonly PlexCommonsPackage $plexCommons = new PlexCommonsPackage,
     ) {}
 
     /**
@@ -87,6 +88,12 @@ final class AppLifecycleManager
             'kind' => 'Namespace',
             'metadata' => ['name' => $namespace],
         ]) ?: '');
+
+        $plexState = null;
+        if ($this->plexCommons->isPlexPackage($spec, $namespace)) {
+            $plexState = $this->plexCommons->prepare($kubectl, $spec, $context, $progress);
+            $context = $plexState['context'];
+        }
 
         // Ensure Layer 2 custom env overlay ConfigMap + Secret always exist (empty-safe) without clobbering existing keys.
         $this->syncCustomEnvOverlay($kubectl, $namespace, $spec, $instance, $customEnv, $customEnvSecrets, $labels);
@@ -214,6 +221,10 @@ final class AppLifecycleManager
 
         if (array_key_exists('secrets_backend', $spec->provides)) {
             $this->bootstrapOpenBao($kubectl, $namespace, $spec, $instance);
+        }
+
+        if ($plexState !== null) {
+            $this->plexCommons->finalize($kubectl, $plexState['spec'], $plexState['enabled'], $progress);
         }
 
         return [

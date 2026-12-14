@@ -21,5 +21,8 @@
   - `cloud/database/data/apps/openbao/` ships `openbao/openbao:2.6.1` with `ClusterRoleBinding` (`system:auth-delegator`) exception approval.
   - CLI engine supports server-side apply for platform/large packages + `bootstrapOpenBao()` (`bao operator init` + unseal) in `AppLifecycleManager` and `resolveSecretsSecretName()` fallback in `InteractsWithSecrets`.
   - Remaining: ESO packaging + retiring `ClusterTool` enum together with Milestone 4 (Plex Commons).
-- [ ] **Milestone 4: Plex Commons (`provides: database/redis/s3`)**
-  - Package Postgres/MariaDB/Valkey/SeaweedFS Commons components and retire `CloudAppsInstallCommand::APPS`.
+- [x] **Milestone 4: Plex Commons (`provides: database/redis/s3`)**
+  - `cloud/database/data/apps/plex/` ships all 8 Commons engines (`postgres`, `mysql`, `mariadb`, `redis`, `meilisearch`, `seaweedfs`, `garage`, `headless-shell`), PgBouncer pooler, Prometheus exporter patches, and S3 ingresses as a critical `database` + `redis` + `s3` platform package with pinned digests.
+  - CLI `PlexCommonsPackage` + `AppLifecycleManager` bridges additive engine selection, `plex-admin` Secret preservation, `plex-registry` & `plex-commons` ConfigMaps, and Garage bootstrap; `CloudAppsInstallCommand::isDataAppRequest()` enables `plex` & `openbao` data installs when `--release`, `--path`, or `--inputs-file` is passed.
+  - `CloudAppsInstallCommand::APPS` is retired; `CloudAppsInstallCommand`, `CloudAppsRemoveCommand`, and Cloud `OperationLauncher::installInputs()` are 100% data-package only with zero legacy fallback, and `ClusterAppDiscovery` discovers all `luchtech.dev/tool`-labeled data apps.
+  - Remaining CLI-internal cleanup: retire `ClusterTool` enum (`ZITADEL`, `OPENBAO`) + ESO CRD packaging.
