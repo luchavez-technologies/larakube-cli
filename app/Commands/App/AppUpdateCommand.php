@@ -15,6 +15,7 @@ use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use InvalidArgumentException;
 use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\Vocabulary;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
 
@@ -39,6 +40,7 @@ class AppUpdateCommand extends Command
         {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
         {--context= : Target a specific kube-context}
         {--allow-undigested : Allow container images without @sha256 digest during local authoring}
+        {--approve-critical : Explicitly approve updating a critical platform package without interactive confirmation}
         {--force : Proceed across breaking releases without interactive confirmation}
         {--json : Emit machine-readable JSON output}';
 
@@ -109,7 +111,22 @@ class AppUpdateCommand extends Command
         }
 
         $host = (string) ($row['host'] ?? '');
-        $instance = (string) ($row['instance'] ?? AppSpec::instanceSlugFromHost($host));
+        $instance = (string) ($row['instance'] ?? ($host !== '' ? AppSpec::instanceSlugFromHost($host) : $spec->slug));
+
+        if ($spec->isPlatformPackage() && ! (bool) $this->option('approve-critical')) {
+            $caps = implode(', ', array_keys(array_filter(
+                $spec->provides,
+                static fn (mixed $_, string $cap): bool => in_array($cap, Vocabulary::PLATFORM_CAPABILITIES, true),
+                ARRAY_FILTER_USE_BOTH,
+            )));
+            $notice = "{$spec->name} v{$spec->version} is a critical platform package ({$caps}); updates require explicit per-cluster approval.";
+            if ($this->cannotPrompt()) {
+                return $this->failOut($json, "{$notice} Pass --approve-critical after checking cluster health.");
+            }
+            if (! $this->confirmDestructive([$notice, 'Workload health will be verified before and after the update.'])) {
+                return 0;
+            }
+        }
         $namespace = (string) ($row['namespace'] ?? $spec->defaultNamespace());
         $prior = is_string($row['spec_configmap'] ?? null) && $row['spec_configmap'] !== ''
             ? $specStore->load($cluster, $namespace, (string) $row['spec_configmap'])
@@ -178,7 +195,8 @@ class AppUpdateCommand extends Command
             return 0;
         }
 
-        $this->laraKubeInfo("Updated {$spec->name} to v{$spec->version} ({$host}).");
+        $targetLabel = $host !== '' ? $host : $instance;
+        $this->laraKubeInfo("Updated {$spec->name} to v{$spec->version} ({$targetLabel}).");
 
         return 0;
     }

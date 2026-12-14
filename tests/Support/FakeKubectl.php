@@ -34,6 +34,9 @@ final class FakeKubectl
     /** @var array<string, string> Ref key => failure log when a simulated Job should fail */
     private array $failedJobs = [];
 
+    /** @var array<string, string> Ref key => failure error when `rollout status` should fail */
+    private array $failedRollouts = [];
+
     /** @var (Closure(list<string>, ?string): string)|null what `exec` prints, from its command and stdin */
     private ?Closure $execReply = null;
 
@@ -89,6 +92,14 @@ final class FakeKubectl
     public function failJob(string $namespace, string $name, string $logs = 'step failed'): self
     {
         $this->failedJobs[$this->refKey(new ResourceRef('Job', $name, $namespace))] = $logs;
+
+        return $this;
+    }
+
+    /** Mark a workload rollout status check as failing. */
+    public function failRollout(string $namespace, string $kind, string $name, string $error = 'rollout failed'): self
+    {
+        $this->failedRollouts[$this->refKey(new ResourceRef($kind, $name, $namespace))] = $error;
 
         return $this;
     }
@@ -163,6 +174,7 @@ final class FakeKubectl
             'logs' => $this->logs($args, (string) $namespace),
             'exec' => $this->exec($args, (string) $namespace, $process->input !== null ? (string) $process->input : null),
             'patch' => $this->patch($args, (string) $namespace, (string) $process->input),
+            'rollout' => $this->rollout($args, (string) $namespace),
             default => Process::result(output: ''),
         };
     }
@@ -211,6 +223,9 @@ final class FakeKubectl
                 $key = $this->key($object);
                 if (($object['kind'] ?? '') === 'Job') {
                     $object['status'] = isset($this->failedJobs[$key]) ? ['failed' => 1] : ['succeeded' => 1];
+                } elseif (in_array($object['kind'] ?? '', ['Deployment', 'StatefulSet'], true)) {
+                    $replicas = (int) ($object['spec']['replicas'] ?? 1);
+                    $object['status'] = ['replicas' => $replicas, 'readyReplicas' => $replicas];
                 }
                 $this->objects[$key] = $object;
             }
@@ -265,7 +280,9 @@ final class FakeKubectl
         $selector = $this->option($args, '-l');
         $allNamespaces = in_array('--all-namespaces', $args, true) || in_array('-A', $args, true);
         $items = array_values(array_filter($this->objects, function (array $object) use ($target, $namespace, $selector, $allNamespaces): bool {
-            if (strtolower($object['kind']) !== strtolower($target) || (! $allNamespaces && $object['metadata']['namespace'] !== $namespace)) {
+            $kind = strtolower((string) $object['kind']);
+            $wanted = strtolower($target);
+            if (! in_array($wanted, [$kind, "{$kind}s", "{$kind}es"], true) || (! $allNamespaces && $object['metadata']['namespace'] !== $namespace)) {
                 return false;
             }
 
@@ -280,6 +297,22 @@ final class FakeKubectl
         }));
 
         return Process::result(output: (string) json_encode(['items' => $items]));
+    }
+
+    /** @param  list<string>  $args */
+    private function rollout(array $args, string $namespace)
+    {
+        $sub = $args[1] ?? '';
+        $target = $args[2] ?? '';
+        if ($sub === 'status' && str_contains($target, '/')) {
+            [$kind, $name] = explode('/', $target, 2);
+            $key = $this->refKey(new ResourceRef($kind, $name, $namespace));
+            if (isset($this->failedRollouts[$key])) {
+                return Process::result(output: '', errorOutput: $this->failedRollouts[$key], exitCode: 1);
+            }
+        }
+
+        return Process::result(output: '');
     }
 
     /** @param  list<string>  $args */

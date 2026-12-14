@@ -420,9 +420,9 @@ final readonly class Kubectl
         ], $stdin, $timeoutSeconds);
     }
 
-    public function rolloutStatus(string $namespace, string $deployment, int $timeoutSeconds = 120): KubectlResult
+    public function rolloutStatus(string $namespace, string $deployment, int $timeoutSeconds = 120, string $kind = 'deployment'): KubectlResult
     {
-        return $this->run(['rollout', 'status', "deployment/{$deployment}", '-n', $namespace, "--timeout={$timeoutSeconds}s"], null, $timeoutSeconds + 10);
+        return $this->run(['rollout', 'status', "{$kind}/{$deployment}", '-n', $namespace, "--timeout={$timeoutSeconds}s"], null, $timeoutSeconds + 10);
     }
 
     /**

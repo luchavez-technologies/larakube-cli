@@ -968,3 +968,196 @@ YAML);
         ->assertExitCode(1)
         ->expectsOutputToContain('[fail] seed-domain (HTTP 500): internal error');
 });
+
+function makePlatformApp(string $version = '1.0.0', bool $sharedClusterRole = false): string
+{
+    $temp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dir = $temp->path();
+    mkdir("{$dir}/manifests", 0755, true);
+
+    $rbacYaml = $sharedClusterRole
+        ? <<<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: shared-plat
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ${name}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: shared-plat
+subjects:
+  - kind: ServiceAccount
+    name: ${name}
+    namespace: ${namespace}
+---
+YAML
+        : '';
+
+    $exceptions = $sharedClusterRole
+        ? "exceptions:\n  - kind: ClusterRole\n    reason: Shared role.\n  - kind: ClusterRoleBinding\n    reason: Instance binding.\n"
+        : '';
+
+    file_put_contents("{$dir}/app.yaml", <<<YAML
+schema: 1
+name: Plat
+slug: plat
+version: {$version}
+category: infrastructure
+description: Critical platform test app
+namespace: larakube-shared
+images:
+  app:
+    repository: example/plat
+    tag: {$version}
+provides:
+  dns: {}
+{$exceptions}components:
+  - name: plat
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+hosts: []
+manifests:
+  - file: manifests/app.yaml
+YAML);
+
+    file_put_contents("{$dir}/manifests/app.yaml", <<<YAML
+{$rbacYaml}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: \${name}
+  namespace: \${namespace}
+  labels:
+    \${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: \${name}
+  template:
+    metadata:
+      labels:
+        app: \${name}
+    spec:
+      containers:
+        - name: plat
+          image: \${image:app}
+          envFrom:
+            - configMapRef:
+                name: \${custom_env_configmap}
+            - secretRef:
+                name: \${custom_env_secret}
+YAML);
+
+    static $pool = [];
+    $pool[] = $temp;
+
+    return $dir;
+}
+
+test('app:install supports headless packages with hosts: [] and custom --instance', function (): void {
+    $fake = FakeKubectl::install();
+    $registry = FakeToolRegistry::install();
+    $dir = makePlatformApp('1.0.0');
+
+    $this->artisan("app:install production --path={$dir} --instance=my-group --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0)
+        ->expectsOutputToContain('Installed Plat v1.0.0 (larakube-shared).')
+        ->doesntExpectOutputToContain('at https://');
+
+    expect($registry->entryBySlug('plat', 'my-group'))->not->toBeNull()
+        ->and($fake->has(new ResourceRef('Deployment', 'plat-my-group', 'larakube-shared')))->toBeTrue();
+});
+
+test('app:update refuses critical platform packages without --approve-critical even when --force is passed', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $v1 = makePlatformApp('1.0.0');
+    $v2 = makePlatformApp('1.1.0');
+
+    $this->artisan("app:install production --path={$v1} --instance=main --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --force --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('--approve-critical');
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['version'] ?? null)->toBe('1.0.0');
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --approve-critical --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $updatedCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($updatedCm['version'] ?? null)->toBe('1.1.0');
+});
+
+test('app:update aborts critical platform update when existing workload is unhealthy before apply', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $v1 = makePlatformApp('1.0.0');
+    $v2 = makePlatformApp('1.1.0');
+
+    $this->artisan("app:install production --path={$v1} --instance=main --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $deploy = $fake->object(new ResourceRef('Deployment', 'plat-main', 'larakube-shared'));
+    $deploy['status'] = ['replicas' => 1, 'readyReplicas' => 0];
+    $fake->with($deploy);
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --approve-critical --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('is unhealthy (0/1 ready)');
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['version'] ?? null)->toBe('1.0.0');
+});
+
+test('app:update fails critical platform update when rollout health check fails without advancing recorded version', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $v1 = makePlatformApp('1.0.0');
+    $v2 = makePlatformApp('1.1.0');
+
+    $this->artisan("app:install production --path={$v1} --instance=main --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $fake->failRollout('larakube-shared', 'Deployment', 'plat-main', 'deadline exceeded');
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --approve-critical --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('failed health check');
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['version'] ?? null)->toBe('1.0.0');
+});
+
+test('AppLifecycleManager::remove preserves shared ClusterRole while sibling instances remain and deletes it on last instance', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $dir = makePlatformApp('1.0.0', sharedClusterRole: true);
+
+    $this->artisan("app:install production --path={$dir} --instance=group-a --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+    $this->artisan("app:install production --path={$dir} --instance=group-b --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $manager = app(AppLifecycleManager::class);
+    $cluster = Kubectl::forContext('kiri');
+
+    $manager->remove($cluster, 'plat', 'group-a', 'larakube-shared', 'plat-app-spec-group-a');
+    expect($fake->has(new ResourceRef('Deployment', 'plat-group-a', 'larakube-shared')))->toBeFalse()
+        ->and($fake->has(new ResourceRef('ClusterRoleBinding', 'plat-group-a', 'larakube-shared')))->toBeFalse()
+        ->and($fake->has(new ResourceRef('ClusterRole', 'shared-plat', 'larakube-shared')))->toBeTrue();
+
+    $manager->remove($cluster, 'plat', 'group-b', 'larakube-shared', 'plat-app-spec-group-b');
+    expect($fake->has(new ResourceRef('ClusterRole', 'shared-plat', 'larakube-shared')))->toBeFalse();
+});

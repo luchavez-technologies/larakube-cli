@@ -47,6 +47,7 @@ final class AppLifecycleManager
         bool $requireDigests = true,
         bool $community = false,
         ?Closure $progress = null,
+        bool $verifyPlatformHealth = true,
     ): array {
         $progress ??= static function (string $step): void {};
         $validation = $this->schema->validate($spec, community: $community, requireDigests: $requireDigests);
@@ -57,6 +58,12 @@ final class AppLifecycleManager
         $namespace = AppNamespace::for($spec, $context->guestToken);
         $instance = $context->instance;
         $labels = $this->labels($spec, $instance);
+        $specCmName = $this->specStore->configMapName($spec, $instance);
+        $previous = $this->specStore->load($kubectl, $namespace, $specCmName);
+        /** @var list<array{kind: string, name: string, namespace: string}> $previousRefs */
+        $previousRefs = is_array($previous['meta']['appliedResources'] ?? null)
+            ? $previous['meta']['appliedResources']
+            : [];
 
         // Before anything is created: a host another app or project serves stops the install.
         $this->hostClaims->assertFree($kubectl, $spec, $instance, [
@@ -68,6 +75,12 @@ final class AppLifecycleManager
 
         // Before creating a Namespace: check capability dependencies (ADR 0054).
         $this->checkAppDependencies($kubectl, $spec, $oidcCredentials, $progress);
+
+        // Critical platform packages verify existing workloads are healthy before mutating on an update (ADR 0048 Decision 3).
+        if ($verifyPlatformHealth && $previous !== null && $spec->isPlatformPackage()) {
+            $progress('Verifying platform component health before updating...');
+            $this->assertPlatformWorkloadsHealthy($kubectl, $spec, $previousRefs);
+        }
 
         $kubectl->apply(json_encode([
             'apiVersion' => 'v1',
@@ -116,13 +129,6 @@ final class AppLifecycleManager
             }
         }
 
-        $specCmName = $this->specStore->configMapName($spec, $instance);
-        $previous = $this->specStore->load($kubectl, $namespace, $specCmName);
-        /** @var list<array{kind: string, name: string, namespace: string}> $previousRefs */
-        $previousRefs = is_array($previous['meta']['appliedResources'] ?? null)
-            ? $previous['meta']['appliedResources']
-            : [];
-
         $effectiveContext = new RenderContext(
             host: $context->host,
             instance: $context->instance,
@@ -167,6 +173,10 @@ final class AppLifecycleManager
         }
 
         $appliedRefs = $rendered->appliedResourceRefs($namespace);
+        if ($verifyPlatformHealth && $spec->isPlatformPackage()) {
+            $progress('Verifying platform component rollout health...');
+            $this->verifyPlatformRollouts($kubectl, $spec, $appliedRefs);
+        }
         $prunedRefs = $previousRefs !== []
             ? $this->specStore->diffPrunableResources($previousRefs, $appliedRefs)
             : [];
@@ -236,12 +246,20 @@ final class AppLifecycleManager
             ? $loaded['meta']['bindings']
             : [];
 
+        $hasSibling = null;
         $toDelete = [];
         foreach ($appliedRefs as $ref) {
             $kind = $ref['kind'];
             $isData = in_array($kind, AppSpecStore::PROTECTED_KINDS, true);
             if ($keepData && $isData) {
                 continue;
+            }
+            if ($kind === 'ClusterRole' && ($instance === '' || ! str_ends_with($ref['name'], "-{$instance}"))) {
+                $hasSibling ??= collect(ToolRegistry::on($kubectl)->entriesBySlug($slug))
+                    ->contains(fn (array $entry): bool => (string) ($entry['instance'] ?? '') !== $instance);
+                if ($hasSibling) {
+                    continue;
+                }
             }
             $toDelete[] = new ResourceRef($kind, $ref['name'], $ref['namespace']);
 
@@ -687,6 +705,52 @@ final class AppLifecycleManager
         }
 
         return $clean;
+    }
+
+    /**
+     * Ensure existing workloads for a critical platform package are healthy before updating.
+     *
+     * @param  list<array{kind: string, name: string, namespace: string}>  $previousRefs
+     */
+    private function assertPlatformWorkloadsHealthy(Kubectl $kubectl, AppSpec $spec, array $previousRefs): void
+    {
+        foreach ($previousRefs as $ref) {
+            $kind = $ref['kind'];
+            if (! in_array($kind, ['Deployment', 'StatefulSet'], true)) {
+                continue;
+            }
+
+            $obj = $kubectl->get(new ResourceRef($kind, $ref['name'], $ref['namespace']));
+            if ($obj === null) {
+                continue;
+            }
+
+            $desired = (int) ($obj['spec']['replicas'] ?? 1);
+            $ready = (int) ($obj['status']['readyReplicas'] ?? 0);
+            if ($desired > 0 && $ready < $desired) {
+                throw new RuntimeException("Refusing to update critical platform package '{$spec->slug}': {$kind}/{$ref['name']} is unhealthy ({$ready}/{$desired} ready). Fix or heal it before updating.");
+            }
+        }
+    }
+
+    /**
+     * Confirm every workload applied for a critical platform package finishes rolling out cleanly.
+     *
+     * @param  list<array{kind: string, name: string, namespace: string}>  $appliedRefs
+     */
+    private function verifyPlatformRollouts(Kubectl $kubectl, AppSpec $spec, array $appliedRefs): void
+    {
+        foreach ($appliedRefs as $ref) {
+            $kind = $ref['kind'];
+            if (! in_array($kind, ['Deployment', 'StatefulSet'], true)) {
+                continue;
+            }
+
+            $status = $kubectl->rolloutStatus($ref['namespace'], $ref['name'], kind: strtolower($kind));
+            if (! $status->ok) {
+                throw new RuntimeException("Critical platform package '{$spec->slug}' failed health check for {$kind}/{$ref['name']}: {$status->error}");
+            }
+        }
     }
 
     /** Restart every component of the app, so a worker picks up new wiring as well as the web pod. */

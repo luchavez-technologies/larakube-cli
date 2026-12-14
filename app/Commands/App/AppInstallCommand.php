@@ -100,13 +100,15 @@ class AppInstallCommand extends Command
         }
 
         $host = trim((string) ($this->option('domain') ?: ($inputs['host'] ?? '')));
-        if ($host === '') {
+        if ($host === '' && $spec->hosts !== []) {
             $prefix = (string) ($spec->hosts[0]['prefix'] ?? $spec->slug);
             $host = $env === 'local' ? "{$prefix}.dev.test" : $this->promptOrFailHost($prefix);
         }
 
         $instanceOption = trim((string) ($this->option('instance') ?? ''));
-        $instance = $instanceOption !== '' ? $instanceOption : AppSpec::instanceSlugFromHost($host);
+        $instance = $instanceOption !== ''
+            ? $instanceOption
+            : ($host !== '' ? AppSpec::instanceSlugFromHost($host) : $spec->slug);
 
         [$clusterType, $cloudProvider] = $this->resolveClusterTopology($env, $spec);
 
@@ -160,7 +162,8 @@ class AppInstallCommand extends Command
             return 0;
         }
 
-        $this->laraKubeInfo("Installed {$spec->name} v{$spec->version} at https://{$host} ({$summary['namespace']}).");
+        $where = $host !== '' ? "at https://{$host} ({$summary['namespace']})" : "({$summary['namespace']})";
+        $this->laraKubeInfo("Installed {$spec->name} v{$spec->version} {$where}.");
 
         return 0;
     }
