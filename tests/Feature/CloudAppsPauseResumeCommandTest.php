@@ -47,7 +47,7 @@ test('cloud:apps:pause scales the app to zero via tool:pause and emits json', fu
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
+        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'namespace' => 'larakube-shared',
     ]]);
 
     $calls = [];
@@ -87,7 +87,7 @@ test('cloud:apps:resume restores the app via tool:resume and emits json', functi
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com',
+        'tool' => 'stalwart', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'namespace' => 'larakube-shared',
     ]]);
 
     $calls = [];
@@ -128,7 +128,7 @@ test('cloud:apps:pause returns failure json when the tool is not registered', fu
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $kubeconfig = makeCloudToggleKubeconfig($directory);
     FakeToolRegistry::install([[
-        'tool' => 'stalwart', 'instance' => 'other-example-com', 'host' => 'other.example.com',
+        'tool' => 'stalwart', 'instance' => 'other-example-com', 'host' => 'other.example.com', 'namespace' => 'larakube-shared',
     ]]);
 
     Process::preventStrayProcesses();

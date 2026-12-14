@@ -8,6 +8,7 @@ use App\Traits\InteractsWithChat;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMatrixApi;
 use App\Traits\LaraKubeOutput;
+use App\Traits\ResolvesEnvironmentContext;
 use Illuminate\Support\Str;
 
 use function Laravel\Prompts\text;
@@ -24,7 +25,7 @@ use LaravelZero\Framework\Commands\Command;
  */
 class ChatUserCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMatrixApi, LaraKubeOutput;
+    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMatrixApi, LaraKubeOutput, ResolvesEnvironmentContext;
 
     protected $signature = 'chat:user
         {environment=local : Environment whose chat server to target}
@@ -52,16 +53,17 @@ class ChatUserCommand extends Command
         }
 
         $kubectl = Kubectl::forContext($context)->prefix();
-        $ns = $this->chatNamespace();
+        $chat = $this->installedChat($kubectl);
 
-        if (! $this->isChatInstalled($kubectl, $ns)) {
-            $this->laraKubeError('Chat is not installed. Run `larakube tool:init --tool=matrix` first.');
+        if ($chat === null) {
+            $this->laraKubeError('Chat is not installed. Install Matrix from LaraKube Cloud first.');
 
             return 1;
         }
 
-        $host = $this->resolveChatHostReadOnly($env, $config);
-        if ($host === null) {
+        $ns = $chat->namespace();
+        $host = $chat->host();
+        if ($host === '') {
             $this->laraKubeError("No host is configured for Chat in '{$env}'.");
 
             return 1;
@@ -69,7 +71,7 @@ class ChatUserCommand extends Command
 
         $adminToken = $this->matrixAdminToken($kubectl, $ns, $host);
         if ($adminToken === null) {
-            $this->laraKubeError('Could not reach Matrix\'s automation credentials — check the Synapse credentials Secret has a registration-secret (re-run `larakube tool:init --tool=matrix` if needed).');
+            $this->laraKubeError('Could not reach Matrix\'s automation credentials — check the Synapse credentials Secret has a registration-secret.');
 
             return 1;
         }

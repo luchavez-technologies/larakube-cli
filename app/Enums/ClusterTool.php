@@ -3,7 +3,6 @@
 namespace App\Enums;
 
 use App\Contracts\ClusterToolVendor;
-use App\Contracts\ConfiguresViaConfigFile;
 use App\Contracts\HasClusterSecretDbKey;
 use App\Contracts\HasCommonsBuckets;
 use App\Contracts\HasCommonsDatabases;
@@ -26,13 +25,8 @@ use App\Data\ToolSetting;
 use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
-use App\Vendors\DnsTool;
-use App\Vendors\MailTool;
-use App\Vendors\MeetTool;
-use App\Vendors\MonitorTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
-use App\Vendors\VpnTool;
 use LogicException;
 
 enum ClusterTool: string implements HasWorkloadComponents
@@ -63,14 +57,8 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::MATRIX => ChatTool::MATRIX,
-            self::STALWART => new MailTool,
             self::OPENBAO => new SecretTool,
             self::ZITADEL => new SsoTool,
-            self::GRAFANA => new MonitorTool,
-            self::LIVEKIT => new MeetTool,
-            self::EXTERNAL_DNS => new DnsTool,
-            self::NETBIRD => new VpnTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
         };
     }
@@ -78,15 +66,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function getLabel(): string
     {
         return match ($this) {
-            self::MATRIX => 'Matrix (Synapse + Element)',
-            self::LIVEKIT => 'LiveKit (WebRTC Meetings)',
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
-            self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
-            self::GRAFANA => 'Grafana (Metrics & Dashboards)',
-            self::STALWART => 'Stalwart (All-in-One Mail Server)',
-            self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
-
         };
     }
 
@@ -102,14 +83,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function icon(): string
     {
         return match ($this) {
-            self::MATRIX => '💬',
-            self::LIVEKIT => '🎥',
             self::OPENBAO => '🔒',
-            self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
-            self::GRAFANA => '📡',
-            self::STALWART => '✉️',
-            self::EXTERNAL_DNS => '🌐',
         };
     }
 
@@ -122,14 +97,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function brandName(): string
     {
         return match ($this) {
-            self::MATRIX => 'Matrix',
-            self::LIVEKIT => 'LiveKit',
             self::OPENBAO => 'OpenBao',
-            self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
-            self::GRAFANA => 'Grafana',
-            self::STALWART => 'Stalwart',
-            self::EXTERNAL_DNS => 'ExternalDNS',
         };
     }
 
@@ -161,14 +130,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function service(): ?SharedClusterService
     {
         return match ($this) {
-            self::MATRIX => SharedClusterService::CHAT,
-            self::LIVEKIT => SharedClusterService::MEET,
             self::OPENBAO => SharedClusterService::SECRETS,
-            self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
-            self::GRAFANA => SharedClusterService::GRAFANA,
-            self::STALWART => SharedClusterService::MAIL,
-            self::EXTERNAL_DNS => null,
         };
     }
 
@@ -189,7 +152,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => 'larakube-secrets',
             self::ZITADEL => 'larakube-sso',
-            self::NETBIRD => 'larakube-vpn',
             default => 'larakube-shared',
         };
     }
@@ -431,10 +393,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function engines(): array
     {
-        return match ($this) {
-            self::MATRIX => ['matrix' => 'Matrix (Synapse + Element)'],
-            default => [],
-        };
+        return [];
     }
 
     /** The default engine slug, or null for single-implementation tools. */
@@ -474,8 +433,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsNoPlex(): bool
     {
         return match ($this) {
-            self::MATRIX, self::ZITADEL,
-            self::GRAFANA, self::NETBIRD => true,
+            self::ZITADEL => true,
             default => false,
         };
     }
@@ -527,14 +485,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function legacyCategoryPrefix(): ?string
     {
         return match ($this) {
-            self::MATRIX => 'chat',
-            self::LIVEKIT => 'meet',
             self::OPENBAO => 'secrets',
-            self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
-            self::GRAFANA => 'monitor',
-            self::STALWART => 'mail',
-            self::EXTERNAL_DNS => 'dns',
         };
     }
 
@@ -557,14 +509,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function tagline(): string
     {
         return match ($this->canonicalTool()) {
-            self::MATRIX => 'Decentralized Team Chat',
-            self::LIVEKIT => 'WebRTC Video Meetings',
             self::OPENBAO => 'Secrets Vault & Encryption',
-            self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
-            self::GRAFANA => 'Metrics & Observability Dashboards',
-            self::STALWART => 'All-in-One Mail Server',
-            self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
         };
     }
@@ -577,13 +523,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function stack(): array
     {
-        return match ($this->canonicalTool()) {
-            self::GRAFANA => ['Grafana', 'Prometheus', 'Loki'],
-            self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
-            self::MATRIX => ['Synapse', 'Element Web', 'MAS Auth', 'Coturn', 'Admin'],
-            self::LIVEKIT => ['LiveKit Server', 'JWT Auth'],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -594,14 +534,8 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function categories(): array
     {
         return match ($this->canonicalTool()) {
-            self::MATRIX => [ToolCategory::COMMUNICATION],
-            self::LIVEKIT => [ToolCategory::COMMUNICATION],
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
-            self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
-            self::GRAFANA => [ToolCategory::OBSERVABILITY, ToolCategory::DEVOPS],
-            self::STALWART => [ToolCategory::COMMUNICATION, ToolCategory::DEVOPS],
-            self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
         };
     }
@@ -624,27 +558,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         }
 
         return match ($this) {
-            self::STALWART => [
-                'databases' => ['sqlite', 'postgresql', 'mysql', 'mariadb'],
-                'cache' => ['redis'],
-                'storage' => ['s3'],
-                'auth' => ['oidc'],
-                'mail' => [],
-            ],
-            self::MATRIX => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::LIVEKIT => [
-                'databases' => [],
-                'cache' => ['redis'],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => [],
-            ],
             // Commons Postgres credentials live in OpenBao, so it must never depend on Commons itself.
             self::OPENBAO => [
                 'databases' => [],
@@ -659,27 +572,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => [],
                 'auth' => [],
                 'mail' => ['smtp'],
-            ],
-            self::GRAFANA => [
-                'databases' => ['sqlite', 'postgresql', 'mysql'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => ['smtp'],
-            ],
-            self::NETBIRD => [
-                'databases' => ['sqlite', 'postgresql'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => [],
-            ],
-            self::EXTERNAL_DNS => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => [],
-                'auth' => [],
-                'mail' => [],
             ],
         };
     }
@@ -870,14 +762,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'openbao-operator' => 'Read-only on production secrets and static database roles',
                 'openbao-auditor' => 'Read-only on audit logs and secret metadata (no values)',
             ],
-            self::GRAFANA => [
-                'grafana-admin' => 'Full Grafana admin — manage users, datasources, plugins',
-                'grafana-editor' => 'Can create/edit dashboards and alerts',
-                'grafana-user' => 'Can log in to Grafana (Viewer role)',
-            ],
-            // VPN grants private NETWORK access (reach cluster-internal-only
-            // services), not just a web login, so it is always gated.
-            self::NETBIRD => ['vpn-user' => 'Can join the VPN via SSO'],
             default => [],
         };
     }
@@ -979,10 +863,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsMultipleInstances(): bool
     {
         return match ($this) {
-            self::MATRIX, self::LIVEKIT,
-            self::STALWART, self::ZITADEL, self::OPENBAO,
-            self::GRAFANA, self::NETBIRD,
-            self::EXTERNAL_DNS => false,
+            self::ZITADEL, self::OPENBAO => false,
             default => true,
         };
     }
@@ -993,8 +874,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function requiresAdminEmail(?string $engine = null): bool
     {
         return match ($this->canonicalTool($engine)) {
-            self::ZITADEL,
-            self::STALWART => true,
+            self::ZITADEL => true,
             default => false,
         };
     }
@@ -1025,25 +905,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             default => false,
         };
-    }
-
-    /**
-     * True when this tool (for this engine) is configured by a mounted config
-     * FILE and ignores environment variables entirely — so the `kubectl set env`
-     * path that mail:wire and sso:wire use cannot reach it.
-     *
-     * Synapse is the case: everything lives in homeserver.yaml (`oidc_providers`,
-     * `email`), the container declares no env block, and the mounted ConfigMap
-     * has no variable substitution. Wiring it via env rolls the pod and reports
-     * success while changing nothing — the worst possible outcome, because it
-     * looks configured.
-     *
-     * Until the ConfigMap path is built (plans/active/matrix-configmap-wiring.md)
-     * both wire commands refuse rather than pretend.
-     */
-    public function configuresViaConfigFile(?string $engine = null): bool
-    {
-        return $this->vendor($engine) instanceof ConfiguresViaConfigFile;
     }
 
     /**
@@ -1112,12 +973,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function oidcPostLogoutRedirectUris(string $toolHost): array
     {
-        return match ($this) {
-            // Fixed NetBird dashboard-frontend path (IdentityProviderModal.tsx),
-            // not derived from redirect_path.
-            self::NETBIRD => ["https://{$toolHost}/oauth2/logout/callback"],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -1300,13 +1156,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::GRAFANA,
-            self::LIVEKIT, self::NETBIRD,
-            self::MATRIX, self::STALWART,
-            self::OPENBAO, self::ZITADEL,
-            // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
-            // {component}-{instance}, so listing it changes no name.
-            self::EXTERNAL_DNS => ResourceNaming::CANONICAL,
+            self::OPENBAO, self::ZITADEL => ResourceNaming::CANONICAL,
             default => ResourceNaming::INSTANCE_SUFFIXED,
         };
     }
@@ -1525,12 +1375,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     }
 
     // Canonical Individual Tool Cases
-    case MATRIX = 'matrix';
-    case LIVEKIT = 'livekit';
     case OPENBAO = 'openbao';
-    case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
-    case GRAFANA = 'grafana';
-    case STALWART = 'stalwart';
-    case EXTERNAL_DNS = 'external-dns';
 }

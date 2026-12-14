@@ -9,7 +9,6 @@ use App\Contracts\HasOidcWiring;
 use App\Contracts\HasRotatableDatabasePassword;
 use App\Contracts\HasSmtpWiring;
 use App\Contracts\UsesForwardAuth;
-use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\ClusterToolComponentRole;
 use App\Services\Kubectl;
@@ -317,7 +316,9 @@ class ToolListCommand extends Command
                 $r['vpn'] = $hasVpn
                     ? ($this->resourceExists($kubectl, 'middleware', $ns, $dataSpec->tokenName('vpn-only', $inst)) ? 'mesh' : 'public')
                     : 'N/A';
-                $r['meet'] = 'N/A';
+                $r['meet'] = $dataSpec->provides('chat') !== null
+                    ? ($this->resourceExists($kubectl, 'secret', $ns, $dataSpec->tokenName('meet', $inst)) ? 'wired' : 'unwired')
+                    : 'N/A';
                 $r['db_role'] = null;
                 unset($r['vendor'], $r['spec']);
 
@@ -419,16 +420,7 @@ class ToolListCommand extends Command
             }
 
             // 6. Meet (LiveKit SFU)
-            if ($toolEnum !== ClusterTool::MATRIX) {
-                $r['meet'] = 'N/A';
-            } elseif (! $installed) {
-                $r['meet'] = '—';
-            } else {
-                $names = $instance !== '' ? ToolInstance::forInstance($toolEnum, $instance) : ToolInstance::first($kubectl, $toolEnum);
-                $meetSecret = $names !== null ? $names->name('meet', 'synapse') : 'synapse-meet';
-                $wired = $this->resourceExists($kubectl, 'secret', $ns, $meetSecret);
-                $r['meet'] = $wired ? 'wired' : 'unwired';
-            }
+            $r['meet'] = 'N/A';
 
             unset($r['vendor']);
         }

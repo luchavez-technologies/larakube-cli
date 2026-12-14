@@ -50,7 +50,7 @@ class MailStatusCommand extends Command
             $this->renderHeader();
         }
 
-        $env = $this->resolveToolEnvironment(ClusterTool::STALWART);
+        $env = $this->resolveToolEnvironment('Stalwart');
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
         $mailNs = $this->mailNamespace();

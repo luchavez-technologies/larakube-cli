@@ -4,8 +4,7 @@ use App\Enums\SharedClusterService;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\View;
 
-// SharedClusterService::templatePayload() for MEET shells out to a live
-// `kubectl get deployment` to detect the Matrix bridge. Fake Process so these
+// SharedClusterService::presenceProbe() shells out to kubectl on some paths. Fake Process so these
 // tests never touch the real cluster — otherwise, when the current
 // kube-context points at a remote cluster, the call blocks and the run
 // appears to hang on the *previous* test file (alphabetically ServicesManifestTest).
@@ -36,10 +35,8 @@ test('every shared service renders its manifest with the resolved host', functio
 test('hostFor combines the host prefix with the given cluster domain', function (): void {
     expect(SharedClusterService::MAILPIT->hostFor('localhost'))->toBe('mailpit.localhost')
         ->and(SharedClusterService::CONSOLE->hostFor('kube'))->toBe('console.kube')
-        ->and(SharedClusterService::GRAFANA->hostFor('example.com'))->toBe('grafana.example.com')
-        ->and(SharedClusterService::VPN->hostFor('example.com'))->toBe('vpn.example.com')
+        ->and(SharedClusterService::SSO->hostFor('example.com'))->toBe('sso.example.com')
         ->and(SharedClusterService::SECRETS->hostFor('example.com'))->toBe('secrets.example.com')
-        ->and(SharedClusterService::GRAFANA->hostFor('example.com'))->toBe('grafana.example.com')
         // TRAEFIK_DASHBOARD's value is the manifest name, its host label is "traefik".
         ->and(SharedClusterService::TRAEFIK_DASHBOARD->hostFor('localhost'))->toBe('traefik.localhost');
 });
@@ -48,30 +45,24 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     // The only prefix-derivation convention this codebase already has
     // (ConfigData::getSharedServiceHost()'s web-host fallback,
     // ToolAliasCommand's resource-name suffix) is dash-joined — mirrored
-    // here so a second grafana instance gets a host, not a collision.
+    // here so a second chat instance gets a host, not a collision.
     // 'main' is no longer a recognized sentinel — it's just another instance
     // name now, suffixed like any other.
-    expect(SharedClusterService::GRAFANA->hostFor('example.com', 'blog'))->toBe('grafana-blog.example.com')
-        ->and(SharedClusterService::GRAFANA->hostFor('example.com', 'main'))->toBe('grafana-main.example.com')
-        ->and(SharedClusterService::GRAFANA->hostFor('example.com', null))->toBe('grafana.example.com')
-        ->and(SharedClusterService::GRAFANA->hostFor('example.com', ''))->toBe('grafana.example.com');
+    expect(SharedClusterService::SSO->hostFor('example.com', 'blog'))->toBe('sso-blog.example.com')
+        ->and(SharedClusterService::SSO->hostFor('example.com', 'main'))->toBe('sso-main.example.com')
+        ->and(SharedClusterService::SSO->hostFor('example.com', null))->toBe('sso.example.com')
+        ->and(SharedClusterService::SSO->hostFor('example.com', ''))->toBe('sso.example.com');
 
     // Already-prefixed-for-this-instance input is used verbatim, same as the
     // existing no-instance double-prefixing guard.
-    expect(SharedClusterService::GRAFANA->hostFor('grafana-blog.example.com', 'blog'))->toBe('grafana-blog.example.com');
+    expect(SharedClusterService::SSO->hostFor('sso-blog.example.com', 'blog'))->toBe('sso-blog.example.com');
 });
 
-test('only Grafana, NetBird VPN, OpenBao, grafana, Mail, Chat, SSO, Notes, Record, and Startup OS tools target non-local environments; the rest are local-only', function (): void {
+test('only OpenBao and SSO target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
-            SharedClusterService::GRAFANA,
-            SharedClusterService::VPN,
             SharedClusterService::SECRETS,
-            SharedClusterService::GRAFANA,
-            SharedClusterService::MAIL,
-            SharedClusterService::CHAT,
             SharedClusterService::SSO,
-            SharedClusterService::MEET,
         ]);
 
         expect($service->isLocalOnly())->toBe($localOnly)

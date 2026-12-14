@@ -30,13 +30,13 @@ function toolOutdatedWorkload(string $tool, string $instance, array $annotations
 test('tool:outdated tells current, outdated and never-stamped instances apart', function (): void {
     Process::fake(toolOutdatedFakes(
         [
-            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
-            ['tool' => 'livekit', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'openbao', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
             ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ],
         [
-            toolOutdatedWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)], 'grafana/grafana:10.4.2'),
-            toolOutdatedWorkload('livekit', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
+            toolOutdatedWorkload('zitadel', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)], 'ghcr.io/zitadel/zitadel:v2.0.0'),
+            toolOutdatedWorkload('openbao', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
             // Zitadel still carries no stamp: installed before revisions existed.
             toolOutdatedWorkload('zitadel', 'notes-example-com'),
         ],
@@ -45,16 +45,16 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
     expect(Artisan::call('tool:outdated --context=test --json'))->toBe(0);
 
     $decoded = json_decode(Artisan::output(), true);
-    $rows = collect($decoded)->keyBy('tool');
+    $rows = collect($decoded)->keyBy('instance');
 
-    expect($rows['grafana']['status'])->toBe('current')
-        ->and($rows['grafana']['images'])->toBe(['grafana/grafana:10.4.2'])
-        ->and($rows['livekit']['status'])->toBe('outdated')
-        ->and($rows['livekit']['installedRevision'])->toBe('aaaaaaaaaaaa')
-        ->and($rows['livekit']['installOptions'])->toBe(['vpn-only' => true])
-        ->and($rows['zitadel']['status'])->toBe('unstamped')
+    expect($rows['jobs-example-com']['status'])->toBe('current')
+        ->and($rows['jobs-example-com']['images'])->toBe(['ghcr.io/zitadel/zitadel:v2.0.0'])
+        ->and($rows['design-example-com']['status'])->toBe('outdated')
+        ->and($rows['design-example-com']['installedRevision'])->toBe('aaaaaaaaaaaa')
+        ->and($rows['design-example-com']['installOptions'])->toBe(['vpn-only' => true])
+        ->and($rows['notes-example-com']['status'])->toBe('unstamped')
         // Worst first, so the table leads with what needs attention.
-        ->and(array_column($decoded, 'tool'))->toBe(['zitadel', 'livekit', 'grafana']);
+        ->and(array_column($decoded, 'instance'))->toBe(['notes-example-com', 'design-example-com', 'jobs-example-com']);
 });
 
 test('tool:outdated points at tool:update for the same cluster when anything is behind', function (): void {
@@ -68,10 +68,10 @@ test('tool:outdated points at tool:update for the same cluster when anything is 
 test('a workload missing its stamp makes the whole instance count as unstamped', function (): void {
     // What a half-finished update looks like: one component re-applied, one not.
     Process::fake(toolOutdatedFakes(
-        [['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com']],
+        [['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com']],
         [
-            toolOutdatedWorkload('matrix', 'chat-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::MATRIX)]),
-            toolOutdatedWorkload('matrix', 'chat-example-com'),
+            toolOutdatedWorkload('zitadel', 'sso-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)]),
+            toolOutdatedWorkload('zitadel', 'sso-example-com'),
         ],
     ));
 
@@ -83,17 +83,17 @@ test('tool:outdated lists every container with its running image, main one first
     $workload = fn (string $name, ?string $component, array $containers): array => [
         'metadata' => [
             'name' => $name,
-            'labels' => array_filter([Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'grafana', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => $component]),
+            'labels' => array_filter([Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'openbao', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => $component]),
             'annotations' => [],
         ],
         'spec' => ['template' => ['spec' => ['containers' => $containers]]],
     ];
 
     Process::fake(toolOutdatedFakes(
-        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [['tool' => 'openbao', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
         [
             $workload('zz-sidecar-jobs-example-com', 'sidecar', [['name' => 'helper', 'image' => 'busybox:1.36']]),
-            $workload(App\Data\ToolInstance::forInstance(ClusterTool::GRAFANA, 'jobs-example-com')->deployment(), 'grafana', [['name' => 'grafana', 'image' => 'grafana/grafana:10.4.1']]),
+            $workload(App\Data\ToolInstance::forInstance(ClusterTool::OPENBAO, 'jobs-example-com')->deployment(), 'openbao', [['name' => 'openbao', 'image' => 'openbao/openbao:2.0.0']]),
         ],
     ));
 
@@ -102,39 +102,39 @@ test('tool:outdated lists every container with its running image, main one first
     $containers = json_decode(Artisan::output(), true)[0]['containers'];
 
     expect($containers[0])->toBe([
-        'component' => 'grafana',
-        'container' => 'grafana',
-        'running' => 'grafana/grafana:10.4.1',
-        'available' => ClusterTool::GRAFANA->vendor()->image('grafana'),
+        'component' => 'openbao',
+        'container' => 'openbao',
+        'running' => 'openbao/openbao:2.0.0',
+        'available' => ClusterTool::OPENBAO->vendor()->image('openbao'),
         'primary' => true,
         'digests' => [],
     ])
         ->and($containers[1]['running'])->toBe('busybox:1.36')
         ->and($containers[1]['primary'])->toBeFalse()
-        // Nothing in grafana's pins mentions busybox: unknown, not "unchanged".
+        // Nothing in openbao's pins mentions busybox: unknown, not "unchanged".
         ->and($containers[1]['available'])->toBeNull();
 });
 
 test('each container carries the digest its pods actually pulled, matched through the workload\'s selector', function (): void {
-    $deployment = App\Data\ToolInstance::forInstance(ClusterTool::GRAFANA, 'jobs-example-com')->deployment();
+    $deployment = App\Data\ToolInstance::forInstance(ClusterTool::OPENBAO, 'jobs-example-com')->deployment();
     $digest = fn (string $c): string => 'sha256:'.str_repeat($c, 64);
     $pod = fn (string $app, string $imageId): array => [
-        'metadata' => ['namespace' => 'larakube-shared', 'labels' => ['app' => $app, 'pod-template-hash' => 'x']],
-        'status' => ['containerStatuses' => [['name' => 'grafana', 'imageID' => "grafana/grafana@{$imageId}"]]],
+        'metadata' => ['namespace' => 'larakube-secrets', 'labels' => ['app' => $app, 'pod-template-hash' => 'x']],
+        'status' => ['containerStatuses' => [['name' => 'openbao', 'imageID' => "ghcr.io/openbao/openbao@{$imageId}"]]],
     ];
 
     Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']]))),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([['tool' => 'openbao', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']]))),
         '*get deployment,statefulset,daemonset -A*' => Process::result(output: json_encode(['items' => [[
             'metadata' => [
                 'name' => $deployment,
-                'namespace' => 'larakube-shared',
-                'labels' => [Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'grafana', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => 'grafana'],
+                'namespace' => 'larakube-secrets',
+                'labels' => [Labels::MANAGED_BY => 'larakube', Labels::TOOL => 'openbao', Labels::INSTANCE => 'jobs-example-com', Labels::COMPONENT => 'openbao'],
                 'annotations' => [],
             ],
             'spec' => [
                 'selector' => ['matchLabels' => ['app' => $deployment]],
-                'template' => ['spec' => ['containers' => [['name' => 'grafana', 'image' => 'grafana/grafana:10.4.2']]]],
+                'template' => ['spec' => ['containers' => [['name' => 'openbao', 'image' => 'ghcr.io/openbao/openbao:2.1.0']]]],
             ],
         ]]])),
         '*get pods -A*' => Process::result(output: json_encode(['items' => [

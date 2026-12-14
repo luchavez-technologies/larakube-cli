@@ -45,13 +45,39 @@ test('mail:wire --tool=zitadel configures Zitadel SMTP via API', function (): vo
 });
 
 test('mail:wire --domain targets that host\'s instance, even pasted as a URL', function (): void {
+    $specYaml = <<<'YAML'
+schema: 1
+name: Grafana
+slug: grafana
+version: 10.4.2
+category: monitoring
+description: Metrics
+namespace: larakube-shared
+images:
+  grafana:
+    repository: grafana/grafana
+    tag: 10.4.2
+components:
+  - name: grafana
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+wiring:
+  smtp:
+    mode: env
+    vars:
+      host_port: GF_SMTP_HOST
+      user: GF_SMTP_USER
+manifests:
+  - file: manifests/grafana.yaml
+YAML;
+
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
             ssoRegistryRow(),
-            ['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-notes-example-com'],
         ]))),
+        '*get configmap/grafana-app-spec-notes-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $specYaml]])),
         '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@example.com')),
-        '*get deployment grafana-notes-example-com*' => Process::result(output: 'grafana-notes-example-com   1/1   1   1   1d'),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
         '*' => Process::result(output: ''),
@@ -60,8 +86,8 @@ test('mail:wire --domain targets that host\'s instance, even pasted as a URL', f
     $this->artisan('mail:wire local --tool=grafana --domain=https://Notes.Example.com/')
         ->expectsOutputToContain('Wired to Stalwart');
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/grafana-notes-example-com')
-        && str_contains($process->command, 'secret/grafana-smtp-notes-example-com'));
+    Process::assertRan(fn ($process) => ($secret = appliedSecret($process)) !== null
+        && $secret['name'] === 'grafana-smtp-notes-example-com');
 });
 
 function mailWireRegistryFakes(array $rows): array
@@ -71,24 +97,24 @@ function mailWireRegistryFakes(array $rows): array
         '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@example.com')),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
-        '*get deployment notes-*' => Process::result(output: '', exitCode: 1),
+        '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(output: ''),
     ];
 }
 
 test('mail:wire --domain for a host with no instance names the hosts that have one', function (): void {
     Process::fake(mailWireRegistryFakes([
-        ['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+        ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'],
     ]));
 
-    $this->artisan('mail:wire production --tool=grafana --domain=typo.example.com')
+    $this->artisan('mail:wire production --tool=zitadel --domain=typo.example.com')
         ->expectsOutputToContain('has no instance at typo.example.com')
-        ->expectsOutputToContain('notes.example.com');
+        ->expectsOutputToContain('sso.example.com');
 });
 
 test('mail:wire for a tool with no instance at all says how to install it', function (): void {
     Process::fake(mailWireRegistryFakes([]));
 
-    $this->artisan('mail:wire production --tool=grafana --domain=notes.example.com')
-        ->expectsOutputToContain('is not installed. Run `larakube tool:init production --tool=grafana` first.');
+    $this->artisan('mail:wire production --tool=zitadel --domain=sso.example.com')
+        ->expectsOutputToContain('is not installed. Run `larakube tool:init production --tool=zitadel` first.');
 });

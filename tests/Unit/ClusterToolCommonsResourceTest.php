@@ -3,13 +3,7 @@
 use App\Enums\ClusterTool;
 
 test('forCommonsResource resolves a tool from its Commons DB name', function (): void {
-    expect(ClusterTool::forCommonsResource('grafana'))->toBe(ClusterTool::GRAFANA)
-        ->and(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
-});
-
-test('forCommonsResource resolves a tool from its Commons bucket name', function (): void {
-    expect(ClusterTool::forCommonsResource('stalwart-storage'))->toBe(ClusterTool::STALWART)
-        ->and(ClusterTool::forCommonsResource('stalwart'))->toBe(ClusterTool::STALWART);
+    expect(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
 });
 
 test('forCommonsResource returns null for a genuine Application Tenant', function (): void {
@@ -17,11 +11,10 @@ test('forCommonsResource returns null for a genuine Application Tenant', functio
         ->and(ClusterTool::forCommonsResource('demo-production'))->toBeNull();
 });
 
-test('resolveCommonsResource names the tool and the instance an instanced tenant or bucket belongs to', function (): void {
+test('resolveCommonsResource names the tool and the instance an instanced tenant belongs to', function (): void {
     $cases = [
-        'stalwart_docs_example_com' => [ClusterTool::STALWART, 'docs-example-com'],
-        'stalwart-storage-send-luchtech-dev' => [ClusterTool::STALWART, 'send-luchtech-dev'],
-        'stalwart-storage-notes-luchtech-dev' => [ClusterTool::STALWART, 'notes-luchtech-dev'],
+        'zitadel_docs_example_com' => [ClusterTool::ZITADEL, 'docs-example-com'],
+        'zitadel_sso_luchtech_dev' => [ClusterTool::ZITADEL, 'sso-luchtech-dev'],
     ];
 
     foreach ($cases as $name => [$tool, $instance]) {

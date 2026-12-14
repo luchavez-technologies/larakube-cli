@@ -2,63 +2,59 @@
 
 namespace App\Traits;
 
-use App\Data\ToolInstance;
-use App\Enums\ClusterTool;
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
 
 use function Laravel\Prompts\select;
 
 /**
- * The `--tool=` resolution shared by meet:wire and meet:unwire. Split out of
- * InteractsWithMeet so that trait stays free of command context ($this->option,
- * prompts) and can be reused by the MEET case of LaravelFeature, which has
- * neither. (Written without the `::` form on purpose: EnumImportResolutionTest
- * scans raw source, comments included, and would read it as a missing import.)
+ * The `--tool=` resolution shared by `meet:wire` and `meet:unwire`, discovering
+ * deployed chat data apps (`provides: chat`) via `InstalledDataApps`.
  */
 trait ResolvesMeetWireTarget
 {
-    /**
-     * Resolve which tool to wire. Mirrors MailWireCommand::resolveTargets():
-     * honour --tool= when given, prompt from the installed set when not, and
-     * fail with the flag name rather than hanging when there is no TTY (CI,
-     * MCP, the `larakube` proxy). Deliberately no default on the flag — a
-     * silent assumption is wrong the moment a second tool becomes wireable.
-     */
-    protected function resolveMeetWireTarget(string $kubectl, string $verb): ?ClusterTool
+    protected function resolveMeetWireTarget(string $kubectl, string $verb): ?InstalledApp
     {
+        $domain = (string) ($this->option('domain') ?: '');
+        $candidates = app(InstalledDataApps::class)->providing($kubectl, 'chat', $domain !== '' ? $domain : null);
+        $cluster = Kubectl::fromPrefix($kubectl);
+
         $installed = array_values(array_filter(
-            ClusterTool::cases(),
-            fn (ClusterTool $t) => $t->hasMeetWire() && $this->isMeetWireTargetDeployed($kubectl, $t),
+            $candidates,
+            function (InstalledApp $app) use ($cluster): bool {
+                $spec = $app->appSpec();
+
+                return $spec !== null && $cluster->hasDeployment($app->namespace(), $spec->resourceStem($app->instance()));
+            },
         ));
 
-        $slug = $this->option('tool');
+        $slug = (string) ($this->option('tool') ?: '');
+        if ($slug !== '') {
+            foreach ($installed as $app) {
+                if ($app->slug() === $slug) {
+                    return $app;
+                }
+            }
 
-        if ($slug !== null && $slug !== '') {
-            $tool = ClusterTool::tryFrom($slug);
+            foreach ($candidates as $app) {
+                if ($app->slug() === $slug) {
+                    $this->laraKubeError("{$app->label()} is not installed on this cluster.");
 
-            if ($tool === null) {
-                $this->laraKubeError("'{$slug}' cannot be wired to Meet. Laravel apps use `larakube add meet` instead.");
+                    return null;
+                }
+            }
+
+            if ($slug === 'matrix') {
+                $this->laraKubeError('Matrix is not installed on this cluster.');
 
                 return null;
             }
 
-            if (! $tool->hasMeetWire()) {
-                $this->laraKubeError("'{$slug}' cannot be wired to Meet. Laravel apps use `larakube add meet` instead.");
+            $this->laraKubeError("'{$slug}' cannot be wired to Meet. Laravel apps use `larakube add meet` instead.");
 
-                return null;
-            }
-
-            $canonical = $tool->canonicalTool();
-            $matches = array_filter($installed, fn (ClusterTool $t) => $t === $tool || $t === $canonical);
-
-            if ($matches === []) {
-                $this->laraKubeError("{$tool->getLabel()} is not installed on this cluster.");
-
-                return null;
-            }
-
-            return $canonical;
+            return null;
         }
 
         if ($installed === []) {
@@ -68,31 +64,23 @@ trait ResolvesMeetWireTarget
         }
 
         $options = [];
-        foreach ($installed as $tool) {
-            $options[$tool->value] = $tool->getLabel();
+        $byKey = [];
+        foreach ($installed as $app) {
+            $key = $app->slug().'|'.$app->host();
+            $options[$key] = $app->host() !== '' ? "{$app->label()} ({$app->host()})" : $app->label();
+            $byKey[$key] = $app;
         }
 
         if ($this->cannotPrompt()) {
             throw new MissingFlagException('tool', "which tool to {$verb}", "larakube meet:{$verb} production --tool=…");
         }
 
-        return ClusterTool::from(select(
+        $picked = select(
             label: "Which tool would you like to {$verb} ".($verb === 'wire' ? 'to' : 'from').' Meet?',
             options: $options,
             scroll: count($options),
-        ));
-    }
+        );
 
-    /**
-     * Whether the tool's primary Deployment exists, under the name its
-     * registered instance gives it: a migrated tool's Deployment carries the
-     * instance, so the bare name matches nothing.
-     */
-    private function isMeetWireTargetDeployed(string $kubectl, ClusterTool $tool): bool
-    {
-        $instance = ToolInstance::first($kubectl, $tool);
-
-        return $instance !== null
-            && Kubectl::fromPrefix($kubectl)->hasDeployment($tool->namespace(), $instance->deployment());
+        return $byKey[$picked];
     }
 }

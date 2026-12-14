@@ -43,7 +43,8 @@ class CloudAppsRemoveCommand extends Command
         $result = ['success' => false, 'app' => $app, 'host' => null, 'error' => null];
 
         try {
-            $app !== 'plex' || throw new InvalidArgumentException('LaraKube Cloud cannot remove plex.');
+            ! in_array($app, ['plex', 'external-dns'], true)
+                || throw new InvalidArgumentException("LaraKube Cloud cannot remove {$app}.");
             $tool = ClusterTool::tryFrom($app);
             if ($tool === null) {
                 $this->removeDataApp($app, $result);
@@ -115,7 +116,7 @@ class CloudAppsRemoveCommand extends Command
         }
 
         $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
-        $arguments = ['environment' => 'production', '--app' => $app, '--context' => $context, '--force' => true, '--no-interaction' => true];
+        $arguments = ['environment' => 'production', '--app' => $app, '--context' => $context, '--force' => true, '--no-interaction' => true, '--skip-firewall' => true];
 
         $domain = strtolower(trim((string) $this->option('domain')));
         if ($domain !== '') {
@@ -124,6 +125,11 @@ class CloudAppsRemoveCommand extends Command
             }
             $arguments['--domain'] = $domain;
             $result['host'] = $domain;
+        }
+        $guestRaw = trim((string) ($this->option('guest') ?: ''));
+        $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
+        if ($guestToken !== null) {
+            $result['namespace'] = GuestSpace::namespace($guestToken);
         }
         if (! $this->option('purge')) {
             $arguments['--keep-data'] = true;

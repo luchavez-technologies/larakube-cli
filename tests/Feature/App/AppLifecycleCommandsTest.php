@@ -30,6 +30,7 @@ function makeLifecycleApp(array $opts = []): string
         ? "    public_client: true\n    extra_redirect_paths: [/silent-renew.html]\n    post_logout_redirect_paths: [/]\n"
         : '';
     $breaking = ($opts['breaking'] ?? false) ? "breaking: true\nupgrade_notes: Back up before upgrading to 2.0.\n" : '';
+    $appRequires = ($opts['appRequires'] ?? '') !== '' ? "  app:\n{$opts['appRequires']}\n" : '';
     $extraDeployment = ($opts['extraWorker'] ?? false)
         ? <<<'YAML'
 ---
@@ -89,7 +90,7 @@ secrets:
 requires:
   postgres:
     source: commons
-components:
+{$appRequires}components:
   - name: widget
     resources:
       requests:
@@ -677,4 +678,486 @@ test('sso:grant refuses an app role the package does not define', function (): v
     $this->artisan('sso:grant local --tool=widget --role=widget-admin --email=ops@example.com --no-interaction')
         ->assertExitCode(1)
         ->expectsOutputToContain("'widget-admin' isn't a role Widget defines");
+});
+
+test('hard requires.app refuses install before Namespace creation when no provider is installed', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp([
+        'appRequires' => "    - provides: oidc_provider\n      hard: true",
+    ]);
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('needs single sign-on (OIDC); install Zitadel first');
+
+    expect($fake->has(new ResourceRef('Namespace', 'larakube-widget', '')))->toBeFalse();
+});
+
+test('hard requires.app succeeds when Zitadel, a providing data app, or external OIDC is present', function (): void {
+    lifecycleCommonsFake();
+    ssoRegistered();
+    $fake = FakeKubectl::install();
+    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+    Saloon\Laravel\Facades\Saloon::fake([
+        App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-1']),
+        App\Http\Integrations\Zitadel\Requests\SearchProjectAppsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
+        App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest::class => Saloon\Http\Faking\MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csec-1']),
+    ]);
+    $appDir = makeLifecycleApp([
+        'appRequires' => "    - provides: oidc_provider\n      hard: true",
+    ]);
+
+    $zitadelFile = tempnam(sys_get_temp_dir(), 'zitadel-');
+    file_put_contents($zitadelFile, json_encode([
+        'inputs' => ['workspace_title' => 'Acme'],
+        'oidc' => ['provider' => 'zitadel'],
+    ]));
+    try {
+        $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --inputs-file={$zitadelFile} --allow-undigested --no-interaction")
+            ->assertExitCode(0);
+    } finally {
+        @unlink($zitadelFile);
+    }
+
+    // Also accepts external OIDC credentials without Zitadel in the registry.
+    FakeToolRegistry::install();
+    Illuminate\Support\Facades\Http::fake([
+        'https://idp.example.com/.well-known/openid-configuration' => Illuminate\Support\Facades\Http::response([
+            'authorization_endpoint' => 'https://idp.example.com/auth',
+            'token_endpoint' => 'https://idp.example.com/token',
+            'userinfo_endpoint' => 'https://idp.example.com/userinfo',
+        ]),
+    ]);
+    $inputsFile = tempnam(sys_get_temp_dir(), 'oidc-');
+    file_put_contents($inputsFile, json_encode([
+        'inputs' => ['workspace_title' => 'Acme'],
+        'oidc' => ['provider' => 'external', 'issuer_url' => 'https://idp.example.com', 'client_id' => 'ext-id', 'client_secret' => 'ext-sec'],
+    ]));
+    try {
+        $this->artisan("app:install local --path={$appDir} --domain=widget-ext.example.com --inputs-file={$inputsFile} --allow-undigested --no-interaction")
+            ->assertExitCode(0);
+    } finally {
+        @unlink($inputsFile);
+    }
+
+    // And accepts an installed data app that declares `provides.oidc_provider`.
+    $idpDir = TemporaryDirectory::make()->deleteWhenDestroyed()->path();
+    mkdir("{$idpDir}/manifests", 0755, true);
+    $idpYaml = <<<'YAML'
+schema: 1
+name: Custom IdP
+slug: custom-idp
+version: 1.0.0
+category: security
+description: Test OIDC provider
+images:
+  app:
+    repository: example/idp
+    tag: 1.0.0
+provides:
+  oidc_provider: {}
+components:
+  - name: custom-idp
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+manifests:
+  - file: manifests/shared.yaml
+YAML;
+    file_put_contents("{$idpDir}/app.yaml", $idpYaml);
+    file_put_contents("{$idpDir}/manifests/shared.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: idp\n  namespace: \${namespace}\ndata:\n  ok: \"1\"\n");
+    $this->artisan("app:install local --path={$idpDir} --domain=idp.example.com --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    expect(app(App\Apps\InstalledDataApps::class)->hasCapability('kubectl', 'oidc_provider'))->toBeTrue();
+});
+
+test('soft requires.app allows install when missing and emits a note', function (): void {
+    lifecycleCommonsFake();
+    FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp([
+        'appRequires' => "    - provides: jmap\n      hard: false",
+    ]);
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0)
+        ->expectsOutputToContain('works with mail (JMAP); install Stalwart to enable it');
+});
+
+test('app:install enforces cluster-type flag when ports exist on non-local env and preserves topology on update', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+
+    $tempDir = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dir = $tempDir->path();
+    mkdir("{$dir}/manifests", 0755, true);
+    file_put_contents("{$dir}/app.yaml", <<<'YAML'
+schema: 1
+name: Voice
+slug: voice
+version: 1.0.0
+category: communication
+description: Voice test app
+images:
+  app:
+    repository: example/voice
+    tag: 1.0.0
+components:
+  - name: voice
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+ports:
+  - name: media
+    protocol: udp
+    port: 7882
+    component: voice
+manifests:
+  - file: manifests/app.yaml
+YAML);
+    file_put_contents("{$dir}/manifests/app.yaml", <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    ${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: voice
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML);
+
+    $origCwd = getcwd();
+    $emptyTemp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $emptyCwd = $emptyTemp->path();
+    chdir($emptyCwd);
+    try {
+        expect(fn () => $this->artisan("app:install production --path={$dir} --domain=voice.example.com --context=kiri --allow-undigested --no-interaction"))
+            ->toThrow(MissingFlagException::class);
+    } finally {
+        if (is_string($origCwd)) {
+            chdir($origCwd);
+        }
+    }
+
+    $this->artisan("app:install production --path={$dir} --domain=voice.example.com --context=kiri --cluster-type=managed --cloud-provider=eks --skip-firewall --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'voice-app-spec-voice-example-com', 'larakube-voice'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['clusterType'] ?? null)->toBe('managed')
+        ->and($specCm['cloudProvider'] ?? null)->toBe('eks');
+
+    $this->artisan("app:update production --app=voice --path={$dir} --domain=voice.example.com --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $svc = $fake->object(new ResourceRef('Service', 'voice-ports-voice-example-com', 'larakube-voice'));
+    expect($svc['spec']['type'] ?? null)->toBe('LoadBalancer')
+        ->and($svc['metadata']['annotations']['service.beta.kubernetes.io/aws-load-balancer-type'] ?? null)->toBe('nlb');
+});
+
+test('app:install recreates and waits for setup Job, and fails with pod logs if a step fails', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+
+    $temp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dir = $temp->path();
+    mkdir("{$dir}/manifests", 0755, true);
+    file_put_contents("{$dir}/app.yaml", <<<'YAML'
+schema: 1
+name: Mailer
+slug: mailer
+version: 1.0.0
+category: communication
+description: Setup job test app
+images:
+  app:
+    repository: example/mailer
+    tag: 1.0.0
+secrets:
+  - name: api-key
+    kind: hex
+components:
+  - name: mailer
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+setup:
+  - name: seed-domain
+    method: POST
+    path: /api/domains
+    auth:
+      scheme: bearer
+      secret_key: api-key
+    body:
+      name: ${host}
+    skip_when:
+      method: GET
+      path: /api/domains/${host}
+      status: 200
+manifests:
+  - file: manifests/app.yaml
+YAML);
+    file_put_contents("{$dir}/manifests/app.yaml", <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    ${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: mailer
+          image: ${image:app}
+          envFrom:
+            - configMapRef:
+                name: ${custom_env_configmap}
+            - secretRef:
+                name: ${custom_env_secret}
+YAML);
+
+    $this->artisan("app:install local --path={$dir} --domain=mail.example.com --allow-undigested --no-interaction")
+        ->assertExitCode(0)
+        ->expectsOutputToContain('Installed Mailer');
+
+    $deleteCalls = array_filter(
+        $fake->calls(),
+        fn (array $args): bool => ($args[0] ?? '') === 'delete' && in_array('job/mailer-setup-mail-example-com', $args, true),
+    );
+    expect($deleteCalls)->not->toBeEmpty()
+        ->and($fake->object(new ResourceRef('Job', 'mailer-setup-mail-example-com', 'larakube-mailer')))->not->toBeNull();
+
+    $fake->failJob('larakube-mailer', 'mailer-setup-mail-example-com', '[fail] seed-domain (HTTP 500): internal error');
+    $this->artisan("app:install local --path={$dir} --domain=mail.example.com --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('[fail] seed-domain (HTTP 500): internal error');
+});
+
+function makePlatformApp(string $version = '1.0.0', bool $sharedClusterRole = false): string
+{
+    $temp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dir = $temp->path();
+    mkdir("{$dir}/manifests", 0755, true);
+
+    $rbacYaml = $sharedClusterRole
+        ? <<<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: shared-plat
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ${name}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: shared-plat
+subjects:
+  - kind: ServiceAccount
+    name: ${name}
+    namespace: ${namespace}
+---
+YAML
+        : '';
+
+    $exceptions = $sharedClusterRole
+        ? "exceptions:\n  - kind: ClusterRole\n    reason: Shared role.\n  - kind: ClusterRoleBinding\n    reason: Instance binding.\n"
+        : '';
+
+    file_put_contents("{$dir}/app.yaml", <<<YAML
+schema: 1
+name: Plat
+slug: plat
+version: {$version}
+category: infrastructure
+description: Critical platform test app
+namespace: larakube-shared
+images:
+  app:
+    repository: example/plat
+    tag: {$version}
+provides:
+  dns: {}
+{$exceptions}components:
+  - name: plat
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+hosts: []
+manifests:
+  - file: manifests/app.yaml
+YAML);
+
+    file_put_contents("{$dir}/manifests/app.yaml", <<<YAML
+{$rbacYaml}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: \${name}
+  namespace: \${namespace}
+  labels:
+    \${labels_yaml}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: \${name}
+  template:
+    metadata:
+      labels:
+        app: \${name}
+    spec:
+      containers:
+        - name: plat
+          image: \${image:app}
+          envFrom:
+            - configMapRef:
+                name: \${custom_env_configmap}
+            - secretRef:
+                name: \${custom_env_secret}
+YAML);
+
+    static $pool = [];
+    $pool[] = $temp;
+
+    return $dir;
+}
+
+test('app:install supports headless packages with hosts: [] and custom --instance', function (): void {
+    $fake = FakeKubectl::install();
+    $registry = FakeToolRegistry::install();
+    $dir = makePlatformApp('1.0.0');
+
+    $this->artisan("app:install production --path={$dir} --instance=my-group --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0)
+        ->expectsOutputToContain('Installed Plat v1.0.0 (larakube-shared).')
+        ->doesntExpectOutputToContain('at https://');
+
+    expect($registry->entryBySlug('plat', 'my-group'))->not->toBeNull()
+        ->and($fake->has(new ResourceRef('Deployment', 'plat-my-group', 'larakube-shared')))->toBeTrue();
+});
+
+test('app:update refuses critical platform packages without --approve-critical even when --force is passed', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $v1 = makePlatformApp('1.0.0');
+    $v2 = makePlatformApp('1.1.0');
+
+    $this->artisan("app:install production --path={$v1} --instance=main --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --force --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('--approve-critical');
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['version'] ?? null)->toBe('1.0.0');
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --approve-critical --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $updatedCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($updatedCm['version'] ?? null)->toBe('1.1.0');
+});
+
+test('app:update aborts critical platform update when existing workload is unhealthy before apply', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $v1 = makePlatformApp('1.0.0');
+    $v2 = makePlatformApp('1.1.0');
+
+    $this->artisan("app:install production --path={$v1} --instance=main --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $deploy = $fake->object(new ResourceRef('Deployment', 'plat-main', 'larakube-shared'));
+    $deploy['status'] = ['replicas' => 1, 'readyReplicas' => 0];
+    $fake->with($deploy);
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --approve-critical --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('is unhealthy (0/1 ready)');
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['version'] ?? null)->toBe('1.0.0');
+});
+
+test('app:update fails critical platform update when rollout health check fails without advancing recorded version', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $v1 = makePlatformApp('1.0.0');
+    $v2 = makePlatformApp('1.1.0');
+
+    $this->artisan("app:install production --path={$v1} --instance=main --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $fake->failRollout('larakube-shared', 'Deployment', 'plat-main', 'deadline exceeded');
+
+    $this->artisan("app:update production --path={$v2} --domain=main --context=kiri --approve-critical --allow-undigested --no-interaction")
+        ->assertExitCode(1)
+        ->expectsOutputToContain('failed health check');
+
+    $specCm = json_decode((string) ($fake->object(new ResourceRef('ConfigMap', 'plat-app-spec-main', 'larakube-shared'))['data']['meta.json'] ?? '{}'), true);
+    expect($specCm['version'] ?? null)->toBe('1.0.0');
+});
+
+test('AppLifecycleManager::remove preserves shared ClusterRole while sibling instances remain and deletes it on last instance', function (): void {
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $dir = makePlatformApp('1.0.0', sharedClusterRole: true);
+
+    $this->artisan("app:install production --path={$dir} --instance=group-a --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+    $this->artisan("app:install production --path={$dir} --instance=group-b --context=kiri --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $manager = app(AppLifecycleManager::class);
+    $cluster = Kubectl::forContext('kiri');
+
+    $manager->remove($cluster, 'plat', 'group-a', 'larakube-shared', 'plat-app-spec-group-a');
+    expect($fake->has(new ResourceRef('Deployment', 'plat-group-a', 'larakube-shared')))->toBeFalse()
+        ->and($fake->has(new ResourceRef('ClusterRoleBinding', 'plat-group-a', 'larakube-shared')))->toBeFalse()
+        ->and($fake->has(new ResourceRef('ClusterRole', 'shared-plat', 'larakube-shared')))->toBeTrue();
+
+    $manager->remove($cluster, 'plat', 'group-b', 'larakube-shared', 'plat-app-spec-group-b');
+    expect($fake->has(new ResourceRef('ClusterRole', 'shared-plat', 'larakube-shared')))->toBeFalse();
 });

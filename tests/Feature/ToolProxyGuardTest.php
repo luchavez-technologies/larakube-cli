@@ -14,9 +14,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
 /**
  * `{tool}:init --proxied` gets cloud:proxy's checks before anything deploys,
  * and tools that can't sit behind Cloudflare refuse it. Exercised through
- * tool:init --tool=grafana, which has both --proxied and --vpn-only like most tools.
+ * tool:init --tool=matrix, which has both --proxied and --vpn-only like most tools.
  */
-function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::GRAFANA): object
+function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::ZITADEL): object
 {
     $command = App\Services\Tools\ToolInitCommands::for($tool);
     $input = new ArrayInput($options, $command->getDefinition());
@@ -46,7 +46,7 @@ function proxyGuardCluster(bool $dnsChallenge = true, string $sslMode = 'strict'
     ]);
 }
 
-function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::GRAFANA): void
+function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::ZITADEL): void
 {
     (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, $tool, 'production', 'kubectl', $host);
 }
@@ -63,13 +63,6 @@ test('a proxiable host on a ready cluster passes', function (): void {
 
     expect($command->resolveProxied(false))->toBeTrue();
 });
-
-test('tools that can\'t sit behind Cloudflare refuse --proxied', function (ClusterTool $tool): void {
-    proxyGuardCluster();
-
-    guardProxy(proxyGuardCommand(['--proxied' => true]), 'x.example.com', $tool);
-})->with([ClusterTool::STALWART, ClusterTool::NETBIRD, ClusterTool::LIVEKIT])
-    ->throws(RuntimeException::class, 'Not proxying x.example.com');
 
 test('--vpn-only with --proxied is refused', function (): void {
     proxyGuardCluster();
@@ -99,7 +92,7 @@ test('local installs are never checked or proxied', function (): void {
     Process::fake(['*' => Process::result(output: '')]);
     $command = proxyGuardCommand(['--proxied' => true]);
 
-    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, ClusterTool::STALWART, 'local', 'kubectl', 'mail.test');
+    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, ClusterTool::ZITADEL, 'local', 'kubectl', 'sso.test');
 
     expect($command->resolveProxied(true))->toBeFalse();
     Process::assertNothingRan();

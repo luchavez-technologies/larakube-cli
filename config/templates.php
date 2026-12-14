@@ -22,14 +22,8 @@ return [
     // downloaded when a template is missing; every other app stays fully offline.
     'downloadable' => [
         'openbao',
-        'external-dns',
         'plex',
-        'grafana',
         'zitadel',
-        'stalwart',
-        'netbird',
-        'livekit',
-        'matrix',
     ],
 
 ];

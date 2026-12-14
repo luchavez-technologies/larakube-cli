@@ -79,32 +79,30 @@ test('what a tool says it needs matches what its init accepts', function (): voi
 });
 
 test('the form fields leave out the command mechanics and use the new:frameworks vocabulary', function (): void {
-    $fields = collect(ToolInitSpec::fields(ClusterTool::STALWART))->keyBy('key');
+    $fields = collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->keyBy('key');
 
-    expect($fields->keys()->all())->toBe(['domain', 'alias', 'adminEmail', 'vpnOnly', 'hostPort', 'noHostPort', 'proxied'])
+    expect($fields->keys()->all())->toBe(['domain', 'adminEmail', 'noPlex', 'vpnOnly', 'proxied'])
         ->and($fields['domain']['type'])->toBe('text')
         ->and($fields['domain']['flag'])->toBe('--domain=')
-        ->and($fields['alias']['multiple'])->toBeTrue()
         ->and($fields['vpnOnly']['type'])->toBe('confirm')
         ->and($fields['vpnOnly']['flag'])->toBe('--vpn-only')
         ->and($fields['adminEmail']['label'])->toBe('Admin email')
-        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'alias' => 'host', 'adminEmail' => 'account', 'vpnOnly' => 'access', 'hostPort' => 'option', 'noHostPort' => 'option', 'proxied' => 'access'])
-        ->and(collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->firstWhere('key', 'noLogs')['role'])->toBe('option');
+        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'adminEmail' => 'account', 'noPlex' => 'option', 'vpnOnly' => 'access', 'proxied' => 'access'])
+        ->and(collect(ToolInitSpec::fields(ClusterTool::ZITADEL, null, false))->firstWhere('key', 'domain')['role'])->toBe('host');
 });
 
 test('proxied is a checkbox, not a bare text field', function (): void {
-    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key')['proxied'];
+    $zitadel = collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->keyBy('key')['proxied'];
 
-    expect($grafana['type'])->toBe('confirm')
-        ->and($grafana['flag'])->toBe('--proxied')
-        ->and($grafana['default'])->toBeFalse();
+    expect($zitadel['type'])->toBe('confirm')
+        ->and($zitadel['flag'])->toBe('--proxied')
+        ->and($zitadel['default'])->toBeFalse();
 });
 
 test('proxied defaults to off for local clusters', function (): void {
-    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA, isLocal: true))->keyBy('key')['proxied'];
+    $zitadel = collect(ToolInitSpec::fields(ClusterTool::ZITADEL, isLocal: true))->keyBy('key')['proxied'];
 
-    expect($grafana['default'])->toBeFalse()
-        ->and($grafana['default'])->toBeFalse();
+    expect($zitadel['default'])->toBeFalse();
 });
 
 test('an option builds the signature fragment the init commands use', function (): void {
@@ -115,22 +113,8 @@ test('an option builds the signature fragment the init commands use', function (
         ->and(InitOption::list('alias', 'More')->signature())->toBe('{--alias=* : More}');
 });
 
-test('sqlite-capable tools expose a db select in fields() and hide duplicate no-plex from forms', function (string $toolName): void {
-    $tool = ClusterTool::from($toolName);
-    $fields = collect(ToolInitSpec::fields($tool))->keyBy('key');
-
-    expect($fields->has('db'))->toBeTrue()
-        ->and($fields->get('db')['type'])->toBe('select')
-        ->and(array_column($fields->get('db')['options'] ?? [], 'value'))->toBe(['postgres', 'sqlite'])
-        ->and($fields->has('noPlex'))->toBeFalse();
-
-    $specOptions = collect(ToolInitSpec::for($tool))->keyBy('name');
-    expect($specOptions->get('no-plex')?->hiddenFromForm)->toBeTrue();
-})->with(['netbird']);
-
 test('ram-saving flags carry savesMemoryMb estimates for capacity checks', function (): void {
-    $grafana = collect(ToolInitSpec::fields(ClusterTool::GRAFANA))->keyBy('key');
+    $field = InitOption::flag('no-logs', 'Skip logs')->savesMemoryMb(300)->field();
 
-    expect($grafana->get('noLogs')['savesMemoryMb'] ?? null)->toBe(300)
-        ->and($grafana->get('noTraces')['savesMemoryMb'] ?? null)->toBe(450);
+    expect($field['savesMemoryMb'] ?? null)->toBe(300);
 });

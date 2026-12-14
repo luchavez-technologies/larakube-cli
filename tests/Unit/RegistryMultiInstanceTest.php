@@ -22,7 +22,7 @@ test('registering several instances of one tool keeps every one of them', functi
         ['data-second-test', 'data-second.test'],
         ['data-third-test', 'data-third.test'],
     ] as [$instance, $host]) {
-        $holder->register(ClusterTool::GRAFANA, ['host' => $host], $instance);
+        $holder->register(ClusterTool::ZITADEL, ['host' => $host], $instance);
     }
 
     expect($holder->stored)->toHaveCount(3)
@@ -34,22 +34,22 @@ test('a legacy sentinel row is still healed in place, not duplicated', function 
     // This is what selfHeal exists for: a pre-ADR-0012 row whose instance is ''
     // is the same install, just recorded before instances had real slugs.
     $holder = registryHolder([
-        ['tool' => 'stalwart', 'instance' => '', 'host' => 'send.test'],
+        ['tool' => 'openbao', 'instance' => '', 'host' => 'secrets.test'],
     ]);
 
-    $holder->register(ClusterTool::STALWART, ['host' => 'send.test'], 'send-test');
+    $holder->register(ClusterTool::OPENBAO, ['host' => 'secrets.test'], 'secrets-test');
 
     expect($holder->stored)->toHaveCount(1)
-        ->and($holder->stored[0]['instance'])->toBe('send-test');
+        ->and($holder->stored[0]['instance'])->toBe('secrets-test');
 });
 
 test('re-registering the same instance updates in place', function (): void {
     $holder = registryHolder([
-        ['tool' => 'grafana', 'instance' => 'data-test', 'host' => 'data.test'],
+        ['tool' => 'zitadel', 'instance' => 'data-test', 'host' => 'data.test'],
     ]);
 
-    $holder->register(ClusterTool::GRAFANA, ['host' => 'data.test', 'engine' => 'grafana'], 'data-test');
+    $holder->register(ClusterTool::ZITADEL, ['host' => 'data.test', 'engine' => 'zitadel'], 'data-test');
 
     expect($holder->stored)->toHaveCount(1)
-        ->and($holder->stored[0]['engine'])->toBe('grafana');
+        ->and($holder->stored[0]['engine'])->toBe('zitadel');
 });

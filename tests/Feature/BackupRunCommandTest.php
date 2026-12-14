@@ -33,12 +33,10 @@ function backupRunFakes(array $overrides = []): array
         // cluster shape so every existing test's expectations (Prometheus
         // excluded, Synapse signing key included, etc.) still hold under the
         // new discovery mechanism, not the old hardcoded array.
-        '*get namespace -o jsonpath*' => Process::result(output: 'larakube-shared larakube-vault larakube-secrets larakube-sso larakube-vpn larakube-plex'),
+        '*get namespace -o jsonpath*' => Process::result(output: 'larakube-shared larakube-secrets larakube-sso larakube-plex'),
         '*get deployment -n larakube-shared -o jsonpath*' => Process::result(output: 'stalwart-mail-luchtech-dev stalwart-mail-example-com stalwart synapse-chat-luchtech-dev element-web-chat-luchtech-dev coturn-chat-luchtech-dev synapse-db-chat-luchtech-dev webmail-bulwark grafana-monitor-luchtech-dev prometheus-server loki'),
-        '*get deployment -n larakube-vault -o jsonpath*' => Process::result(output: 'vaultwarden-vault-luchtech-dev'),
-        '*get deployment -n larakube-secrets -o jsonpath*' => Process::result(output: 'openbao-secrets-example-com'),
+        '*get deployment -n larakube-secrets -o jsonpath*' => Process::result(output: 'openbao-secrets-example-com openbao-secrets-luchtech-dev openbao-forwarder'),
         '*get deployment -n larakube-sso -o jsonpath*' => Process::result(output: 'zitadel-sso-example-com'),
-        '*get deployment -n larakube-vpn -o jsonpath*' => Process::result(output: 'netbird'),
         '*get deployment -n larakube-plex -o jsonpath*' => Process::result(output: 'seaweedfs postgres'),
     ], $overrides, ['*' => Process::result(output: '')]);
 }
@@ -74,7 +72,7 @@ test('backup:run aborts when the cluster reports no databases', function (): voi
         ->expectsOutputToContain('no databases to back up');
 });
 
-test('the inventory excludes Prometheus and includes the Synapse signing key', function (): void {
+test('the inventory excludes Prometheus and includes OpenBao mounts without colliding siblings', function (): void {
     Process::fake(backupRunFakes());
 
     $cmd = new class
@@ -96,28 +94,14 @@ test('the inventory excludes Prometheus and includes the Synapse signing key', f
     // metrics history, rebuildable by waiting. Backing it up would quadruple
     // every archive for nothing.
     expect($names)->not->toContain('prometheus')
-        // 59 bytes, and losing it permanently breaks federation and every
-        // existing device session.
-        ->and($names)->toContain('synapse-chat-luchtech-dev')
-        ->and($paths)->toContain('/data/chat.luchtech.dev.signing.key')
-        // The object store holds chat media and mail blobs.
+        ->and($names)->toContain('openbao-secrets-luchtech-dev')
+        ->and($names)->not->toContain('openbao-forwarder')
+        ->and($paths)->toContain('/openbao')
         // Plex Commons infrastructure, so it keeps its explicit name.
         ->and($names)->toContain('seaweedfs')
-        // The Deployment's own name, which already IS {category}-{app}-{instance}
-        // under ADR 0021. The hand-maintained legacy-name map is gone — archives
-        // predating it were disposable and keeping a fallback would be exactly
-        // the temporary compatibility code this repo refuses elsewhere.
-        ->and($names)->toContain('stalwart-mail-example-com')
-        ->and($names)->toContain('stalwart-mail-luchtech-dev')
-        // Still the unmigrated Deployment name; it becomes
-        // secrets-openbao-{instance} the moment SecretTool adopts the
-        // convention, with no separate rename here.
         ->and($names)->toContain('openbao-secrets-example-com');
 
-    // Only Synapse's own component is covered — its sibling Deployments
-    // (Cinny, Coturn, the bundled --no-plex Postgres) never opted in, so
-    // their bulk/rebuildable data stays excluded even though they're live
-    // Deployments discovery sees just as clearly as Synapse itself.
+    // Sibling / retired Deployments that never opted in remain excluded.
     expect($names)->not->toContain('element-web-chat-luchtech-dev')
         ->and($names)->not->toContain('coturn-chat-luchtech-dev')
         ->and($names)->not->toContain('chat-db');
@@ -144,10 +128,8 @@ test('archive names are the Deployment name, so they cannot collide', function (
 
     // Derived from the workload, never a hand-maintained alias.
     expect($names)->toContain('openbao-secrets-example-com')
-        ->and($names)->not->toContain('openbao')
-        // A Deployment carrying an instance carries it into the archive name.
-        ->and($names)->toContain('stalwart-mail-luchtech-dev')
-        ->and($names)->not->toContain('stalwart-mail');
+        ->and($names)->toContain('openbao-secrets-luchtech-dev')
+        ->and($names)->not->toContain('openbao');
 
     // The whole point: no two targets can collide on a name.
     expect($names)->toHaveSameSize(array_unique($names));

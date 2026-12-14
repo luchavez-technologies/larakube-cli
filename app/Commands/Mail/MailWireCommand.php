@@ -7,10 +7,8 @@ use App\Apps\InstalledApp;
 use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Enums\ClusterTool;
-use App\Enums\SecretKind;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
-use App\Traits\InteractsWithChat;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMail;
 use App\Traits\InteractsWithSso;
@@ -32,7 +30,7 @@ use RuntimeException;
 
 class MailWireCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, StreamsProcessOutput, SyncsClusterSecrets;
+    use InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, StreamsProcessOutput, SyncsClusterSecrets;
 
     protected $signature = 'mail:wire
         {environment=local : Environment whose mail server to target}
@@ -333,7 +331,7 @@ class MailWireCommand extends Command
                 $ns,
                 $this->mailSenderSecretName($kubectl),
                 ['sender' => $sender, 'app-password' => $appPassword],
-                $this->mailNames($kubectl)?->labels() ?? [],
+                $this->mailLabels($kubectl),
             );
 
             if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
@@ -360,7 +358,7 @@ class MailWireCommand extends Command
         // NO -crlf: the convo already uses \r\n; -crlf would double it to \r\r\n,
         // which strict servers reject (RFC 2821 §2.7.1).
         $script = 'echo '.base64_encode($convo).' | base64 -d | openssl s_client -quiet -connect 127.0.0.1:465 2>/dev/null';
-        $deployment = ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+        $deployment = $this->mailDeploymentName($kubectl);
         $out = Process::timeout(30)->run(
             "{$kubectl} exec deploy/{$deployment} -n {$ns} -- sh -c ".escapeshellarg($script),
         )->output();
@@ -413,9 +411,6 @@ class MailWireCommand extends Command
             return false;
         }
 
-        if ($tool->configuresViaConfigFile($engine)) {
-            return $this->wireSynapseSmtp($kubectl, $tool, $endpoint, $sender, $appPassword);
-        }
         $deployment = $schema['deployment'];
         $ns = $schema['namespace'];
 
@@ -427,11 +422,6 @@ class MailWireCommand extends Command
             'from' => $sender,
             'secure' => 'false',
         ];
-
-        // Grafana combines host & port into a single GF_SMTP_HOST=host:port
-        if ($tool === ClusterTool::GRAFANA) {
-            $logical['host'] = $endpoint['host'].':'.$endpoint['port'];
-        }
 
         $staticVars = $schema['static'] ?? [];
         $data = $staticVars;
@@ -489,81 +479,5 @@ class MailWireCommand extends Command
         $parts = explode('.', $host);
 
         return count($parts) >= 2 ? implode('.', array_slice($parts, -2)) : $host;
-    }
-
-    /**
-     * Synapse reads mail settings from homeserver.yaml, not env: store them in
-     * Synapse's SMTP Secret (so tool:init --tool=matrix re-renders the email: block) and re-render the
-     * config, keeping any OIDC/MAS wiring. Mirror of MailUnwireCommand's
-     * unwireSynapseSmtp(). Credentials travel on stdin, never argv.
-     */
-    protected function wireSynapseSmtp(string $kubectl, ClusterTool $tool, array $endpoint, string $sender, string $appPassword): bool
-    {
-        $schema = $tool->smtpEnv('matrix');
-        if ($schema === null) {
-            return false;
-        }
-
-        $chat = $this->chatNames($kubectl);
-        if ($chat === null) {
-            return false;
-        }
-
-        $ns = $schema['namespace'];
-        $smtp = [
-            'host' => (string) $endpoint['host'],
-            'port' => (string) $endpoint['port'],
-            'user' => $sender,
-            'password' => $appPassword,
-            'from' => $sender,
-        ];
-        $ok = true;
-
-        $this->withSpin('Wiring Matrix (Synapse) mail via homeserver.yaml...', function () use ($kubectl, $ns, $smtp, $chat, &$ok): void {
-            $secret = Process::input((string) json_encode([
-                'apiVersion' => 'v1',
-                'kind' => 'Secret',
-                'metadata' => ['name' => $chat->secret(SecretKind::SMTP), 'namespace' => $ns, 'labels' => $chat->labels('synapse')],
-                'type' => 'Opaque',
-                'data' => array_map('base64_encode', $smtp),
-            ]))->run("{$kubectl} apply -f -");
-            if (! $secret->successful()) {
-                $ok = false;
-
-                return;
-            }
-
-            $raw = Process::run("{$kubectl} get secret {$chat->secret(SecretKind::CONFIG)} -n {$ns} -o jsonpath=".escapeshellarg('{.data.homeserver\.yaml}'))->output();
-            if (trim($raw) === '') {
-                $ok = false;
-
-                return;
-            }
-
-            $homeserver = $this->renderSynapseConfig(
-                (string) base64_decode(trim($raw)),
-                $smtp,
-                $this->readChatWiredOidc($kubectl, $ns),
-                $this->readChatWiredMas($kubectl, $ns),
-            );
-
-            $result = Kubectl::fromPrefix($kubectl)->putSecret(
-                $ns,
-                $chat->secret(SecretKind::CONFIG),
-                ['homeserver.yaml' => $homeserver],
-                $chat->labels(),
-            );
-
-            $ok = $result->ok;
-            if ($ok) {
-                Process::run("{$kubectl} rollout restart deployment/{$chat->deployment()} -n {$ns}");
-            }
-        });
-
-        if (! $ok) {
-            $this->laraKubeError('Failed to wire Synapse mail via homeserver.yaml.');
-        }
-
-        return $ok;
     }
 }

@@ -38,7 +38,7 @@ class VpnSetupKeyCommand extends Command
         $env = (string) $this->argument('environment');
         $config = $this->getProjectConfig();
         $kubectl = Kubectl::forContext($this->resolveVpnContext($env, $config))->prefix();
-        $ns = $this->vpnNamespace();
+        $ns = $this->vpnNamespace($kubectl);
 
         if (! $this->isVpnInstalled($kubectl, $ns)) {
             $this->laraKubeError('NetBird is not installed. Run `larakube tool:init --tool=netbird` first.');

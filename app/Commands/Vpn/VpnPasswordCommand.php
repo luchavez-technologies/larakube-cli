@@ -37,7 +37,7 @@ class VpnPasswordCommand extends Command
         $env = (string) $this->argument('environment');
         $config = $this->getProjectConfig();
         $kubectl = Kubectl::forContext($this->resolveVpnContext($env, $config))->prefix();
-        $ns = $this->vpnNamespace();
+        $ns = $this->vpnNamespace($kubectl);
 
         if (! $this->isVpnInstalled($kubectl, $ns)) {
             $this->laraKubeError('NetBird is not installed. Run `larakube tool:init --tool=netbird` first.');
@@ -103,7 +103,7 @@ class VpnPasswordCommand extends Command
             $this->laraKubeWarn('Password changed, but vpn-secrets could not be updated — the stored copy is now stale. Re-run this command once kubectl access is working.');
         }
 
-        $host = $this->resolveVpnHostReadOnly($env, $config);
+        $host = $this->resolveVpnHostReadOnly($env, $config, $kubectl);
 
         $this->laraKubeNewLine();
         $this->laraKubeInfo("✅ Dashboard password updated for {$email}.");

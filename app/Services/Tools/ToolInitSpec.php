@@ -18,102 +18,11 @@ final class ToolInitSpec
     public static function for(ClusterTool $tool, ?string $engine = null): array
     {
         return match ($tool->canonicalTool($engine)) {
-            ClusterTool::EXTERNAL_DNS => [
-                InitOption::select(
-                    'provider',
-                    'Which DNS backend this instance manages records on',
-                    [
-                        'cloudflare' => 'Cloudflare',
-                        'route53' => 'AWS Route 53',
-                        'google' => 'Google Cloud DNS',
-                    ],
-                    default: 'cloudflare',
-                    label: 'DNS Provider',
-                ),
-                InitOption::value('cloudflare-token', 'API token — every zone it can see is discovered and managed, unless --zone= narrows that. Or set LARAKUBE_CLOUDFLARE_TOKEN')
-                    ->visibleWhen(['provider' => 'cloudflare']),
-                InitOption::value('aws-access-key-id', 'IAM access key ID with Route53 permissions. Or set AWS_ACCESS_KEY_ID')
-                    ->visibleWhen(['provider' => 'route53']),
-                InitOption::value('aws-secret-access-key', 'IAM secret access key. Or set AWS_SECRET_ACCESS_KEY')
-                    ->visibleWhen(['provider' => 'route53']),
-                InitOption::value('aws-region', 'AWS region. Default us-east-1, or set AWS_DEFAULT_REGION')
-                    ->visibleWhen(['provider' => 'route53']),
-                InitOption::value('gcp-project', 'Google Cloud project ID with Cloud DNS permissions. Or set GCP_PROJECT_ID')
-                    ->visibleWhen(['provider' => 'google']),
-                InitOption::value('gcp-credentials', 'Path to Google Cloud Service Account JSON key file. Or set GOOGLE_APPLICATION_CREDENTIALS')
-                    ->visibleWhen(['provider' => 'google']),
-                InitOption::list('zone', 'Optional — restrict to a subset of what the credential can see. Omit to manage every zone it has access to.'),
-                InitOption::value('group', 'Stable name for this instance. Default: the sole zone\'s own slug (unchanged single-zone behavior) — required when 2+ zones are in scope'),
-                InitOption::context(),
-                InitOption::force(),
-            ],
-            ClusterTool::GRAFANA => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Grafana (example.com → grafana.example.com; grafana.example.com used as-is)'),
-                InitOption::value('app-name', 'Custom branding name for Grafana (defaults to Monitor)'),
-                InitOption::value('logo-url', 'Custom logo / favicon URL for Grafana'),
-                InitOption::vpnOnly(),
-                InitOption::flag('no-logs', 'Skip deploying Loki + Promtail log aggregation (~300MB RAM saved)')->savesMemoryMb(300),
-                InitOption::flag('with-logs', 'Force deploying Loki + Promtail log aggregation'),
-                InitOption::flag('no-traces', 'Skip deploying Tempo trace storage (~450MB RAM saved)')->savesMemoryMb(450),
-                InitOption::flag('with-traces', 'Force deploying Tempo trace storage'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons — Grafana keeps its own database on a local PVC instead of Commons Postgres'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
-            ClusterTool::LIVEKIT => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for LiveKit (example.com → meet.example.com)'),
-                InitOption::vpnOnly(),
-                InitOption::flag('no-host-port', 'Skip hostPort on LiveKit — use on managed K8s with a real LoadBalancer'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
-            ClusterTool::MATRIX => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Matrix (example.com → prefix.example.com)'),
-                InitOption::value('app-name', 'Custom branding name for the Element Web UI (defaults to Matrix)'),
-                InitOption::value('logo-url', 'Custom logo URL for the Element Web UI'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons and bundle dedicated storage'),
-                InitOption::vpnOnly(),
-                InitOption::flag('no-host-port', 'Skip hostPort on Coturn — use on managed K8s with a real LoadBalancer'),
-                InitOption::value('media-retention', 'Keep media local for this long after last access; older files live only in S3 (s, h, d, m, y)', default: '30d'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
-            ClusterTool::NETBIRD => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for NetBird VPN (example.com → vpn.example.com; vpn.example.com used as-is)'),
-                InitOption::value('sso-domain', 'Email domain every SSO login is grouped under (defaults to the base domain of --domain)'),
-                InitOption::select(
-                    'db',
-                    'Choose storage backend for NetBird control plane',
-                    [
-                        'postgres' => 'PostgreSQL (Plex Commons)',
-                        'sqlite' => 'SQLite (Embedded, lightweight)',
-                    ],
-                    default: 'postgres',
-                    label: 'Database Engine',
-                ),
-                InitOption::flag('no-plex', 'Keep NetBird on its own SQLite file instead of Commons Postgres')->hiddenFromForm(),
-                InitOption::force(),
-            ],
             ClusterTool::OPENBAO => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for OpenBao (example.com → secrets.example.com; secrets.example.com used as-is)'),
                 InitOption::vpnOnly(),
                 InitOption::force(),
-            ],
-            ClusterTool::STALWART => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Stalwart (example.com → prefix.example.com)'),
-                InitOption::list('alias', 'Additional domain alias(es) to register on the Ingress'),
-                InitOption::value('admin-email', 'Primary postmaster / admin email address for Stalwart'),
-                InitOption::vpnOnly('Restrict the admin UI via NetBird VPN IP whitelisting'),
-                InitOption::flag('host-port', 'Bind mail ports directly to the node (default on single-node k3s)'),
-                InitOption::flag('no-host-port', 'Skip hostPort — use on managed K8s with a real LoadBalancer'),
-                InitOption::force(),
-                InitOption::proxied(),
             ],
             ClusterTool::ZITADEL => [
                 InitOption::context(),
@@ -161,13 +70,7 @@ final class ToolInitSpec
     public static function description(ClusterTool $tool): string
     {
         return match ($tool->canonicalTool()) {
-            ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
-            ClusterTool::GRAFANA => 'Deploy the cluster-wide monitoring stack (Grafana, Prometheus, Loki, Tempo) into larakube-shared',
-            ClusterTool::LIVEKIT => 'Deploy the shared LiveKit SFU (Meet) into larakube-shared',
-            ClusterTool::MATRIX => 'Deploy the Matrix / Synapse chat stack into larakube-shared',
-            ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
-            ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',
         };

@@ -37,7 +37,7 @@ class VpnRotateCommand extends Command
         $env = (string) $this->argument('environment');
         $config = $this->getProjectConfig();
         $kubectl = Kubectl::forContext($this->resolveVpnContext($env, $config))->prefix();
-        $ns = $this->vpnNamespace();
+        $ns = $this->vpnNamespace($kubectl);
 
         if (! $this->isVpnInstalled($kubectl, $ns)) {
             $this->laraKubeError('NetBird is not installed. Run `larakube tool:init --tool=netbird` first.');
@@ -45,7 +45,7 @@ class VpnRotateCommand extends Command
             return 1;
         }
 
-        $host = $this->resolveVpnHostReadOnly($env, $config);
+        $host = $this->resolveVpnHostReadOnly($env, $config, $kubectl);
         $pat = $this->fetchVpnPat($kubectl, $ns);
 
         // The whole point of this command is that it can only run while the

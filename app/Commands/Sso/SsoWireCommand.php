@@ -7,15 +7,14 @@ use App\Apps\InstalledDataApps;
 use App\Apps\OidcDiscovery;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
-use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
 use App\Enums\SecretsBackend;
 use App\Http\Integrations\Zitadel\Requests\GetProjectAppRequest;
 use App\Http\Integrations\Zitadel\ZitadelConnector;
 use App\Services\Kubectl;
+use App\Support\Labels;
 use App\Traits\DeploysClusterTool;
-use App\Traits\InteractsWithChat;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithSso;
 use App\Traits\InteractsWithVpn;
@@ -36,7 +35,7 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class SsoWireCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithChat, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
 
     protected $signature = 'sso:wire
         {environment=local : Environment whose deployment to wire}
@@ -229,7 +228,7 @@ class SsoWireCommand extends Command
                 'project-id' => $projectId, 'app-id' => $registered['appId'],
                 'client-id' => $registered['clientId'], 'client-secret' => $registered['clientSecret'],
                 'owns-project' => $gated ? 'true' : 'false',
-            ]);
+            ], [Labels::MANAGED_BY => 'larakube', Labels::TOOL => $spec->slug, Labels::INSTANCE => $instance]);
             if ($this->secretsBackendAvailable($kubectl)) {
                 $prefix = strtoupper(str_replace('-', '_', $spec->slug));
                 $clusterEnv = $env === 'local' ? 'dev' : $env;
@@ -244,15 +243,20 @@ class SsoWireCommand extends Command
             $this->laraKubeInfo("Reusing {$app->label()}'s existing Zitadel OIDC client (run `sso:unwire` then re-wire to rotate it).");
         }
 
-        $ok = $this->withSpin("Wiring {$app->label()}'s login to Zitadel...", fn () => (bool) app(AppLifecycleManager::class)->wireOidc(
-            Kubectl::fromPrefix($kubectl),
-            $spec,
-            $instance,
-            $app->namespace(),
-            $host,
-            'zitadel',
-            ['client_id' => $clientId, 'client_secret' => $clientSecret, 'sso_host' => $ssoHost],
-        ));
+        if (array_key_exists('vpn', $spec->provides)) {
+            $ok = $this->wireNetbirdOidc($kubectl, $app->namespace(), $host, $ssoHost, $clientId, $clientSecret);
+        } else {
+            $ok = $this->withSpin("Wiring {$app->label()}'s login to Zitadel...", fn () => (bool) app(AppLifecycleManager::class)->wireOidc(
+                Kubectl::fromPrefix($kubectl),
+                $spec,
+                $instance,
+                $app->namespace(),
+                $host,
+                'zitadel',
+                ['client_id' => $clientId, 'client_secret' => $clientSecret, 'sso_host' => $ssoHost],
+                ssoOnly: (bool) $this->option('sso-only'),
+            ));
+        }
         if (! $ok) {
             return 1;
         }
@@ -424,16 +428,9 @@ class SsoWireCommand extends Command
             'callback_url' => "https://{$toolHost}{$schema['redirect_path']}",
         ];
 
-        // Synapse is configured via homeserver.yaml (a Secret), not env vars.
-        // Skip applyToolEnv and go straight to wireSynapseOidc.
         // OpenBao is configured via its CLI inside the pod (bao auth enable oidc).
-        // NetBird is configured via its own REST API (/api/identity-providers).
-        if ($tool === ClusterTool::MATRIX) {
-            $ok = $this->wireSynapseOidc($kubectl, $schema['namespace'], $ssoHost, $logical['issuer'], $clientId, $clientSecret, $env);
-        } elseif ($tool === ClusterTool::OPENBAO) {
+        if ($tool === ClusterTool::OPENBAO) {
             $ok = $this->wireOpenBaoOidc($kubectl, $schema['namespace'], $ssoHost, $toolHost, $clientId, $clientSecret, $env);
-        } elseif ($tool === ClusterTool::NETBIRD) {
-            $ok = $this->wireNetbirdOidc($kubectl, $schema['namespace'], $toolHost, $ssoHost, $clientId, $clientSecret);
         } else {
             $ok = $this->applyToolEnv($kubectl, $schema, $logical);
         }
@@ -544,14 +541,6 @@ class SsoWireCommand extends Command
         // optional valueFrom refs, so leaving it behind would let a later
         // :init / heal re-inject creds for the now-deregistered Zitadel app.
         Process::run("{$kubectl} delete secret {$schema['secret']} -n {$schema['namespace']} --ignore-not-found");
-
-        if ($tool === ClusterTool::MATRIX) {
-            $this->unwireSynapseOidc($kubectl, $schema['namespace']);
-            Process::run("{$kubectl} rollout restart deployment/{$schema['deployment']} -n {$schema['namespace']}");
-            $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
-
-            return 0;
-        }
 
         if ($tool === ClusterTool::OPENBAO) {
             $this->unwireOpenBaoOidc($kubectl, $schema['namespace']);
@@ -1103,121 +1092,6 @@ class SsoWireCommand extends Command
     }
 
     /**
-     * Persist the OIDC credentials to Synapse's OIDC Secret (so `tool:init --tool=matrix`
-     * re-renders the oidc_providers: block on re-run) and apply them to
-     * Synapse's homeserver.yaml Secret. Preserves any existing `email:` block.
-     * Issues a rollout restart so Synapse picks up the new config immediately.
-     *
-     * @return bool true on success
-     */
-    protected function wireSynapseOidc(
-        string $kubectl,
-        string $ns,
-        string $ssoHost,
-        string $issuer,
-        string $clientId,
-        string $clientSecret,
-        string $env,
-    ): bool {
-        $chat = $this->chatNames($kubectl);
-        if ($chat === null) {
-            return false;
-        }
-
-        // 1. Persist credentials to Synapse's OIDC Secret so tool:init --tool=matrix can
-        //    re-render the oidc_providers: block on a re-run.
-        Kubectl::fromPrefix($kubectl)->putSecret($ns, $chat->secret(SecretKind::OIDC), [
-            'issuer' => $issuer,
-            'client-id' => $clientId,
-            'client-secret' => $clientSecret,
-            'name' => 'Zitadel',
-        ], $chat->labels());
-
-        // 2. Re-render homeserver.yaml with the oidc_providers: block,
-        //    preserving any existing email: block (same read-back discipline).
-        $smtp = $this->readChatWiredSmtp($kubectl, $ns);
-        $oidc = [
-            'issuer' => $issuer,
-            'client_id' => $clientId,
-            'client_secret' => $clientSecret,
-            'name' => 'Zitadel',
-        ];
-        // If tool:init --tool=matrix has already activated MAS-delegated auth (the OIDC Secret
-        // was absent when it ran), a plain `sso:wire chat` re-run must not
-        // silently regress it back to
-        // classic oidc_providers: — renderSynapseConfig() always prefers
-        // $mas when both are present, so re-registering the (now-inert)
-        // Synapse-native Zitadel app above stays harmless.
-        $mas = $this->readChatWiredMas($kubectl, $ns);
-
-        $raw = trim(Process::run(
-            "{$kubectl} get secret {$chat->secret(SecretKind::CONFIG)} -n {$ns} -o jsonpath=".escapeshellarg('{.data.homeserver\.yaml}'),
-        )->output());
-
-        if ($raw === '') {
-            return false;
-        }
-
-        $rawYaml = (string) base64_decode($raw);
-        $homeserver = $this->renderSynapseConfig($rawYaml, $smtp, $oidc, $mas);
-
-        $result = Kubectl::fromPrefix($kubectl)->putSecret(
-            $ns,
-            $chat->secret(SecretKind::CONFIG),
-            ['homeserver.yaml' => $homeserver],
-            $chat->labels(),
-        );
-
-        if ($result->ok) {
-            Process::run("{$kubectl} rollout restart deployment/{$chat->deployment()} -n {$ns}");
-        }
-
-        return $result->ok;
-    }
-
-    /**
-     * Remove the `oidc_providers:` block from Synapse's homeserver.yaml Secret,
-     * delete Synapse's OIDC credential Secret, and restart the pod.
-     * Preserves any existing `email:` block.
-     */
-    protected function unwireSynapseOidc(string $kubectl, string $ns): void
-    {
-        $chat = $this->chatNames($kubectl);
-        if ($chat === null) {
-            return;
-        }
-
-        // Delete the OIDC credential Secret first so tool:init --tool=matrix won't
-        // re-render the oidc_providers: block on the next run.
-        Process::run("{$kubectl} delete secret {$chat->secret(SecretKind::OIDC)} -n {$ns} --ignore-not-found");
-
-        $smtp = $this->readChatWiredSmtp($kubectl, $ns);
-        $mas = $this->readChatWiredMas($kubectl, $ns);
-
-        $raw = trim(Process::run(
-            "{$kubectl} get secret {$chat->secret(SecretKind::CONFIG)} -n {$ns} -o jsonpath=".escapeshellarg('{.data.homeserver\.yaml}'),
-        )->output());
-
-        if ($raw === '') {
-            return;
-        }
-
-        $rawYaml = (string) base64_decode($raw);
-        $homeserver = $this->renderSynapseConfig($rawYaml, $smtp, null, $mas);
-
-        $result = Kubectl::fromPrefix($kubectl)->putSecret(
-            $ns,
-            $chat->secret(SecretKind::CONFIG),
-            ['homeserver.yaml' => $homeserver],
-            $chat->labels(),
-        );
-
-        if ($result->ok) {
-            Process::run("{$kubectl} rollout restart deployment/{$chat->deployment()} -n {$ns}");
-        }
-    }
-
-    /**
      * Enable the OIDC auth backend on OpenBao, configure it to use Zitadel,
      * and write three role-gated roles (admin/operator/auditor) instead of
      * one unconditional-admin role. Idempotent: skips `bao auth enable oidc`
@@ -1409,8 +1283,7 @@ class SsoWireCommand extends Command
             // IdP with its own static `netbird-dashboard` OIDC client, and Dex
             // federates to the Zitadel client registered above. Pointing the
             // dashboard straight at Zitadel is the retired standalone topology.
-            $vpnInstance = $this->vpnInstance($kubectl);
-            $vpnLabels = $vpnInstance !== '' ? ToolInstance::forInstance(ClusterTool::NETBIRD, $vpnInstance)->labels() : [];
+            $vpnLabels = $this->vpnLabels($kubectl);
             Kubectl::fromPrefix($kubectl)->putSecret(
                 $ns,
                 $this->vpnSecret($kubectl, SecretKind::OIDC),

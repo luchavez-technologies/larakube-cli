@@ -2,13 +2,12 @@
 
 namespace App\Traits;
 
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Data\ResourceRef;
-use App\Data\ToolInstance;
-use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
-use App\Enums\SharedClusterService;
 use App\Http\Integrations\Netbird\NetbirdConnector;
 use App\Http\Integrations\Netbird\Requests\CreateGroupRequest;
 use App\Http\Integrations\Netbird\Requests\CreateIdentityProviderRequest;
@@ -29,8 +28,11 @@ use App\Http\Integrations\Netbird\Requests\SaveNameserverGroupRequest;
 use App\Http\Integrations\Netbird\Requests\UpdateIdentityProviderRequest;
 use App\Http\Integrations\Netbird\Requests\UpdateSetupKeyRequest;
 use App\Services\Kubectl;
+use App\Services\ToolRegistry;
+use App\Support\Labels;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Sleep;
+use LaraKube\AppSchema\AppSpec;
 use LogicException;
 use Throwable;
 
@@ -53,13 +55,15 @@ trait InteractsWithVpn
     /** Memoised per command run — the registry lookup is a kubectl call. */
     private ?string $vpnInstanceCache = null;
 
+    /** The first (or host-matching) installed VPN data app on this cluster. */
+    protected function installedVpn(string $kubectl, ?string $host = null): ?InstalledApp
+    {
+        return app(InstalledDataApps::class)->providing($kubectl, 'vpn', $host)[0] ?? null;
+    }
+
     /**
      * The instance slug every VPN resource is suffixed with, resolved from the
-     * tool registry rather than threaded through a dozen signatures.
-     *
-     * Empty string when VPN is not registered yet — which is exactly right for
-     * a first `tool:init --tool=netbird`, whose resources are rendered from the host it already
-     * has and which registers itself only after deploying.
+     * installed VPN data app first, falling back to any 'netbird' registry entry.
      */
     protected function vpnInstance(string $kubectl): string
     {
@@ -67,16 +71,37 @@ trait InteractsWithVpn
             return $this->vpnInstanceCache;
         }
 
-        $host = $this->getToolHost($kubectl, ClusterTool::NETBIRD);
+        $app = $this->installedVpn($kubectl);
+        if ($app !== null) {
+            if ($app->instance() !== '') {
+                return $this->vpnInstanceCache = $app->instance();
+            }
 
-        return $this->vpnInstanceCache = $host !== null ? ClusterTool::NETBIRD->instanceSlugFromHost($host) : '';
+            $host = $app->host();
+
+            return $this->vpnInstanceCache = ($host !== null && $host !== '') ? AppSpec::instanceSlugFromHost($host) : '';
+        }
+
+        $entry = ToolRegistry::on($kubectl)->entriesBySlug('netbird')[0] ?? null;
+        if ($entry !== null) {
+            $inst = (string) ($entry['instance'] ?? '');
+            if ($inst !== '') {
+                return $this->vpnInstanceCache = $inst;
+            }
+
+            $host = $entry['host'] ?? null;
+
+            return $this->vpnInstanceCache = (is_string($host) && $host !== '') ? AppSpec::instanceSlugFromHost($host) : '';
+        }
+
+        return $this->vpnInstanceCache = '';
     }
 
     /**
      * Store a new PAT so it actually survives.
      *
-     * Patching the Kubernetes Secret alone is not enough once VpnTool declares a
-     * KV sync for `pat`: that ExternalSecret refreshes every 60s with
+     * Patching the Kubernetes Secret alone is not enough when OpenBao KV sync
+     * is wired for `pat`: that ExternalSecret refreshes every 60s with
      * `creationPolicy: Merge`, so it would quietly put the OLD value back and the
      * command would look like it had worked. OpenBao is the source of truth for
      * this key when it is present, so write there first and let ESO propagate —
@@ -87,54 +112,100 @@ trait InteractsWithVpn
      */
     protected function persistVpnPat(string $kubectl, string $pat, string $env): bool
     {
-        $keyMap = ClusterTool::NETBIRD->openbaoSyncConfig($this->vpnInstance($kubectl))['keyMap'] ?? [];
-        $kvKey = array_key_first($keyMap);
+        $inst = $this->vpnInstance($kubectl);
+        $slug = $inst === '' ? 'VPN' : 'VPN_'.strtoupper(str_replace('-', '_', $inst));
+        $kvKey = "{$slug}_PAT";
 
-        if ($kvKey !== null && $this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
+        if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
             $this->pushClusterSecret($kubectl, $kvKey, $pat, $env === 'local' ? 'local' : 'production');
         }
 
-        return Kubectl::fromPrefix($kubectl)->patchSecret($this->vpnNamespace(), $this->vpnSecret($kubectl), ['pat' => $pat])->ok;
+        return Kubectl::fromPrefix($kubectl)->patchSecret($this->vpnNamespace($kubectl), $this->vpnSecret($kubectl), ['pat' => $pat])->ok;
     }
 
     /**
      * The Deployment name of a VPN component for the REGISTERED instance —
      * `management` (the default), `signal`, `relay`, `dashboard`, `client`.
-     *
-     * Falls back to the unsuffixed stem when VPN is not registered, which is
-     * what `componentByKey()` returns for an empty instance. Nothing by that
-     * bare name is ever deployed, so a probe against it correctly finds
-     * nothing rather than matching some other instance's workload.
      */
     protected function vpnDeployment(string $kubectl, ?string $component = null): string
     {
+        $app = $this->installedVpn($kubectl);
+        $spec = $app?->appSpec();
+        if ($app !== null && $spec !== null) {
+            $inst = $app->instance();
+            if ($component === null || $component === 'management') {
+                return $spec->resourceStem($inst);
+            }
+
+            foreach ($spec->components as $decl) {
+                if (($decl['name'] ?? null) === $component) {
+                    return $spec->resourceStem($inst, $component);
+                }
+            }
+        }
+
         return $this->vpnComponentDeployment($this->vpnInstance($kubectl), $component);
     }
 
     /** A VPN component's Secret of the given kind, for the registered instance. */
     protected function vpnSecret(string $kubectl, SecretKind $kind = SecretKind::CREDENTIALS, ?string $component = null): string
     {
+        if ($component === null) {
+            $app = $this->installedVpn($kubectl);
+            $spec = $app?->appSpec();
+            if ($app !== null && $spec !== null) {
+                return $spec->tokenName($kind->value, $app->instance());
+            }
+        }
+
         return $this->vpnSecretFor($this->vpnInstance($kubectl), $kind, $component);
     }
 
     /**
-     * Host-based siblings, for tool:init --tool=netbird — which renders and waits on these
-     * resources BEFORE it registers the tool, so the registry lookup the two
-     * above use would still come back empty.
+     * @return array<string, string>
      */
+    protected function vpnLabels(string $kubectl, ?string $instance = null, ?string $component = null): array
+    {
+        $app = $this->installedVpn($kubectl);
+        $inst = $instance ?? $this->vpnInstance($kubectl);
+
+        if ($inst === '') {
+            return [];
+        }
+
+        return [
+            Labels::MANAGED_BY => 'larakube',
+            Labels::TOOL => $app?->slug() ?? 'netbird',
+            Labels::COMPONENT => $component ?? 'netbird',
+            Labels::INSTANCE => $inst,
+        ];
+    }
+
     protected function vpnDeploymentForHost(string $host, ?string $component = null): string
     {
-        return $this->vpnComponentDeployment(ClusterTool::NETBIRD->instanceSlugFromHost($host), $component);
+        return $this->vpnComponentDeployment(AppSpec::instanceSlugFromHost($host), $component);
     }
 
     protected function vpnSecretForHost(string $host, SecretKind $kind = SecretKind::CREDENTIALS, ?string $component = null): string
     {
-        return $this->vpnSecretFor(ClusterTool::NETBIRD->instanceSlugFromHost($host), $kind, $component);
+        return $this->vpnSecretFor(AppSpec::instanceSlugFromHost($host), $kind, $component);
     }
 
-    protected function vpnNamespace(): string
+    protected function vpnNamespace(?string $kubectl = null): string
     {
-        return ClusterTool::NETBIRD->namespace();
+        if ($kubectl !== null) {
+            $app = $this->installedVpn($kubectl);
+            if ($app !== null) {
+                return $app->namespace();
+            }
+
+            $ns = ToolRegistry::on($kubectl)->entriesBySlug('netbird')[0]['namespace'] ?? null;
+            if (is_string($ns) && $ns !== '') {
+                return $ns;
+            }
+        }
+
+        return 'larakube-vpn';
     }
 
     /**
@@ -156,6 +227,10 @@ trait InteractsWithVpn
     /** NetBird management Deployment present? A cheap "is NetBird installed" probe. */
     protected function isVpnInstalled(string $kubectl, string $ns): bool
     {
+        if ($this->installedVpn($kubectl) !== null) {
+            return true;
+        }
+
         $deployment = $this->vpnDeployment($kubectl);
 
         return trim(Kubectl::fromPrefix($kubectl)->raw(['get', 'deployment', $deployment, '-n', $ns, '--no-headers'])->output) !== '';
@@ -189,19 +264,28 @@ trait InteractsWithVpn
     }
 
     /**
-     * Read-only NetBird host for an env: local → vpn.{dev tld}; a cloud env →
-     * the host persisted in .larakube.json (null when not configured yet). Never
-     * prompts or persists.
+     * Read-only NetBird host for an env: installed data app or registry host first,
+     * else local → vpn.{dev tld}; cloud env → the host persisted in .larakube.json.
      */
-    protected function resolveVpnHostReadOnly(string $env, ?ConfigData $config): ?string
+    protected function resolveVpnHostReadOnly(string $env, ?ConfigData $config, ?string $kubectl = null): ?string
     {
-        $service = SharedClusterService::VPN;
+        if ($kubectl !== null) {
+            $appHost = $this->installedVpn($kubectl)?->host();
+            if ($appHost !== null && $appHost !== '') {
+                return $appHost;
+            }
 
-        if ($env === 'local') {
-            return $service->hostFor(GlobalConfigData::load()->getLocalTld());
+            $entryHost = ToolRegistry::on($kubectl)->entriesBySlug('netbird')[0]['host'] ?? null;
+            if (is_string($entryHost) && $entryHost !== '') {
+                return $entryHost;
+            }
         }
 
-        return $config?->getEnvironment($env)?->hosts[$service->value] ?? null;
+        if ($env === 'local') {
+            return 'vpn.'.GlobalConfigData::load()->getLocalTld();
+        }
+
+        return $config?->getEnvironment($env)?->hosts['vpn'] ?? null;
     }
 
     /**
@@ -223,8 +307,7 @@ trait InteractsWithVpn
      *
      * This is the users' EMAIL domain, which is not necessarily the cluster's
      * base domain — the two are free to diverge, so the derived value is only a
-     * default and --sso-domain overrides it. Derivation is the inverse of
-     * SharedClusterService::hostFor(): strip the service prefix off the host.
+     * default and --sso-domain overrides it. Derivation strips the service prefix off the host.
      */
     protected function vpnSsoDomain(string $host, ?string $override = null): string
     {
@@ -234,7 +317,7 @@ trait InteractsWithVpn
             return ltrim(strtolower($override), '@');
         }
 
-        $prefix = SharedClusterService::VPN->hostPrefix();
+        $prefix = 'vpn';
 
         return str_starts_with($host, "{$prefix}.")
             ? substr($host, strlen($prefix) + 1)
@@ -528,14 +611,14 @@ trait InteractsWithVpn
     protected function vpnAccess(string $env, ?ConfigData $config, ?string $context = null): ?array
     {
         $kubectl = Kubectl::forContext($context)->prefix();
-        $ns = $this->vpnNamespace();
+        $ns = $this->vpnNamespace($kubectl);
 
         if (! $this->isVpnInstalled($kubectl, $ns)) {
             return null;
         }
 
         return [
-            'host' => $this->resolveVpnHostReadOnly($env, $config),
+            'host' => $this->resolveVpnHostReadOnly($env, $config, $kubectl),
             'label' => 'NetBird VPN',
         ];
     }
@@ -864,14 +947,14 @@ trait InteractsWithVpn
      */
     protected function refreshVpnSplitDns(string $kubectl, string $env): void
     {
-        $ns = $this->vpnNamespace();
+        $ns = $this->vpnNamespace($kubectl);
 
         if (! $this->isVpnInstalled($kubectl, $ns)) {
             return;
         }
 
         $config = $this->getProjectConfig();
-        $host = $this->resolveVpnHostReadOnly($env, $config);
+        $host = $this->resolveVpnHostReadOnly($env, $config, $kubectl);
         $pat = $this->fetchVpnPat($kubectl, $ns);
 
         if ($host === null || $pat === null) {
@@ -917,8 +1000,8 @@ trait InteractsWithVpn
      */
     protected function seedVpnResolverConfig(string $kubectl, string $ns, string $vpnHost): bool
     {
-        $instance = ClusterTool::NETBIRD->instanceSlugFromHost($vpnHost);
-        $name = ToolInstance::forInstance(ClusterTool::NETBIRD, $instance)->configMap('resolver', 'client');
+        $instance = AppSpec::instanceSlugFromHost($vpnHost);
+        $name = $instance !== '' ? "netbird-client-resolver-{$instance}" : 'netbird-client-resolver';
 
         if (Kubectl::fromPrefix($kubectl)->exists(new ResourceRef('ConfigMap', $name, $ns))) {
             return true;
@@ -928,6 +1011,7 @@ trait InteractsWithVpn
             'hosts' => [],
             'gatewayIp' => '',
             'instance' => $instance,
+            'namespace' => $ns,
         ])->render())->ok;
     }
 
@@ -937,12 +1021,8 @@ trait InteractsWithVpn
         $manifest = view('k8s.netbird.resolver-config', [
             'hosts' => $hosts,
             'gatewayIp' => $gatewayIp,
-            // The NetBird host, not one of $hosts: the ConfigMap is named for
-            // the VPN instance that mounts it, while $hosts are the VPN-only
-            // hosts it answers for. The registry is deliberately not consulted
-            // — a first tool:init --tool=netbird reconciles split-DNS before it registers, and
-            // an unnamed instance would write a ConfigMap nothing mounts.
-            'instance' => ClusterTool::NETBIRD->instanceSlugFromHost($vpnHost),
+            'instance' => AppSpec::instanceSlugFromHost($vpnHost),
+            'namespace' => $ns,
         ])->render();
 
         $applied = Kubectl::fromPrefix($kubectl)->apply($manifest)->ok;
@@ -1038,15 +1118,24 @@ trait InteractsWithVpn
     private function vpnComponentDeployment(string $instance, ?string $component): string
     {
         $key = $component ?? 'management';
+        $stem = match ($key) {
+            'management' => 'netbird',
+            'signal' => 'netbird-signal',
+            'relay' => 'netbird-relay',
+            'dashboard' => 'netbird-dashboard',
+            'client' => 'netbird-client',
+            default => throw new LogicException("vpn declares no '{$key}' component."),
+        };
 
-        return ClusterTool::NETBIRD->componentByKey($key, $instance)?->deployment
-            ?? throw new LogicException("vpn declares no '{$key}' component.");
+        return $instance === '' ? $stem : "{$stem}-{$instance}";
     }
 
     private function vpnSecretFor(string $instance, SecretKind $kind, ?string $component): string
     {
+        $base = $this->vpnComponentDeployment('', $component);
+
         return $instance === ''
-            ? $this->vpnComponentDeployment('', $component).'-'.$kind->value
-            : ToolInstance::forInstance(ClusterTool::NETBIRD, $instance)->secret($kind, $component);
+            ? "{$base}-{$kind->value}"
+            : "{$base}-{$kind->value}-{$instance}";
     }
 }

@@ -3,7 +3,6 @@
 namespace App\Enums;
 
 use App\Services\Kubectl;
-use Illuminate\Support\Facades\Process;
 
 /**
  * The cluster-wide, TLD-carrying shared services that live OUTSIDE any project's
@@ -31,32 +30,14 @@ enum SharedClusterService: string
             self::MAILPIT => 'k8s.mailpit.shared',
             self::TRAEFIK_DASHBOARD => 'k8s.traefik-dashboard',
             self::CONSOLE => 'k8s.console-ingress',
-            self::GRAFANA => 'k8s.grafana.ingress',
-            self::VPN => 'k8s.netbird.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
-            self::MAIL => 'k8s.stalwart.ingress',
-            self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
-
-            self::MEET => 'k8s.livekit.ingress',
         };
     }
 
     public function templatePayload(): array
     {
-        return match ($this) {
-            // The Matrix bridge is a wiring artifact, not part of Meet itself —
-            // it only exists once `meet:wire --tool=chat` has run. Probe for it
-            // so a plain `up` reconcile re-renders the /jwt route it needs
-            // instead of dropping it. Same short-timeout degradation pattern
-            // as the deployment-presence probes below.
-            self::MEET => [
-                // Label-based: the bridge's Deployment is named per instance,
-                // but the identity label every manifest carries holds.
-                'jwtWired' => trim(Process::timeout(10)->run(Kubectl::current()->prefix().' get deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT, 'lk-jwt').' -n larakube-shared --ignore-not-found')->output()) !== '',
-            ],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -70,7 +51,6 @@ enum SharedClusterService: string
     {
         return match ($this) {
             self::TRAEFIK_DASHBOARD => 'traefik',
-            self::MAIL => 'send',
             default => $this->value,
         };
     }
@@ -102,18 +82,17 @@ enum SharedClusterService: string
     /**
      * Whether this service only ever belongs on the local dev cluster. Mailpit
      * (catch-all SMTP for dev), the Console (a local dev tool), and the Traefik
-     * dashboard (not exposed on prod) are local-only; Grafana — and any future
-     * cluster-wide metrics/status/observability UI that replaces it — also
-     * belongs on cloud clusters (tool:init --tool=grafana runs everywhere).
+     * dashboard (not exposed on prod) are local-only; cloud services like SSO
+     * and VPN also belong on cloud clusters.
      *
-     * Declared per case rather than `$this !== GRAFANA` so swapping the metrics
-     * UI, or adding a new cloud-eligible global, is
-     * a local edit to that case's arm — the capability travels with the case.
+     * Declared per case rather than `$this !== ...` so adding or removing a
+     * cloud-eligible global is a local edit to that case's arm — the
+     * capability travels with the case.
      */
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::GRAFANA, self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO, self::MEET => false,
+            self::SECRETS, self::SSO => false,
             default => true,
         };
     }
@@ -131,14 +110,8 @@ enum SharedClusterService: string
             self::MAILPIT => 'Mailpit',
             self::TRAEFIK_DASHBOARD => 'Traefik dashboard',
             self::CONSOLE => 'LaraKube Console',
-            self::GRAFANA => 'Grafana',
-            self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
-            self::MAIL => 'Stalwart',
-            self::CHAT => 'Team Chat (Matrix)',
             self::SSO => 'Zitadel',
-
-            self::MEET => 'LiveKit (Meet)',
         };
     }
 
@@ -157,25 +130,10 @@ enum SharedClusterService: string
             // (like Mailpit) instead of vestigial install-gated indirection.
             self::MAILPIT, self::TRAEFIK_DASHBOARD => null,
             self::CONSOLE => 'namespace larakube-system',
-            // By label, not name: monitoring's Deployments are per-instance
-            // (prometheus-{instance}), and `prometheus` alone would also match
-            // an unrelated Prometheus someone installed.
-            self::GRAFANA => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::GRAFANA).' -n larakube-shared',
-            // By label: NetBird's management Deployment is per-instance
-            // (netbird-{instance}), and a bare name matches nothing.
-            self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
-            // By label: Stalwart's Deployment is named per instance.
-            self::MAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::STALWART).' -n larakube-shared',
-            // Synapse is named per instance, so a probe on a bare name never
-            // matches; select on the identity label instead.
-            self::CHAT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::MATRIX, 'synapse').' -n larakube-shared',
             // By label: Zitadel's Deployment is named per instance.
             self::SSO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ZITADEL, 'zitadel').' -n larakube-sso',
-            // LiveKit's Deployment is named per instance, so a probe on a bare
-            // name never matches — select on the identity label instead.
-            self::MEET => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::LIVEKIT).' -n larakube-shared',
         };
     }
 
@@ -195,23 +153,7 @@ enum SharedClusterService: string
      */
     public function firewallPorts(): array
     {
-        return match ($this) {
-            self::MAIL => [25, 465, 587, 993, 4190],
-            // Forgejo's SSH listener, for `git clone ssh://git@<host>:2222/…`.
-            // Deliberately not 22: that's the node's own sshd, and the LaraKube
-            // hardening step allows it for admin access only.
-            // Coturn's STUN/TURN listener (both transports) + its relay range,
-            // backing Synapse's legacy 1:1 turn_uris. Keep this in lockstep with
-            // turnserver.conf's min-port/max-port in
-            // resources/views/k8s/matrix/matrix.blade.php. The SFU's own ports
-            // belong to MEET below — chat no longer runs one.
-            self::CHAT => [3478, '3478/udp', '49160-49179/udp'],
-            // LiveKit's single-port RTC mux (UDP) and its TCP fallback for
-            // clients on networks that block UDP. Must match rtc.udp_port /
-            // rtc.tcp_port in resources/views/k8s/livekit/livekit.blade.php.
-            self::MEET => [7881, '7882/udp'],
-            default => [],
-        };
+        return [];
     }
 
     /** Namespace to auto-create for always-on services (presenceProbe() === null). */
@@ -262,14 +204,8 @@ enum SharedClusterService: string
             self::MAILPIT => 'Ensuring shared Mailpit (catch-all SMTP) is running...',
             self::TRAEFIK_DASHBOARD => 'Refreshing Traefik dashboard ingress...',
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
-            self::GRAFANA => 'Refreshing Grafana ingress...',
-            self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
-            self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
-            self::CHAT => 'Refreshing Matrix (Chat) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
-
-            self::MEET => 'Refreshing LiveKit (Meet) ingress...',
         };
     }
 
@@ -284,12 +220,6 @@ enum SharedClusterService: string
     case MAILPIT = 'mailpit';
     case TRAEFIK_DASHBOARD = 'traefik-dashboard';
     case CONSOLE = 'console';
-    case GRAFANA = 'grafana';
-    case VPN = 'vpn';
     case SECRETS = 'secrets';
-    case MAIL = 'mail';
-    case CHAT = 'chat';
     case SSO = 'sso';
-
-    case MEET = 'meet';
 }

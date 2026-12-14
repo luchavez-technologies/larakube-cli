@@ -1,7 +1,6 @@
 <?php
 
 use App\Data\GlobalConfigData;
-use App\Enums\ClusterTool;
 use App\Http\Integrations\Netbird\Requests\CreateIdentityProviderRequest;
 use App\Http\Integrations\Netbird\Requests\ListAccountsRequest;
 use App\Http\Integrations\Netbird\Requests\ListIdentityProvidersRequest;
@@ -43,7 +42,7 @@ test('sso:wire is registered', function (): void {
 
 test('sso:wire rejects a tool with no OIDC support', function (): void {
     ssoRegistered();
-    $this->artisan('sso:wire', ['--tool' => 'external-dns', '--no-interaction' => true])
+    $this->artisan('sso:wire', ['--tool' => 'zitadel', '--no-interaction' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain("can't be wired to SSO");
 });
@@ -61,22 +60,67 @@ test('sso:wire errors when Zitadel is not installed', function (): void {
         '*get deployment zitadel-sso-example-com*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
+    $this->artisan('sso:wire', ['--tool' => 'openbao', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(1)
         ->expectsOutputToContain('Zitadel is not installed');
 });
 
+function ssoWireGrafanaSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Grafana
+slug: grafana
+version: 10.4.2
+category: monitoring
+description: Metrics and dashboards
+namespace: larakube-shared
+images:
+  grafana:
+    repository: grafana/grafana
+    tag: 10.4.2
+components:
+  - name: grafana
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+wiring:
+  oidc:
+    redirect_path: /login/generic_oauth
+    static:
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+    sso_only_vars:
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    rbac_roles:
+      grafana-admin: Admin
+      grafana-editor: Editor
+      grafana-user: Viewer
+manifests:
+  - file: manifests/grafana.yaml
+YAML;
+}
+
+function ssoWireGrafanaProcessFakes(array $extra = []): array
+{
+    $tld = GlobalConfigData::load()->getLocalTld();
+
+    return array_merge($extra, [
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'grafana', 'instance' => 'grafana-dev-test', 'host' => "grafana.{$tld}", 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-grafana-dev-test'],
+        ]))),
+        '*get configmap/grafana-app-spec-grafana-dev-test*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoWireGrafanaSpecYaml()]])),
+        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
+        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret grafana-sso*' => Process::result(output: ''),
+        '*apply -f -*' => Process::result(output: 'applied'),
+        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana-grafana-dev-test restarted'),
+        '*' => Process::result(output: ''),
+    ]);
+}
+
 test('sso:wire resolves a cloud tool host from the cluster registry when .larakube.json has none', function (): void {
-    // Regression for a real live failure 2026-08-06: tool:init --tool=grafana records
-    // Grafana's host via ResolvesToolHost::promptForCloudHost(), which
-    // persists to the CLUSTER REGISTRY, not .larakube.json — the project
-    // file's `hosts` map never gets a `metrics` entry at all. sso:wire's
-    // targetHost() only ever read .larakube.json, so it reported "No host is
-    // configured for Grafana or Zitadel" even
-    // though both :init commands had clearly already run. This fixture
-    // mirrors that exact state: .larakube.json knows about `sso` (an older
-    // tool, wired before the registry migration) but nothing about
-    // `metrics`, whose host lives only in the registry.
     $temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $dir = $temporaryDirectory->path();
     $cwd = getcwd();
@@ -94,20 +138,19 @@ test('sso:wire resolves a cloud tool host from the cluster registry when .laraku
 
         Process::fake([
             '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-            '*get deployment*grafana*' => Process::result(output: 'grafana   1/1   1   1   10d'),
+            '*get deployment openbao-main*' => Process::result(output: 'openbao-main   1/1   1   1   10d'),
             '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-            '*get secret grafana-sso*' => Process::result(output: ''),
+            '*get secret openbao-secrets-main*' => Process::result(output: base64_encode('root-token')),
+            '*get secret openbao-sso*' => Process::result(output: ''),
             '*get secret larakube-tools-registry*' => Process::result(
                 output: base64_encode((string) json_encode([
                     ssoRegistryRow(),
-                    ['tool' => 'grafana', 'instance' => 'main', 'installed_at' => '2026-08-01T00:00:00+00:00', 'host' => 'metrics.luchtech.dev'],
+                    ['tool' => 'openbao', 'instance' => 'main', 'installed_at' => '2026-08-01T00:00:00+00:00', 'host' => 'secrets.luchtech.dev'],
                 ])),
             ),
-            '*create secret generic*' => Process::result(output: 'secret created'),
+            '*exec -i deploy/openbao-main*' => Process::result(output: ''),
             '*apply -f -*' => Process::result(output: 'applied'),
-            '*apply -f*' => Process::result(output: 'ingress applied'),
-            '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-            '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
+            '*' => Process::result(output: ''),
         ]);
 
         Saloon::fake([
@@ -119,18 +162,20 @@ test('sso:wire resolves a cloud tool host from the cluster registry when .laraku
             SearchProjectsRequest::class => MockResponse::make(['result' => []]),
             CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
             CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
-            GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
+            DynamicNoBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+            DynamicRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
+            GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'openbao', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
             SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
             CreateProjectRoleRequest::class => MockResponse::make([]),
         ]);
 
-        $this->artisan('sso:wire', ['environment' => 'production', '--context' => 'ctx', '--tool' => 'grafana', '--no-interaction' => true])
+        $this->artisan('sso:wire', ['environment' => 'production', '--context' => 'ctx', '--tool' => 'openbao', '--no-interaction' => true])
             ->assertExitCode(0)
             ->doesntExpectOutputToContain('No host is configured')
             ->expectsOutputToContain('wired to Zitadel SSO');
 
         Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
-            && str_contains($request->body()->get('redirectUris')[0] ?? '', 'metrics.luchtech.dev'));
+            && str_contains($request->body()->get('redirectUris')[0] ?? '', 'secrets.luchtech.dev'));
     } finally {
         chdir($cwd);
         $temporaryDirectory->delete();
@@ -138,17 +183,7 @@ test('sso:wire resolves a cloud tool host from the cluster registry when .laraku
 });
 
 test('sso:wire registers a new OIDC client and wires it to Grafana', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret grafana-sso*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+    Process::fake(ssoWireGrafanaProcessFakes());
 
     Saloon::fake([
         SearchActionsRequest::class => MockResponse::make(['result' => []]),
@@ -159,49 +194,26 @@ test('sso:wire registers a new OIDC client and wires it to Grafana', function ()
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
-        // Grafana is RBAC-gated (ClusterTool::requiresRbacGating) — sso:wire
-        // also ensures the LaraKube RBAC project's role-assertion, the
-        // grafana-user role, and the org-wide claim-flattening Action.
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
+        UpdateProjectRequest::class => MockResponse::make(['details' => []]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
     ]);
 
     $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(0)
-        ->expectsOutputToContain('Registering Grafana (Metrics & Dashboards) as an OIDC client in Zitadel')
-        ->expectsOutputToContain('wired to Zitadel SSO');
+        ->expectsOutputToContain('Registering Grafana as an OIDC client in Zitadel')
+        ->expectsOutputToContain('now signs in through Zitadel');
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
         && $request->body()->get('redirectUris')[0] === 'https://grafana.'.GlobalConfigData::load()->getLocalTld().'/login/generic_oauth');
 
-    // The actual point of the 2026-08-20 per-tool-project change: Monitor
-    // registers under its OWN project, not the old shared 'LaraKube RBAC'
-    // bucket every RBAC-gated tool used to share (which meant a grant for
-    // ANY one of them authenticated into ALL of them — projectRoleCheck is
-    // project-wide in Zitadel, not per-role). The project name is the exact
-    // live Deployment name (2026-08-20, replacing the earlier "LaraKube
-    // RBAC: {brand}" scheme) — no separate naming convention to keep in sync.
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
         && str_starts_with($request->body()->get('name'), 'grafana'));
 });
 
 test('sso:wire --sso-only writes sso_only_vars into the Secret declaratively, never as a literal env override', function (): void {
-    ssoRegistered();
-    // ADR 0018: sso_only_vars merged into $staticVars must land in the
-    // Secret (reached via --from=secret) — a literal `set env KEY=value`
-    // pass would desync kubectl apply's bookkeeping for the next
-    // tool:init --tool=grafana re-apply, exactly the bug this test guards against.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret grafana-sso*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+    Process::fake(ssoWireGrafanaProcessFakes());
 
     Saloon::fake([
         SearchActionsRequest::class => MockResponse::make(['result' => []]),
@@ -213,6 +225,7 @@ test('sso:wire --sso-only writes sso_only_vars into the Secret declaratively, ne
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
+        UpdateProjectRequest::class => MockResponse::make(['details' => []]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
     ]);
@@ -224,29 +237,11 @@ test('sso:wire --sso-only writes sso_only_vars into the Secret declaratively, ne
         && (appliedSecret($process)['data']['GF_AUTH_DISABLE_LOGIN_FORM'] ?? null) === 'true'
         && (appliedSecret($process)['data']['GF_USERS_ALLOW_SIGN_UP'] ?? null) === 'false');
 
-    // No literal `set env deployment/grafana GF_AUTH_DISABLE_LOGIN_FORM=...`
-    // override — only --from=secret (declarative) and the harmless KEY-
-    // unset shape are allowed to touch the Deployment directly.
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'set env deployment/')
-        && str_contains($process->command, 'GF_AUTH_DISABLE_LOGIN_FORM='));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'set env deployment/'));
 });
 
-test('sso:wire without --sso-only unsets a previously-written sso_only_var instead of leaving it stuck on', function (): void {
-    ssoRegistered();
-    // The one legitimate remaining imperative Deployment touch (ADR 0018
-    // point 4): there's no declarative way to remove an env var a PAST
-    // --sso-only run may have written, so toggling back off still needs
-    // `kubectl set env deployment/X KEY-`.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret grafana-sso*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+test('sso:wire without --sso-only omits sso_only_vars from the Secret instead of leaving them stuck on', function (): void {
+    Process::fake(ssoWireGrafanaProcessFakes());
 
     Saloon::fake([
         SearchActionsRequest::class => MockResponse::make(['result' => []]),
@@ -258,6 +253,7 @@ test('sso:wire without --sso-only unsets a previously-written sso_only_var inste
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
+        UpdateProjectRequest::class => MockResponse::make(['details' => []]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
     ]);
@@ -265,31 +261,13 @@ test('sso:wire without --sso-only unsets a previously-written sso_only_var inste
     $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(0);
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/')
-        && str_contains($process->command, 'GF_AUTH_DISABLE_LOGIN_FORM-')
-        && str_contains($process->command, 'GF_USERS_ALLOW_SIGN_UP-'));
-
-    // The unset command must be a pure removal — never carry a value for
-    // the same key alongside the `-` suffix.
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'set env deployment/')
-        && str_contains($process->command, "GF_AUTH_DISABLE_LOGIN_FORM='true'"));
+    Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'grafana-oidc')
+        && ! array_key_exists('GF_AUTH_DISABLE_LOGIN_FORM', appliedSecret($process)['data'])
+        && ! array_key_exists('GF_USERS_ALLOW_SIGN_UP', appliedSecret($process)['data']));
 });
 
 test('sso:wire refreshes a stale flattenLaraKubeRoles script to add the groups claim', function (): void {
-    ssoRegistered();
-    // Regression: flattenLaraKubeRoles only ever emitted larakube_roles, never
-    // the `groups` claim. This asserts an EXISTING (pre-groups) Action gets its
-    // script updated in place, same self-heal as the flattenLaraKubeRoles refresh above.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret grafana-sso*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+    Process::fake(ssoWireGrafanaProcessFakes());
 
     Saloon::fake([
         SearchActionsRequest::class => MockResponse::make(['result' => [
@@ -312,7 +290,7 @@ test('sso:wire refreshes a stale flattenLaraKubeRoles script to add the groups c
 
     $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('wired to Zitadel SSO');
+        ->expectsOutputToContain('now signs in through Zitadel');
 
     Saloon::assertSent(fn ($request) => $request instanceof UpdateActionRequest
         && $request->resolveEndpoint() === 'management/v1/actions/action-rbac'
@@ -321,17 +299,7 @@ test('sso:wire refreshes a stale flattenLaraKubeRoles script to add the groups c
 });
 
 test('sso:wire turns projectRoleCheck on immediately, not just projectRoleAssertion', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret grafana-sso*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+    Process::fake(ssoWireGrafanaProcessFakes());
 
     Saloon::fake([
         SearchActionsRequest::class => MockResponse::make(['result' => []]),
@@ -342,9 +310,6 @@ test('sso:wire turns projectRoleCheck on immediately, not just projectRoleAssert
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
-        // A fresh/never-configured project — neither flag set yet. This is
-        // the actual "first tool wired on this cluster" scenario, distinct
-        // from the other tests' already-both-true steady state.
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC']]),
         UpdateProjectRequest::class => MockResponse::make(['details' => []]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
@@ -353,7 +318,7 @@ test('sso:wire turns projectRoleCheck on immediately, not just projectRoleAssert
 
     $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(0)
-        ->expectsOutputToContain('Nobody, including you, can SSO into Grafana (Metrics & Dashboards) until then');
+        ->expectsOutputToContain('Nobody, including you, can SSO into Grafana until then');
 
     Saloon::assertSent(fn ($request) => $request instanceof UpdateProjectRequest
         && $request->body()->get('projectRoleAssertion') === true
@@ -361,18 +326,8 @@ test('sso:wire turns projectRoleCheck on immediately, not just projectRoleAssert
 });
 
 test('sso:wire aborts before registering an OIDC client if role-gating setup fails', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-    ]);
+    Process::fake(ssoWireGrafanaProcessFakes());
 
-    // Simulates the real bug found live 2026-07-30: the claim-flattening
-    // Action's search 400s. ensureRbacGating() must now surface this as a
-    // hard failure instead of silently proceeding to register an OIDC app
-    // and wire bound_claims/role_attribute_path against infrastructure that
-    // was never confirmed to exist.
     Saloon::fake([
         SearchActionsRequest::class => MockResponse::make(['code' => 3, 'message' => 'proto: syntax error'], 400),
         CreateActionRequest::class => MockResponse::make(['code' => 6, 'message' => 'Errors.Action.AlreadyExists'], 409),
@@ -389,22 +344,7 @@ test('sso:wire aborts before registering an OIDC client if role-gating setup fai
 });
 
 test('sso:wire gates Grafana behind Zitadel roles — the actual tool from the live 2026-08-20 incident', function (): void {
-    ssoRegistered();
-    // A partner org's ORG_OWNER (created by sso:org, a real and legitimate
-    // Zitadel identity) could read internal Grafana docs, because Grafana
-    // had no rbacRoles() and every SSO-wired tool without one admits any
-    // authenticated Zitadel user regardless of org. This is the direct
-    // regression guard for that incident, not just a generic RBAC test.
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment grafana*' => Process::result(output: 'grafana   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret grafana-sso*' => Process::result(output: ''),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+    Process::fake(ssoWireGrafanaProcessFakes());
 
     Saloon::fake([
         SearchActionsRequest::class => MockResponse::make(['result' => []]),
@@ -415,9 +355,6 @@ test('sso:wire gates Grafana behind Zitadel roles — the actual tool from the l
         SearchProjectsRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
-        // Deliberately reports both flags off, unlike the other RBAC tests
-        // in this file — so the PUT that actually turns them on gets
-        // exercised and asserted below, instead of short-circuiting.
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => false, 'projectRoleCheck' => false]]),
         UpdateProjectRequest::class => MockResponse::make([]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
@@ -426,36 +363,25 @@ test('sso:wire gates Grafana behind Zitadel roles — the actual tool from the l
 
     $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(0)
-        ->expectsOutputToContain('wired to Zitadel SSO');
+        ->expectsOutputToContain('now signs in through Zitadel');
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateOidcAppRequest
         && $request->body()->get('redirectUris')[0] === 'https://grafana.'.GlobalConfigData::load()->getLocalTld().'/login/generic_oauth');
 
-    // The project role check must actually get turned on — this is what
-    // would have stopped the incident: a zero-role login denied at the
-    // Zitadel layer, before Grafana's own app is ever reached.
     Saloon::assertSent(fn ($request) => $request instanceof UpdateProjectRequest
         && ($request->body()->get('projectRoleCheck') ?? null) === true
         && ($request->body()->get('projectRoleAssertion') ?? null) === true);
 });
 
 test('sso:wire reuses an already-registered OIDC client', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+    Process::fake(ssoWireGrafanaProcessFakes([
         '*grafana-sso*client-id*' => Process::result(output: base64_encode('cached-cid')),
         '*grafana-sso*client-secret*' => Process::result(output: base64_encode('cached-secret')),
         '*grafana-sso*app-id*' => Process::result(output: base64_encode('cached-appid')),
-        '*create secret generic*' => Process::result(output: 'secret created'),
-        '*apply -f -*' => Process::result(output: 'applied'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+        '*grafana-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
+        '*grafana-sso*owns-project*' => Process::result(output: base64_encode('true')),
+    ]));
 
-    // Keyed on the APP id, not the client id. Zitadel's app endpoint 404s on a
-    // client id, so faking that URL only ever agreed with the bug.
     $tld = GlobalConfigData::load()->getLocalTld();
 
     Saloon::fake([
@@ -463,26 +389,19 @@ test('sso:wire reuses an already-registered OIDC client', function (): void {
         CreateActionRequest::class => MockResponse::make(['id' => 'action-1']),
         GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
         SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        // The GET returns the registered app's current redirect URIs — the wire
-        // command compares them against the tool's desired set and only reuses
-        // when they still match (a stale registration, such as a confidential root-only app, must be
-        // re-registered instead).
-
         GetProjectAppRequest::class => MockResponse::make(['app' => ['id' => 'cached-appid', 'oidcConfig' => ['redirectUris' => ["https://grafana.{$tld}/login/generic_oauth"]]]]),
         SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
-        // Grafana is RBAC-gated — see the equivalent fakes in the "registers
-        // a new OIDC client" test above for what each endpoint is for.
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
+        UpdateProjectRequest::class => MockResponse::make(['details' => []]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
     ]);
 
     $this->artisan('sso:wire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(0)
-        ->expectsOutputToContain("Reusing Grafana (Metrics & Dashboards)'s existing Zitadel OIDC client")
-        ->expectsOutputToContain('wired to Zitadel SSO');
+        ->expectsOutputToContain("Reusing Grafana's existing Zitadel OIDC client")
+        ->expectsOutputToContain('now signs in through Zitadel');
 
-    // Reuse means reuse: no re-registration, so the client secret is not rotated.
     Saloon::assertNotSent(CreateOidcAppRequest::class);
 });
 
@@ -520,6 +439,7 @@ test('sso:wire writes three bound_claims-gated roles to OpenBao, not one uncondi
         DynamicNoBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
         DynamicRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
+        UpdateProjectRequest::class => MockResponse::make(['details' => []]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
     ]);
@@ -585,43 +505,81 @@ test('sso:wire writes three bound_claims-gated roles to OpenBao, not one uncondi
         && array_key_exists('client-id', appliedSecret($process)['data']));
 });
 
-test('sso:wire --remove deregisters the app and unsets the tool\'s env vars', function (): void {
-    ssoRegistered();
-    Process::fake([
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+test('sso:unwire deregisters the data app client and deletes its OIDC secret', function (): void {
+    Process::fake(ssoWireGrafanaProcessFakes([
         '*grafana-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
         '*grafana-sso*app-id*' => Process::result(output: base64_encode('app-1')),
-        '*delete secret grafana-sso*' => Process::result(output: 'secret deleted'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
-    ]);
+        '*delete*' => Process::result(output: 'deleted'),
+    ]));
 
     Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
 
     $this->artisan('sso:unwire', ['--tool' => 'grafana', '--no-interaction' => true, '--context' => 'ctx'])
         ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
+        ->expectsOutputToContain('no longer signs in through Zitadel');
 
     Saloon::assertSent(fn ($request) => $request instanceof DeleteProjectAppRequest
         && $request->resolveEndpoint() === 'management/v1/projects/proj-1/apps/app-1');
 });
 
+function ssoWireNetbirdSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: NetBird
+slug: netbird
+version: 0.36.0
+category: networking
+description: Zero-Trust VPN
+namespace: larakube-shared
+images:
+  netbird:
+    repository: netbirdio/management
+    tag: 0.36.0
+  dashboard:
+    repository: netbirdio/dashboard
+    tag: 2.30.0
+components:
+  - name: netbird
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+  - name: dashboard
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+provides:
+  vpn: {}
+wiring:
+  oidc:
+    redirect_path: /oauth2/callback
+    post_logout_redirect_paths:
+      - /oauth2/logout/callback
+    rbac_roles:
+      netbird-user: Can join the VPN via SSO
+manifests:
+  - file: manifests/netbird.yaml
+YAML;
+}
+
 test('sso:wire registers NetBird as a Zitadel identity provider via its own REST API', function (): void {
-    ssoRegistered();
+    $vpnHost = 'vpn.'.GlobalConfigData::load()->getLocalTld();
+    $vpnInstance = str_replace('.', '-', $vpnHost);
+
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment netbird*' => Process::result(output: 'netbird   1/1   1   1   10d'),
-        '*rollout restart deployment/netbird-dashboard*' => Process::result(output: 'restarted'),
-        '*patch secret netbird-sso*' => Process::result(output: 'patched'),
+        '*get deployment netbird*' => Process::result(output: "netbird-{$vpnInstance}   1/1   1   1   10d"),
+        "*rollout restart deployment/dashboard-{$vpnInstance}*" => Process::result(output: 'restarted'),
+        "*patch secret netbird-sso-{$vpnInstance}*" => Process::result(output: 'patched'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret netbird-sso*' => Process::result(output: ''),
-        // vpnName() resolves the instance suffix from the tool registry.
-        '*larakube-tools-registry*' => Process::result(output: ''),
+        "*get secret netbird-sso-{$vpnInstance}*" => Process::result(output: ''),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'netbird', 'source' => 'data', 'instance' => $vpnInstance, 'host' => $vpnHost, 'namespace' => 'larakube-shared', 'spec_configmap' => "netbird-app-spec-{$vpnInstance}"],
+        ]))),
+        "*get configmap/netbird-app-spec-{$vpnInstance}*" => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoWireNetbirdSpecYaml()]])),
         '*netbird-secrets*data.pat*' => Process::result(output: base64_encode('netbird-pat')),
         '*create secret generic*' => Process::result(output: 'secret created'),
         '*apply -f -*' => Process::result(output: 'applied'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -634,29 +592,21 @@ test('sso:wire registers NetBird as a Zitadel identity provider via its own REST
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-vpn', 'clientId' => 'cid-vpn', 'clientSecret' => 'csecret-vpn']),
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'netbird', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        // The fixture's project still carries its un-instanced name, so the
-        // wire brings it up to date in place instead of making a second one.
         UpdateProjectRequest::class => MockResponse::make(['details' => ['sequence' => '2']]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
         // Empty list — first-time registration, so wireNetbirdOidc() must
         // POST a new provider, not PUT an update.
         ListIdentityProvidersRequest::class => MockResponse::make([], 200),
-        // wireNetbirdOidc() now inspects the account afterwards to decide whether
-        // the domain-less bootstrap account needs retiring. One with a domain is
-        // already correct, so this leaves it alone.
         ListAccountsRequest::class => MockResponse::make([['id' => 'acc-1', 'domain' => 'example.com']], 200),
         CreateIdentityProviderRequest::class => MockResponse::make(['id' => 'idp-1', 'type' => 'zitadel', 'name' => 'Zitadel'], 200),
     ]);
 
     $this->artisan('sso:wire', ['--tool' => 'netbird', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('is wired to Zitadel SSO');
+        ->expectsOutputToContain('now signs in through Zitadel');
 
     Saloon::assertSent(function ($request) {
-        // Untyped on purpose: the dashboard's public client is registered as a
-        // second Zitadel app, so more request types now flow through this
-        // closure and a typed parameter would TypeError before matching.
         if (! $request instanceof CreateIdentityProviderRequest) {
             return false;
         }
@@ -669,50 +619,47 @@ test('sso:wire registers NetBird as a Zitadel identity provider via its own REST
             && $body['issuer'] === 'https://sso.'.GlobalConfigData::load()->getLocalTld();
     });
 
-    // Regression guard, same reasoning as OpenBao/Forgejo above: tool:list
-    // marks an OIDC tool as SSO-wired by probing for the `{tool}-oidc`
-    // Secret — NetBird's wiring lives in its own storage (the API call
-    // above), so wireNetbirdOidc() must write the marker secret itself.
+    // Regression guard: tool:list marks an OIDC tool as SSO-wired by probing for
+    // the `{tool}-oidc` Secret — NetBird's wiring lives in its own storage (the
+    // API call above), so wireNetbirdOidc() writes the marker secret itself.
     Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'netbird-oidc')
-        && appliedSecret($process)['namespace'] === 'larakube-vpn'
+        && appliedSecret($process)['namespace'] === 'larakube-shared'
         && (appliedSecret($process)['data']['client-id'] ?? null) === 'cid-vpn');
 
-    // No auth-* keys: the dashboard logs in against the EMBEDDED IdP with its
-    // own static client, and Dex federates to the Zitadel client above.
-    // Writing them here is the retired standalone-IdP topology.
     Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'netbird-oidc')
         && ! isset(appliedSecret($process)['data']['auth-authority'])
         && ! isset(appliedSecret($process)['data']['auth-client-id']));
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/netbird-dashboard'));
-
-    // VPN grants private network access, not just a web login — gated via
-    // rbacRoles(), not open to any org member.
-    // Derived, not hardcoded: the project name follows deploymentName(), which
-    // is instance-suffixed since VPN joined the naming convention (2026-08-29).
-    $expectedProject = ClusterTool::NETBIRD->deploymentName(
-        ClusterTool::NETBIRD->instanceSlugFromHost('vpn.'.GlobalConfigData::load()->getLocalTld()),
-    );
+    Process::assertRan(fn ($process) => str_contains($process->command, "rollout restart deployment/dashboard-{$vpnInstance}"));
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === $expectedProject);
+        && $request->body()->get('name') === "netbird-{$vpnInstance}");
 });
 
 test('sso:wire re-wiring NetBird updates the existing identity provider via PUT, not a duplicate POST', function (): void {
-    ssoRegistered();
+    $vpnHost = 'vpn.'.GlobalConfigData::load()->getLocalTld();
+    $vpnInstance = str_replace('.', '-', $vpnHost);
+
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment netbird*' => Process::result(output: 'netbird   1/1   1   1   10d'),
-        '*rollout restart deployment/netbird-dashboard*' => Process::result(output: 'restarted'),
-        '*patch secret netbird-sso*' => Process::result(output: 'patched'),
+        '*get deployment netbird*' => Process::result(output: "netbird-{$vpnInstance}   1/1   1   1   10d"),
+        "*rollout restart deployment/dashboard-{$vpnInstance}*" => Process::result(output: 'restarted'),
+        "*patch secret netbird-sso-{$vpnInstance}*" => Process::result(output: 'patched'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'netbird', 'source' => 'data', 'instance' => $vpnInstance, 'host' => $vpnHost, 'namespace' => 'larakube-shared', 'spec_configmap' => "netbird-app-spec-{$vpnInstance}"],
+        ]))),
+        "*get configmap/netbird-app-spec-{$vpnInstance}*" => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoWireNetbirdSpecYaml()]])),
         '*netbird-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
+        '*netbird-sso*owns-project*' => Process::result(output: base64_encode('true')),
         '*netbird-sso*app-id*' => Process::result(output: base64_encode('app-vpn')),
         '*netbird-sso*client-id*' => Process::result(output: base64_encode('cid-vpn')),
         '*netbird-sso*client-secret*' => Process::result(output: base64_encode('csecret-vpn')),
         '*netbird-secrets*data.pat*' => Process::result(output: base64_encode('netbird-pat')),
         '*create secret generic*' => Process::result(output: 'secret created'),
         '*apply -f -*' => Process::result(output: 'applied'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -720,39 +667,35 @@ test('sso:wire re-wiring NetBird updates the existing identity provider via PUT,
         CreateActionRequest::class => MockResponse::make(['id' => 'action-1']),
         GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
         SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        // zitadelEnsureProject() always resolves the project id first, reuse
-        // or not.
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1', 'name' => 'netbird']]]),
-        // Registered app still exists, redirect URIs still match — reused,
-        // not re-registered.
+        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1', 'name' => "netbird-{$vpnInstance}"]]]),
         SearchProjectAppsRequest::class => MockResponse::make(['result' => []]),
         GetProjectAppRequest::class => MockResponse::make(['app' => [
             'oidcConfig' => [
-                'redirectUris' => ['https://vpn.'.GlobalConfigData::load()->getLocalTld().'/oauth2/callback'],
-                'postLogoutRedirectUris' => ['https://vpn.'.GlobalConfigData::load()->getLocalTld().'/oauth2/logout/callback'],
+                'redirectUris' => ["https://{$vpnHost}/oauth2/callback"],
+                'postLogoutRedirectUris' => ["https://{$vpnHost}/oauth2/logout/callback"],
                 'authMethodType' => 'OIDC_AUTH_METHOD_TYPE_BASIC',
             ],
         ]]),
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'netbird', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        // The fixture's project still carries its un-instanced name, so the
-        // wire brings it up to date in place instead of making a second one.
+        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => "netbird-{$vpnInstance}", 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
         UpdateProjectRequest::class => MockResponse::make(['details' => ['sequence' => '2']]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
-        // The 'zitadel' entry already exists from a previous wire — must PUT.
-        // The dashboard's public client is a SECOND app in the same project.
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'dash-app-1', 'clientId' => 'dash-cid-1', 'clientSecret' => '']),
         ListIdentityProvidersRequest::class => MockResponse::make([
             ['id' => 'idp-1', 'type' => 'zitadel', 'name' => 'Zitadel'],
         ], 200),
+        ListAccountsRequest::class => MockResponse::make([['id' => 'acc-1', 'domain' => 'example.com']], 200),
         UpdateIdentityProviderRequest::class => MockResponse::make(['id' => 'idp-1', 'type' => 'zitadel', 'name' => 'Zitadel'], 200),
     ]);
 
     $this->artisan('sso:wire', ['--tool' => 'netbird', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('is wired to Zitadel SSO');
+        ->expectsOutputToContain('now signs in through Zitadel');
 
-    Saloon::assertSent(function (UpdateIdentityProviderRequest $request) {
+    Saloon::assertSent(function ($request) {
+        if (! $request instanceof UpdateIdentityProviderRequest) {
+            return false;
+        }
+
         $body = $request->body()->all();
 
         return $body['type'] === 'zitadel' && str_contains($request->resolveEndpoint(), 'idp-1');
@@ -768,17 +711,17 @@ test('a tool installed twice is selectable per instance', function (): void {
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
-            ['tool' => 'grafana', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
-            ['tool' => 'grafana', 'instance' => 'reports-luchtech-dev', 'host' => 'reports.luchtech.dev'],
+            ['tool' => 'openbao', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
+            ['tool' => 'openbao', 'instance' => 'reports-luchtech-dev', 'host' => 'reports.luchtech.dev'],
         ]))),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*' => Process::result(output: ''),
     ]);
 
     $this->artisan('sso:wire', ['--no-interaction' => false])
-        ->expectsChoice('Wire which tool to Zitadel SSO?', 'grafana|reports.luchtech.dev', [
-            'grafana|monitor.luchtech.dev' => 'Grafana (Metrics & Dashboards) (monitor.luchtech.dev)',
-            'grafana|reports.luchtech.dev' => 'Grafana (Metrics & Dashboards) (reports.luchtech.dev)',
+        ->expectsChoice('Wire which tool to Zitadel SSO?', 'openbao|reports.luchtech.dev', [
+            'openbao|monitor.luchtech.dev' => 'OpenBao (Secrets & Encryption) (monitor.luchtech.dev)',
+            'openbao|reports.luchtech.dev' => 'OpenBao (Secrets & Encryption) (reports.luchtech.dev)',
         ]);
 });
 

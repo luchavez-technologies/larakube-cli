@@ -15,6 +15,7 @@ use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use InvalidArgumentException;
 use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\Vocabulary;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
 
@@ -35,8 +36,11 @@ class AppUpdateCommand extends Command
         {--domain= : Host or instance identifying the installed target}
         {--input=* : KEY=VALUE input overrides}
         {--inputs-file= : Path to JSON or YAML overrides (supports inputs and bindings)}
+        {--cluster-type= : Cluster kind ("vps" or "managed")}
+        {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
         {--context= : Target a specific kube-context}
         {--allow-undigested : Allow container images without @sha256 digest during local authoring}
+        {--approve-critical : Explicitly approve updating a critical platform package without interactive confirmation}
         {--force : Proceed across breaking releases without interactive confirmation}
         {--json : Emit machine-readable JSON output}';
 
@@ -107,7 +111,22 @@ class AppUpdateCommand extends Command
         }
 
         $host = (string) ($row['host'] ?? '');
-        $instance = (string) ($row['instance'] ?? AppSpec::instanceSlugFromHost($host));
+        $instance = (string) ($row['instance'] ?? ($host !== '' ? AppSpec::instanceSlugFromHost($host) : $spec->slug));
+
+        if ($spec->isPlatformPackage() && ! (bool) $this->option('approve-critical')) {
+            $caps = implode(', ', array_keys(array_filter(
+                $spec->provides,
+                static fn (mixed $_, string $cap): bool => in_array($cap, Vocabulary::PLATFORM_CAPABILITIES, true),
+                ARRAY_FILTER_USE_BOTH,
+            )));
+            $notice = "{$spec->name} v{$spec->version} is a critical platform package ({$caps}); updates require explicit per-cluster approval.";
+            if ($this->cannotPrompt()) {
+                return $this->failOut($json, "{$notice} Pass --approve-critical after checking cluster health.");
+            }
+            if (! $this->confirmDestructive([$notice, 'Workload health will be verified before and after the update.'])) {
+                return 0;
+            }
+        }
         $namespace = (string) ($row['namespace'] ?? $spec->defaultNamespace());
         $prior = is_string($row['spec_configmap'] ?? null) && $row['spec_configmap'] !== ''
             ? $specStore->load($cluster, $namespace, (string) $row['spec_configmap'])
@@ -134,6 +153,16 @@ class AppUpdateCommand extends Command
         /** @var array<string, array<string, mixed>> $mergedBindings */
         $mergedBindings = array_replace_recursive($savedBindings, $newBindings);
 
+        $explicitType = strtolower(trim((string) ($this->option('cluster-type') ?? '')));
+        $priorType = is_string($prior['meta']['clusterType'] ?? null) ? $prior['meta']['clusterType'] : 'vps';
+        $clusterType = $explicitType !== '' ? $explicitType : $priorType;
+
+        $explicitProvider = strtolower(trim((string) ($this->option('cloud-provider') ?? '')));
+        $priorProvider = is_string($prior['meta']['cloudProvider'] ?? null) && $prior['meta']['cloudProvider'] !== ''
+            ? $prior['meta']['cloudProvider']
+            : null;
+        $cloudProvider = $explicitProvider !== '' ? $explicitProvider : $priorProvider;
+
         $renderContext = new RenderContext(
             host: $host,
             instance: $instance,
@@ -144,6 +173,8 @@ class AppUpdateCommand extends Command
             proxied: (bool) ($mergedInputs['proxied'] ?? false),
             guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
             includeDigests: ! (bool) $this->option('allow-undigested'),
+            clusterType: $clusterType,
+            cloudProvider: $cloudProvider,
         );
 
         try {
@@ -164,7 +195,8 @@ class AppUpdateCommand extends Command
             return 0;
         }
 
-        $this->laraKubeInfo("Updated {$spec->name} to v{$spec->version} ({$host}).");
+        $targetLabel = $host !== '' ? $host : $instance;
+        $this->laraKubeInfo("Updated {$spec->name} to v{$spec->version} ({$targetLabel}).");
 
         return 0;
     }

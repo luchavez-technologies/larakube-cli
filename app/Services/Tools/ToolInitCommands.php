@@ -2,13 +2,7 @@
 
 namespace App\Services\Tools;
 
-use App\Commands\ExternalDns\ExternalDnsInitCommand;
-use App\Commands\Grafana\GrafanaInitCommand;
-use App\Commands\LiveKit\LiveKitInitCommand;
-use App\Commands\Matrix\MatrixInitCommand;
-use App\Commands\NetBird\NetBirdInitCommand;
 use App\Commands\OpenBao\OpenBaoInitCommand;
-use App\Commands\Stalwart\StalwartInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
 use App\Enums\ClusterTool;
@@ -25,14 +19,8 @@ final class ToolInitCommands
         $base = self::family($tool);
 
         return match ($base) {
-            MatrixInitCommand::class => new class($tool) extends MatrixInitCommand {},
-            ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
-            StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
-            LiveKitInitCommand::class => new class($tool) extends LiveKitInitCommand {},
-            GrafanaInitCommand::class => new class($tool) extends GrafanaInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
             ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
-            NetBirdInitCommand::class => new class($tool) extends NetBirdInitCommand {},
             default => throw new LogicException("No init command is registered for {$base}."),
         };
     }
@@ -43,13 +31,7 @@ final class ToolInitCommands
     public static function family(ClusterTool $tool): string
     {
         return match ($tool->canonicalTool()) {
-            ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
-            ClusterTool::GRAFANA => GrafanaInitCommand::class,
-            ClusterTool::LIVEKIT => LiveKitInitCommand::class,
-            ClusterTool::MATRIX => MatrixInitCommand::class,
-            ClusterTool::NETBIRD => NetBirdInitCommand::class,
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
-            ClusterTool::STALWART => StalwartInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),
         };

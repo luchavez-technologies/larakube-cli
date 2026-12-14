@@ -35,12 +35,7 @@ class CloudAppsInstallCommand extends Command
     public const APPS = [
         'plex',
         'openbao',
-        'grafana',
         'zitadel',
-        'stalwart',
-        'netbird',
-        'livekit',
-        'matrix',
     ];
 
     protected $signature = 'cloud:apps:install
@@ -67,6 +62,8 @@ class CloudAppsInstallCommand extends Command
         {--release= : Data-app release version when installing a declarative release}
         {--path= : Local app.yaml directory when installing a declarative release}
         {--inputs-file= : Path to JSON or YAML inputs/bindings/oidc file for data-app releases}
+        {--cluster-type= : Cluster kind ("vps" or "managed")}
+        {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'Install an app for LaraKube Cloud with a short-lived kubeconfig';
@@ -82,11 +79,6 @@ class CloudAppsInstallCommand extends Command
         $result = ['success' => false, 'app' => $app, 'host' => null, 'error' => null];
 
         try {
-            $isDataApp = $this->isDataAppRequest($app);
-            in_array($app, self::APPS, true) || $isDataApp || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
-            if ($isDataApp && ! $this->hasDataAppSource($app)) {
-                throw new InvalidArgumentException("{$app} has no release to install: pass --release, --path or --inputs-file, or install it from LaraKube Cloud first.");
-            }
             $guestRaw = trim((string) ($this->option('guest') ?: ''));
             $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
             if ($guestToken !== null) {
@@ -94,6 +86,11 @@ class CloudAppsInstallCommand extends Command
                     throw new InvalidArgumentException("{$app} cannot be installed in a guest namespace.");
                 }
                 $result['namespace'] = GuestSpace::namespace($guestToken);
+            }
+            $isDataApp = $this->isDataAppRequest($app);
+            in_array($app, self::APPS, true) || $isDataApp || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
+            if ($isDataApp && ! $this->hasDataAppSource($app)) {
+                throw new InvalidArgumentException("{$app} has no release to install: pass --release, --path or --inputs-file, or install it from LaraKube Cloud first.");
             }
 
             if ($isDataApp) {
@@ -379,12 +376,13 @@ class CloudAppsInstallCommand extends Command
             '--no-interaction' => true,
         ];
 
-        foreach (['release', 'path', 'inputs-file'] as $option) {
+        foreach (['release', 'path', 'inputs-file', 'cluster-type', 'cloud-provider'] as $option) {
             $value = trim((string) ($this->option($option) ?? ''));
             if ($value !== '') {
                 $arguments["--{$option}"] = $value;
             }
         }
+        $arguments['--skip-firewall'] = true;
 
         $domain = strtolower(trim((string) $this->option('domain')));
         if ($domain !== '') {

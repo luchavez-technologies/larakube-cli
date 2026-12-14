@@ -420,9 +420,44 @@ final readonly class Kubectl
         ], $stdin, $timeoutSeconds);
     }
 
-    public function rolloutStatus(string $namespace, string $deployment, int $timeoutSeconds = 120): KubectlResult
+    public function rolloutStatus(string $namespace, string $deployment, int $timeoutSeconds = 120, string $kind = 'deployment'): KubectlResult
     {
-        return $this->run(['rollout', 'status', "deployment/{$deployment}", '-n', $namespace, "--timeout={$timeoutSeconds}s"], null, $timeoutSeconds + 10);
+        return $this->run(['rollout', 'status', "{$kind}/{$deployment}", '-n', $namespace, "--timeout={$timeoutSeconds}s"], null, $timeoutSeconds + 10);
+    }
+
+    /**
+     * Poll a Kubernetes Job until it completes or fails, returning pod logs when it fails.
+     */
+    public function waitForJob(string $namespace, string $jobName, int $timeoutSeconds = 180): KubectlResult
+    {
+        $deadline = time() + $timeoutSeconds;
+
+        while (true) {
+            $job = $this->get(new ResourceRef('Job', $jobName, $namespace));
+            if ($job !== null) {
+                $succeeded = (int) ($job['status']['succeeded'] ?? 0);
+                if ($succeeded >= 1) {
+                    return new KubectlResult(true, "job.batch/{$jobName} completed", '');
+                }
+
+                $failed = (int) ($job['status']['failed'] ?? 0);
+                if ($failed >= 1) {
+                    $logs = $this->run(['logs', "job/{$jobName}", '-n', $namespace, '--tail=100']);
+                    $detail = trim($logs->output) !== '' ? trim($logs->output) : (trim($logs->error) ?: "Job '{$jobName}' failed.");
+
+                    return new KubectlResult(false, $logs->output, $detail);
+                }
+            }
+
+            if (time() >= $deadline) {
+                $logs = $this->run(['logs', "job/{$jobName}", '-n', $namespace, '--tail=100']);
+                $detail = trim($logs->output) !== '' ? trim($logs->output) : "Timed out waiting for job/{$jobName} after {$timeoutSeconds}s.";
+
+                return new KubectlResult(false, $logs->output, $detail);
+            }
+
+            sleep(2);
+        }
     }
 
     public function rolloutRestart(string $namespace, string $deployment): KubectlResult

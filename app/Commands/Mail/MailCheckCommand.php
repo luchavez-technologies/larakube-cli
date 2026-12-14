@@ -3,7 +3,6 @@
 namespace App\Commands\Mail;
 
 use App\Data\ConfigData;
-use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMail;
@@ -88,7 +87,7 @@ class MailCheckCommand extends Command
         }
 
         // --- Cluster -------------------------------------------------------
-        $deployment = ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+        $deployment = $this->mailDeploymentName($kubectl);
         $ready = trim(Process::run(
             "{$kubectl} get deployment {$deployment} -n {$ns} -o jsonpath=".escapeshellarg('{.status.readyReplicas}'),
         )->output());
@@ -106,7 +105,7 @@ class MailCheckCommand extends Command
         // --- DNS (public resolver, so a stale local cache never lies) ------
         $ip = $this->dig($host, 'A')[0] ?? null;
         $this->report($ip ? 'ok' : 'fail', "DNS · A record for {$host}".($ip ? " → {$ip}" : ''),
-            'ExternalDNS should create this — check your Cloudflare token / `larakube tool:init --tool=external-dns`.');
+            'ExternalDNS should create this — check your Cloudflare token / `larakube dns:init`.');
 
         $mxOk = $this->digHasTarget($domain, 'MX', $host);
         $this->report($mxOk ? 'ok' : 'fail', "DNS · MX for {$domain} → {$host}",

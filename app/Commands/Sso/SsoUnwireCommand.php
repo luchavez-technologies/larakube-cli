@@ -11,7 +11,6 @@ use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
-use App\Traits\InteractsWithChat;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithSso;
 use App\Traits\InteractsWithVpn;
@@ -28,7 +27,7 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class SsoUnwireCommand extends Command
 {
-    use DeploysClusterTool, InteractsWithChat, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
+    use DeploysClusterTool, InteractsWithClusterContext, InteractsWithSso, InteractsWithVpn, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, ResolvesToolEngine, ResolvesToolHost, SyncsClusterSecrets;
 
     protected $signature = 'sso:unwire
         {environment=local : Environment whose tool SSO to unwire}
@@ -147,7 +146,14 @@ class SsoUnwireCommand extends Command
 
         $cluster = Kubectl::fromPrefix($kubectl);
         $cluster->delete(new ResourceRef('Secret', $appSecret, $ssoNs));
-        app(AppLifecycleManager::class)->unwire($cluster, $spec, $app->instance(), $app->namespace(), 'oidc');
+        if (array_key_exists('vpn', $spec->provides)) {
+            $cluster->delete(new ResourceRef('Secret', $spec->tokenName('oidc', $app->instance()), $app->namespace()));
+            if ($app->host() !== null) {
+                $this->unwireNetbirdOidc($kubectl, $app->namespace(), $app->host());
+            }
+        } else {
+            app(AppLifecycleManager::class)->unwire($cluster, $spec, $app->instance(), $app->namespace(), 'oidc');
+        }
         $this->laraKubeInfo("✅ {$app->label()} no longer signs in through Zitadel.");
 
         return 0;
@@ -202,25 +208,8 @@ class SsoUnwireCommand extends Command
         Process::run("{$kubectl} delete secret {$appSecret} -n {$ssoNs} --ignore-not-found");
         Process::run("{$kubectl} delete secret {$schema['secret']} -n {$schema['namespace']} --ignore-not-found");
 
-        if ($tool === ClusterTool::MATRIX) {
-            $this->unwireSynapseOidc($kubectl, $schema['namespace']);
-            Process::run("{$kubectl} rollout restart deployment/{$schema['deployment']} -n {$schema['namespace']}");
-            $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
-
-            return 0;
-        }
-
         if ($tool === ClusterTool::OPENBAO) {
             $this->unwireOpenBaoOidc($kubectl, $schema['namespace']);
-            $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
-
-            return 0;
-        }
-
-        if ($tool === ClusterTool::NETBIRD) {
-            if ($toolHost !== null) {
-                $this->unwireNetbirdOidc($kubectl, $schema['namespace'], $toolHost);
-            }
             $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
 
             return 0;
@@ -376,40 +365,6 @@ class SsoUnwireCommand extends Command
         $temporaryDirectory->delete();
 
         return $result->successful();
-    }
-
-    protected function unwireSynapseOidc(string $kubectl, string $ns): void
-    {
-        $chat = $this->chatNames($kubectl);
-        if ($chat === null) {
-            return;
-        }
-
-        $smtp = $this->readChatWiredSmtp($kubectl, $ns);
-        // Read back MAS state so this doesn't clobber an already-active MAS
-        // mode — renderSynapseConfig() always prefers $mas over oidc_providers:, so
-        // this is a safe no-op on the auth block whenever MAS is active
-        // (there's no oidc_providers: block for it to unwire in that case).
-        $mas = $this->readChatWiredMas($kubectl, $ns);
-        $raw = trim(Process::run("{$kubectl} get secret {$chat->secret(SecretKind::CONFIG)} -n {$ns} -o jsonpath=".escapeshellarg('{.data.homeserver\.yaml}'))->output());
-        if ($raw === '') {
-            return;
-        }
-
-        $rawYaml = (string) base64_decode($raw);
-        $homeserver = $this->renderSynapseConfig($rawYaml, $smtp, null, $mas);
-
-        $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
-        $tmp = $temporaryDirectory->path().'/homeserver.yaml';
-        file_put_contents($tmp, $homeserver);
-        $result = Process::run(
-            "{$kubectl} create secret generic {$chat->secret(SecretKind::CONFIG)} -n {$ns} --from-file=homeserver.yaml={$tmp} --dry-run=client -o yaml | {$kubectl} apply -f -",
-        );
-        $temporaryDirectory->delete();
-
-        if ($result->successful()) {
-            Process::run("{$kubectl} rollout restart deployment/{$chat->deployment()} -n {$ns}");
-        }
     }
 
     protected function unwireOpenBaoOidc(string $kubectl, string $ns): void

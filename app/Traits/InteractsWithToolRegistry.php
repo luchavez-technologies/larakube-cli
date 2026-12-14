@@ -190,13 +190,6 @@ trait InteractsWithToolRegistry
      */
     protected function isToolPresentOnCluster(string $kubectl, ClusterTool $tool, ?string $instance = null): bool
     {
-        if ($tool === ClusterTool::EXTERNAL_DNS) {
-            return str_contains(
-                Process::run("{$kubectl} get deployment -n larakube-shared --no-headers --ignore-not-found")->output(),
-                'external-dns',
-            );
-        }
-
         // Multi-engine tools must never probe a shared/generic presence check because that causes false positives
         // where one installed tool makes a sibling tool appear installed too.
         $multiEngineTools = [

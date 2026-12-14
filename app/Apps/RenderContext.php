@@ -34,6 +34,8 @@ final readonly class RenderContext
         public ?string $vpnMiddleware = null,
         public ?string $forwardAuthMiddleware = null,
         public bool $includeDigests = true,
+        public string $clusterType = 'vps',
+        public ?string $cloudProvider = null,
     ) {}
 
     public function isLocal(): bool

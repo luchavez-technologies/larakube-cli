@@ -47,35 +47,35 @@ test('tool:update needs exactly one of --tool or --all', function (string $argum
     $this->artisan("tool:update --context=test {$arguments}")
         ->assertExitCode(1)
         ->expectsOutputToContain('Pass either --tool=NAME or --all.');
-})->with(['neither' => [''], 'both' => ['--all --tool=grafana']]);
+})->with(['neither' => [''], 'both' => ['--all --tool=zitadel']]);
 
 test('--all re-runs every instance that is behind with the options it was installed with, and skips current ones', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
-            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
         [
-            toolUpdateWorkload('matrix', 'chat-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
-            toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)]),
+            toolUpdateWorkload('openbao', 'secrets-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
+            toolUpdateWorkload('zitadel', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)]),
         ],
     ));
 
     $results = toolUpdateDryRun($this, '--all');
 
     expect($results)->toHaveCount(1)
-        ->and($results[0]['tool'])->toBe('matrix')
+        ->and($results[0]['tool'])->toBe('openbao')
         ->and($results[0]['outcome'])->toBe('planned')
-        ->and($results[0]['command'])->toBe('larakube tool:init --tool=matrix --app-name=Ops --vpn-only --domain=chat.example.com --context=test --force');
+        ->and($results[0]['command'])->toBe('larakube tool:init --tool=openbao --vpn-only --domain=secrets.example.com --context=test --force');
 });
 
 test('an untracked install keeps its VPN restriction, Commons choice and admin email from what the cluster still knows', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'stalwart', 'instance' => 'send-example-com', 'host' => 'send.example.com', 'noPlex' => true, 'adminEmail' => 'admin@example.com']],
-        [toolUpdateWorkload('stalwart', 'send-example-com')],
+        [['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com', 'noPlex' => true, 'adminEmail' => 'admin@example.com']],
+        [toolUpdateWorkload('zitadel', 'sso-example-com')],
         [[
-            'metadata' => ['annotations' => ['traefik.ingress.kubernetes.io/router.middlewares' => 'larakube-shared-stalwart-vpn-only-send-example-com@kubernetescrd']],
-            'spec' => ['rules' => [['host' => 'send.example.com']]],
+            'metadata' => ['annotations' => ['traefik.ingress.kubernetes.io/router.middlewares' => 'larakube-sso-zitadel-vpn-only-sso-example-com@kubernetescrd']],
+            'spec' => ['rules' => [['host' => 'sso.example.com']]],
         ]],
     ));
 
@@ -83,13 +83,14 @@ test('an untracked install keeps its VPN restriction, Commons choice and admin e
 
     expect($command)->toContain('--admin-email=admin@example.com')
         ->and($command)->toContain('--vpn-only')
-        ->and($command)->toContain('--domain=send.example.com');
+        ->and($command)->toContain('--no-plex')
+        ->and($command)->toContain('--domain=sso.example.com');
 });
 
 test('a public untracked install is not made VPN-only', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'grafana', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
-        [toolUpdateWorkload('grafana', 'notes-example-com')],
+        [['tool' => 'openbao', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
+        [toolUpdateWorkload('openbao', 'notes-example-com')],
         [['metadata' => ['annotations' => []], 'spec' => ['rules' => [['host' => 'notes.example.com']]]]],
     ));
 
@@ -98,20 +99,20 @@ test('a public untracked install is not made VPN-only', function (): void {
 
 test('--tool re-applies even an up-to-date instance, to repair drift', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
-        [toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)])],
+        [['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('zitadel', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)])],
     ));
 
-    $results = toolUpdateDryRun($this, '--tool=grafana');
+    $results = toolUpdateDryRun($this, '--tool=zitadel');
 
     expect($results[0]['was'])->toBe('current')
-        ->and($results[0]['command'])->toContain('--tool=grafana --domain=jobs.example.com');
+        ->and($results[0]['command'])->toContain('--tool=zitadel --domain=jobs.example.com');
 });
 
 test('--all with nothing behind says so and runs nothing', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
-        [toolUpdateWorkload('grafana', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::GRAFANA)])],
+        [['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com']],
+        [toolUpdateWorkload('zitadel', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)])],
     ));
 
     $this->artisan('tool:update --context=test --all')
@@ -122,13 +123,13 @@ test('--all with nothing behind says so and runs nothing', function (): void {
 test('--all carries on past an instance whose re-run throws, and reports it as failed', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
         ],
-        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
+        [toolUpdateWorkload('zitadel', 'notes-example-com'), toolUpdateWorkload('openbao', 'secrets-example-com')],
     ));
 
-    // A stand-in tool:init: Stalwart throws the way a missing --admin-email did live.
+    // A stand-in tool:init: Zitadel throws the way a missing --admin-email did live.
     $stub = new class extends Illuminate\Console\Command
     {
         /** @var list<string> */
@@ -140,8 +141,8 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
         {
             $this->ran[] = (string) $this->option('tool');
 
-            if ($this->option('tool') === 'stalwart') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
+            if ($this->option('tool') === 'zitadel') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Zitadel');
             }
 
             return self::SUCCESS;
@@ -153,19 +154,19 @@ test('--all carries on past an instance whose re-run throws, and reports it as f
 
     $results = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($stub->ran)->toBe(['grafana', 'stalwart'])
-        ->and($results['stalwart']['outcome'])->toBe('failed')
-        ->and($results['stalwart']['error'])->toContain('admin-email')
-        ->and($results['grafana']['outcome'])->toBe('updated');
+    expect($stub->ran)->toBe(['openbao', 'zitadel'])
+        ->and($results['zitadel']['outcome'])->toBe('failed')
+        ->and($results['zitadel']['error'])->toContain('admin-email')
+        ->and($results['openbao']['outcome'])->toBe('updated');
 });
 
 test('each instance gets a start line and a closing line, which Desktop reads for per-app progress', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'stalwart', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
-            ['tool' => 'grafana', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
         ],
-        [toolUpdateWorkload('stalwart', 'notes-example-com'), toolUpdateWorkload('grafana', 'jobs-example-com')],
+        [toolUpdateWorkload('zitadel', 'notes-example-com'), toolUpdateWorkload('openbao', 'secrets-example-com')],
     ));
 
     app(Illuminate\Contracts\Console\Kernel::class)->registerCommand(new class extends Illuminate\Console\Command
@@ -174,8 +175,8 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
 
         public function handle(): int
         {
-            if ($this->option('tool') === 'stalwart') {
-                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Stalwart');
+            if ($this->option('tool') === 'zitadel') {
+                throw new App\Exceptions\MissingFlagException('admin-email', 'Primary administrator email for Zitadel');
             }
 
             return self::SUCCESS;
@@ -183,10 +184,10 @@ test('each instance gets a start line and a closing line, which Desktop reads fo
     });
 
     $this->artisan('tool:update --context=test --all')
-        ->expectsOutputToContain('Updating Stalwart (notes.example.com)...')
-        ->expectsOutputToContain('Update failed: Stalwart (notes.example.com): Missing required --admin-email')
-        ->expectsOutputToContain('Updating Grafana (jobs.example.com)...')
-        ->expectsOutputToContain('Updated Grafana (jobs.example.com).');
+        ->expectsOutputToContain('Updating Zitadel (notes.example.com)...')
+        ->expectsOutputToContain('Update failed: Zitadel (notes.example.com): Missing required --admin-email')
+        ->expectsOutputToContain('Updating OpenBao (secrets.example.com)...')
+        ->expectsOutputToContain('Updated OpenBao (secrets.example.com).');
 });
 
 function toolUpdatePausedWorkload(string $tool, string $instance): array
@@ -200,26 +201,26 @@ function toolUpdatePausedWorkload(string $tool, string $instance): array
 test('--all skips a paused instance instead of starting it again, and still updates the rest', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
-            ['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com'],
         ],
         [
-            toolUpdatePausedWorkload('matrix', 'chat-example-com'),
-            toolUpdateWorkload('grafana', 'monitor-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
+            toolUpdatePausedWorkload('openbao', 'secrets-example-com'),
+            toolUpdateWorkload('zitadel', 'monitor-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
         ],
     ));
 
     $results = collect(toolUpdateDryRun($this, '--all'))->keyBy('tool');
 
-    expect($results['matrix']['outcome'])->toBe('skipped')
-        ->and($results['matrix']['error'])->toBe('paused')
-        ->and($results['grafana']['outcome'])->toBe('planned');
+    expect($results['openbao']['outcome'])->toBe('skipped')
+        ->and($results['openbao']['error'])->toBe('paused')
+        ->and($results['zitadel']['outcome'])->toBe('planned');
 });
 
 test('a running Deployment that still carries a pause marker is not paused, so it updates', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com']],
-        [array_replace_recursive(toolUpdatePausedWorkload('grafana', 'monitor-example-com'), ['spec' => ['replicas' => 1]])],
+        [['tool' => 'zitadel', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com']],
+        [array_replace_recursive(toolUpdatePausedWorkload('zitadel', 'monitor-example-com'), ['spec' => ['replicas' => 1]])],
     ));
 
     expect(toolUpdateDryRun($this, '--all')[0]['outcome'])->toBe('planned');

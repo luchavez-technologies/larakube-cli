@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\ClusterTool;
 use App\Http\Integrations\Netbird\Requests\DeleteIdentityProviderRequest;
 use App\Http\Integrations\Netbird\Requests\ListIdentityProvidersRequest;
 use App\Http\Integrations\Zitadel\Requests\DeleteProjectAppRequest;
@@ -20,62 +19,129 @@ test('sso:unwire is registered', function (): void {
         ->expectsOutputToContain('sso:unwire');
 });
 
+function ssoUnwireGrafanaSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Grafana
+slug: grafana
+version: 10.4.2
+category: monitoring
+description: Metrics and dashboards
+namespace: larakube-shared
+images:
+  grafana:
+    repository: grafana/grafana
+    tag: 10.4.2
+components:
+  - name: grafana
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+wiring:
+  oidc:
+    redirect_path: /login/generic_oauth
+    rbac_roles:
+      grafana-user: Viewer
+manifests:
+  - file: manifests/grafana.yaml
+YAML;
+}
+
 test('sso:unwire --domain= targets a specific instance instead of always the default', function (): void {
-    ssoRegistered();
-    // Regression test: sso:unwire had NO instance/domain targeting at all
-    // before — it always unwired the tool's single default instance,
-    // resolved via oidcEnv($engine) with no $instance argument. This proves
-    // it now derives the instance from --domain= the same way sso:wire does.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment grafana-docs-example-com*' => Process::result(output: 'grafana-docs-example-com   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'grafana', 'instance' => 'docs-example-com', 'host' => 'docs.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-docs-example-com'],
+            ['tool' => 'grafana', 'instance' => 'other-example-com', 'host' => 'other.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-other-example-com'],
+        ]))),
+        '*get configmap/grafana-app-spec-docs-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireGrafanaSpecYaml()]])),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*delete secret grafana-oidc-docs-example-com*' => Process::result(output: 'secret deleted'),
-        '*set env deployment/grafana-docs-example-com*' => Process::result(output: 'env updated'),
+        '*delete*' => Process::result(output: 'deleted'),
         '*rollout restart*' => Process::result(output: 'restarted'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
 
     $this->artisan('sso:unwire', ['--tool' => 'grafana', '--domain' => 'docs.example.com', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
+        ->expectsOutputToContain('no longer signs in through Zitadel');
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'set env deployment/grafana-docs-example-com'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete secret grafana-oidc-docs-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'grafana-oidc-docs-example-com'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'grafana-sso-docs-example-com'));
 });
 
-test('sso:unwire delegates to sso:wire --remove', function (): void {
-    ssoRegistered();
+test('sso:unwire deletes the Zitadel app and data-app OIDC secret', function (): void {
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment*grafana*' => Process::result(output: 'grafana-grafana-dev-test   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'grafana', 'instance' => 'grafana-dev-test', 'host' => 'grafana.dev.test', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-grafana-dev-test'],
+        ]))),
+        '*get configmap/grafana-app-spec-grafana-dev-test*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireGrafanaSpecYaml()]])),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*grafana-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
         '*grafana-sso*app-id*' => Process::result(output: base64_encode('app-1')),
-        '*delete secret grafana-sso*' => Process::result(output: 'secret deleted'),
-        '*set env deployment/*grafana*' => Process::result(output: 'deployment.apps/grafana env updated'),
-        '*rollout restart*' => Process::result(output: 'deployment.apps/grafana restarted'),
+        '*delete*' => Process::result(output: 'deleted'),
+        '*rollout restart*' => Process::result(output: 'restarted'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([DeleteProjectAppRequest::class => MockResponse::make([], 200)]);
 
     $this->artisan('sso:unwire', ['--tool' => 'grafana'])
         ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
+        ->expectsOutputToContain('no longer signs in through Zitadel');
 });
 
+function ssoUnwireNetbirdSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: NetBird
+slug: netbird
+version: 0.36.0
+category: networking
+description: Zero-Trust VPN
+namespace: larakube-shared
+images:
+  netbird:
+    repository: netbirdio/management
+    tag: 0.36.0
+components:
+  - name: netbird
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+provides:
+  vpn: {}
+wiring:
+  oidc:
+    redirect_path: /oauth2/callback
+    post_logout_redirect_paths:
+      - /oauth2/logout/callback
+    rbac_roles:
+      netbird-user: Can join the VPN via SSO
+manifests:
+  - file: manifests/netbird.yaml
+YAML;
+}
+
 test('sso:unwire deregisters NetBird\'s Zitadel identity provider via its own REST API', function (): void {
-    ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment netbird*' => Process::result(output: 'netbird   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'netbird', 'source' => 'data', 'instance' => 'vpn-example-com', 'host' => 'vpn.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'netbird-app-spec-vpn-example-com'],
+        ]))),
+        '*get configmap/netbird-app-spec-vpn-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireNetbirdSpecYaml()]])),
+        '*get deployment netbird*' => Process::result(output: 'netbird-vpn-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*netbird-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
-        '*netbird-sso*app-id*' => Process::result(output: base64_encode('app-vpn')),
-        '*delete secret netbird-sso*' => Process::result(output: 'secret deleted'),
-        '*delete secret netbird-oidc*' => Process::result(output: 'secret deleted'),
+        '*netbird-sso-vpn-example-com*project-id*' => Process::result(output: base64_encode('proj-1')),
+        '*netbird-sso-vpn-example-com*app-id*' => Process::result(output: base64_encode('app-vpn')),
+        '*delete*' => Process::result(output: 'deleted'),
         '*netbird-secrets*data.pat*' => Process::result(output: base64_encode('netbird-pat')),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -88,22 +154,28 @@ test('sso:unwire deregisters NetBird\'s Zitadel identity provider via its own RE
 
     $this->artisan('sso:unwire', ['--tool' => 'netbird', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
+        ->expectsOutputToContain('no longer signs in through Zitadel');
 
     Saloon::assertSent(fn ($request) => $request instanceof DeleteIdentityProviderRequest
         && str_contains($request->resolveEndpoint(), 'idp-1'));
+
+    Process::assertRan(fn ($process) => str_contains($process->command, 'netbird-oidc-vpn-example-com'));
 });
 
 test('sso:unwire for NetBird is a clean no-op when no zitadel identity provider is registered', function (): void {
-    ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment netbird*' => Process::result(output: 'netbird   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'netbird', 'source' => 'data', 'instance' => 'vpn-example-com', 'host' => 'vpn.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'netbird-app-spec-vpn-example-com'],
+        ]))),
+        '*get configmap/netbird-app-spec-vpn-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireNetbirdSpecYaml()]])),
+        '*get deployment netbird*' => Process::result(output: 'netbird-vpn-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*netbird-sso*' => Process::result(output: '', exitCode: 1),
-        '*delete secret netbird-sso*' => Process::result(output: 'secret deleted'),
-        '*delete secret netbird-oidc*' => Process::result(output: 'secret deleted'),
+        '*delete*' => Process::result(output: 'deleted'),
         '*netbird-secrets*data.pat*' => Process::result(output: base64_encode('netbird-pat')),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -112,55 +184,33 @@ test('sso:unwire for NetBird is a clean no-op when no zitadel identity provider 
 
     $this->artisan('sso:unwire', ['--tool' => 'netbird', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('no longer uses Zitadel SSO');
+        ->expectsOutputToContain('no longer signs in through Zitadel');
 
     Saloon::assertNotSent(DeleteIdentityProviderRequest::class);
 });
 
 test('sso:unwire removes the same OIDC secret sso:wire wrote', function (): void {
-    ssoRegistered();
-    // wire wrote netbird-oidc-{instance} (via vpnName()) while unwire
-    // deleted $schema['secret'], which was unsuffixed — so the marker survived
-    // and tool:list kept reporting the tool as SSO-wired after unwiring it.
-    $vpn = ClusterTool::NETBIRD;
-    $instance = $vpn->instanceSlugFromHost('vpn.luchtech.dev');
+    $spec = LaraKube\AppSchema\AppSpec::fromYaml(ssoUnwireNetbirdSpecYaml());
 
-    expect($vpn->oidcEnv(instance: $instance)['secret'])
+    expect($spec->tokenName('oidc', 'vpn-luchtech-dev'))
         ->toBe('netbird-oidc-vpn-luchtech-dev');
-
-    // Bare stays bare — that is the not-yet-registered case, and what
-    // ClusterTool::forDeployment()-style lookups match against.
-    expect($vpn->oidcEnv()['secret'])->toBe('netbird-oidc');
-
-    // Both halves of the wiring agree by construction.
-    expect($vpn->oidcEnv(instance: $instance)['deployment'])
-        ->toBe('netbird-vpn-luchtech-dev');
 });
 
 test('sso:unwire lists only tools that are actually wired, by host', function (): void {
-    // It used to list every SSO-CAPABLE tool with no host — offering things
-    // never installed, and making an unwire of something unwired look like it
-    // did work. "Wired" means the marker Secret sso:wire writes exists.
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
-            ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
-            ['tool' => 'grafana', 'instance' => 'notes-luchtech-dev', 'host' => 'notes.luchtech.dev'],
+            ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev'],
+            ['tool' => 'openbao', 'instance' => 'vault-luchtech-dev', 'host' => 'vault.luchtech.dev'],
         ]))),
-        // Only VPN's marker exists, so only VPN is offered.
-        '*get secret netbird-oidc-vpn-luchtech-dev*' => Process::result(output: 'netbird-oidc-vpn-luchtech-dev  Opaque  2  1d'),
+        '*get secret openbao-oidc-secrets-luchtech-dev*' => Process::result(output: 'openbao-oidc-secrets-luchtech-dev  Opaque  2  1d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*' => Process::result(output: ''),
     ]);
 
-    // Notes is registered but has no marker Secret, so it is filtered out and
-    // VPN is the only candidate left — at which point the picker takes it
-    // rather than asking a question with one answer. Had notes still been
-    // offered, this would prompt instead. Host labelling and string keys are
-    // covered by PicksRegisteredToolTest.
     $this->artisan('sso:unwire', ['--no-interaction' => false])
-        ->doesntExpectOutputToContain('notes.luchtech.dev')
+        ->doesntExpectOutputToContain('vault.luchtech.dev')
         ->expectsOutputToContain('no longer uses Zitadel SSO');
 });
 
@@ -168,7 +218,7 @@ test('sso:unwire says nothing is wired rather than listing every capable tool', 
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
-            ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
+            ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev'],
         ]))),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*' => Process::result(output: ''),

@@ -11,7 +11,7 @@
  * their own sync inside the same command.
  */
 dataset('tool inits that must not start rotation', [
-    'matrix' => 'Matrix/MatrixInitCommand.php',
+    'openbao' => 'OpenBao/OpenBaoInitCommand.php',
 ]);
 
 test('a tool init never registers an OpenBao static role', function (string $file): void {

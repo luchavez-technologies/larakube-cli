@@ -4,7 +4,6 @@ namespace App\Services\K8s;
 
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
-use App\Enums\DnsProvider;
 use RuntimeException;
 
 /**
@@ -85,24 +84,11 @@ final class ToolFootprint
         $vars = $this->placeholderVars($tool, $options);
 
         $views = match ($tool) {
-            ClusterTool::MATRIX => [
-                ['name' => 'synapse', 'view' => 'k8s.matrix.matrix', 'optional' => false],
-                ['name' => 'mas', 'view' => 'k8s.matrix.mas', 'optional' => true],
-                ['name' => 'admin', 'view' => 'k8s.matrix.admin', 'optional' => true],
-            ],
-            ClusterTool::LIVEKIT => [['name' => 'livekit', 'view' => 'k8s.livekit.livekit', 'optional' => false]],
             ClusterTool::OPENBAO => [
                 ['name' => 'openbao', 'view' => 'k8s.openbao.openbao', 'optional' => false],
                 ['name' => 'external-secrets', 'view' => 'k8s.openbao.eso', 'optional' => false],
             ],
-            ClusterTool::NETBIRD => [
-                ['name' => 'netbird-server', 'view' => 'k8s.netbird.shared', 'optional' => false],
-                ['name' => 'netbird-client', 'view' => 'k8s.netbird.client', 'optional' => false],
-            ],
             ClusterTool::ZITADEL => [['name' => 'zitadel', 'view' => 'k8s.zitadel.zitadel', 'optional' => false]],
-            ClusterTool::GRAFANA => [['name' => 'monitoring', 'view' => 'k8s.grafana.shared', 'optional' => false]],
-            ClusterTool::STALWART => [['name' => 'stalwart', 'view' => 'k8s.stalwart.stalwart', 'optional' => false]],
-            ClusterTool::EXTERNAL_DNS => [['name' => 'external-dns', 'view' => 'k8s.external-dns.zone', 'optional' => false]],
             default => throw new RuntimeException("No footprint manifest mapping for {$tool->value}"),
         };
 
@@ -163,7 +149,6 @@ final class ToolFootprint
             's3Region' => 'us-east-1',
             'zones' => ['footprint.invalid'],
             'ownerId' => 'larakube-footprint-invalid',
-            'provider' => DnsProvider::CLOUDFLARE,
             'enableMonitoring' => ! $noMonitoring,
             'enableLogs' => ! $noLogs,
             'enableTraces' => ! $noTraces,
@@ -184,9 +169,6 @@ final class ToolFootprint
             'synapseHost' => 'matrix.footprint.invalid',
             'masHost' => 'auth.matrix.footprint.invalid',
             'elementHost' => 'chat.footprint.invalid',
-            'livekitHost' => 'livekit.footprint.invalid',
-            'livekitApiKey' => 'devkey',
-            'livekitApiSecret' => 'devsecret',
             'turnHost' => 'turn.footprint.invalid',
             'jwtSecret' => 'jwt-secret',
             'encryptionKey' => 'encryption-key',

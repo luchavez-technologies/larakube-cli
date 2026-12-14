@@ -9,6 +9,7 @@ use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
+use App\Traits\ManagesToolFirewallPorts;
 use LaravelZero\Framework\Commands\Command;
 
 /**
@@ -17,13 +18,14 @@ use LaravelZero\Framework\Commands\Command;
  */
 class AppRemoveCommand extends Command
 {
-    use ConfirmsDestructiveAction, DeploysClusterTool, EmitsJsonOutput, LaraKubeOutput;
+    use ConfirmsDestructiveAction, DeploysClusterTool, EmitsJsonOutput, LaraKubeOutput, ManagesToolFirewallPorts;
 
     protected $signature = 'app:remove
         {environment=local : Environment whose cluster hosts the app}
         {--app= : Installed data app slug to remove}
         {--domain= : Host or instance identifying which install to remove}
         {--keep-data : Keep PersistentVolumeClaims and Secrets on the cluster}
+        {--skip-firewall : Skip closing VPS firewall ports over provider API / SSH}
         {--context= : Target a specific kube-context}
         {--force : Skip destructive confirmation prompt}
         {--json : Emit machine-readable JSON output}';
@@ -84,6 +86,10 @@ class AppRemoveCommand extends Command
         }
 
         $summary = $manager->remove($cluster, $slug, $instance, $namespace, $specConfigMap, $keepData);
+
+        if (! (bool) $this->option('skip-firewall') && $summary['ports'] !== [] && ToolRegistry::on($cluster)->entriesBySlug($slug) === []) {
+            $this->closeCustomToolPorts($slug, $summary['ports'], $env);
+        }
 
         if ($json) {
             $this->jsonOutput(['success' => true, 'slug' => $slug, 'instance' => $instance] + $summary);

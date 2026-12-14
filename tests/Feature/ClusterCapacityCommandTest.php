@@ -68,15 +68,15 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
 });
 
 test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits verdicts accurately', function (): void {
-    // 1. fits: Netbird on a 2Gi node with 600Mi used -> plenty of free RAM.
+    // 1. fits: Zitadel on a 2Gi node with 600Mi used -> plenty of free RAM.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '2Gi', nodeUsedMemory: '600Mi'));
-    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
+    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($fits['verdict'])->toBe('fits');
 
-    // 2. tight: 1Gi usable (~922Mi), 600Mi used (~322Mi free); Netbird plus the Commons it starts
+    // 2. tight: 1Gi usable (~922Mi), 700Mi used (~222Mi free); Zitadel plus the Commons it starts
     // fits but leaves less than 15% of 922Mi (138Mi).
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '600Mi'));
-    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '700Mi'));
+    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($tight['verdict'])->toBe('tight');
 
     // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Netbird (~224Mi), 1700Mi used (~143Mi free) vs running grafana (1400Mi) -> pausing grafana frees room!
@@ -85,22 +85,22 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
         nodeMemory: '2Gi',
         nodeUsedMemory: '1700Mi',
         pods: [
-            fakePod('larakube-shared', 'grafana-jobs', '500m', '1400Mi', [
-                Labels::TOOL => 'grafana',
+            fakePod('larakube-shared', 'stalwart-jobs', '500m', '1400Mi', [
+                Labels::TOOL => 'stalwart',
                 Labels::INSTANCE => 'jobs-example-com',
             ]),
         ],
         podMetrics: [
-            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'grafana-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
+            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'stalwart-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
-    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
+    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
-        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('grafana');
+        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('stalwart');
 
-    // 4. never_fits: Grafana (~1.1Gi) on a 1Gi node.
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '400Mi'));
-    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::GRAFANA);
+    // 4. never_fits: Zitadel on a 128Mi node.
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '128Mi', nodeUsedMemory: '50Mi'));
+    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($neverFits['verdict'])->toBe('never_fits');
 });
 
@@ -108,44 +108,25 @@ test('re-applying an app counts only what it adds on top of what already runs', 
     $deployment = [
         'apiVersion' => 'apps/v1',
         'kind' => 'Deployment',
-        'metadata' => ['name' => 'grafana-monitor-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'zitadel-monitor-example-com', 'namespace' => 'larakube-sso'],
         'spec' => ['replicas' => 1, 'template' => ['spec' => ['containers' => [[
-            'name' => 'grafana',
+            'name' => 'zitadel',
             'resources' => ['requests' => ['cpu' => '200m', 'memory' => '900Mi']],
         ]]]]],
     ];
 
     // A 1Gi node already busy with that very Deployment.
     Process::fake([
-        '*get deployment grafana-monitor-example-com -n larakube-shared*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
+        '*get deployment zitadel-monitor-example-com -n larakube-sso*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
         ...capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '950Mi', pods: [
-            fakePod('larakube-shared', 'grafana-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'grafana']),
+            fakePod('larakube-sso', 'zitadel-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'zitadel']),
         ]),
     ]);
 
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::GRAFANA, renderedManifest: json_encode($deployment));
+    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL, renderedManifest: json_encode($deployment));
 
     expect($assessment['verdict'])->toBe($verdict);
 })->with([
     'an unchanged re-apply adds nothing, so it fits' => [true, 'fits'],
     'the same manifest with nothing running is new demand' => [false, 'never_fits'],
-]);
-
-test('an app with buckets on a cluster with no Commons object store also counts the SeaweedFS its install creates', function (?array $commons, array $options, bool $counted): void {
-    Process::fake([
-        '*get configmap plex-commons*' => Process::result(output: $commons === null ? '' : json_encode($commons)),
-        ...capacityFakes(nodeCpu: '4', nodeMemory: '8Gi', nodeUsedMemory: '1Gi'),
-    ]);
-
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::STALWART, $options);
-    $commonsParts = array_filter($assessment['demand']['components'], fn (array $c): bool => str_starts_with($c['name'], 'Plex Commons '));
-    $app = (new App\Services\K8s\ToolFootprint)->measure(ClusterTool::STALWART, $options);
-
-    expect($commonsParts !== [])->toBe($counted)
-        ->and($assessment['demand']['memory_bytes'])->toBe($app['memory_bytes'] + ($counted ? 256 * 1024 * 1024 : 0));
-})->with([
-    'no Commons yet' => [null, [], true],
-    'Commons without an object store' => [['services' => ['postgres' => ['enabled' => true]]], [], true],
-    'Commons already runs SeaweedFS' => [['services' => ['seaweedfs' => ['enabled' => true]]], [], false],
-    '--no-plex keeps files on a volume' => [null, ['no-plex' => true], false],
 ]);

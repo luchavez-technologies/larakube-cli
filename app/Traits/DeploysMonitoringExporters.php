@@ -2,9 +2,8 @@
 
 namespace App\Traits;
 
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
-use App\Data\ToolInstance;
-use App\Enums\ClusterTool;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -12,7 +11,7 @@ trait DeploysMonitoringExporters
 {
     protected function isMonitoringActive(string $kubectl = 'kubectl'): bool
     {
-        return ToolInstance::componentDeployed($kubectl, ClusterTool::GRAFANA, 'prometheus');
+        return app(InstalledDataApps::class)->hasActiveMonitoringPrometheus($kubectl);
     }
 
     protected function ensureMonitoringExporters(

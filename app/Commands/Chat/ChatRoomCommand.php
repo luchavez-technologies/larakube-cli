@@ -9,6 +9,7 @@ use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMatrixApi;
 use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
+use App\Traits\ResolvesEnvironmentContext;
 
 use function Laravel\Prompts\text;
 
@@ -21,13 +22,13 @@ use LaravelZero\Framework\Commands\Command;
  * members not already in the room.
  *
  * Invite IDs must use the shared homeserver's OWN server_name (the same
- * host tool:init --tool=matrix deployed, e.g. @alice:luchtech.dev) — Synapse has no
+ * host Matrix is deployed on, e.g. @alice:luchtech.dev) — Synapse has no
  * federation identity for a partner's own domain (e.g. partner.example); their
  * people are chat:user-created accounts on this same homeserver.
  */
 class ChatRoomCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMatrixApi, LaraKubeOutput, RequiresFlagsWhenNonInteractive;
+    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMatrixApi, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesEnvironmentContext;
 
     protected $signature = 'chat:room
         {environment=local : Environment whose chat server to target}
@@ -55,16 +56,17 @@ class ChatRoomCommand extends Command
         }
 
         $kubectl = Kubectl::forContext($context)->prefix();
-        $ns = $this->chatNamespace();
+        $chat = $this->installedChat($kubectl);
 
-        if (! $this->isChatInstalled($kubectl, $ns)) {
-            $this->laraKubeError('Chat is not installed. Run `larakube tool:init --tool=matrix` first.');
+        if ($chat === null) {
+            $this->laraKubeError('Chat is not installed. Install Matrix from LaraKube Cloud first.');
 
             return 1;
         }
 
-        $host = $this->resolveChatHostReadOnly($env, $config);
-        if ($host === null) {
+        $ns = $chat->namespace();
+        $host = $chat->host();
+        if ($host === '') {
             $this->laraKubeError("No host is configured for Chat in '{$env}'.");
 
             return 1;
@@ -72,7 +74,7 @@ class ChatRoomCommand extends Command
 
         $adminToken = $this->matrixAdminToken($kubectl, $ns, $host);
         if ($adminToken === null) {
-            $this->laraKubeError('Could not reach Matrix\'s automation credentials — check the Synapse credentials Secret has a registration-secret (re-run `larakube tool:init --tool=matrix` if needed).');
+            $this->laraKubeError('Could not reach Matrix\'s automation credentials — check the Synapse credentials Secret has a registration-secret.');
 
             return 1;
         }

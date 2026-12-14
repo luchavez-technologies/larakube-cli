@@ -9,11 +9,11 @@ pest()->use(InteractsWithToolRegistry::class);
 
 test('tool:rebind updates the registry host and re-applies the Ingress without changing the instance', function (): void {
     $initialJson = json_encode([
-        ['tool' => 'stalwart', 'instance' => 'send-luchtech-dev', 'host' => 'send.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
     $updatedJson = json_encode([
-        ['tool' => 'stalwart', 'instance' => 'send-luchtech-dev', 'host' => 'mail.newdomain.com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'updatedAt' => '2026-10-15T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'vault.newdomain.com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'updatedAt' => '2026-10-15T00:00:00+00:00'],
     ]);
 
     $callCount = 0;
@@ -30,10 +30,10 @@ test('tool:rebind updates the registry host and re-applies the Ingress without c
         '*annotate ingress*' => Process::result(output: 'annotated'),
     ]);
 
-    $this->artisan('tool:rebind', ['--tool' => 'stalwart', '--to' => 'mail.newdomain.com', '--force' => true])
+    $this->artisan('tool:rebind', ['--tool' => 'openbao', '--to' => 'vault.newdomain.com', '--force' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('now serves https://mail.newdomain.com')
-        ->expectsOutputToContain('instance: send-luchtech-dev');
+        ->expectsOutputToContain('now serves https://vault.newdomain.com')
+        ->expectsOutputToContain('instance: secrets-luchtech-dev');
 });
 
 test('tool:rebind refuses when the tool is not registered', function (): void {
@@ -41,28 +41,28 @@ test('tool:rebind refuses when the tool is not registered', function (): void {
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([]))),
     ]);
 
-    $this->artisan('tool:rebind', ['--tool' => 'stalwart', '--to' => 'mail.newdomain.com', '--force' => true])
+    $this->artisan('tool:rebind', ['--tool' => 'openbao', '--to' => 'vault.newdomain.com', '--force' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain('is not registered on this cluster');
 });
 
 test('tool:rebind is a no-op when --to matches the current host', function (): void {
     $registryJson = json_encode([
-        ['tool' => 'stalwart', 'instance' => 'send-luchtech-dev', 'host' => 'send.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode($registryJson)),
     ]);
 
-    $this->artisan('tool:rebind', ['--tool' => 'stalwart', '--to' => 'send.luchtech.dev', '--force' => true])
+    $this->artisan('tool:rebind', ['--tool' => 'openbao', '--to' => 'secrets.luchtech.dev', '--force' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('already serves send.luchtech.dev — nothing to rebind');
+        ->expectsOutputToContain('already serves secrets.luchtech.dev — nothing to rebind');
 });
 
 test('tool:rebind refuses when the new host already belongs to a different tool', function (): void {
     $registryJson = json_encode([
-        ['tool' => 'stalwart', 'instance' => 'send-luchtech-dev', 'host' => 'send.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
         ['tool' => 'forgejo', 'instance' => 'git-luchtech-dev', 'host' => 'git.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
@@ -70,18 +70,18 @@ test('tool:rebind refuses when the new host already belongs to a different tool'
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode($registryJson)),
     ]);
 
-    $this->artisan('tool:rebind', ['--tool' => 'stalwart', '--to' => 'git.luchtech.dev', '--force' => true])
+    $this->artisan('tool:rebind', ['--tool' => 'openbao', '--to' => 'git.luchtech.dev', '--force' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain('already registered to');
 });
 
 test('tool:rebind leaves the registry resolving the SAME instance for the new host — the mechanism sso:wire depends on to reuse its Zitadel project instead of orphaning it', function (): void {
     $initialJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
     $updatedJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'talk.newdomain.com', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'talk.newdomain.com', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
     $callCount = 0;
@@ -98,7 +98,7 @@ test('tool:rebind leaves the registry resolving the SAME instance for the new ho
         '*annotate ingress*' => Process::result(output: 'annotated'),
     ]);
 
-    $this->artisan('tool:rebind', ['--tool' => 'matrix', '--to' => 'talk.newdomain.com', '--force' => true])
+    $this->artisan('tool:rebind', ['--tool' => 'openbao', '--to' => 'talk.newdomain.com', '--force' => true])
         ->assertExitCode(0);
 
     // This is exactly what SsoWireCommand::handle() calls (resolveInstanceForDomain,
@@ -106,26 +106,26 @@ test('tool:rebind leaves the registry resolving the SAME instance for the new ho
     // Zitadel app secret — if this resolves to a DIFFERENT instance than
     // before the rebind, sso:wire's "reuse the existing project" lookup
     // misses and zitadelEnsureProject() silently mints a second project.
-    $resolved = ToolRegistry::on('kubectl')->instanceForHost(ClusterTool::MATRIX, 'talk.newdomain.com');
+    $resolved = ToolRegistry::on('kubectl')->instanceForHost(ClusterTool::OPENBAO, 'talk.newdomain.com');
 
-    expect($resolved)->toBe('chat-luchtech-dev');
+    expect($resolved)->toBe('secrets-luchtech-dev');
 });
 
 test('tool:rebind requires --force when running non-interactively', function (): void {
     $registryJson = json_encode([
-        ['tool' => 'stalwart', 'instance' => 'send-luchtech-dev', 'host' => 'send.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode($registryJson)),
     ]);
 
-    $this->artisan('tool:rebind', ['--tool' => 'stalwart', '--to' => 'mail.newdomain.com']);
+    $this->artisan('tool:rebind', ['--tool' => 'openbao', '--to' => 'vault.newdomain.com']);
 })->throws(App\Exceptions\MissingFlagException::class, 'Missing required --force');
 
 test('tool:rebind --no-wire-sso skips sso:wire and prints manual reminder', function (): void {
     $registryJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
         ['tool' => 'zitadel', 'instance' => 'sso-luchtech-dev', 'host' => 'sso.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
@@ -139,7 +139,7 @@ test('tool:rebind --no-wire-sso skips sso:wire and prints manual reminder', func
     ]);
 
     $this->artisan('tool:rebind', [
-        '--tool' => 'matrix',
+        '--tool' => 'openbao',
         '--to' => 'talk.newdomain.com',
         '--no-wire-sso' => true,
         '--force' => true,
@@ -151,7 +151,7 @@ test('tool:rebind --no-wire-sso skips sso:wire and prints manual reminder', func
 
 test('tool:rebind --wire-sso triggers sso:wire', function (): void {
     $registryJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'openbao', 'instance' => 'secrets-luchtech-dev', 'host' => 'secrets.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
         ['tool' => 'zitadel', 'instance' => 'sso-luchtech-dev', 'host' => 'sso.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
@@ -169,7 +169,7 @@ test('tool:rebind --wire-sso triggers sso:wire', function (): void {
     ]);
 
     $this->artisan('tool:rebind', [
-        '--tool' => 'matrix',
+        '--tool' => 'openbao',
         '--to' => 'talk.newdomain.com',
         '--wire-sso' => true,
         '--force' => true,

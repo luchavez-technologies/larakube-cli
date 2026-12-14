@@ -1,7 +1,6 @@
 <?php
 
 use App\Data\ConfigData;
-use App\Data\EnvironmentData;
 use App\Traits\InteractsWithMonitoring;
 use Illuminate\Support\Facades\Process;
 
@@ -11,21 +10,6 @@ function monitoringReader(): object
     {
         use InteractsWithMonitoring;
 
-        public function host(string $env, ?ConfigData $config): ?string
-        {
-            return $this->resolveGrafanaHostReadOnly($env, $config);
-        }
-
-        public function installed(string $kubectl, string $ns): bool
-        {
-            return $this->isMonitoringInstalled($kubectl, $ns);
-        }
-
-        public function grafanaPassword(string $kubectl, string $ns): ?string
-        {
-            return $this->readGrafanaPassword($kubectl, $ns);
-        }
-
         public function access(string $env, ?ConfigData $config, ?string $context = null): ?array
         {
             return $this->monitoringAccess($env, $config, $context);
@@ -33,58 +17,59 @@ function monitoringReader(): object
     };
 }
 
-test('local Grafana host uses the grafana subdomain on the dev TLD', function (): void {
-    expect(monitoringReader()->host('local', null))->toStartWith('grafana.');
-});
+function monitoringSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Grafana
+slug: grafana
+version: 10.4.2
+category: monitoring
+description: Metrics and dashboards
+namespace: larakube-shared
+images:
+  grafana:
+    repository: grafana/grafana
+    tag: 10.4.2
+secrets:
+  - name: admin-password
+    kind: password
+    length: 24
+components:
+  - name: grafana
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+provides:
+  monitoring: {}
+manifests:
+  - file: manifests/grafana.yaml
+YAML;
+}
 
-test('cloud Grafana host returns the host persisted for that env', function (): void {
-    $config = ConfigData::from(['name' => 'demo']);
-    $config->environments['production'] = EnvironmentData::from(['hosts' => ['grafana' => 'grafana.example.com']]);
-
-    expect(monitoringReader()->host('production', $config))->toBe('grafana.example.com');
-});
-
-test('cloud Grafana host is null when none is configured for the env', function (): void {
-    $config = ConfigData::from(['name' => 'demo']);
-    $config->environments['production'] = EnvironmentData::from([]);
-
-    expect(monitoringReader()->host('production', $config))->toBeNull();
-});
-
-test('isMonitoringInstalled reflects whether the grafana Deployment exists', function (): void {
-    Process::fake(['kubectl get deployment grafana -n larakube-shared --no-headers' => 'grafana   1/1   1   1   5d']);
-    expect(monitoringReader()->installed('kubectl', 'larakube-shared'))->toBeTrue();
-
-    Process::fake(['kubectl get deployment grafana -n larakube-shared --no-headers' => Process::result(output: '', exitCode: 1)]);
-    expect(monitoringReader()->installed('kubectl', 'larakube-shared'))->toBeFalse();
-});
-
-test('readGrafanaPassword decodes the admin secret, null when absent', function (): void {
-    Process::fake([
-        "kubectl get secret grafana-secrets-monitor -n larakube-shared -o jsonpath='{.data.password}'" => base64_encode('s3cr3t'),
-    ]);
-    expect(monitoringReader()->grafanaPassword('kubectl', 'larakube-shared'))->toBe('s3cr3t');
-
-    Process::fake([
-        "kubectl get secret grafana-secrets-monitor -n larakube-shared -o jsonpath='{.data.password}'" => Process::result(output: '', exitCode: 1),
-    ]);
-    expect(monitoringReader()->grafanaPassword('kubectl', 'larakube-shared'))->toBeNull();
-});
-
-test('monitoringAccess is null when monitoring is not installed, populated when it is', function (): void {
-    $kubectl = 'KUBECONFIG='.escapeshellarg(home_path('.kube/config')).' kubectl';
-
-    Process::fake(["{$kubectl} get deployment grafana -n larakube-shared --no-headers" => Process::result(output: '', exitCode: 1)]);
+test('monitoringAccess is null when no monitoring data app is installed', function (): void {
+    Process::fake(['*' => Process::result(output: '')]);
     expect(monitoringReader()->access('local', null))->toBeNull();
+});
 
+test('monitoringAccess returns host, password, Prometheus, and Loki URLs when a monitoring data app is installed', function (): void {
     Process::fake([
-        "{$kubectl} get deployment grafana -n larakube-shared --no-headers" => 'grafana   1/1   1   1   5d',
-        // The host resolves to the grafana-test instance, so its Secret is that instance's.
-        "{$kubectl} get secret grafana-secrets-grafana-test -n larakube-shared -o jsonpath='{.data.password}'" => base64_encode('s3cr3t'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([[
+            'tool' => 'grafana',
+            'instance' => 'monitor',
+            'host' => 'grafana.example.com',
+            'namespace' => 'larakube-shared',
+            'spec_configmap' => 'grafana-app-spec-monitor',
+        ]]))),
+        '*get configmap/grafana-app-spec-monitor*' => Process::result(output: json_encode(['data' => ['spec.yaml' => monitoringSpecYaml()]])),
+        '*get secret*grafana-credentials-monitor*{.data.admin-password}*' => Process::result(output: base64_encode('s3cr3t')),
+        '*' => Process::result(output: ''),
     ]);
+
     $access = monitoringReader()->access('local', null);
 
-    expect($access['password'])->toBe('s3cr3t')
-        ->and($access['host'])->toStartWith('grafana.')
-        ->and($access['prometheus'])->toEndWith('.larakube-shared.svc.cluster.local:9090');
+    expect($access)->not->toBeNull()
+        ->and($access['host'])->toBe('grafana.example.com')
+        ->and($access['password'])->toBe('s3cr3t')
+        ->and($access['prometheus'])->toBe('prometheus-monitor.larakube-shared.svc.cluster.local:9090')
+        ->and($access['loki'])->toBe('loki-monitor.larakube-shared.svc.cluster.local:3100');
 });

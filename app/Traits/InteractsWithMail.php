@@ -2,14 +2,16 @@
 
 namespace App\Traits;
 
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
-use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
-use App\Enums\SharedClusterService;
 use App\Services\Kubectl;
+use App\Services\ToolRegistry;
 use App\Support\Labels;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSpec;
 
 /**
  * Helpers for the Stalwart mail server tool.
@@ -23,24 +25,16 @@ trait InteractsWithMail
     // MailCheckCommand did not), so pull it in here rather than assume it.
     use InteractsWithSso, InteractsWithToolRegistry, ManagesToolFirewallPorts, ReadsClusterSecrets, ResolvesEnvironmentContext, ResolvesToolEngine;
 
-    /**
-     * Reverse the install-time port opening on teardown. A mail server that is
-     * gone but whose SMTP ports are still open on the firewall is a real
-     * exposure, so this runs from `stalwart:remove`.
-     *
-     * Thin alias over the generic helper — Stalwart was the first tool to need
-     * raw L4 ports, Forgejo's SSH listener the second, so the mechanism lives on
-     * ManagesToolFirewallPorts and every tool declares its ports on the enum.
-     */
-    protected function closeMailPorts(string $env): void
+    /** The first (or host-matching) installed mail data app on this cluster. */
+    protected function installedMail(string $kubectl, ?string $host = null): ?InstalledApp
     {
-        $this->closeToolPorts(SharedClusterService::MAIL, $env);
+        return app(InstalledDataApps::class)->providing($kubectl, 'mail', $host)[0] ?? null;
     }
 
     /** The namespace the mail stack lives in. */
-    protected function mailNamespace(): string
+    protected function mailNamespace(?string $kubectl = null): string
     {
-        return 'larakube-shared';
+        return ($kubectl !== null ? $this->installedMail($kubectl)?->namespace() : null) ?? 'larakube-shared';
     }
 
     /**
@@ -58,61 +52,115 @@ trait InteractsWithMail
     }
 
     /**
-     * Stalwart Deployment present? Found by its identity label, which avoids
-     * every caller needing to resolve the instance before it can even find the
-     * pod (the Deployment is named per instance).
+     * Stalwart Deployment present? Checks data-app discovery first, then falls back
+     * to its identity label for clusters or tests without a synced app-spec ConfigMap.
      */
     protected function isMailInstalled(string $kubectl, string $ns): bool
     {
-        $k = Kubectl::fromPrefix($kubectl);
-
-        return $k->hasDeploymentLabelled($ns, Labels::toolSelector(ClusterTool::STALWART));
+        return $this->installedMail($kubectl) !== null
+            || Kubectl::fromPrefix($kubectl)->hasDeploymentLabelled($ns, Labels::TOOL.'=stalwart');
     }
 
     /**
-     * Every Mail resource name (ADR 0021) for the instance this host serves.
-     * $instance is optional: commands that read Mail state without knowing it
-     * fall back to the live registered one. Null only when Mail is not deployed.
-     */
-    protected function mailNames(string $kubectl, ?string $instance = null): ?ToolInstance
-    {
-        $instance ??= $this->resolveMailInstance($kubectl);
-
-        return $instance === '' ? null : ToolInstance::forInstance(ClusterTool::STALWART, $instance);
-    }
-
-    /**
-     * MAIL's own resource-naming instance slug, resolved fresh from the tools
-     * registry's currently-live host whenever a caller doesn't already have
-     * it in hand — keeps every existing readMailSecret()/storeMailSecret()
-     * call site correct without each one needing to independently resolve
-     * $env/$host/$instance itself.
-     * Callers that already computed it (StalwartInitCommand mid-deploy, before
-     * it's even registered) should pass it explicitly instead.
+     * Mail's own resource-naming instance slug, resolved from the installed mail
+     * data app first, falling back to any 'stalwart' registry entry.
      */
     protected function resolveMailInstance(string $kubectl): string
     {
-        $host = $this->resolveLiveToolHost($kubectl, ClusterTool::STALWART);
+        $app = $this->installedMail($kubectl);
+        if ($app !== null) {
+            if ($app->instance() !== '') {
+                return $app->instance();
+            }
 
-        return ($host !== null && $host !== '') ? ClusterTool::STALWART->instanceSlugFromHost($host) : '';
+            $host = $app->host();
+
+            return ($host !== null && $host !== '') ? AppSpec::instanceSlugFromHost($host) : '';
+        }
+
+        $entry = ToolRegistry::on($kubectl)->entriesBySlug('stalwart')[0] ?? null;
+        if ($entry !== null) {
+            $inst = (string) ($entry['instance'] ?? '');
+            if ($inst !== '') {
+                return $inst;
+            }
+
+            $host = $entry['host'] ?? null;
+
+            return (is_string($host) && $host !== '') ? AppSpec::instanceSlugFromHost($host) : '';
+        }
+
+        return '';
+    }
+
+    protected function mailDeploymentName(string $kubectl, ?string $instance = null): string
+    {
+        $app = $this->installedMail($kubectl);
+        $spec = $app?->appSpec();
+        if ($app !== null && $spec !== null) {
+            return $spec->resourceStem($instance ?? $app->instance());
+        }
+
+        $inst = $instance ?? $this->resolveMailInstance($kubectl);
+
+        return $inst !== '' ? "stalwart-{$inst}" : 'stalwart';
+    }
+
+    protected function mailTokenName(string $kubectl, string $token, ?string $instance = null): string
+    {
+        $app = $this->installedMail($kubectl);
+        $spec = $app?->appSpec();
+        if ($app !== null && $spec !== null) {
+            return $spec->tokenName($token, $instance ?? $app->instance());
+        }
+
+        $inst = $instance ?? $this->resolveMailInstance($kubectl);
+
+        return $inst !== '' ? "stalwart-{$token}-{$inst}" : "stalwart-{$token}";
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function mailLabels(string $kubectl, ?string $instance = null): array
+    {
+        $app = $this->installedMail($kubectl);
+        $inst = $instance ?? $this->resolveMailInstance($kubectl);
+
+        if ($inst === '') {
+            return [];
+        }
+
+        return [
+            Labels::MANAGED_BY => 'larakube',
+            Labels::TOOL => $app?->slug() ?? 'stalwart',
+            Labels::COMPONENT => 'stalwart',
+            Labels::INSTANCE => $inst,
+        ];
+    }
+
+    /** Stalwart's ConfigMap name for local wizard-skip state. */
+    protected function mailConfigMapName(string $kubectl, ?string $instance = null): string
+    {
+        return $this->mailTokenName($kubectl, 'config', $instance);
     }
 
     /** Stalwart's credentials Secret, or the bare stem when no instance is registered yet. */
     protected function mailSecretsName(string $kubectl, ?string $instance = null): string
     {
-        return $this->mailNames($kubectl, $instance)?->secret() ?? 'stalwart-secrets';
+        return $this->mailTokenName($kubectl, 'secrets', $instance);
     }
 
     /** The cached relay credentials Secret (mail:relay). */
     protected function mailRelaySecretName(string $kubectl): string
     {
-        return $this->mailNames($kubectl)?->name('relay') ?? 'stalwart-relay';
+        return $this->mailTokenName($kubectl, 'relay');
     }
 
     /** The cached sender credentials Secret (mail:wire). */
     protected function mailSenderSecretName(string $kubectl): string
     {
-        return $this->mailNames($kubectl)?->name('sender') ?? 'stalwart-sender';
+        return $this->mailTokenName($kubectl, 'sender');
     }
 
     /** Read a key from Stalwart's credentials Secret. */
@@ -153,17 +201,20 @@ trait InteractsWithMail
     /** Read-only Stalwart host for the given environment. */
     protected function resolveMailHostReadOnly(string $env, ?ConfigData $config, ?string $kubectl = null): ?string
     {
-        $service = SharedClusterService::MAIL;
-
         if ($kubectl !== null) {
-            $registered = $this->resolveLiveToolHost($kubectl, ClusterTool::STALWART);
-            if ($registered !== null && $registered !== '') {
-                return $registered;
+            $appHost = $this->installedMail($kubectl)?->host();
+            if ($appHost !== null && $appHost !== '') {
+                return $appHost;
+            }
+
+            $entryHost = ToolRegistry::on($kubectl)->entriesBySlug('stalwart')[0]['host'] ?? null;
+            if (is_string($entryHost) && $entryHost !== '') {
+                return $entryHost;
             }
         }
 
         if ($env === 'local') {
-            return $service->hostFor(GlobalConfigData::load()->getLocalTld());
+            return 'send.'.GlobalConfigData::load()->getLocalTld();
         }
 
         $envData = $config?->getEnvironment($env);
@@ -171,7 +222,7 @@ trait InteractsWithMail
             return null;
         }
 
-        return $envData->hosts[$service->value] ?? ($envData->domain ? $service->hostFor($envData->domain) : null);
+        return $envData->hosts['mail'] ?? ($envData->domain ? "send.{$envData->domain}" : null);
     }
 
     /**

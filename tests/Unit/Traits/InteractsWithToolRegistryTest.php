@@ -85,15 +85,15 @@ test('findToolInstanceEntry does an exact match when an instance is given', func
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'grafana', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
-                ['tool' => 'grafana', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
+                ['tool' => 'openbao', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'openbao', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
                 ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
             ])),
         ),
     ]);
 
-    expect($trait->find('kubectl', ClusterTool::GRAFANA, 'blog-example-com')['host'])->toBe('blog.example.com')
-        ->and($trait->find('kubectl', ClusterTool::GRAFANA, 'data-example-com')['host'])->toBe('data.example.com')
+    expect($trait->find('kubectl', ClusterTool::OPENBAO, 'blog-example-com')['host'])->toBe('blog.example.com')
+        ->and($trait->find('kubectl', ClusterTool::OPENBAO, 'data-example-com')['host'])->toBe('data.example.com')
         ->and($trait->find('kubectl', ClusterTool::ZITADEL, 'blog-example-com'))->toBeNull();
 });
 
@@ -108,13 +108,13 @@ test('findToolInstanceEntry with no instance resolves the tool\'s sole entry reg
                 // no special stored value being recognized, just "there's
                 // exactly one entry for this tool."
                 ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'main'],
-                ['tool' => 'grafana', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'openbao', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
             ])),
         ),
     ]);
 
     expect($trait->find('kubectl', ClusterTool::ZITADEL)['host'])->toBe('sso.example.com')
-        ->and($trait->find('kubectl', ClusterTool::GRAFANA)['host'])->toBe('data.example.com');
+        ->and($trait->find('kubectl', ClusterTool::OPENBAO)['host'])->toBe('data.example.com');
 });
 
 test('findToolInstanceEntry with no instance refuses to guess when 2+ entries exist', function (): void {
@@ -123,13 +123,13 @@ test('findToolInstanceEntry with no instance refuses to guess when 2+ entries ex
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'grafana', 'host' => 'notes.example.com', 'instance' => 'notes-example-com'],
-                ['tool' => 'grafana', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
+                ['tool' => 'openbao', 'host' => 'notes.example.com', 'instance' => 'notes-example-com'],
+                ['tool' => 'openbao', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
             ])),
         ),
     ]);
 
-    expect($trait->find('kubectl', ClusterTool::GRAFANA))->toBeNull();
+    expect($trait->find('kubectl', ClusterTool::OPENBAO))->toBeNull();
 });
 
 test('registerTool appends a new tool entry to the flat list and saves it via a temp file', function (): void {
@@ -232,27 +232,18 @@ test('unregisterTool removes only the matching tool entry and saves it', functio
 });
 
 test('resolveInstanceForDomain derives a fresh slug instead of returning a stale empty-string registry entry', function (): void {
-    // Regression: MAIL's own registry entry (registered 2026-07-22, before
-    // host-derived instances existed) recorded instance: '' and was never
-    // corrected since — resolveInstanceTargetsForDomain() found this match
-    // and returned [''] unconditionally, so every caller of the singular
-    // resolveInstanceForDomain() (secrets:wire, secrets:rotate, tool:init --tool=stalwart)
-    // kept resolving to '' and targeting bare resource names against an
-    // install that had already been renamed to a real instance-suffixed
-    // slug, with no way to recover short of re-registering successfully —
-    // which itself depended on the very resolution this bug broke.
     $trait = toolRegistryHarness();
 
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'stalwart', 'host' => 'send.luchtech.dev', 'instance' => ''],
+                ['tool' => 'openbao', 'host' => 'secrets.luchtech.dev', 'instance' => ''],
             ])),
         ),
     ]);
 
-    expect($trait->forDomain('kubectl', ClusterTool::STALWART, 'send.luchtech.dev'))
-        ->toBe('send-luchtech-dev');
+    expect($trait->forDomain('kubectl', ClusterTool::OPENBAO, 'secrets.luchtech.dev'))
+        ->toBe('secrets-luchtech-dev');
 });
 
 test('resolveInstanceForDomain prefers a real registered instance over a stale duplicate empty-string entry', function (): void {
@@ -261,14 +252,14 @@ test('resolveInstanceForDomain prefers a real registered instance over a stale d
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'stalwart', 'host' => 'send.luchtech.dev', 'instance' => ''],
-                ['tool' => 'stalwart', 'host' => 'send.luchtech.dev', 'instance' => 'send-luchtech-dev'],
+                ['tool' => 'openbao', 'host' => 'secrets.luchtech.dev', 'instance' => ''],
+                ['tool' => 'openbao', 'host' => 'secrets.luchtech.dev', 'instance' => 'secrets-luchtech-dev'],
             ])),
         ),
     ]);
 
-    expect($trait->forDomain('kubectl', ClusterTool::STALWART, 'send.luchtech.dev'))
-        ->toBe('send-luchtech-dev');
+    expect($trait->forDomain('kubectl', ClusterTool::OPENBAO, 'secrets.luchtech.dev'))
+        ->toBe('secrets-luchtech-dev');
 });
 
 test('two different tools coexist in the same flat list without colliding', function (): void {
@@ -277,13 +268,13 @@ test('two different tools coexist in the same flat list without colliding', func
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'grafana', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
-                ['tool' => 'grafana', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
+                ['tool' => 'openbao', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'openbao', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
                 ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
             ])),
         ),
     ]);
 
-    expect($trait->all('kubectl', ClusterTool::GRAFANA))->toBe(['data-example-com', 'blog-example-com'])
+    expect($trait->all('kubectl', ClusterTool::OPENBAO))->toBe(['data-example-com', 'blog-example-com'])
         ->and($trait->all('kubectl', ClusterTool::ZITADEL))->toBe(['sso-example-com']);
 });

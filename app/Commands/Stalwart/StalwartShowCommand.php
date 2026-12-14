@@ -3,7 +3,6 @@
 namespace App\Commands\Stalwart;
 
 use App\Data\ConfigData;
-use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithClusterContext;
@@ -163,11 +162,6 @@ class StalwartShowCommand extends Command
         return 0;
     }
 
-    protected function tool(): ClusterTool
-    {
-        return ClusterTool::STALWART;
-    }
-
     /**
      * Reconstruct a printPlexHint()-shaped storeBootstrap array from LIVE
      * server state, for installs deployed via the local wizard-skip path
@@ -186,7 +180,7 @@ class StalwartShowCommand extends Command
     protected function detectStoreBootstrap(string $kubectl, string $ns): ?array
     {
         $instance = $this->resolveMailInstance($kubectl);
-        $configMap = $this->mailNames($kubectl, $instance)?->configMap('config') ?? 'stalwart-config';
+        $configMap = $this->mailConfigMapName($kubectl, $instance);
         $configMapExists = trim(Process::run(
             "{$kubectl} get configmap {$configMap} -n {$ns} --no-headers --ignore-not-found",
         )->output()) !== '';

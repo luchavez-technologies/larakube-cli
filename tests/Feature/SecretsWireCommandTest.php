@@ -36,7 +36,7 @@ test('secrets:wire fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:wire local --tool=grafana --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -53,7 +53,7 @@ test('secrets:wire fails when the database engine is not mounted', function (): 
         MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=grafana --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -73,23 +73,23 @@ test('secrets:wire fails when Vault Kubernetes auth is not configured', function
         MockResponse::make(['data' => ['token/' => ['type' => 'token']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=grafana --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('Vault Kubernetes auth is not configured');
 });
 
-test('secrets:wire --tool=grafana registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
+test('secrets:wire --tool=zitadel registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
     // fakeSyncedExternalSecret()'s patterns must come BEFORE the catch-all
     // '*' below — Process::fake() matches in array declaration order, and a
     // '*' listed first would swallow the more specific refreshTime/status/
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret grafana-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment grafana*' => Process::result(output: 'grafana-sign-kube'),
+        '*get secret zitadel-secrets-sso-kube*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel-sso-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'grafana', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
+            ['tool' => 'zitadel', 'instance' => 'sso-kube', 'host' => 'sso.kube'],
         ]))),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
@@ -102,27 +102,27 @@ test('secrets:wire --tool=grafana registers a static role, wires the ExternalSec
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
         // kubernetesAuthEnabled()
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        // registerStaticRole() -> POST /v1/database/static-roles/grafana
+        // registerStaticRole() -> POST /v1/database/static-roles/zitadel_sso_kube
         MockResponse::make([]),
-        // rotateStaticRole() -> POST /v1/database/rotate-role/grafana
+        // rotateStaticRole() -> POST /v1/database/rotate-role/zitadel_sso_kube
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=grafana --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Grafana (Metrics & Dashboards)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/grafana_sign_kube')
-        && ($request->body()->get('username') ?? null) === 'grafana_sign_kube'
+        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel_sso_kube')
+        && ($request->body()->get('username') ?? null) === 'zitadel_sso_kube'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/grafana_sign_kube'));
+        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel_sso_kube'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret grafana-secrets-sign-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-sign-kube'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret zitadel-secrets-sso-kube-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel-sso-kube'));
 });
 
 test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND a fresh refreshTime', function (): void {
@@ -168,7 +168,7 @@ test('secrets:wire rejects a tool that is not installed', function (): void {
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment grafana*' => Process::result(output: '', exitCode: 1),
+        '*get deployment zitadel*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -178,7 +178,7 @@ test('secrets:wire rejects a tool that is not installed', function (): void {
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=grafana --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('is not installed');
 });
@@ -190,14 +190,13 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret grafana-secrets*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment grafana*' => Process::result(output: 'grafana-sign-kube'),
+        '*get secret zitadel-secrets-sso-kube*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel-sso-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'grafana', 'instance' => 'sign-kube', 'host' => 'sign.kube'],
+            ['tool' => 'zitadel', 'instance' => 'sso-kube', 'host' => 'sso.kube'],
         ]))),
-        '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
+        '*get deployment *' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
         '*rollout restart*' => Process::result(output: 'restarted'),
@@ -213,10 +212,10 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
 
     $this->artisan('secrets:wire local --all --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Grafana (Metrics & Dashboards)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-sign-kube'));
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/grafana-record'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel-sso-kube'));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/openbao'));
 });
 
 test('secrets:wire rejects Drive (oCIS has no Commons database password to rotate)', function (): void {
@@ -245,9 +244,8 @@ test('secrets:wire requires --tool or --all when it cannot prompt', function ():
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment grafana*' => Process::result(output: 'grafana'),
-        '*get deployment grafana-record*' => Process::result(output: '', exitCode: 1),
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: '', exitCode: 1),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
+        '*get deployment *' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -260,12 +258,14 @@ test('secrets:wire requires --tool or --all when it cannot prompt', function ():
     $this->artisan('secrets:wire local --no-interaction')->run();
 })->throws(MissingFlagException::class, 'Missing required --tool');
 
-test('secrets:wire --tool=stalwart registers a static role for stalwart and restarts stalwart deployment', function (): void {
-    openBaoRegistered();
+test('secrets:wire --tool=zitadel registers a static role for zitadel and restarts zitadel deployment', function (): void {
+    Tests\Support\FakeToolRegistry::install([
+        ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+    ]);
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret stalwart*' => Process::result(output: base64_encode('store-pw')),
-        '*get deployment stalwart*' => Process::result(output: 'mail-stalwart'),
+        '*get secret sso-secrets*' => Process::result(output: base64_encode('store-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
         '*rollout restart*' => Process::result(output: 'restarted'),
@@ -279,38 +279,31 @@ test('secrets:wire --tool=stalwart registers a static role for stalwart and rest
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=stalwart --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("Stalwart (All-in-One Mail Server)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/stalwart')
-        && ($request->body()->get('username') ?? null) === 'stalwart'
+        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel')
+        && ($request->body()->get('username') ?? null) === 'zitadel'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/stalwart'));
+        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret stalwart-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/stalwart'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret sso-secrets-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel'));
 });
 
-test('secrets:wire --tool=stalwart does not restart the deployment when the forced rotation fails', function (): void {
-    openBaoRegistered();
-    // Regression: registerStaticRole()'s create-time rotation is not
-    // reliable when re-wiring a role name that previously existed and was
-    // deleted (see the docblock added in SecretsWireCommand::wireTool()) —
-    // confirmed live 2026-08-23 on Stalwart, which crash-looped with
-    // Postgres 28P01 the instant the pod restarted against a password
-    // OpenBao's static-creds endpoint returned but Postgres never actually
-    // had. wireTool() must refuse to proceed (and must NOT restart the
-    // deployment against an unconfirmed password) when the explicit
-    // rotate-role call it now makes fails.
+test('secrets:wire --tool=zitadel does not restart the deployment when the forced rotation fails', function (): void {
+    Tests\Support\FakeToolRegistry::install([
+        ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+    ]);
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret stalwart*' => Process::result(output: base64_encode('store-pw')),
-        '*get deployment stalwart*' => Process::result(output: 'mail-stalwart'),
+        '*get secret sso-secrets*' => Process::result(output: base64_encode('store-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -324,17 +317,17 @@ test('secrets:wire --tool=stalwart does not restart the deployment when the forc
         MockResponse::make([], 500),
     ]);
 
-    $this->artisan('secrets:wire local --tool=stalwart --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
-        ->expectsOutputToContain("Could not confirm Stalwart (All-in-One Mail Server)'s static role password with OpenBao.");
+        ->expectsOutputToContain("Could not confirm Zitadel (Identity Provider & SSO)'s static role password with OpenBao.");
 
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'apply -f'));
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart'));
 });
 
-test('secrets:wire supports notes and matrix tools', function (): void {
+test('secrets:wire supports zitadel', function (): void {
     openBaoRegistered();
-    foreach (['grafana' => 'grafana-secrets', 'matrix' => 'chat-secrets'] as $toolSlug => $secretName) {
+    foreach (['zitadel' => 'sso-secrets'] as $toolSlug => $secretName) {
         expect(App\Enums\ClusterTool::from($toolSlug)->dbSecretRef())->not->toBeNull();
     }
 });

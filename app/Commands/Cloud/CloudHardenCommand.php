@@ -83,7 +83,7 @@ class CloudHardenCommand extends Command
         // every VPS that way), so no extra prompt is needed to find it.
         $vpnContext = "larakube-{$ip}";
         $vpnKubectl = Kubectl::forContext($vpnContext)->prefix();
-        $vpnNamespace = $this->vpnNamespace();
+        $vpnNamespace = $this->vpnNamespace($vpnKubectl);
         // The VPN host is looked up by environment name — can only offer the
         // join when one was given.
         $offerVpnJoin = $environment !== '' && $this->isVpnInstalled($vpnKubectl, $vpnNamespace);
@@ -173,7 +173,7 @@ class CloudHardenCommand extends Command
     protected function joinVpn($user, $ip, $sshIp, $port, $keyPath, string $vpnKubectl, string $vpnNamespace, string $environment): ?string
     {
         $config = $this->isLaraKubeProject(false) ? $this->getProjectConfigObject(getcwd()) : null;
-        $host = $this->resolveVpnHostReadOnly($environment, $config);
+        $host = $this->resolveVpnHostReadOnly($environment, $config, $vpnKubectl);
         $setupKey = $this->fetchVpnSetupKey($vpnKubectl, $vpnNamespace);
 
         if (! $host || ! $setupKey) {

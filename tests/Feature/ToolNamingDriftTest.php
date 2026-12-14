@@ -19,22 +19,16 @@ function toolNamingKnownDrift(): array
     return [
         'chat' => $refusesDomain,
         'matrix' => $refusesDomain,
-        'meet' => $refusesDomain,
-        'livekit' => $refusesDomain,
         'drive' => $refusesDomain,
         'ocis' => $refusesDomain,
         'git' => $refusesDomain,
         'forgejo' => $refusesDomain,
-        'mail' => $refusesDomain,
-        'stalwart' => $refusesDomain,
         'monitor' => $refusesDomain,
         'grafana' => $refusesDomain,
         'passwords' => $refusesDomain,
         'vaultwarden' => $refusesDomain,
         'sso' => $refusesDomain,
         'zitadel' => $refusesDomain,
-        'vpn' => $refusesDomain,
-        'netbird' => $refusesDomain,
     ];
 }
 
@@ -42,8 +36,6 @@ function toolNamingKnownDrift(): array
 function toolNamingHarnessPending(): array
 {
     return [
-        'dns' => 'not a per-host tool: needs a Cloudflare token and manages zones',
-        'external-dns' => 'not a per-host tool: needs a Cloudflare token and manages zones',
         'secrets' => 'OpenBao init talks to its HTTP API',
         'openbao' => 'OpenBao init talks to its HTTP API',
     ];

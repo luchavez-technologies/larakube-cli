@@ -143,8 +143,8 @@ class ToolAddCommand extends Command
             return;
         }
 
-        // Check if mail (Stalwart) is actually installed in the cluster registry
-        if (! $this->isToolRegistered($kubectl, ClusterTool::STALWART)) {
+        // Check if mail (Stalwart) is actually installed
+        if (! $this->isMailInstalled($kubectl, $this->mailNamespace($kubectl))) {
             return;
         }
 

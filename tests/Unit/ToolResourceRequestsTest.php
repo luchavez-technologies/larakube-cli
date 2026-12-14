@@ -48,13 +48,10 @@ test('every Traefik manifest container declares cpu and memory requests', functi
 })->with(['k8s.traefik-cloud', 'k8s.traefik-managed', 'k8s.traefik-install']);
 
 test('ToolFootprint measures positive CPU and memory for every shipped tool and exposes footprint in catalog rows', function (): void {
-    $row = ClusterTool::GRAFANA->toCatalogRow();
+    $row = ClusterTool::ZITADEL->toCatalogRow();
 
     expect($row['footprint']['cpu_millicores'])->toBeGreaterThan(0)
         ->and($row['footprint']['memory_bytes'])->toBeGreaterThan(0)
         ->and($row['footprint']['components'])->not->toBeEmpty()
         ->and($row['alternatives'])->toBeArray();
-
-    $slim = (new ToolFootprint)->measure(ClusterTool::GRAFANA, ['no-logs' => true, 'no-traces' => true]);
-    expect($slim['memory_bytes'])->toBeLessThan($row['footprint']['memory_bytes']);
 });

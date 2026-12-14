@@ -3,6 +3,7 @@
 namespace App\Apps;
 
 use App\Data\ResourceRef;
+use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
@@ -10,6 +11,7 @@ use Closure;
 use InvalidArgumentException;
 use LaraKube\AppSchema\AppSchema;
 use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\Vocabulary;
 use RuntimeException;
 
 /**
@@ -26,13 +28,14 @@ final class AppLifecycleManager
         private readonly OidcDiscovery $oidcDiscovery = new OidcDiscovery,
         private readonly CommonsAllocator $commonsAllocator = new CommonsAllocator,
         private readonly HostClaims $hostClaims = new HostClaims,
+        private readonly ?InstalledDataApps $installedDataApps = null,
     ) {}
 
     /**
      * @param  array<string, string>  $customEnv
      * @param  array<string, string>  $customEnvSecrets
      * @param  array<string, mixed>  $oidcCredentials
-     * @return array{namespace: string, instance: string, host: string, version: string, specConfigMap: string, appliedResources: list<array{kind: string, name: string, namespace: string}>, prunedResources: list<string>}
+     * @return array{namespace: string, instance: string, host: string, version: string, specConfigMap: string, appliedResources: list<array{kind: string, name: string, namespace: string}>, prunedResources: list<string>, ports: list<array{ports: string, protocol: string}>}
      */
     public function install(
         Kubectl $kubectl,
@@ -44,6 +47,7 @@ final class AppLifecycleManager
         bool $requireDigests = true,
         bool $community = false,
         ?Closure $progress = null,
+        bool $verifyPlatformHealth = true,
     ): array {
         $progress ??= static function (string $step): void {};
         $validation = $this->schema->validate($spec, community: $community, requireDigests: $requireDigests);
@@ -54,6 +58,12 @@ final class AppLifecycleManager
         $namespace = AppNamespace::for($spec, $context->guestToken);
         $instance = $context->instance;
         $labels = $this->labels($spec, $instance);
+        $specCmName = $this->specStore->configMapName($spec, $instance);
+        $previous = $this->specStore->load($kubectl, $namespace, $specCmName);
+        /** @var list<array{kind: string, name: string, namespace: string}> $previousRefs */
+        $previousRefs = is_array($previous['meta']['appliedResources'] ?? null)
+            ? $previous['meta']['appliedResources']
+            : [];
 
         // Before anything is created: a host another app or project serves stops the install.
         $this->hostClaims->assertFree($kubectl, $spec, $instance, [
@@ -62,6 +72,15 @@ final class AppLifecycleManager
             ...$spec->reservedExtraHosts($context->host, $context->hosts),
             ...$context->aliasHosts,
         ]);
+
+        // Before creating a Namespace: check capability dependencies (ADR 0054).
+        $this->checkAppDependencies($kubectl, $spec, $oidcCredentials, $progress);
+
+        // Critical platform packages verify existing workloads are healthy before mutating on an update (ADR 0048 Decision 3).
+        if ($verifyPlatformHealth && $previous !== null && $spec->isPlatformPackage()) {
+            $progress('Verifying platform component health before updating...');
+            $this->assertPlatformWorkloadsHealthy($kubectl, $spec, $previousRefs);
+        }
 
         $kubectl->apply(json_encode([
             'apiVersion' => 'v1',
@@ -110,13 +129,6 @@ final class AppLifecycleManager
             }
         }
 
-        $specCmName = $this->specStore->configMapName($spec, $instance);
-        $previous = $this->specStore->load($kubectl, $namespace, $specCmName);
-        /** @var list<array{kind: string, name: string, namespace: string}> $previousRefs */
-        $previousRefs = is_array($previous['meta']['appliedResources'] ?? null)
-            ? $previous['meta']['appliedResources']
-            : [];
-
         $effectiveContext = new RenderContext(
             host: $context->host,
             instance: $context->instance,
@@ -134,7 +146,16 @@ final class AppLifecycleManager
             vpnMiddleware: $context->vpnMiddleware,
             forwardAuthMiddleware: $context->forwardAuthMiddleware,
             includeDigests: $context->includeDigests,
+            clusterType: $context->clusterType,
+            cloudProvider: $context->cloudProvider,
         );
+
+        $setupSteps = $spec->setupSteps();
+        $setupJobName = $spec->tokenName('setup', $instance);
+        if ($setupSteps !== []) {
+            // Kubernetes Jobs have an immutable pod template, so recreate cleanly on update/reinstall.
+            $kubectl->delete(new ResourceRef('Job', $setupJobName, $namespace));
+        }
 
         $rendered = $this->renderer->render($spec, $effectiveContext);
         $progress('Applying its manifests...');
@@ -143,7 +164,19 @@ final class AppLifecycleManager
             throw new RuntimeException("Failed applying manifests for '{$spec->slug}': {$applyResult->error}");
         }
 
+        if ($setupSteps !== []) {
+            $progress('Running post-install setup steps...');
+            $waitResult = $kubectl->waitForJob($namespace, $setupJobName);
+            if (! $waitResult->ok) {
+                throw new RuntimeException("Setup steps failed for '{$spec->slug}': {$waitResult->error}");
+            }
+        }
+
         $appliedRefs = $rendered->appliedResourceRefs($namespace);
+        if ($verifyPlatformHealth && $spec->isPlatformPackage()) {
+            $progress('Verifying platform component rollout health...');
+            $this->verifyPlatformRollouts($kubectl, $spec, $appliedRefs);
+        }
         $prunedRefs = $previousRefs !== []
             ? $this->specStore->diffPrunableResources($previousRefs, $appliedRefs)
             : [];
@@ -156,6 +189,8 @@ final class AppLifecycleManager
             'version' => $spec->version,
             'inputs' => $context->inputs,
             'bindings' => $cleanBindings,
+            'clusterType' => $context->clusterType,
+            'cloudProvider' => $context->cloudProvider,
             'appliedResources' => $appliedRefs,
         ], $labels);
 
@@ -180,6 +215,7 @@ final class AppLifecycleManager
             'specConfigMap' => $specCmName,
             'appliedResources' => $appliedRefs,
             'prunedResources' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $prunedRefs),
+            'ports' => $spec->firewallPortSpecs(),
         ];
     }
 
@@ -187,7 +223,7 @@ final class AppLifecycleManager
      * Removes a data app safely: drops stateless resources unconditionally, preserves
      * PVCs and Secrets when $keepData is true, and never drops external DBs/Redis/S3.
      *
-     * @return array{deleted: list<string>, keptData: bool, commonsTenantsToDrop: list<string>, skippedExternalServices: list<string>}
+     * @return array{deleted: list<string>, keptData: bool, commonsTenantsToDrop: list<string>, skippedExternalServices: list<string>, ports: list<array{ports: string, protocol: string}>}
      */
     public function remove(
         Kubectl $kubectl,
@@ -210,12 +246,20 @@ final class AppLifecycleManager
             ? $loaded['meta']['bindings']
             : [];
 
+        $hasSibling = null;
         $toDelete = [];
         foreach ($appliedRefs as $ref) {
             $kind = $ref['kind'];
             $isData = in_array($kind, AppSpecStore::PROTECTED_KINDS, true);
             if ($keepData && $isData) {
                 continue;
+            }
+            if ($kind === 'ClusterRole' && ($instance === '' || ! str_ends_with($ref['name'], "-{$instance}"))) {
+                $hasSibling ??= collect(ToolRegistry::on($kubectl)->entriesBySlug($slug))
+                    ->contains(fn (array $entry): bool => (string) ($entry['instance'] ?? '') !== $instance);
+                if ($hasSibling) {
+                    continue;
+                }
             }
             $toDelete[] = new ResourceRef($kind, $ref['name'], $ref['namespace']);
 
@@ -259,6 +303,7 @@ final class AppLifecycleManager
             'keptData' => $keepData,
             'commonsTenantsToDrop' => $commonsTenantsToDrop,
             'skippedExternalServices' => $skippedExternalServices,
+            'ports' => $loaded !== null ? $loaded['spec']->firewallPortSpecs() : [],
         ];
     }
 
@@ -275,6 +320,7 @@ final class AppLifecycleManager
         string $provider,
         array $credentials,
         bool $restart = true,
+        bool $ssoOnly = false,
     ): array {
         $oidcConfig = (array) ($spec->wiring['oidc'] ?? []);
         $secretName = $spec->tokenName('oidc', $instance);
@@ -320,6 +366,11 @@ final class AppLifecycleManager
         $data = [];
         foreach ((array) ($oidcConfig['static'] ?? []) as $staticKey => $staticVal) {
             $data[(string) $staticKey] = (string) $staticVal;
+        }
+        if ($ssoOnly) {
+            foreach ((array) ($oidcConfig['sso_only_vars'] ?? []) as $ssoKey => $ssoVal) {
+                $data[(string) $ssoKey] = (string) $ssoVal;
+            }
         }
         foreach ($vars as $logicalKey => $envName) {
             if (isset($values[$logicalKey]) && $values[$logicalKey] !== '') {
@@ -387,7 +438,8 @@ final class AppLifecycleManager
                 'password' => 'SMTP_PASS',
                 'from' => 'SMTP_FROM',
             ]);
-            $map = compact('host', 'port', 'user', 'password', 'from');
+            $hostPort = $host !== '' ? "{$host}:{$port}" : '';
+            $map = compact('host', 'port', 'user', 'password', 'from') + ['host_port' => $hostPort];
             foreach ($vars as $logicalKey => $envName) {
                 if (isset($map[$logicalKey]) && $map[$logicalKey] !== '') {
                     $data[(string) $envName] = $map[$logicalKey];
@@ -527,6 +579,50 @@ final class AppLifecycleManager
     }
 
     /**
+     * Check `requires.app` capability dependencies before creating cluster resources (ADR 0054).
+     *
+     * @param  array<string, mixed>  $oidcCredentials
+     */
+    private function checkAppDependencies(
+        Kubectl $kubectl,
+        AppSpec $spec,
+        array $oidcCredentials,
+        Closure $progress,
+    ): void {
+        $deps = $spec->appDependencies();
+        if ($deps === []) {
+            return;
+        }
+
+        $installed = $this->installedDataApps ?? new InstalledDataApps($this->specStore);
+        $hasExternalOidc = ($oidcCredentials['provider'] ?? 'external') === 'external'
+            && ($oidcCredentials['client_id'] ?? '') !== '';
+
+        foreach ($deps as $dep) {
+            $capability = $dep['provides'];
+            $satisfied = $installed->hasCapability($kubectl->prefix(), $capability)
+                || ($capability === 'oidc_provider' && $hasExternalOidc);
+
+            if ($satisfied) {
+                continue;
+            }
+
+            $label = Vocabulary::capabilityLabel($capability);
+            $providers = implode(' or ', array_map(
+                static fn (string $slug): string => ClusterTool::tryFrom($slug)?->brandName() ?? ucfirst($slug),
+                Vocabulary::builtinProvidersFor($capability),
+            ));
+            $installHint = $providers !== '' ? "install {$providers}" : "install a {$label} app";
+
+            if ($dep['hard']) {
+                throw new RuntimeException("{$spec->name} needs {$label}; {$installHint} first.");
+            }
+
+            $progress("Note: {$spec->name} works with {$label}; {$installHint} to enable it.");
+        }
+    }
+
+    /**
      * @return array<string, string>
      */
     private function labels(AppSpec $spec, string $instance): array
@@ -609,6 +705,52 @@ final class AppLifecycleManager
         }
 
         return $clean;
+    }
+
+    /**
+     * Ensure existing workloads for a critical platform package are healthy before updating.
+     *
+     * @param  list<array{kind: string, name: string, namespace: string}>  $previousRefs
+     */
+    private function assertPlatformWorkloadsHealthy(Kubectl $kubectl, AppSpec $spec, array $previousRefs): void
+    {
+        foreach ($previousRefs as $ref) {
+            $kind = $ref['kind'];
+            if (! in_array($kind, ['Deployment', 'StatefulSet'], true)) {
+                continue;
+            }
+
+            $obj = $kubectl->get(new ResourceRef($kind, $ref['name'], $ref['namespace']));
+            if ($obj === null) {
+                continue;
+            }
+
+            $desired = (int) ($obj['spec']['replicas'] ?? 1);
+            $ready = (int) ($obj['status']['readyReplicas'] ?? 0);
+            if ($desired > 0 && $ready < $desired) {
+                throw new RuntimeException("Refusing to update critical platform package '{$spec->slug}': {$kind}/{$ref['name']} is unhealthy ({$ready}/{$desired} ready). Fix or heal it before updating.");
+            }
+        }
+    }
+
+    /**
+     * Confirm every workload applied for a critical platform package finishes rolling out cleanly.
+     *
+     * @param  list<array{kind: string, name: string, namespace: string}>  $appliedRefs
+     */
+    private function verifyPlatformRollouts(Kubectl $kubectl, AppSpec $spec, array $appliedRefs): void
+    {
+        foreach ($appliedRefs as $ref) {
+            $kind = $ref['kind'];
+            if (! in_array($kind, ['Deployment', 'StatefulSet'], true)) {
+                continue;
+            }
+
+            $status = $kubectl->rolloutStatus($ref['namespace'], $ref['name'], kind: strtolower($kind));
+            if (! $status->ok) {
+                throw new RuntimeException("Critical platform package '{$spec->slug}' failed health check for {$kind}/{$ref['name']}: {$status->error}");
+            }
+        }
     }
 
     /** Restart every component of the app, so a worker picks up new wiring as well as the web pod. */

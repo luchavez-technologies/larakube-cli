@@ -29,16 +29,16 @@ test('the Zitadel app Secret carries the instance so two instances cannot collid
     $namer = ssoAppNamer();
 
     // {component}-sso-{instance}, the same shape as the tool's other Secrets.
-    expect($namer->name(ClusterTool::GRAFANA, 'monitor-luchtech-dev'))->toBe('grafana-sso-monitor-luchtech-dev');
+    expect($namer->name(ClusterTool::OPENBAO, 'secrets-luchtech-dev'))->toBe('openbao-sso-secrets-luchtech-dev');
 
     // Two instances of one tool must not resolve to the same Secret.
-    expect($namer->name(ClusterTool::NETBIRD, 'vpn-a-example-com'))
-        ->not->toBe($namer->name(ClusterTool::NETBIRD, 'vpn-b-example-com'));
+    expect($namer->name(ClusterTool::ZITADEL, 'sso-a-example-com'))
+        ->not->toBe($namer->name(ClusterTool::ZITADEL, 'sso-b-example-com'));
 });
 
 test('a tool with two OIDC clients names the second after its component', function (): void {
     $namer = ssoAppNamer();
 
-    expect($namer->name(ClusterTool::MATRIX, 'chat-luchtech-dev', 'mas'))
-        ->toBe('mas-sso-chat-luchtech-dev');
+    expect($namer->name(ClusterTool::ZITADEL, 'sso-luchtech-dev', 'proxy'))
+        ->toBe('proxy-sso-sso-luchtech-dev');
 });

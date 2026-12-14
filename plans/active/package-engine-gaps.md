@@ -1,6 +1,6 @@
 # Package engine gaps: ports, app dependencies, setup steps, platform exceptions
 
-**Status:** approved, not started. Decisions: [ADR 0054](../../docs/decisions/0054-ports-dependencies-setup-steps-and-platform-exceptions.md). Parent: [apps-as-data](apps-as-data.md).
+**Status:** completed. Decisions: [ADR 0054](../../docs/decisions/0054-ports-dependencies-setup-steps-and-platform-exceptions.md). Parent: [apps-as-data](apps-as-data.md).
 
 **Why now:** LiveKit, Grafana, Matrix, Stalwart and NetBird can't become packages without these, and they all share the admin release form, so the form work is done once.
 
@@ -16,13 +16,14 @@
 
 ### 1. One validator for Cloud and the CLI
 - [x] **The package:** the rules live in [`larakube/app-schema`](https://github.com/luchavez-technologies/larakube-app-schema) (`LaraKube\AppSchema`, built on Spatie's Laravel package skeleton), installed from GitHub (no Packagist). The LaraKube CLI requires it; a rule change is a release of that repo, then a version bump here and in Cloud.
-- [ ] **Cloud:** require the package, validate on save in the release form, and swap the `app.yaml` textarea for Filament's code editor (YAML).
+- [x] **Cloud:** require the package, validate on save in the release form, and swap the `app.yaml` textarea for Filament's code editor (YAML).
 - Move `AppSchema`, `AppSpec` and their helpers into a small Composer package that both the CLI and Cloud require. The CLI is public, so the package can be too.
 - Cloud's release form calls it before saving a draft and shows every error inline. Cloud's own safety checks stay as an extra layer.
 - Cloud tests: every package in `database/data/apps/` validates. This also catches mistakes in seeded packages.
 - **Done when:** a bad `hosts.service` value in the admin form is refused on save with the CLI's message.
 
 ### 2. `requires.app` (capability dependencies)
+- [x] **Schema, CLI & Cloud (`requires.app`):** `Vocabulary::PROVIDED_CAPABILITIES`, `AppSchema::validateAppDependencies()`, `InstalledDataApps::hasCapability()`, `AppLifecycleManager::checkAppDependencies()`, `Outline` migrated from `wiring.oidc.required: true` to `requires.app`, and Cloud pre-install check + install button.
 - **Schema:** `requires.app: [{ provides: oidc_provider, hard: true }]`.
   - The `provides` kinds are the ADR 0048 list plus `jmap` and `sfu`.
   - `app:validate` refuses an unknown kind.
@@ -39,6 +40,7 @@
 - **Done when:** installing Outline on a server without Zitadel is stopped in Cloud with an "Install Zitadel" action, and the CLI refuses the same install.
 
 ### 3. `ports:`
+- [x] **Schema, CLI & Cloud (`ports:`):** `Vocabulary::CLUSTER_TYPES`/`PORT_PROTOCOLS`/`MAX_PORT_RANGE_SPAN`, `AppSchema::validatePorts()` + `hostPort` refusal in manifests, `ManifestRenderer::ensureDeclaredPorts()` (VPS `hostPort` + `ClusterIP` vs Managed `LoadBalancer` + EKS/GKE/DOKS provider annotations + `externalTrafficPolicy: Local`), `app:install`/`remove`/`update`/`render` + `cloud:apps:install` topology wiring, and Cloud `ServerPortFirewall` + `vps_only` UI/install guards.
 - **Schema:** `ports: [{ name, protocol: tcp|udp, port, component, range?: "49152-49200" }]`.
   - A range is allowed only with `vps_only: true`.
   - The manifest doesn't bind ports itself; `app:validate` refuses `hostPort` in a package manifest.
@@ -54,6 +56,7 @@
 - **Done when:** the LiveKit package installs on the Kiri cluster (VPS path) and its rendered Services are right for a managed cluster (render test).
 
 ### 4. `setup:` steps
+- [x] **Image, Schema & CLI (`setup:`):** `luchavez-technologies/larakube-http-step` (`v0.1.0` `FROM scratch` Go binary), `AppSchema::validateSetup()`, `ManifestRenderer::ensureSetupJob()`, and `Kubectl::waitForJob()` + `AppLifecycleManager::install()` Job recreation & error reporting.
 - **Schema:** `setup: [{ name, method, path, body?, auth: {secret_key, scheme}, skip_when: {method, path, equals|contains} }]`.
   - The base address is the app's own Service.
 - **The engine adds one Job per install or update.** It uses a small official image (curl and jq) that runs the steps in order.
@@ -64,6 +67,7 @@
 - **Done when:** a test package's setup Job runs twice and the second run skips every step.
 
 ### 5. Platform exceptions
+- [x] **Schema, CLI & Cloud (`exceptions:`):** `Vocabulary::PLATFORM_CAPABILITIES`/`ALLOWED_EXCEPTION_KINDS`, platform-only `DaemonSet`/read-only `hostPath`/ClusterRole validation in `AppSchema`, `AppRelease` approval tracking + migration, and Filament `ViewAppRelease` visibility + `publish` approval checklist.
 - `exceptions:` may list DaemonSet, read-only `hostPath` (path prefixes, e.g. `/var/log/pods`) and ClusterRole/ClusterRoleBinding, but only in a package that provides a platform kind.
 - `app:validate` refuses exceptions anywhere else.
 - **Cloud:**
@@ -72,9 +76,9 @@
 - **Done when:** an app package asking for a DaemonSet is refused, and the monitoring package's exceptions show on its release page and need approval to publish.
 
 ### 6. Then the apps
-1. **LiveKit:** ports, plus the Matrix bridge and one key inside the package. `meet:wire` only points Synapse at it.
-2. **Grafana:** moves in the platform split under step 5.
-3. **Matrix**, **Stalwart** (ports, setup steps, relay on managed clusters), **NetBird** (ports, then its first-account step).
+1. - [x] **LiveKit:** ports, plus the Matrix bridge and one key inside the package. `meet:wire` only points Synapse at it.
+2. - [x] **Grafana:** moves in the platform split under step 5.
+3. - [x] **Matrix**, **Stalwart** (ports, setup steps, relay on managed clusters), **NetBird** (ports, then its first-account step).
 
 ## Open questions
 - **Which providers get firewall calls first:** DigitalOcean is the only one with a VPS path today.

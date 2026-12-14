@@ -1,16 +1,20 @@
 @php
-    // Names from ToolInstance (ADR 0021). The Corefile belongs to the gateway
-    // peer's resolver sidecar, so it is named against the client component.
-    $names = \App\Data\ToolInstance::forInstance(\App\Enums\ClusterTool::NETBIRD, (string) $instance);
-    $resolverConfig = $names->configMap('resolver', 'client');
-    $labels = $names->labels('client');
+    $inst = (string) ($instance ?? '');
+    $resolverConfig = $inst !== '' ? "netbird-client-resolver-{$inst}" : 'netbird-client-resolver';
+    $ns = (string) ($namespace ?? 'larakube-vpn');
+    $labels = array_filter([
+        \App\Support\Labels::MANAGED_BY => 'larakube',
+        \App\Support\Labels::TOOL => 'netbird',
+        \App\Support\Labels::COMPONENT => 'netbird-client',
+        \App\Support\Labels::INSTANCE => $inst !== '' ? $inst : null,
+    ], static fn (?string $v): bool => $v !== null);
 @endphp
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $resolverConfig }}
-  namespace: {{ $names->namespace() }}
+  namespace: {{ $ns }}
   labels:
 @foreach($labels as $key => $value)
     {{ $key }}: {{ $value }}

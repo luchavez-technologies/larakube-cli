@@ -73,7 +73,7 @@ test('a scripted run sets up Cloudflare DNS and SSL only when it opts in', funct
 
     expect($without->called)->toBe([])
         ->and($with->called)->toBe([
-            ['tool:init', ['--tool' => 'external-dns', 'environment' => 'production', '--context' => 'larakube-1.2.3.4', '--force' => true]],
+            ['dns:init', ['environment' => 'production', '--context' => 'larakube-1.2.3.4', '--force' => true]],
             ['tls:init', ['environment' => 'production', '--context' => 'larakube-1.2.3.4', '--force' => true]],
         ]);
 });
@@ -95,7 +95,7 @@ test('a Cloudflare step that fails never fails the server', function (): void {
     $probe->finish();
 
     // Both were still attempted: a failed DNS step must not skip SSL.
-    expect(array_column($probe->called, 0))->toBe(['tool:init', 'tls:init']);
+    expect(array_column($probe->called, 0))->toBe(['dns:init', 'tls:init']);
 });
 
 test('a scripted run sets up Route53 DNS and TLS with --dns-provider=route53', function (): void {
@@ -103,7 +103,7 @@ test('a scripted run sets up Route53 DNS and TLS with --dns-provider=route53', f
     $probe->finish('staging', 'managed-ctx');
 
     expect($probe->called)->toBe([
-        ['tool:init', ['--tool' => 'external-dns', 'environment' => 'staging', '--context' => 'managed-ctx', '--provider' => 'route53', '--force' => true]],
+        ['dns:init', ['environment' => 'staging', '--context' => 'managed-ctx', '--provider' => 'route53', '--force' => true]],
         ['tls:init', ['environment' => 'staging', '--context' => 'managed-ctx', '--provider' => 'route53', '--force' => true]],
     ]);
 });
@@ -113,7 +113,7 @@ test('a scripted run sets up Google Cloud DNS with --dns-provider=google', funct
     $probe->finish('production', 'gke-ctx');
 
     expect($probe->called)->toBe([
-        ['tool:init', ['--tool' => 'external-dns', 'environment' => 'production', '--context' => 'gke-ctx', '--provider' => 'google', '--force' => true]],
+        ['dns:init', ['environment' => 'production', '--context' => 'gke-ctx', '--provider' => 'google', '--force' => true]],
         ['tls:init', ['environment' => 'production', '--context' => 'gke-ctx', '--provider' => 'google', '--force' => true]],
     ]);
 });
@@ -132,7 +132,7 @@ test('--without-tls skips tls:init but runs external-dns', function (): void {
     $probe->finish('prod', 'ctx');
 
     expect($probe->called)->toBe([
-        ['tool:init', ['--tool' => 'external-dns', 'environment' => 'prod', '--context' => 'ctx', '--provider' => 'google', '--force' => true]],
+        ['dns:init', ['environment' => 'prod', '--context' => 'ctx', '--provider' => 'google', '--force' => true]],
     ]);
 });
 
@@ -182,7 +182,7 @@ test('several Cloudflare accounts each get their own ExternalDNS group, and SSL 
     $probe->finish('production', 'larakube-1.2.3.4');
 
     expect(array_map(fn (array $call): string => $call[0].' '.($call[1]['--group'] ?? ''), $probe->called))
-        ->toBe(['tool:init dns-acme', 'tool:init dns-beta', 'tls:init dns-beta'])
+        ->toBe(['dns:init dns-acme', 'dns:init dns-beta', 'tls:init dns-beta'])
         ->and($probe->tokensSeen)->toBe(['token-acme', 'token-beta', 'token-beta'])
         ->and($probe->dnsOutcome())->toMatchArray(['tls' => true, 'tls_group' => 'dns-beta', 'error' => null])
         ->and(array_column($probe->dnsOutcome()['groups'], 'records'))->toBe([true, true])
@@ -195,7 +195,7 @@ test('a failing group is reported without stopping the others', function (): voi
     $probe = cloudflareProbe(['--no-interaction' => true, '--dns-provider' => 'cloudflare']);
     $probe->finish();
 
-    expect(array_column($probe->called, 0))->toBe(['tool:init'])
+    expect(array_column($probe->called, 0))->toBe(['dns:init'])
         ->and($probe->dnsOutcome()['groups'][0]['records'])->toBeFalse()
         ->and($probe->dnsOutcome()['groups'][1])->toMatchArray(['group' => 'dns-ok', 'records' => true])
         ->and($probe->dnsOutcome()['tls'])->toBeNull()
@@ -208,6 +208,6 @@ test('an SSL group that is not one of the DNS groups is refused', function (): v
     $probe = cloudflareProbe(['--no-interaction' => true, '--dns-provider' => 'cloudflare', '--dns-tls-group' => 'dns-other']);
     $probe->finish();
 
-    expect(array_column($probe->called, 0))->toBe(['tool:init'])
+    expect(array_column($probe->called, 0))->toBe(['dns:init'])
         ->and($probe->dnsOutcome()['tls'])->toBeFalse();
 });

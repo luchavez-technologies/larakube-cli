@@ -2,7 +2,6 @@
 
 namespace App\Traits;
 
-use App\Enums\ClusterTool;
 use App\Http\Integrations\Stalwart\Requests\JmapRequest;
 use App\Http\Integrations\Stalwart\StalwartConnector;
 use App\Services\Kubectl;
@@ -60,12 +59,13 @@ trait InteractsWithStalwartApi
         // By identity label, which avoids needing to resolve the instance just
         // to find the pod.
         $k = Kubectl::fromPrefix($kubectl);
-        $lines = array_values(array_filter(array_map('trim', explode("\n", $k->raw(['get', 'pod', '-l', \App\Support\Labels::toolSelector(ClusterTool::STALWART), '-n', $ns, '-o', 'name', '--no-headers'])->output))));
+        $selector = \App\Support\Labels::TOOL.'='.($this->installedMail($kubectl)?->slug() ?? 'stalwart');
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $k->raw(['get', 'pod', '-l', $selector, '-n', $ns, '-o', 'name', '--no-headers'])->output))));
         if ($lines !== []) {
             return $lines[0];
         }
 
-        return 'deploy/'.ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+        return 'deploy/'.$this->mailDeploymentName($kubectl);
     }
 
     protected function stalwartBasicAuth(string $kubectl, string $ns): ?string
@@ -132,7 +132,7 @@ trait InteractsWithStalwartApi
         }
 
         $port = random_int(30100, 31100);
-        $svc = ClusterTool::STALWART->deploymentName($this->resolveMailInstance($kubectl));
+        $svc = $this->mailDeploymentName($kubectl);
         $pf = Process::start("{$kubectl} port-forward -n {$ns} svc/{$svc} {$port}:8080");
 
         if (! $this->awaitLocalPort($port, $pf)) {
