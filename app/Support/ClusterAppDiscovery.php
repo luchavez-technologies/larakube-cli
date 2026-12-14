@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-use App\Commands\Cloud\CloudAppsInstallCommand;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 
@@ -66,7 +65,7 @@ final class ClusterAppDiscovery
             }
 
             $slug = self::matchTool($name, $ns, $labels);
-            if ($slug === null || ! in_array($slug, CloudAppsInstallCommand::APPS, true)) {
+            if ($slug === null || $slug === 'external-dns') {
                 continue;
             }
 
@@ -118,6 +117,11 @@ final class ClusterAppDiscovery
     /** @param array<string, mixed> $labels */
     private static function matchTool(string $name, string $namespace, array $labels): ?string
     {
+        $toolLabel = strtolower(trim((string) ($labels[Labels::TOOL] ?? '')));
+        if ($toolLabel !== '' && $toolLabel !== 'plex' && preg_match('/^[a-z0-9][a-z0-9-]*$/', $toolLabel) === 1) {
+            return $toolLabel;
+        }
+
         $resolved = ClusterTool::forDeployment($name);
         if ($resolved !== null) {
             return $resolved['tool']->value;
@@ -132,8 +136,8 @@ final class ClusterAppDiscovery
         }
 
         return match ($namespace) {
-            'larakube-secrets' => ClusterTool::OPENBAO->value,
-            'larakube-sso' => ClusterTool::ZITADEL->value,
+            'larakube-secrets' => 'openbao',
+            'larakube-sso' => 'zitadel',
             default => null,
         };
     }

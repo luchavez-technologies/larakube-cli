@@ -1,14 +1,10 @@
 <?php
 
 use App\Commands\Cloud\CloudAppsInstallCommand;
-use App\Enums\ClusterTool;
-use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
-use LaravelZero\Framework\Commands\Command;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Console\Input\ArrayInput;
-use Symfony\Component\Console\Output\BufferedOutput;
 
 function cloudAppsInstallKubeconfig(TemporaryDirectory $directory): string
 {
@@ -26,20 +22,31 @@ function cloudAppsInstallResult(string $output): array
     return (array) json_decode((string) end($lines), true);
 }
 
-test('only listed apps can be installed', function (string $unlisted): void {
-    expect(Artisan::call('cloud:apps:install', ['app' => $unlisted, '--json' => true]))->toBe(1)
+test('only valid non-platform slugs can be installed, and CloudAppsInstallCommand::APPS is retired', function (string $unlisted): void {
+    expect(defined(CloudAppsInstallCommand::class.'::APPS'))->toBeFalse()
+        ->and(Artisan::call('cloud:apps:install', ['app' => $unlisted, '--json' => true]))->toBe(1)
         ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain("cannot install {$unlisted}");
-})->with(['external-dns']);
+})->with(['external-dns', '../bad']);
 
-test('a kubeconfig is required, and nothing runs without one', function (): void {
+test('every app requires a data release source and refuses to run without one', function (string $app): void {
+    Process::preventStrayProcesses();
     Process::fake();
 
-    expect(Artisan::call('cloud:apps:install', ['app' => 'openbao', '--json' => true]))->toBe(1)
+    expect(Artisan::call('cloud:apps:install', ['app' => $app, '--json' => true]))->toBe(1)
+        ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain('has no release to install');
+    Process::assertNothingRan();
+})->with(['openbao', 'plex', 'zitadel', 'photon']);
+
+test('a kubeconfig is required even when a release is given, and nothing runs without one', function (): void {
+    Process::preventStrayProcesses();
+    Process::fake();
+
+    expect(Artisan::call('cloud:apps:install', ['app' => 'openbao', '--release' => '2.6.1', '--json' => true]))->toBe(1)
         ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain('kubeconfig');
     Process::assertNothingRan();
 });
 
-test('hosts, emails, storage choices and Commons services are checked before anything is installed', function (array $options, string $message): void {
+test('hosts are validated before app:install runs', function (): void {
     $directory = TemporaryDirectory::make();
     expect(home_path())->not->toBe((string) (posix_getpwuid(posix_getuid())['dir'] ?? ''));
     Process::preventStrayProcesses();
@@ -48,15 +55,16 @@ test('hosts, emails, storage choices and Commons services are checked before any
         '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
     ]);
 
-    expect(Artisan::call('cloud:apps:install', [...$options, '--kubeconfig' => cloudAppsInstallKubeconfig($directory), '--json' => true]))->toBe(1)
-        ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain($message);
+    expect(Artisan::call('cloud:apps:install', [
+        'app' => 'openbao',
+        '--release' => '2.6.1',
+        '--domain' => 'not a host',
+        '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
+        '--json' => true,
+    ]))->toBe(1)
+        ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain('not a valid host');
     Process::assertDidntRun(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, 'apply'));
-})->with([
-    'bad host' => [['app' => 'openbao', '--domain' => 'not a host'], 'not a valid host'],
-    'bad email' => [['app' => 'zitadel', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
-    'no Commons services' => [['app' => 'plex'], 'Commons services'],
-    'unknown Commons service' => [['app' => 'plex', '--plex-services' => 'postgres,mongodb'], 'Commons services'],
-]);
+});
 
 test('the given kubeconfig is merged into the default one, never replacing other clusters', function (): void {
     $directory = TemporaryDirectory::make();
@@ -71,263 +79,69 @@ test('the given kubeconfig is merged into the default one, never replacing other
         '*--flatten*' => Process::result(output: "merged\n"),
     ]);
 
-    Artisan::call('cloud:apps:install', ['app' => 'plex', '--plex-services' => 'nope', '--kubeconfig' => cloudAppsInstallKubeconfig($directory), '--json' => true]);
+    Artisan::call('cloud:apps:install', [
+        'app' => 'openbao',
+        '--release' => '2.6.1',
+        '--domain' => 'not a host',
+        '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
+        '--json' => true,
+    ]);
 
     Process::assertRan(fn ($process): bool => ($process->environment['KUBECONFIG'] ?? '') === cloudAppsInstallKubeconfig($directory).':'.$default);
     expect(file_get_contents($default))->toBe("merged\n");
 });
 
-test('an app install confirms Commons restarts, since the Install click in LaraKube Cloud is the confirmation', function (): void {
+test('dataInstallArguments forwards release, inputs-file, cluster topology, domain, vpn, proxied, and guest flags', function (string $app): void {
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
-    $command->setInput(new ArrayInput(['app' => 'zitadel'], $command->getDefinition()));
-
-    $arguments = (fn (): array => $this->initArguments('zitadel', 'larakube-cloud-installer'))->call($command);
-
-    expect($arguments)->toMatchArray(['--tool' => 'zitadel', '--confirm-commons-restart' => true, '--no-interaction' => true]);
-});
-
-test('Plex Commons accepts every engine the LaraKube CLI can provision, and refuses planned ones', function (): void {
-    $directory = TemporaryDirectory::make();
-    expect(home_path())->not->toBe((string) (posix_getpwuid(posix_getuid())['dir'] ?? ''));
-    Process::preventStrayProcesses();
-    Process::fake([
-        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
-        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
-    ]);
-
-    Artisan::call('cloud:apps:install', ['app' => 'plex', '--plex-services' => 'typesense', '--kubeconfig' => cloudAppsInstallKubeconfig($directory), '--json' => true]);
-    $error = (string) cloudAppsInstallResult(Artisan::output())['error'];
-
-    expect($error)->toContain('Commons services')->toContain('garage')->toContain('meilisearch')->toContain('headless-shell')->not->toContain('typesense');
-});
-
-test('--ignore-capacity is omitted by default and forwarded only when requested', function (): void {
-    $command = app(CloudAppsInstallCommand::class);
-    $command->setLaravel(app());
-
-    $command->setInput(new ArrayInput(['app' => 'zitadel', '--domain' => 'jobs.example.com'], $command->getDefinition()));
-    $defaultArgs = (fn (): array => $this->initArguments('zitadel', 'larakube-cloud-installer'))->call($command);
-
-    $command->setInput(new ArrayInput(['app' => 'zitadel', '--domain' => 'jobs.example.com', '--ignore-capacity' => true], $command->getDefinition()));
-    $overrideArgs = (fn (): array => $this->initArguments('zitadel', 'larakube-cloud-installer'))->call($command);
-
-    expect($defaultArgs)->not->toHaveKey('--ignore-capacity')
-        ->and($overrideArgs['--ignore-capacity'] ?? null)->toBeTrue();
-});
-
-test('a successful install captures bootstrap credentials for the targeted host without writing them to logs', function (): void {
-    $directory = TemporaryDirectory::make();
-    Process::preventStrayProcesses();
-    Process::fake([
-        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
-        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
-    ]);
-
-    $showCalls = [];
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
-        protected $signature = 'tool:init {environment=local} {--tool=} {--context=} {--domain=} {--admin-email=} {--db=} {--confirm-commons-restart} {--force} {--ignore-capacity}';
-
-        public function handle(): int
-        {
-            $this->line('Installed zitadel.');
-
-            return 0;
-        }
-    });
-
-    app(Kernel::class)->registerCommand(new class($showCalls) extends Command
-    {
-        protected $signature = 'zitadel:show {environment=local} {--context=} {--domain=} {--json}';
-
-        /** @param  array<int, array<string, mixed>>  $calls */
-        public function __construct(private array &$calls)
-        {
-            parent::__construct();
-        }
-
-        public function handle(): int
-        {
-            $this->calls[] = [
-                'domain' => $this->option('domain'),
-                'context' => $this->option('context'),
-                'json' => $this->option('json'),
-            ];
-
-            $this->line((string) json_encode([
-                'tool' => 'zitadel',
-                'instance' => 'pb2',
-                'environment' => 'production',
-                'installed' => true,
-                'host' => 'pb2.example.com',
-                'credentials' => [
-                    'admin_email' => 'admin@example.com',
-                    'admin_password' => 'super-secret-pb2',
-                ],
-            ]));
-
-            return 0;
-        }
-    });
-
-    $outerOutput = new BufferedOutput;
-    $exit = Artisan::call('cloud:apps:install', [
-        'app' => 'zitadel',
-        '--domain' => 'pb2.example.com',
-        '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
-        '--json' => true,
-    ], $outerOutput);
-
-    $rawOutput = $outerOutput->fetch();
-    $result = cloudAppsInstallResult($rawOutput);
-    $lines = preg_split('/\R/', trim($rawOutput)) ?: [];
-    $logLines = implode("\n", array_slice($lines, 0, -1));
-
-    expect($exit)->toBe(0)
-        ->and($showCalls)->toBe([[
-            'domain' => 'pb2.example.com',
-            'context' => 'larakube-cloud-installer',
-            'json' => true,
-        ]])
-        ->and($result['success'])->toBeTrue()
-        ->and($result['host'])->toBe('pb2.example.com')
-        ->and($result['credentials'])->toBe([
-            'admin_email' => 'admin@example.com',
-            'admin_password' => 'super-secret-pb2',
-        ])
-        ->and($logLines)->not->toContain('super-secret-pb2');
-});
-
-test('credential capture ignores multi-instance arrays, mismatched hosts, and failing show commands', function (): void {
-    $command = app(CloudAppsInstallCommand::class);
-    $command->setLaravel(app());
-    $artisan = (fn () => $this->getArtisan())->call(app(Kernel::class));
-    $command->setApplication($artisan);
-
-    $payload = [];
-    app(Kernel::class)->registerCommand(new class($payload) extends Command
-    {
-        protected $signature = 'zitadel:show {environment=local} {--context=} {--domain=} {--json}';
-
-        public function __construct(private mixed &$payload)
-        {
-            parent::__construct();
-        }
-
-        public function handle(): int
-        {
-            $this->line((string) json_encode($this->payload));
-
-            return 0;
-        }
-    });
-
-    // Multi-instance list response should never be guessed
-    $payload = [[
-        'installed' => true,
-        'host' => 'pb1.example.com',
-        'credentials' => ['admin_password' => 'wrong'],
-    ]];
-    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::ZITADEL, 'ctx', 'pb1.example.com'))->call($command);
-
-    // Mismatched host must be rejected
-    $payload = [
-        'installed' => true,
-        'host' => 'pb1.example.com',
-        'credentials' => ['admin_password' => 'wrong'],
-    ];
-    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::ZITADEL, 'ctx', 'pb2.example.com'))->call($command);
-
-    expect($listResult)->toBeNull()
-        ->and($mismatchResult)->toBeNull();
-});
-
-test('safe install options are forwarded per tool spec and unsupported options are rejected', function (): void {
-    $command = app(CloudAppsInstallCommand::class);
-    $command->setLaravel(app());
-    $artisan = (fn () => $this->getArtisan())->call(app(Kernel::class));
-    $command->setApplication($artisan);
-
-    $buildArgs = function (array $argv) use ($command): array {
-        $definition = $command->getDefinition();
-        $input = new ArrayInput($argv, $definition);
-        $setInput = (function (ArrayInput $in): void {
-            $this->input = $in;
-        })->bindTo($command, CloudAppsInstallCommand::class);
-        $setInput($input);
-
-        return (fn (): array => $this->initArguments((string) $argv['app'], 'larakube-cloud-installer'))->call($command);
-    };
-
-    $openbaoDomain = $buildArgs([
-        'app' => 'openbao',
-        '--domain' => 'secrets.example.com',
-        '--admin-email' => null,
-    ]);
-    $zitadelPrivate = $buildArgs([
-        'app' => 'zitadel',
-        '--domain' => 'monitor.example.com',
-        '--vpn-only' => true,
-        '--proxied' => '1',
-    ]);
-
-    expect($openbaoDomain['--domain'] ?? null)->toBe('secrets.example.com')
-        ->and($zitadelPrivate['--vpn-only'] ?? null)->toBeTrue()
-        ->and($zitadelPrivate['--proxied'] ?? null)->toBeTrue();
-
-    $optOut = $buildArgs([
-        'app' => 'zitadel',
-        '--domain' => 'blog.example.com',
-        '--proxied' => '0',
-    ]);
-
-    expect($optOut)->not->toHaveKey('--proxied')
-        ->and(fn (): array => $buildArgs([
-            'app' => 'zitadel',
-            '--domain' => 'monitor.example.com',
-            '--db' => 'sqlite',
-        ]))->toThrow(InvalidArgumentException::class, 'does not accept --db')
-        ->and(fn (): array => $buildArgs([
-            'app' => 'zitadel',
-            '--domain' => 'monitor.example.com',
-            '--app-name' => 'Acme',
-        ]))->toThrow(InvalidArgumentException::class, 'does not accept --app-name');
-});
-
-test('a release, path or inputs file installs a built-in tool from Cloud\'s data release, and no flags keep tool:init', function (): void {
-    $command = app(CloudAppsInstallCommand::class);
-    $isDataApp = function (array $argv) use ($command): bool {
-        $setInput = (function (ArrayInput $in): void {
-            $this->input = $in;
-        })->bindTo($command, CloudAppsInstallCommand::class);
-        $setInput(new ArrayInput($argv, $command->getDefinition()));
-
-        return (fn (): bool => $this->isDataAppRequest((string) $argv['app']))->call($command);
-    };
-
-    expect(ClusterTool::tryFrom('zitadel'))->not->toBeNull()
-        ->and($isDataApp(['app' => 'zitadel', '--release' => '1.0.0', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
-        ->and($isDataApp(['app' => 'zitadel', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
-        ->and($isDataApp(['app' => 'zitadel']))->toBeFalse()
-        // The Commons and platform installs never take the data path.
-        ->and($isDataApp(['app' => 'plex', '--release' => '1.0.0']))->toBeFalse();
-});
-
-test('a slug that is not a built-in tool always takes the data path, and fails without a release instead of running tool:init', function (): void {
-    $command = app(CloudAppsInstallCommand::class);
     $setInput = (function (ArrayInput $in): void {
         $this->input = $in;
     })->bindTo($command, CloudAppsInstallCommand::class);
-    $setInput(new ArrayInput(['app' => 'photon'], $command->getDefinition()));
 
-    expect(ClusterTool::tryFrom('photon'))->toBeNull()
-        ->and((fn (): bool => $this->isDataAppRequest('photon'))->call($command))->toBeTrue();
+    $setInput(new ArrayInput([
+        'app' => $app,
+        '--release' => '1.0.0',
+        '--inputs-file' => '/secrets/inputs.json',
+        '--domain' => 'App.Example.com',
+        '--vpn-only' => true,
+        '--proxied' => '1',
+        '--cluster-type' => 'vps',
+        '--cloud-provider' => 'do',
+    ], $command->getDefinition()));
 
-    Process::preventStrayProcesses();
-    Process::fake();
+    $args = (fn (): array => $this->dataInstallArguments($app, 'larakube-cloud-installer', null))->call($command);
 
-    expect(Artisan::call('cloud:apps:install', ['app' => 'photon', '--json' => true]))->toBe(1)
-        ->and(cloudAppsInstallResult(Artisan::output())['error'])->toContain('has no release to install');
-    Process::assertNothingRan();
+    expect($args)->toBe([
+        'environment' => 'production',
+        '--app' => $app,
+        '--context' => 'larakube-cloud-installer',
+        '--no-interaction' => true,
+        '--release' => '1.0.0',
+        '--inputs-file' => '/secrets/inputs.json',
+        '--cluster-type' => 'vps',
+        '--cloud-provider' => 'do',
+        '--skip-firewall' => true,
+        '--domain' => 'app.example.com',
+        '--vpn-only' => true,
+        '--proxied' => true,
+    ]);
+})->with(['plex', 'openbao', 'zitadel', 'photon']);
+
+test('dataInstallArguments omits --proxied when opted out', function (): void {
+    $command = app(CloudAppsInstallCommand::class);
+    $command->setLaravel(app());
+    $setInput = (function (ArrayInput $in): void {
+        $this->input = $in;
+    })->bindTo($command, CloudAppsInstallCommand::class);
+
+    $setInput(new ArrayInput([
+        'app' => 'zitadel',
+        '--release' => '4.21.0',
+        '--domain' => 'auth.example.com',
+        '--proxied' => '0',
+    ], $command->getDefinition()));
+
+    $args = (fn (): array => $this->dataInstallArguments('zitadel', 'larakube-cloud-installer', null))->call($command);
+
+    expect($args)->not->toHaveKey('--proxied');
 });
