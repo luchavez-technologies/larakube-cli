@@ -69,11 +69,11 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
         ->and($ssoRow['db_role'])->toBe('zitadel')
         ->and($ssoRow['rotation'])->toContain('OpenBao');
 
-    // A tool with no Commons database at all (e.g. DNS) never even checks —
+    // A tool with no Commons database at all (e.g. OpenBao) never even checks —
     // no per-row port-forward for something that can never have a schedule.
-    $dnsRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'external-dns'))[0] ?? null;
-    expect($dnsRow['db_role'])->toBeNull()
-        ->and($dnsRow['rotation'])->toBe('N/A');
+    $openbaoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao'))[0] ?? null;
+    expect($openbaoRow['db_role'])->toBeNull()
+        ->and($openbaoRow['rotation'])->toBe('N/A');
 });
 
 test('tool:list tells no static roles at all apart from OpenBao being unreachable', function (int $status, string $rotation): void {
@@ -151,10 +151,10 @@ test('tool:list reports N/A for OpenBao KV secret sync on tools without HasOpenb
 
     expect($exit)->toBe(0);
     $ssoRow = collect($output)->firstWhere('tool', 'zitadel');
-    $dnsRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'external-dns'))[0] ?? null;
+    $openbaoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao'))[0] ?? null;
 
     expect($ssoRow['sync'])->toBe('N/A')
-        ->and($dnsRow['sync'])->toBe('N/A');
+        ->and($openbaoRow['sync'])->toBe('N/A');
 });
 
 test('tool:list --registry-only answers from the registry alone, with no live probes, and marks rows unverified', function (): void {
@@ -239,7 +239,7 @@ function toolListRefreshFakes(string $registryJson = ''): void
             'openbao',                       // no suffix -> skipped
             'kube-state-metrics',            // not a tool at all
         ])),
-        '*get deployment *larakube-shared*' => Process::result(output: 'external-dns-luchtech-dev'),
+        '*get deployment *larakube-shared*' => Process::result(output: ''),
         '*get deployment *larakube-sso*' => Process::result(output: 'zitadel-monitor-luchtech-dev'),
         '*get deployment -n*' => Process::result(output: ''),
         "*get ingress -n 'larakube-secrets'*" => Process::result(
@@ -324,18 +324,6 @@ test('tool:list --refresh skips unsuffixed deployments and reports them as a mig
         ->toContain('kube-state-metrics')
         // ...and never becomes a registry row.
         ->and($output)->not->toContain('openbao  ');
-});
-
-test('tool:list --refresh excludes headless tools by design, not as a migration failure', function (): void {
-    toolListRefreshFakes();
-    [$output, $termwind] = toolListRefreshRun();
-
-    // ExternalDNS conforms to the convention but has no ingress of its own.
-    // service() === null already models that, so it is reported as headless —
-    // never as a row needing a host, and never as a migration failure.
-    expect($termwind)->toContain('headless')
-        ->toContain('dns')
-        ->and($output)->not->toContain('external-dns');
 });
 
 test('tool:list --refresh --dry-run never writes to the registry', function (): void {

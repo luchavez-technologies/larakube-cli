@@ -1,11 +1,13 @@
 <?php
 
-namespace App\Commands\ExternalDns;
+namespace App\Commands\Dns;
 
-use App\Enums\ClusterTool;
+use App\Apps\AppLifecycleManager;
+use App\Data\ResourceRef;
 use App\Enums\DnsProvider;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
+use App\Services\ToolRegistry;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithClusterContext;
@@ -21,28 +23,21 @@ use function Laravel\Prompts\select;
 use LaravelZero\Framework\Commands\Command;
 
 /**
- * Remove one tool:init --tool=external-dns GROUP's ExternalDNS instance, or all of them.
+ * Remove one GROUP's ExternalDNS instance, or all of them.
  *
  * Per-group rather than all-or-nothing, because a cluster can run several
  * instances and tearing down the wrong one silently stops DNS reconciliation
- * for zones that are still live. A group can now cover 2+ zones sharing one
- * token — `--zone=` targeting one of several zones in a group refuses rather
- * than guessing whether "remove this zone" means the whole group or an
- * (unsupported) partial shrink; `--group=` is the removal unit for that case.
+ * for zones that are still live.
  *
- * Note what this deliberately does NOT do: delete the DNS records themselves.
- * ExternalDNS under `--policy=sync` deletes records when their ingress goes
- * away — but removing the controller just stops reconciliation, leaving the
- * existing records in place and resolvable. Deleting the controller AND
- * expecting the records to vanish is the mistake worth warning about.
+ * Removing the controller stops reconciliation without deleting live DNS records.
  */
-class ExternalDnsRemoveCommand extends Command
+class DnsRemoveCommand extends Command
 {
     use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithClusterContext,
         InteractsWithClusterIdentity, InteractsWithDnsZones, LaraKubeOutput,
         RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment;
 
-    protected $signature = 'external-dns:remove
+    protected $signature = 'dns:remove
         {environment? : Environment whose ExternalDNS to remove}
         {--zone=      : A zone to stop managing — refuses if it is one of several zones sharing a group, use --group= for those}
         {--group=     : The named multi-zone instance to remove entirely, e.g. --group=shared}
@@ -50,15 +45,16 @@ class ExternalDnsRemoveCommand extends Command
         {--context=   : Target a specific kube-context}
         {--force      : Skip the confirmation prompt}';
 
-    protected $description = 'Stop managing one or more Cloudflare zones with ExternalDNS';
+    protected $description = 'Stop managing one or more DNS zones with ExternalDNS';
 
     public function handle(): int
     {
         $this->renderHeader();
 
-        $env = $this->resolveToolEnvironment(ClusterTool::EXTERNAL_DNS);
+        $env = $this->resolveToolEnvironment('ExternalDNS');
         $context = $this->resolveToolContext($env, (string) $this->option('context') ?: null);
-        $kubectl = Kubectl::forContext($context)->prefix();
+        $cluster = Kubectl::forContext($context);
+        $kubectl = $cluster->prefix();
         $ns = 'larakube-shared';
 
         $installed = $this->installedDnsZones($kubectl, $ns);
@@ -87,14 +83,41 @@ class ExternalDnsRemoveCommand extends Command
         }
 
         $ok = true;
+        $registry = ToolRegistry::on($cluster);
+        $manager = app(AppLifecycleManager::class);
 
         foreach ($targets as $target) {
             $slug = $target['slug'];
+            $entry = $registry->entryBySlug('external-dns', $slug);
+            $specCm = is_array($entry) ? (string) ($entry['spec_configmap'] ?? '') : '';
 
-            // Only one of these secrets exists per slug (whichever provider this
-            // instance used) — --ignore-not-found makes naming both harmless.
+            $credentialRefs = array_map(
+                static fn (DnsProvider $provider): ResourceRef => new ResourceRef('Secret', $provider->credentialSecretName($slug), $ns),
+                DnsProvider::cases(),
+            );
+
+            if ($specCm !== '') {
+                $stepOk = $this->withSpin(
+                    'Removing ExternalDNS for '.implode(', ', $target['zones']).'...',
+                    function () use ($manager, $cluster, $slug, $ns, $specCm, $credentialRefs): bool {
+                        $manager->remove(
+                            kubectl: $cluster,
+                            slug: 'external-dns',
+                            instance: $slug,
+                            namespace: $ns,
+                            specConfigMap: $specCm,
+                        );
+
+                        return $cluster->delete(...$credentialRefs)->ok;
+                    },
+                );
+                $ok = $stepOk && $ok;
+
+                continue;
+            }
+
             $credentialSecrets = implode(' ', array_map(
-                fn (DnsProvider $provider): string => 'secret/'.$provider->credentialSecretName($slug),
+                static fn (DnsProvider $provider): string => 'secret/'.$provider->credentialSecretName($slug),
                 DnsProvider::cases(),
             ));
 
@@ -108,11 +131,10 @@ class ExternalDnsRemoveCommand extends Command
             // Cluster-scoped — not garbage-collected with the namespace objects.
             Process::run("{$kubectl} delete clusterrolebinding/external-dns-{$slug} --ignore-not-found");
 
-            $this->unregisterTool($kubectl, ClusterTool::EXTERNAL_DNS, $slug);
+            $registry->unregisterSlug('external-dns', $slug);
         }
 
-        // The ClusterRole is shared by every instance, so it only goes when
-        // the last one does.
+        // The ClusterRole is shared by every instance, so it only goes when the last one does.
         if ($this->installedDnsZones($kubectl, $ns) === []) {
             Process::run("{$kubectl} delete clusterrole/external-dns --ignore-not-found");
         }
@@ -125,23 +147,14 @@ class ExternalDnsRemoveCommand extends Command
 
         $this->laraKubeInfo('ExternalDNS removed for: '.implode(', ', $allZones));
         $this->newLine();
-        $this->line('  <fg=gray>The DNS records it created still exist in Cloudflare. Delete them there</>');
-        $this->line('  <fg=gray>if you want them gone, or re-run</> <fg=blue>tool:init --tool=external-dns</> <fg=gray>to resume management.</>');
+        $this->line('  <fg=gray>The DNS records it created still exist at your DNS provider. Delete them there</>');
+        $this->line('  <fg=gray>if you want them gone, or re-run</> <fg=blue>dns:init</> <fg=gray>to resume management.</>');
         $this->newLine();
 
         return 0;
     }
 
-    protected function tool(): ClusterTool
-    {
-        return ClusterTool::EXTERNAL_DNS;
-    }
-
     /**
-     * Collapse the flat per-zone rows installedDnsZones() returns into one
-     * row per real instance — several zone rows can share the same slug
-     * (one tool:init --tool=external-dns group covering several zones on one token).
-     *
      * @param  list<array{zone: string, slug: string, owner: string, ready: bool}>  $installed
      * @return list<array{slug: string, zones: list<string>}>
      */
@@ -191,7 +204,7 @@ class ExternalDnsRemoveCommand extends Command
                     $others = implode(', ', array_diff($group['zones'], [$zone]));
                     $this->laraKubeError(
                         "'{$zone}' is part of the '{$group['slug']}' instance (also manages: {$others}) — ".
-                        "pass --group={$group['slug']} to remove the whole instance, or re-run tool:init --tool=external-dns ".
+                        "pass --group={$group['slug']} to remove the whole instance, or re-run dns:init ".
                         '--group='.$group['slug'].' with a reduced --zone= list to shrink it.',
                     );
 
@@ -211,7 +224,7 @@ class ExternalDnsRemoveCommand extends Command
             throw new MissingFlagException(
                 'zone',
                 'which zone (or --group=) to stop managing',
-                'larakube external-dns:remove production --zone='.$groups[0]['zones'][0],
+                'larakube dns:remove production --zone='.$groups[0]['zones'][0],
             );
         }
 

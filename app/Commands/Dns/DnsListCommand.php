@@ -1,8 +1,7 @@
 <?php
 
-namespace App\Commands\ExternalDns;
+namespace App\Commands\Dns;
 
-use App\Enums\ClusterTool;
 use App\Enums\DnsProvider;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
@@ -17,23 +16,23 @@ use function Laravel\Prompts\table;
 use LaravelZero\Framework\Commands\Command;
 
 /**
- * Show which Cloudflare zones this cluster manages, and under which owner ID.
+ * Show which DNS zones this cluster manages, and under which owner ID.
  *
  * The owner ID column is the point: it is what stops two clusters from
  * deleting each other's records, so being able to SEE it — and confirm two
  * clusters differ — is how you diagnose records flapping between them.
  */
-class ExternalDnsListCommand extends Command
+class DnsListCommand extends Command
 {
     use DeploysClusterTool, InteractsWithClusterContext, InteractsWithClusterIdentity,
         InteractsWithDnsZones, LaraKubeOutput, ResolvesToolEnvironment;
 
-    protected $signature = 'external-dns:list
+    protected $signature = 'dns:list
         {environment? : Environment whose zones to list}
         {--context=   : Target a specific kube-context}
         {--json       : Emit one machine-readable JSON array on stdout}';
 
-    protected $description = 'List the Cloudflare zones this cluster manages with ExternalDNS';
+    protected $description = 'List the DNS zones this cluster manages with ExternalDNS';
 
     public function handle(): int
     {
@@ -41,7 +40,7 @@ class ExternalDnsListCommand extends Command
             $this->renderHeader();
         }
 
-        $env = $this->resolveToolEnvironment(ClusterTool::EXTERNAL_DNS);
+        $env = $this->resolveToolEnvironment('ExternalDNS');
         $context = $this->resolveToolContext($env, (string) $this->option('context') ?: null);
         $kubectl = Kubectl::forContext($context)->prefix();
 
@@ -54,8 +53,8 @@ class ExternalDnsListCommand extends Command
         }
 
         if ($zones === []) {
-            $this->laraKubeInfo('This cluster manages no Cloudflare zones.');
-            $this->line('  <fg=gray>Add one with</> <fg=blue>larakube tool:init --tool=external-dns '.$env.' --cloudflare-token=…</><fg=gray>.</>');
+            $this->laraKubeInfo('This cluster manages no DNS zones.');
+            $this->line('  <fg=gray>Add one with</> <fg=blue>larakube dns:init '.$env.' --cloudflare-token=…</><fg=gray>.</>');
 
             return 0;
         }
@@ -78,10 +77,5 @@ class ExternalDnsListCommand extends Command
         $this->newLine();
 
         return 0;
-    }
-
-    protected function tool(): ClusterTool
-    {
-        return ClusterTool::EXTERNAL_DNS;
     }
 }

@@ -49,12 +49,7 @@ test('unrelated cluster infrastructure never maps to a tool', function (): void 
         ->and(ClusterTool::forInstancedDeployment('reloader-reloader'))->toBeNull();
 });
 
-test('a headless tool is identified by a null service(), not a parallel contract', function (): void {
-    // service() already models "exposes something over HTTP". Adding a
-    // NeedsDomain contract beside it would be a second source of truth that
-    // could disagree.
-    expect(ClusterTool::EXTERNAL_DNS->service())->toBeNull();
-
+test('every remaining built-in tool maps to a SharedClusterService', function (): void {
     foreach ([ClusterTool::ZITADEL, ClusterTool::OPENBAO] as $tool) {
         expect($tool->service())->not->toBeNull();
     }

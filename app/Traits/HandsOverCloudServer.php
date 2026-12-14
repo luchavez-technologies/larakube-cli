@@ -234,7 +234,7 @@ trait HandsOverCloudServer
         $skipDns = (bool) $this->flag('without-dns');
         $skipTls = (bool) $this->flag('without-tls');
 
-        $dnsArgs = ['--tool' => 'external-dns', 'environment' => $environment, '--context' => $context];
+        $dnsArgs = ['environment' => $environment, '--context' => $context];
         $tlsArgs = ['environment' => $environment, '--context' => $context];
 
         if ($provider !== DnsProvider::CLOUDFLARE || $this->option('dns-provider')) {
@@ -251,7 +251,7 @@ trait HandsOverCloudServer
         if (! $skipDns) {
             $steps['dns'] = [
                 'label' => "{$provider->label()} DNS records",
-                'command' => 'tool:init',
+                'command' => 'dns:init',
                 'arguments' => $dnsArgs,
                 'question' => "Would you like to automate DNS records with {$provider->label()} for this cluster?",
                 'default' => true,
@@ -334,7 +334,7 @@ trait HandsOverCloudServer
             putenv("LARAKUBE_CLOUDFLARE_TOKEN={$token}");
 
             try {
-                $succeeded = $this->call('tool:init', ['--tool' => 'external-dns', 'environment' => $environment, '--context' => $context, '--provider' => 'cloudflare', '--group' => $group, '--force' => true]) === 0;
+                $succeeded = $this->call('dns:init', ['environment' => $environment, '--context' => $context, '--provider' => 'cloudflare', '--group' => $group, '--force' => true]) === 0;
                 $outcome['groups'][] = ['group' => $group, 'records' => $succeeded, 'error' => $succeeded ? null : 'ExternalDNS did not finish.'];
             } catch (Throwable $e) {
                 $outcome['groups'][] = ['group' => $group, 'records' => false, 'error' => $e->getMessage()];
@@ -342,7 +342,7 @@ trait HandsOverCloudServer
 
             if (! end($outcome['groups'])['records']) {
                 $outcome['error'] ??= "DNS records for {$group} did not finish.";
-                $this->laraKubeWarn("DNS records for {$group} did not finish. The server is ready; finish it later with larakube tool:init --tool=external-dns --group={$group} --context={$context}.");
+                $this->laraKubeWarn("DNS records for {$group} did not finish. The server is ready; finish it later with larakube dns:init --group={$group} --context={$context}.");
             }
         }
 

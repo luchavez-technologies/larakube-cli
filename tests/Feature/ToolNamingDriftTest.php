@@ -36,8 +36,6 @@ function toolNamingKnownDrift(): array
 function toolNamingHarnessPending(): array
 {
     return [
-        'dns' => 'not a per-host tool: needs a Cloudflare token and manages zones',
-        'external-dns' => 'not a per-host tool: needs a Cloudflare token and manages zones',
         'secrets' => 'OpenBao init talks to its HTTP API',
         'openbao' => 'OpenBao init talks to its HTTP API',
     ];

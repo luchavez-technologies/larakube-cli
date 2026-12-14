@@ -66,12 +66,12 @@ test('a revision changes when the tool\'s templates or pins would render differe
         ->and(ToolRevision::for(ClusterTool::OPENBAO))->not->toBe($zitadel);
 });
 
-test('credentials passed at install are never recorded in the install-options annotation', function (): void {
+test('mechanics are excluded from the install-options annotation while durable flags are kept', function (): void {
     $command = new class extends Illuminate\Console\Command
     {
         use App\Traits\DeploysClusterTool;
 
-        protected $signature = 'stamp:probe {--provider=} {--cloudflare-token=} {--aws-access-key-id=} {--aws-secret-access-key=} {--gcp-credentials=} {--zone=*} {--context=} {--force}';
+        protected $signature = 'stamp:probe {--domain=} {--admin-email=} {--no-plex} {--context=} {--force}';
 
         public function handle(): int
         {
@@ -80,29 +80,24 @@ test('credentials passed at install are never recorded in the install-options an
 
         public function recorded(): array
         {
-            return $this->recordableInstallOptions(ClusterTool::EXTERNAL_DNS);
+            return $this->recordableInstallOptions(ClusterTool::ZITADEL);
         }
     };
 
     $command->setLaravel(app());
     $command->run(new Symfony\Component\Console\Input\ArrayInput([
-        '--provider' => 'route53',
-        '--cloudflare-token' => 'cf-secret',
-        '--aws-access-key-id' => 'AKIAEXAMPLE',
-        '--aws-secret-access-key' => 'aws-secret',
-        '--gcp-credentials' => '/tmp/key.json',
-        '--zone' => ['example.com'],
+        '--domain' => 'sso.example.com',
+        '--admin-email' => 'ops@example.com',
+        '--no-plex' => true,
         '--context' => 'prod',
         '--force' => true,
     ]), new Symfony\Component\Console\Output\NullOutput);
 
     $recorded = $command->recorded();
 
-    expect($recorded)->toHaveKey('provider', 'route53')
-        ->and(json_encode($recorded))->not->toContain('cf-secret')
-        ->and(json_encode($recorded))->not->toContain('AKIAEXAMPLE')
-        ->and(json_encode($recorded))->not->toContain('aws-secret')
-        ->and(json_encode($recorded))->not->toContain('key.json')
+    expect($recorded)->toHaveKey('domain', 'sso.example.com')
+        ->and($recorded)->toHaveKey('admin-email', 'ops@example.com')
+        ->and($recorded)->toHaveKey('no-plex', true)
         ->and($recorded)->not->toHaveKey('context')
         ->and($recorded)->not->toHaveKey('force');
 });

@@ -1,9 +1,10 @@
 <?php
 
-namespace App\Commands\ExternalDns;
+namespace App\Commands\Dns;
 
-use App\Commands\Tool\AbstractToolInitCommand;
-use App\Enums\ClusterTool;
+use App\Apps\AppLifecycleManager;
+use App\Apps\InputsParser;
+use App\Apps\RenderContext;
 use App\Enums\DnsProvider;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
@@ -16,64 +17,79 @@ use App\Traits\InteractsWithDnsZones;
 use App\Traits\InteractsWithGoogleCloudDnsApi;
 use App\Traits\InteractsWithRoute53Api;
 use App\Traits\LaraKubeOutput;
-use App\Traits\PromotesIngressDns;
 use App\Traits\ReadsStoredDnsCredentials;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\ResolvesToolEnvironment;
-use App\Traits\StreamsProcessOutput;
 use Illuminate\Support\Facades\Process;
+use InvalidArgumentException;
 
 use function Laravel\Prompts\password;
 use function Laravel\Prompts\text;
 
+use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
+
 /**
- * Deploy one ExternalDNS instance per tool:init --tool=external-dns GROUP — a stable name covering
- * one or more Cloudflare zones that share a single API token.
- *
- * Previously a singleton: fixed resource names, no `--domain-filter`, and a
- * hardcoded `--txt-owner-id=larakube`. Three consequences, all real:
- *
- *   1. A second `tool:init --tool=external-dns` overwrote the first, so one cluster could only ever
- *      manage one zone — and only with one Cloudflare account's token.
- *   2. With no domain filter and `--policy=sync`, ExternalDNS managed every
- *      zone the token could see and DELETED records it didn't recognise.
- *   3. Sharing one owner ID meant two clusters pointed at the same zone each
- *      treated the other's records as their own orphans and deleted them —
- *      records flapping between clusters indefinitely.
- *
- * That was fixed with a strict one-instance-per-zone design. This command now
- * relaxes that one further step: ExternalDNS itself already supports several
- * `--domain-filter` values in one process — the only real constraint is that
- * one instance holds exactly one provider credential (one Cloudflare token).
- * So a --group= now means "one ExternalDNS instance, one token, N zones that
- * token can see" — --zone= (repeatable) is entirely optional: omit it and
- * every zone the given token has access to is discovered and managed. This
- * is what actually lets `ourfridays.com` + `larakube.app` (one Cloudflare
- * account) run as one Deployment instead of two, while a genuinely separate
- * account (a different token) stays a fully separate instance — the
- * isolation that matters is ownership (--txt-owner-id, one per group) and
- * scope (--domain-filter, still one per zone), never process count.
- *
- * State lives in the cluster, never in a project file: DNS is cluster
- * infrastructure and has nothing to do with any Laravel app.
+ * Deploy one ExternalDNS instance per GROUP — a stable name covering one or more
+ * DNS zones that share a single provider credential, backed by the signed
+ * `external-dns` Cloud package (platform capability `dns`).
  */
-abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
+class DnsInitCommand extends Command
 {
     use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithCloudflareApi,
         InteractsWithClusterContext, InteractsWithClusterIdentity, InteractsWithDnsZones,
-        InteractsWithGoogleCloudDnsApi, InteractsWithRoute53Api, LaraKubeOutput, PromotesIngressDns, ReadsStoredDnsCredentials,
-        RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment, StreamsProcessOutput;
+        InteractsWithGoogleCloudDnsApi, InteractsWithRoute53Api, LaraKubeOutput,
+        ReadsStoredDnsCredentials, RequiresFlagsWhenNonInteractive, ResolvesToolEnvironment;
 
-    private const CLOUDFLARE_TOKEN_ENV = 'LARAKUBE_CLOUDFLARE_TOKEN';
+    private const string CLOUDFLARE_TOKEN_ENV = 'LARAKUBE_CLOUDFLARE_TOKEN';
 
-    protected function runInit(): int
+    protected $signature = 'dns:init
+        {environment? : Environment this install targets — "local" (refused) or cloud}
+        {--provider=cloudflare : Which DNS backend this instance manages records on (cloudflare, route53, google)}
+        {--cloudflare-token= : API token — every zone it can see is discovered and managed, unless --zone= narrows that. Or set LARAKUBE_CLOUDFLARE_TOKEN}
+        {--aws-access-key-id= : IAM access key ID with Route53 permissions. Or set AWS_ACCESS_KEY_ID}
+        {--aws-secret-access-key= : IAM secret access key. Or set AWS_SECRET_ACCESS_KEY}
+        {--aws-region= : AWS region. Default us-east-1, or set AWS_DEFAULT_REGION}
+        {--gcp-project= : Google Cloud project ID with Cloud DNS permissions. Or set GCP_PROJECT_ID}
+        {--gcp-credentials= : Path to Google Cloud Service Account JSON key file. Or set GOOGLE_APPLICATION_CREDENTIALS}
+        {--zone=* : Optional — restrict to a subset of what the credential can see. Omit to manage every zone it has access to}
+        {--group= : Stable name for this instance. Default: the sole zone\'s own slug — required when 2+ zones are in scope}
+        {--context= : Target a specific kube-context}
+        {--force : Skip the confirmation prompt}
+        {--package=external-dns : Signed DNS package slug from LaraKube Cloud}
+        {--path= : Local DNS package directory (for authoring/testing)}
+        {--release= : Pin a specific package release version}
+        {--allow-undigested : Allow image tags without @sha256 digests when installing from --path=}';
+
+    protected $description = 'Deploy an ExternalDNS instance for one or more DNS zones sharing a provider credential';
+
+    public function handle(): int
     {
+        $this->renderHeader();
+
         return $this->deployDns();
+    }
+
+    /**
+     * Build the RE2 regex passed to ExternalDNS `--regex-domain-filter`.
+     * Matches every subdomain or apex of the given zone list without relying on newlines
+     * (which YAML scalar escaping flattens).
+     *
+     * @param  list<string>  $zones
+     */
+    public static function domainFilterRegex(array $zones): string
+    {
+        $escaped = array_map(
+            static fn (string $zone): string => preg_quote(strtolower(rtrim(trim($zone), '.')), '/'),
+            $zones,
+        );
+
+        return '^(?:.*\.)?(?:'.implode('|', $escaped).')$';
     }
 
     protected function deployDns(): int
     {
-        $env = $this->resolveToolEnvironment(ClusterTool::EXTERNAL_DNS);
+        $env = $this->resolveToolEnvironment('ExternalDNS');
 
         if ($env === 'local') {
             $this->laraKubeError('ExternalDNS is only supported on cloud environments.');
@@ -82,7 +98,8 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
         }
 
         $context = $this->resolveToolContext($env, (string) $this->option('context') ?: null);
-        $kubectl = Kubectl::forContext($context)->prefix();
+        $cluster = Kubectl::forContext($context);
+        $kubectl = $cluster->prefix();
         $ns = 'larakube-shared';
 
         $provider = DnsProvider::from((string) ($this->option('provider') ?: DnsProvider::CLOUDFLARE->value));
@@ -155,33 +172,60 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
             return 0;
         }
 
-        $this->withSpin("Syncing the {$provider->label()} credential for {$groupSlug}...", fn () => Kubectl::fromPrefix($kubectl)->putSecret($ns, $provider->credentialSecretName($groupSlug), $credential));
+        try {
+            $spec = InputsParser::resolveSpec(
+                path: (string) ($this->option('path') ?? ''),
+                slug: (string) ($this->option('package') ?: 'external-dns'),
+                release: ((string) ($this->option('release') ?? '')) ?: null,
+            );
+        } catch (InvalidArgumentException $e) {
+            $this->laraKubeError($e->getMessage());
 
-        $manifest = view('k8s.external-dns.zone', [
-            'namespace' => $ns,
-            'zones' => $zones,
-            'slug' => $groupSlug,
-            'ownerId' => $ownerId,
-            'provider' => $provider,
-            'googleProject' => $credential['project_id'] ?? null,
-        ])->render();
+            return 1;
+        }
+
+        $secretSynced = $this->withSpin(
+            "Syncing the {$provider->label()} credential for {$groupSlug}...",
+            fn (): bool => $cluster->putSecret($ns, $provider->credentialSecretName($groupSlug), $credential)->ok,
+        );
+        if (! $secretSynced) {
+            $this->laraKubeError("Could not store the {$provider->label()} credential Secret.");
+
+            return 1;
+        }
 
         $this->line("  Applying ExternalDNS for {$zoneList}...");
         $this->newLine();
 
-        $exit = $this->runStreaming(
-            'echo '.escapeshellarg($manifest)." | {$kubectl} apply -f -",
-            timeoutSeconds: 300,
-        );
+        $allowUndigested = (bool) $this->option('allow-undigested');
 
-        if ($exit !== 0) {
-            return $exit;
+        try {
+            app(AppLifecycleManager::class)->install(
+                kubectl: $cluster,
+                spec: $spec,
+                context: new RenderContext(
+                    host: '',
+                    instance: $groupSlug,
+                    environment: $env,
+                    inputs: [
+                        'provider' => $provider->externalDnsProviderFlag(),
+                        'provider_label' => $provider->value,
+                        'zones' => implode(',', $zones),
+                        'domain_filter_regex' => self::domainFilterRegex($zones),
+                        'owner_id' => $ownerId,
+                        'credential_secret' => $provider->credentialSecretName($groupSlug),
+                        'google_project' => (string) ($credential['project_id'] ?? ''),
+                    ],
+                    includeDigests: ! $allowUndigested,
+                ),
+                requireDigests: ! $allowUndigested,
+                progress: fn (string $step) => $this->line("  <fg=gray>{$step}</>"),
+            );
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            $this->laraKubeError($e->getMessage());
+
+            return 1;
         }
-
-        // A group has no web address of its own, so it is registered by its slug alone, then stamped with
-        // the revision and options it was installed with, so tool:outdated and Desktop can check it.
-        $this->registerTool($kubectl, ClusterTool::EXTERNAL_DNS, [], $groupSlug);
-        $this->stampToolWorkloads(ClusterTool::EXTERNAL_DNS, $kubectl, $groupSlug);
 
         $this->newLine();
         $this->laraKubeInfo("✅ ExternalDNS is managing {$zoneList}.");
@@ -191,19 +235,14 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
         $this->line("  <fg=gray>Instance:</>   <fg=blue>external-dns-{$groupSlug}</>");
         $this->newLine();
         $this->line('  <fg=gray>A zone with a different account or provider needs its own group:</>');
-        $this->line("  <fg=blue>larakube tool:init --tool=external-dns {$env} --provider=… --cloudflare-token=…</>");
-        $this->line('  <fg=gray>See everything this cluster manages:</> <fg=blue>larakube external-dns:list '.$env.'</>');
+        $this->line("  <fg=blue>larakube dns:init {$env} --provider=… --cloudflare-token=…</>");
+        $this->line('  <fg=gray>See everything this cluster manages:</> <fg=blue>larakube dns:list '.$env.'</>');
         $this->newLine();
 
         return 0;
     }
 
     /**
-     * The credential driving discovery, as Secret data keyed by
-     * $provider->credentialSecretKeys(). No zone is known yet at this point —
-     * the credential's own scope IS what determines which zone(s) this
-     * instance ends up managing (see resolveZones()).
-     *
      * @return array<string, string>|null
      */
     protected function resolveCredential(DnsProvider $provider, string $kubectl, string $ns): ?array
@@ -232,16 +271,6 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
             return ['token' => $fromEnv];
         }
 
-        // Reuse what is already stored, so this command is re-runnable like
-        // every other :init. Without it, re-applying the manifest — to pick up
-        // a new flag, say — demanded the credential again and then OVERWROTE
-        // the stored one with whatever was typed; a token with a different zone
-        // scope would also resolve to a different group slug, standing up a
-        // SECOND instance with its own --txt-owner-id against the same zones.
-        //
-        // Only when exactly one is stored: the slug is derived from the zones a
-        // token can see, so with several there is no way to know which one this
-        // run means without being told via --cloudflare-token= or --group=.
         $stored = array_filter(
             $this->storedDnsCredentials($kubectl, $ns),
             fn (array $entry): bool => $entry['provider'] === DnsProvider::CLOUDFLARE,
@@ -259,7 +288,7 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
             throw new MissingFlagException(
                 'cloudflare-token',
                 'the Cloudflare API token for the zone(s) to manage',
-                'larakube tool:init --tool=external-dns production --cloudflare-token=…',
+                'larakube dns:init production --cloudflare-token=…',
             );
         }
 
@@ -270,7 +299,7 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
         $this->line('  3. Permissions: <fg=yellow>Zone</> · <fg=yellow>DNS</> · <fg=yellow>Edit</>');
         $this->line('  4. Zone Resources: <fg=yellow>Include</> · one row per zone this instance should manage');
         $this->line('     <fg=gray>Every zone this token can see is what gets discovered and managed below —</>');
-        $this->line('     <fg=gray>scope it deliberately, the same second line of defence --domain-filter always adds.</>');
+        $this->line('     <fg=gray>scope it deliberately, the same second line of defence --regex-domain-filter always adds.</>');
         $this->newLine();
 
         return ['token' => (string) text(label: 'Cloudflare API token', required: true)];
@@ -307,7 +336,7 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
             throw new MissingFlagException(
                 'aws-access-key-id',
                 'the AWS access key ID and secret access key for Route53 (--aws-access-key-id= and --aws-secret-access-key=)',
-                'larakube tool:init --tool=external-dns production --provider=route53 --aws-access-key-id=… --aws-secret-access-key=…',
+                'larakube dns:init production --provider=route53 --aws-access-key-id=… --aws-secret-access-key=…',
             );
         }
 
@@ -369,7 +398,7 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
             throw new MissingFlagException(
                 'gcp-credentials',
                 'the Google Cloud Service Account JSON credentials file path (--gcp-credentials=)',
-                'larakube tool:init --tool=external-dns production --provider=google --gcp-credentials=… --gcp-project=…',
+                'larakube dns:init production --provider=google --gcp-credentials=… --gcp-project=…',
             );
         }
 
@@ -394,12 +423,6 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
     }
 
     /**
-     * The zone(s) this instance will manage: every zone the credential can
-     * see, narrowed to an explicit --zone= subset when given. Returns []
-     * (having already printed its own error) on a bad credential, one with
-     * no zone access, or a --zone= naming something it can't actually see —
-     * never guesses or silently drops an unrecognised zone.
-     *
      * @param  array<string, string>  $credential
      * @return list<string>
      */
@@ -435,19 +458,6 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
     }
 
     /**
-     * The stable --group= name for this instance. Never silently derived
-     * from the zone set (see groupSlug()'s own docblock for why — it would
-     * orphan the Deployment the moment a zone is added or removed from the
-     * token's scope). Derived from the environment name instead when no
-     * human is present to ask: that identifier is already unique per
-     * cluster and zone-independent, so two different clusters sharing the
-     * same multi-zone token can never collide — the exact incident a
-     * shared/hardcoded owner ID caused before (see project history).
-     * false signals "already errored, abort" — the same tri-state shape
-     * resolveInstanceForTool() uses elsewhere in this codebase, kept
-     * consistent rather than inventing a second convention for the same
-     * kind of decision.
-     *
      * @param  list<string>  $zones
      */
     protected function resolveGroup(array $zones, string $env): string|false|null
@@ -479,11 +489,6 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
     }
 
     /**
-     * Refuse to create/update a group that would claim a zone another,
-     * differently-named instance already manages — the exact `--txt-owner-id`
-     * collision the original multi-zone rebuild fixed, reachable again here
-     * if two groups both listed the same zone.
-     *
      * @param  list<string>  $zones
      */
     protected function checkForConflicts(string $kubectl, array $zones, string $groupSlug): bool
@@ -495,7 +500,7 @@ abstract class ExternalDnsInitCommand extends AbstractToolInitCommand
                 if ($entry['zone'] === $zone && $entry['slug'] !== $groupSlug) {
                     $this->laraKubeError(
                         "'{$zone}' is already managed by 'external-dns-{$entry['slug']}' — remove it there first "
-                        ."(external-dns:remove --zone={$zone}), or pass --group={$entry['slug']} here to fold it into that instance.",
+                        ."(dns:remove --zone={$zone}), or pass --group={$entry['slug']} here to fold it into that instance.",
                     );
 
                     return false;

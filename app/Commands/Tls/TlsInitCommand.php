@@ -30,7 +30,7 @@ use LaravelZero\Framework\Commands\Command;
  * never issue one).
  *
  * Unrelated to ExternalDNS apart from the credential: a credential
- * `tool:init --tool=external-dns` stored is offered for reuse, and one is asked for when it
+ * `dns:init` stored is offered for reuse, and one is asked for when it
  * never ran.
  */
 class TlsInitCommand extends Command
@@ -42,7 +42,7 @@ class TlsInitCommand extends Command
         {environment? : The cloud environment whose cluster gets the DNS challenge}
         {--context=  : Target a specific kube-context}
         {--provider= : Which DNS backend proves control — cloudflare (default), route53, or google}
-        {--group=    : Reuse the credential of this tool:init --tool=external-dns group}
+        {--group=    : Reuse the credential of this dns:init group}
         {--aws-access-key-id=     : IAM access key ID with Route53 permissions. Or set AWS_ACCESS_KEY_ID}
         {--aws-secret-access-key= : IAM secret access key. Or set AWS_SECRET_ACCESS_KEY}
         {--aws-region=            : AWS region. Default us-east-1, or set AWS_DEFAULT_REGION}
@@ -139,7 +139,7 @@ class TlsInitCommand extends Command
         }
 
         // Traefik runs in its own namespace and can't read a Secret elsewhere,
-        // so even a reused tool:init --tool=external-dns credential is copied — on stdin, never argv
+        // so even a reused dns:init credential is copied — on stdin, never argv
         // (putSecret() builds the manifest and pipes it, same as every other credential Secret).
         $stored = Kubectl::fromPrefix($kubectl)->putSecret('traefik', $provider->traefikAcmeSecretName(), $credential);
 
@@ -204,7 +204,7 @@ class TlsInitCommand extends Command
 
         if ($group !== '') {
             if (! isset($stored[$group])) {
-                $this->laraKubeError("No tool:init --tool=external-dns Cloudflare credential is stored for group '{$group}'.");
+                $this->laraKubeError("No dns:init Cloudflare credential is stored for group '{$group}'.");
                 if ($stored !== []) {
                     $this->line('  <fg=gray>Stored groups:</> '.implode(', ', array_keys($stored)));
                 }
@@ -212,30 +212,30 @@ class TlsInitCommand extends Command
                 return null;
             }
 
-            return [$stored[$group]['data'], "reused from tool:init --tool=external-dns ({$group})"];
+            return [$stored[$group]['data'], "reused from dns:init ({$group})"];
         }
 
         if (count($stored) === 1) {
             $slug = (string) array_key_first($stored);
 
-            if ($this->cannotPrompt() || confirm("Reuse the Cloudflare token tool:init --tool=external-dns stored for '{$slug}'?")) {
-                return [$stored[$slug]['data'], "reused from tool:init --tool=external-dns ({$slug})"];
+            if ($this->cannotPrompt() || confirm("Reuse the Cloudflare token dns:init stored for '{$slug}'?")) {
+                return [$stored[$slug]['data'], "reused from dns:init ({$slug})"];
             }
         } elseif (count($stored) > 1) {
             if ($this->cannotPrompt()) {
                 throw new MissingFlagException(
                     'group',
-                    'which tool:init --tool=external-dns group\'s Cloudflare token to reuse ('.implode(', ', array_keys($stored)).')',
+                    'which dns:init group\'s Cloudflare token to reuse ('.implode(', ', array_keys($stored)).')',
                     '--group='.array_key_first($stored),
                 );
             }
 
             $slug = (string) select(
-                label: 'Which tool:init --tool=external-dns Cloudflare token should Traefik use?',
+                label: 'Which dns:init Cloudflare token should Traefik use?',
                 options: array_combine(array_keys($stored), array_keys($stored)),
             );
 
-            return [$stored[$slug]['data'], "reused from tool:init --tool=external-dns ({$slug})"];
+            return [$stored[$slug]['data'], "reused from dns:init ({$slug})"];
         }
 
         $fromEnv = (string) getenv(self::TLS_TOKEN_ENV);
@@ -251,7 +251,7 @@ class TlsInitCommand extends Command
 
         if ($stored === []) {
             $this->newLine();
-            $this->line('  <fg=gray>No credential from</> <fg=blue>tool:init --tool=external-dns</> <fg=gray>on this cluster, and that\'s fine: ExternalDNS isn\'t needed.</>');
+            $this->line('  <fg=gray>No credential from</> <fg=blue>dns:init</> <fg=gray>on this cluster, and that\'s fine: ExternalDNS isn\'t needed.</>');
             $this->line('  <fg=gray>Your DNS records can stay hand-managed. Traefik only writes short-lived</>');
             $this->line('  <fg=gray>_acme-challenge TXT records while it proves control of a domain.</>');
         }
@@ -288,7 +288,7 @@ class TlsInitCommand extends Command
 
         if ($group !== '') {
             if (! isset($stored[$group])) {
-                $this->laraKubeError("No tool:init --tool=external-dns Route53 credential is stored for group '{$group}'.");
+                $this->laraKubeError("No dns:init Route53 credential is stored for group '{$group}'.");
                 if ($stored !== []) {
                     $this->line('  <fg=gray>Stored groups:</> '.implode(', ', array_keys($stored)));
                 }
@@ -296,30 +296,30 @@ class TlsInitCommand extends Command
                 return null;
             }
 
-            return [$stored[$group]['data'], "reused from tool:init --tool=external-dns ({$group})"];
+            return [$stored[$group]['data'], "reused from dns:init ({$group})"];
         }
 
         if (count($stored) === 1) {
             $slug = (string) array_key_first($stored);
 
-            if ($this->cannotPrompt() || confirm("Reuse the Route53 credential tool:init --tool=external-dns stored for '{$slug}'?")) {
-                return [$stored[$slug]['data'], "reused from tool:init --tool=external-dns ({$slug})"];
+            if ($this->cannotPrompt() || confirm("Reuse the Route53 credential dns:init stored for '{$slug}'?")) {
+                return [$stored[$slug]['data'], "reused from dns:init ({$slug})"];
             }
         } elseif (count($stored) > 1) {
             if ($this->cannotPrompt()) {
                 throw new MissingFlagException(
                     'group',
-                    'which tool:init --tool=external-dns group\'s Route53 credential to reuse ('.implode(', ', array_keys($stored)).')',
+                    'which dns:init group\'s Route53 credential to reuse ('.implode(', ', array_keys($stored)).')',
                     '--group='.array_key_first($stored),
                 );
             }
 
             $slug = (string) select(
-                label: 'Which tool:init --tool=external-dns Route53 credential should Traefik use?',
+                label: 'Which dns:init Route53 credential should Traefik use?',
                 options: array_combine(array_keys($stored), array_keys($stored)),
             );
 
-            return [$stored[$slug]['data'], "reused from tool:init --tool=external-dns ({$slug})"];
+            return [$stored[$slug]['data'], "reused from dns:init ({$slug})"];
         }
 
         if ($this->cannotPrompt()) {
@@ -379,7 +379,7 @@ class TlsInitCommand extends Command
 
         if ($group !== '') {
             if (! isset($stored[$group])) {
-                $this->laraKubeError("No tool:init --tool=external-dns Google credential is stored for group '{$group}'.");
+                $this->laraKubeError("No dns:init Google credential is stored for group '{$group}'.");
                 if ($stored !== []) {
                     $this->line('  <fg=gray>Stored groups:</> '.implode(', ', array_keys($stored)));
                 }
@@ -387,30 +387,30 @@ class TlsInitCommand extends Command
                 return null;
             }
 
-            return [$stored[$group]['data'], "reused from tool:init --tool=external-dns ({$group})"];
+            return [$stored[$group]['data'], "reused from dns:init ({$group})"];
         }
 
         if (count($stored) === 1) {
             $slug = (string) array_key_first($stored);
 
-            if ($this->cannotPrompt() || confirm("Reuse the Google Cloud DNS credential tool:init --tool=external-dns stored for '{$slug}'?")) {
-                return [$stored[$slug]['data'], "reused from tool:init --tool=external-dns ({$slug})"];
+            if ($this->cannotPrompt() || confirm("Reuse the Google Cloud DNS credential dns:init stored for '{$slug}'?")) {
+                return [$stored[$slug]['data'], "reused from dns:init ({$slug})"];
             }
         } elseif (count($stored) > 1) {
             if ($this->cannotPrompt()) {
                 throw new MissingFlagException(
                     'group',
-                    'which tool:init --tool=external-dns group\'s Google credential to reuse ('.implode(', ', array_keys($stored)).')',
+                    'which dns:init group\'s Google credential to reuse ('.implode(', ', array_keys($stored)).')',
                     '--group='.array_key_first($stored),
                 );
             }
 
             $slug = (string) select(
-                label: 'Which tool:init --tool=external-dns Google credential should Traefik use?',
+                label: 'Which dns:init Google credential should Traefik use?',
                 options: array_combine(array_keys($stored), array_keys($stored)),
             );
 
-            return [$stored[$slug]['data'], "reused from tool:init --tool=external-dns ({$slug})"];
+            return [$stored[$slug]['data'], "reused from dns:init ({$slug})"];
         }
 
         if ($this->cannotPrompt()) {

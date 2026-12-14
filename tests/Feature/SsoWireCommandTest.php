@@ -42,7 +42,7 @@ test('sso:wire is registered', function (): void {
 
 test('sso:wire rejects a tool with no OIDC support', function (): void {
     ssoRegistered();
-    $this->artisan('sso:wire', ['--tool' => 'external-dns', '--no-interaction' => true])
+    $this->artisan('sso:wire', ['--tool' => 'zitadel', '--no-interaction' => true])
         ->assertExitCode(1)
         ->expectsOutputToContain("can't be wired to SSO");
 });

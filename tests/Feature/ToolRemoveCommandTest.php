@@ -188,10 +188,7 @@ test('--domain on a tool without real per-instance teardown errors instead of si
     // that gap for every tool except the 4 with real per-instance logic.
     $groupB = array_filter(
         ClusterTool::cases(),
-        // DNS excluded: external-dns:remove is a bespoke Cloudflare-zone command that
-        // never extended AbstractToolRemoveCommand and has no --domain option
-        // at all — this loop only covers tools sharing the generic guard.
-        fn (ClusterTool $tool) => ! $tool->hasInstanceAwareRemoval() && $tool !== ClusterTool::EXTERNAL_DNS,
+        fn (ClusterTool $tool) => ! $tool->hasInstanceAwareRemoval(),
     );
 
     expect($groupB)->not->toBeEmpty();

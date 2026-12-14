@@ -18,35 +18,6 @@ final class ToolInitSpec
     public static function for(ClusterTool $tool, ?string $engine = null): array
     {
         return match ($tool->canonicalTool($engine)) {
-            ClusterTool::EXTERNAL_DNS => [
-                InitOption::select(
-                    'provider',
-                    'Which DNS backend this instance manages records on',
-                    [
-                        'cloudflare' => 'Cloudflare',
-                        'route53' => 'AWS Route 53',
-                        'google' => 'Google Cloud DNS',
-                    ],
-                    default: 'cloudflare',
-                    label: 'DNS Provider',
-                ),
-                InitOption::value('cloudflare-token', 'API token — every zone it can see is discovered and managed, unless --zone= narrows that. Or set LARAKUBE_CLOUDFLARE_TOKEN')
-                    ->visibleWhen(['provider' => 'cloudflare']),
-                InitOption::value('aws-access-key-id', 'IAM access key ID with Route53 permissions. Or set AWS_ACCESS_KEY_ID')
-                    ->visibleWhen(['provider' => 'route53']),
-                InitOption::value('aws-secret-access-key', 'IAM secret access key. Or set AWS_SECRET_ACCESS_KEY')
-                    ->visibleWhen(['provider' => 'route53']),
-                InitOption::value('aws-region', 'AWS region. Default us-east-1, or set AWS_DEFAULT_REGION')
-                    ->visibleWhen(['provider' => 'route53']),
-                InitOption::value('gcp-project', 'Google Cloud project ID with Cloud DNS permissions. Or set GCP_PROJECT_ID')
-                    ->visibleWhen(['provider' => 'google']),
-                InitOption::value('gcp-credentials', 'Path to Google Cloud Service Account JSON key file. Or set GOOGLE_APPLICATION_CREDENTIALS')
-                    ->visibleWhen(['provider' => 'google']),
-                InitOption::list('zone', 'Optional — restrict to a subset of what the credential can see. Omit to manage every zone it has access to.'),
-                InitOption::value('group', 'Stable name for this instance. Default: the sole zone\'s own slug (unchanged single-zone behavior) — required when 2+ zones are in scope'),
-                InitOption::context(),
-                InitOption::force(),
-            ],
             ClusterTool::OPENBAO => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for OpenBao (example.com → secrets.example.com; secrets.example.com used as-is)'),
@@ -99,7 +70,6 @@ final class ToolInitSpec
     public static function description(ClusterTool $tool): string
     {
         return match ($tool->canonicalTool()) {
-            ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',

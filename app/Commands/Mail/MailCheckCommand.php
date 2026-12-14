@@ -105,7 +105,7 @@ class MailCheckCommand extends Command
         // --- DNS (public resolver, so a stale local cache never lies) ------
         $ip = $this->dig($host, 'A')[0] ?? null;
         $this->report($ip ? 'ok' : 'fail', "DNS · A record for {$host}".($ip ? " → {$ip}" : ''),
-            'ExternalDNS should create this — check your Cloudflare token / `larakube tool:init --tool=external-dns`.');
+            'ExternalDNS should create this — check your Cloudflare token / `larakube dns:init`.');
 
         $mxOk = $this->digHasTarget($domain, 'MX', $host);
         $this->report($mxOk ? 'ok' : 'fail', "DNS · MX for {$domain} → {$host}",

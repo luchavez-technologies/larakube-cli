@@ -30,12 +30,12 @@ function toolOutdatedWorkload(string $tool, string $instance, array $annotations
 test('tool:outdated tells current, outdated and never-stamped instances apart', function (): void {
     Process::fake(toolOutdatedFakes(
         [
-            ['tool' => 'external-dns', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
             ['tool' => 'openbao', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
             ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ],
         [
-            toolOutdatedWorkload('external-dns', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::EXTERNAL_DNS)], 'registry.k8s.io/external-dns/external-dns:v0.14.0'),
+            toolOutdatedWorkload('zitadel', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)], 'ghcr.io/zitadel/zitadel:v2.0.0'),
             toolOutdatedWorkload('openbao', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
             // Zitadel still carries no stamp: installed before revisions existed.
             toolOutdatedWorkload('zitadel', 'notes-example-com'),
@@ -45,16 +45,16 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
     expect(Artisan::call('tool:outdated --context=test --json'))->toBe(0);
 
     $decoded = json_decode(Artisan::output(), true);
-    $rows = collect($decoded)->keyBy('tool');
+    $rows = collect($decoded)->keyBy('instance');
 
-    expect($rows['external-dns']['status'])->toBe('current')
-        ->and($rows['external-dns']['images'])->toBe(['registry.k8s.io/external-dns/external-dns:v0.14.0'])
-        ->and($rows['openbao']['status'])->toBe('outdated')
-        ->and($rows['openbao']['installedRevision'])->toBe('aaaaaaaaaaaa')
-        ->and($rows['openbao']['installOptions'])->toBe(['vpn-only' => true])
-        ->and($rows['zitadel']['status'])->toBe('unstamped')
+    expect($rows['jobs-example-com']['status'])->toBe('current')
+        ->and($rows['jobs-example-com']['images'])->toBe(['ghcr.io/zitadel/zitadel:v2.0.0'])
+        ->and($rows['design-example-com']['status'])->toBe('outdated')
+        ->and($rows['design-example-com']['installedRevision'])->toBe('aaaaaaaaaaaa')
+        ->and($rows['design-example-com']['installOptions'])->toBe(['vpn-only' => true])
+        ->and($rows['notes-example-com']['status'])->toBe('unstamped')
         // Worst first, so the table leads with what needs attention.
-        ->and(array_column($decoded, 'tool'))->toBe(['zitadel', 'openbao', 'external-dns']);
+        ->and(array_column($decoded, 'instance'))->toBe(['notes-example-com', 'design-example-com', 'jobs-example-com']);
 });
 
 test('tool:outdated points at tool:update for the same cluster when anything is behind', function (): void {

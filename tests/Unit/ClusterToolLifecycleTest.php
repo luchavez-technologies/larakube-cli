@@ -46,16 +46,9 @@ test('only tools that own their namespace outright are torn down namespace-wide'
     }
 });
 
-test('every tool except dns maps to a SharedClusterService for host resolution', function (): void {
+test('every tool maps to a SharedClusterService for host resolution', function (): void {
     ssoRegistered();
     foreach (ClusterTool::cases() as $tool) {
-        if ($tool === ClusterTool::EXTERNAL_DNS) {
-            // ExternalDNS is a controller with no ingress — nothing to show.
-            expect($tool->service())->toBeNull();
-
-            continue;
-        }
-
         expect($tool->service())
             ->toBeInstanceOf(SharedClusterService::class);
     }
@@ -138,7 +131,6 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
     // exists so that change has to touch this file too.
     $expectedFalse = [
         ClusterTool::ZITADEL, ClusterTool::OPENBAO,
-        ClusterTool::EXTERNAL_DNS,
     ];
 
     foreach (ClusterTool::cases() as $tool) {

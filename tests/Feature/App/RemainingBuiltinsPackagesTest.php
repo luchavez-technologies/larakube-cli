@@ -2,6 +2,7 @@
 
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;
+use App\Commands\Dns\DnsInitCommand;
 use LaraKube\AppSchema\AppSchema;
 use LaraKube\AppSchema\AppSpec;
 
@@ -218,4 +219,78 @@ test('NetBird package renders Postgres and SQLite variants, h2c Services, and gR
     ));
     $sqliteEnv = findDoc($sqlite->documents, 'Deployment', 'netbird-vpn')['spec']['template']['spec']['containers'][0]['env'];
     expect(array_column($sqliteEnv, 'name'))->not->toContain('NETBIRD_STORE_ENGINE');
+});
+
+test('ExternalDNS package validates as a critical platform package and renders Cloudflare, Route53, and Google Cloud DNS', function (): void {
+    $spec = packageFromCloud('external-dns');
+    expect($spec->isPlatformPackage())->toBeTrue()
+        ->and($spec->provides('dns'))->not->toBeNull()
+        ->and($spec->hosts)->toBeEmpty();
+
+    $renderer = new ManifestRenderer;
+    $regex = DnsInitCommand::domainFilterRegex(['ourfridays.com', 'larakube.app']);
+    expect($regex)->toBe('^(?:.*\.)?(?:ourfridays\.com|larakube\.app)$');
+
+    $cf = $renderer->render($spec, new RenderContext(
+        host: '',
+        instance: 'shared',
+        inputs: [
+            'provider' => 'cloudflare',
+            'provider_label' => 'cloudflare',
+            'zones' => 'ourfridays.com,larakube.app',
+            'domain_filter_regex' => $regex,
+            'owner_id' => 'larakube-abc12345-shared',
+            'credential_secret' => 'cloudflare-token-shared',
+        ],
+    ));
+
+    $cfDeploy = findDoc($cf->documents, 'Deployment', 'external-dns-shared');
+    expect($cfDeploy)->not->toBeNull()
+        ->and($cfDeploy['spec']['selector']['matchLabels']['app'] ?? null)->toBe('external-dns-shared')
+        ->and($cfDeploy['metadata']['annotations']['luchtech.dev/dns-domain'] ?? null)->toBe('ourfridays.com,larakube.app')
+        ->and($cfDeploy['metadata']['annotations']['luchtech.dev/dns-owner-id'] ?? null)->toBe('larakube-abc12345-shared')
+        ->and($cfDeploy['metadata']['annotations']['luchtech.dev/dns-provider'] ?? null)->toBe('cloudflare')
+        ->and(findDoc($cf->documents, 'ServiceAccount', 'external-dns-shared'))->not->toBeNull()
+        ->and(findDoc($cf->documents, 'ClusterRole', 'external-dns'))->not->toBeNull()
+        ->and(findDoc($cf->documents, 'ClusterRoleBinding', 'external-dns-shared')['roleRef']['name'] ?? null)->toBe('external-dns');
+
+    $cfContainer = $cfDeploy['spec']['template']['spec']['containers'][0];
+    expect($cfContainer['args'])->toContain('--provider=cloudflare', "--regex-domain-filter={$regex}", '--txt-owner-id=larakube-abc12345-shared')
+        ->and($cfContainer['envFrom'])->toHaveCount(2)
+        ->and(array_column($cfContainer['env'], 'name'))->toContain('CF_API_TOKEN');
+
+    $aws = $renderer->render($spec, new RenderContext(
+        host: '',
+        instance: 'example-com',
+        inputs: [
+            'provider' => 'aws',
+            'provider_label' => 'route53',
+            'zones' => 'example.com',
+            'domain_filter_regex' => DnsInitCommand::domainFilterRegex(['example.com']),
+            'owner_id' => 'larakube-abc12345-example-com',
+            'credential_secret' => 'route53-credential-example-com',
+        ],
+    ));
+    $awsContainer = findDoc($aws->documents, 'Deployment', 'external-dns-example-com')['spec']['template']['spec']['containers'][0];
+    expect(array_column($awsContainer['env'], 'name'))->toContain('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_DEFAULT_REGION');
+
+    $gcp = $renderer->render($spec, new RenderContext(
+        host: '',
+        instance: 'example-com',
+        inputs: [
+            'provider' => 'google',
+            'provider_label' => 'google',
+            'zones' => 'example.com',
+            'domain_filter_regex' => DnsInitCommand::domainFilterRegex(['example.com']),
+            'owner_id' => 'larakube-abc12345-example-com',
+            'credential_secret' => 'google-dns-credential-example-com',
+            'google_project' => 'my-gcp-project',
+        ],
+    ));
+    $gcpDeploy = findDoc($gcp->documents, 'Deployment', 'external-dns-example-com');
+    $gcpContainer = $gcpDeploy['spec']['template']['spec']['containers'][0];
+    $gcpEnv = array_column($gcpContainer['env'], 'value', 'name');
+    expect($gcpEnv['EXTERNAL_DNS_GOOGLE_PROJECT'] ?? null)->toBe('my-gcp-project')
+        ->and($gcpEnv['GOOGLE_APPLICATION_CREDENTIALS'] ?? null)->toBe('/etc/google-cloud-dns/credentials.json')
+        ->and(array_column($gcpContainer['volumeMounts'], 'mountPath'))->toContain('/etc/google-cloud-dns');
 });

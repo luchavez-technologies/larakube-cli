@@ -45,7 +45,7 @@ test('a host resolves to its registered instance, or derives one when unregister
     expect($registry->instanceForHost(ClusterTool::ZITADEL, 'https://CMS.example.com/'))->toBe('cms-example-com')
         ->and($registry->instanceForHost(ClusterTool::ZITADEL, 'new.example.com'))->toBe('new-example-com')
         ->and($registry->targetsForHost(ClusterTool::ZITADEL, ''))->toBe(['data-example-com', 'cms-example-com'])
-        ->and($registry->targetsForHost(ClusterTool::EXTERNAL_DNS, ''))->toBe(['']);
+        ->and(FakeToolRegistry::install([])->targetsForHost(ClusterTool::OPENBAO, ''))->toBe(['']);
 });
 
 test('register heals a legacy row but never overwrites a different instance', function (): void {

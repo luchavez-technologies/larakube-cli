@@ -2,7 +2,6 @@
 
 namespace App\Services\Tools;
 
-use App\Commands\ExternalDns\ExternalDnsInitCommand;
 use App\Commands\OpenBao\OpenBaoInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
 use App\Commands\Zitadel\ZitadelInitCommand;
@@ -20,7 +19,6 @@ final class ToolInitCommands
         $base = self::family($tool);
 
         return match ($base) {
-            ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
             ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
             default => throw new LogicException("No init command is registered for {$base}."),
@@ -33,7 +31,6 @@ final class ToolInitCommands
     public static function family(ClusterTool $tool): string
     {
         return match ($tool->canonicalTool()) {
-            ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
             ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),

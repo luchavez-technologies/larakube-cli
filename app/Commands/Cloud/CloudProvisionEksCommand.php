@@ -147,7 +147,7 @@ class CloudProvisionEksCommand extends Command
         }
 
         if (! $this->option('no-interaction') && ! $this->option('skip-dns') && confirm('Would you like to automate DNS records with ExternalDNS for this cluster?')) {
-            $this->call('tool:init', ['--tool' => 'external-dns', 'environment' => $environment ?: 'production', '--context' => $context]);
+            $this->call('dns:init', ['environment' => $environment ?: 'production', '--context' => $context]);
         }
 
         if (! $this->option('no-interaction') && ! $this->option('skip-tls') && confirm('Would you like to enable a DNS-01 challenge for SSL certificates (so wildcard/proxied hosts keep renewing)?')) {

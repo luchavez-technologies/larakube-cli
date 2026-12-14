@@ -35,7 +35,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     $expected = [
         'openbao' => 'openbao',
         'zitadel' => 'zitadel',
-        'external-dns' => 'external-dns',
     ];
 
     foreach ($expected as $value => $deployment) {

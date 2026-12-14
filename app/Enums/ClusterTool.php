@@ -25,7 +25,6 @@ use App\Data\ToolSetting;
 use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
-use App\Vendors\DnsTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
 use LogicException;
@@ -60,7 +59,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => new SecretTool,
             self::ZITADEL => new SsoTool,
-            self::EXTERNAL_DNS => new DnsTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
         };
     }
@@ -70,7 +68,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
-            self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
         };
     }
 
@@ -88,7 +85,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => '🔒',
             self::ZITADEL => '🪪',
-            self::EXTERNAL_DNS => '🌐',
         };
     }
 
@@ -103,7 +99,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => 'OpenBao',
             self::ZITADEL => 'Zitadel',
-            self::EXTERNAL_DNS => 'ExternalDNS',
         };
     }
 
@@ -137,7 +132,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => SharedClusterService::SECRETS,
             self::ZITADEL => SharedClusterService::SSO,
-            self::EXTERNAL_DNS => null,
         };
     }
 
@@ -493,7 +487,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => 'secrets',
             self::ZITADEL => 'sso',
-            self::EXTERNAL_DNS => 'dns',
         };
     }
 
@@ -518,7 +511,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this->canonicalTool()) {
             self::OPENBAO => 'Secrets Vault & Encryption',
             self::ZITADEL => 'Identity Provider & SSO',
-            self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
         };
     }
@@ -544,7 +536,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this->canonicalTool()) {
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
-            self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
         };
     }
@@ -581,13 +572,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => [],
                 'auth' => [],
                 'mail' => ['smtp'],
-            ],
-            self::EXTERNAL_DNS => [
-                'databases' => [],
-                'cache' => [],
-                'storage' => [],
-                'auth' => [],
-                'mail' => [],
             ],
         };
     }
@@ -879,8 +863,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsMultipleInstances(): bool
     {
         return match ($this) {
-            self::ZITADEL, self::OPENBAO,
-            self::EXTERNAL_DNS => false,
+            self::ZITADEL, self::OPENBAO => false,
             default => true,
         };
     }
@@ -1173,10 +1156,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::OPENBAO, self::ZITADEL,
-            // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
-            // {component}-{instance}, so listing it changes no name.
-            self::EXTERNAL_DNS => ResourceNaming::CANONICAL,
+            self::OPENBAO, self::ZITADEL => ResourceNaming::CANONICAL,
             default => ResourceNaming::INSTANCE_SUFFIXED,
         };
     }
@@ -1397,5 +1377,4 @@ enum ClusterTool: string implements HasWorkloadComponents
     // Canonical Individual Tool Cases
     case OPENBAO = 'openbao';
     case ZITADEL = 'zitadel';
-    case EXTERNAL_DNS = 'external-dns';
 }

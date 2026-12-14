@@ -4,7 +4,6 @@ namespace App\Services\K8s;
 
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
-use App\Enums\DnsProvider;
 use RuntimeException;
 
 /**
@@ -90,7 +89,6 @@ final class ToolFootprint
                 ['name' => 'external-secrets', 'view' => 'k8s.openbao.eso', 'optional' => false],
             ],
             ClusterTool::ZITADEL => [['name' => 'zitadel', 'view' => 'k8s.zitadel.zitadel', 'optional' => false]],
-            ClusterTool::EXTERNAL_DNS => [['name' => 'external-dns', 'view' => 'k8s.external-dns.zone', 'optional' => false]],
             default => throw new RuntimeException("No footprint manifest mapping for {$tool->value}"),
         };
 
@@ -151,7 +149,6 @@ final class ToolFootprint
             's3Region' => 'us-east-1',
             'zones' => ['footprint.invalid'],
             'ownerId' => 'larakube-footprint-invalid',
-            'provider' => DnsProvider::CLOUDFLARE,
             'enableMonitoring' => ! $noMonitoring,
             'enableLogs' => ! $noLogs,
             'enableTraces' => ! $noTraces,
