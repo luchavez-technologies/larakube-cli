@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Facades\State;
 use App\Services\GuestSpace;
 use App\Support\Console\MaskedLogOutput;
 use Illuminate\Support\Facades\Artisan;
@@ -9,6 +10,10 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use InvalidArgumentException;
 use RuntimeException;
+use stdClass;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
 
 /** What Cloud app commands share: the runner's short-lived kubeconfig, host checks, and pause/resume flow. */
@@ -115,5 +120,60 @@ trait InstallsForLaraKubeCloud
         $lines = array_values(array_filter(array_map(trim(...), preg_split('/\R/u', mb_scrub(preg_replace('/\e\[[0-9;]*m/', '', $output) ?? '')) ?: [])));
 
         return implode("\n", array_slice($lines, -6)) ?: $fallback;
+    }
+
+    /**
+     * Run a subcommand directly on the Console Application so Artisan::output() on the outer
+     * command is preserved and State::stdout() / Termwind sink are restored afterward.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
+    protected function runCloudSubcommand(string $command, array $arguments, OutputInterface $output): int
+    {
+        $application = $this->getApplication();
+        if ($application === null || ! $application->has($command)) {
+            throw new RuntimeException("Subcommand {$command} is not registered.");
+        }
+
+        $previousStdout = State::stdout();
+        $previousJsonMode = State::isJsonMode();
+
+        try {
+            return $application->find($command)->run(new ArrayInput($arguments), $output);
+        } finally {
+            State::setStdout($previousStdout);
+            State::setJsonMode($previousJsonMode);
+            $out = $this->output->getOutput();
+            \Termwind\renderUsing($out instanceof ConsoleOutputInterface && $previousJsonMode ? $out->getErrorOutput() : $out);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function readCloudJsonPayload(string $path, bool $required = true): array
+    {
+        $path = trim($path);
+        if ($path === '') {
+            if ($required) {
+                throw new InvalidArgumentException('The DNS payload file could not be read.');
+            }
+
+            return [];
+        }
+
+        if (! is_file($path)) {
+            throw new InvalidArgumentException('The DNS payload file could not be read.');
+        }
+
+        $raw = trim((string) file_get_contents($path));
+        $parsed = $raw !== '' ? json_decode($raw) : null;
+        if (! $parsed instanceof stdClass) {
+            throw new InvalidArgumentException('The DNS payload file must contain a JSON object.');
+        }
+
+        $decoded = json_decode($raw, true);
+
+        return is_array($decoded) ? $decoded : [];
     }
 }
