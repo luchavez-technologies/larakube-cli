@@ -43,11 +43,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
         expect($tool->deploymentName())->toBe($deployment)
             ->and($tool->deploymentName('blog-example-com'))->toBe("{$deployment}-blog-example-com");
     }
-
-    // VPN was exempt from instance suffixing until 2026-08-29; it now follows
-    // {category}-{component}-{instance} like every other tool.
-    expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird')
-        ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com');
 });
 
 test('backupVolume is only true for the components InteractsWithBackup already covers today', function (): void {
@@ -57,9 +52,6 @@ test('backupVolume is only true for the components InteractsWithBackup already c
     // silently start (or stop) a backup as a side effect of this refactor.
     $expected = [
         'openbao' => ['app' => ['/openbao']],
-        // Two files from one mount — the case backupPaths became a list for.
-        // Everything else on that volume is re-downloaded on boot.
-        'netbird' => ['management' => ['/var/lib/netbird/idp.db', '/var/lib/netbird/events.db']],
     ];
 
     foreach (ClusterTool::cases() as $tool) {

@@ -57,7 +57,7 @@ class VpnGrantCommand extends Command
         $env = (string) $this->argument('environment');
         $config = $this->getProjectConfig();
         $kubectl = Kubectl::forContext($this->resolveVpnContext($env, $config))->prefix();
-        $ns = $this->vpnNamespace();
+        $ns = $this->vpnNamespace($kubectl);
 
         if (! $this->isVpnInstalled($kubectl, $ns)) {
             $this->laraKubeError("NetBird VPN isn't installed for '{$env}'.");
@@ -66,7 +66,7 @@ class VpnGrantCommand extends Command
             return 1;
         }
 
-        $host = $this->resolveVpnHostReadOnly($env, $config);
+        $host = $this->resolveVpnHostReadOnly($env, $config, $kubectl);
         if (! $host) {
             $this->laraKubeError("No NetBird VPN host configured for '{$env}'.");
 

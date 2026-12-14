@@ -58,15 +58,16 @@ test('each registered instance is its own row, labelled by the host that identif
     $subject = picksSubject((string) json_encode([
         ['tool' => 'openbao', 'host' => 'notes.example.com'],
         ['tool' => 'openbao', 'host' => 'team.notes.example.com'],
-        ['tool' => 'netbird', 'host' => 'vpn.example.com'],
+        ['tool' => 'openbao', 'host' => 'vault.example.com'],
     ]));
 
     $choices = $subject->choicesFor('kubectl', fn (ClusterTool $t): bool => $t->hasSsoWire());
 
-    // Two OpenBao rows, distinguishable by host.
+    // Three OpenBao rows, distinguishable by host.
     expect($choices)->toHaveCount(3)
         ->and($choices['openbao|notes.example.com'])->toContain('notes.example.com')
-        ->and($choices['openbao|team.notes.example.com'])->toContain('team.notes.example.com');
+        ->and($choices['openbao|team.notes.example.com'])->toContain('team.notes.example.com')
+        ->and($choices['openbao|vault.example.com'])->toContain('vault.example.com');
 });
 
 test('keys are strings, never integers', function (): void {

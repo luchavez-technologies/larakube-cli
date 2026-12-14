@@ -39,7 +39,7 @@ test('only tools that own their namespace outright are torn down namespace-wide'
     ));
 
     expect(array_map(fn ($t) => $t->value, $wholesale))
-        ->toEqualCanonicalizing(['netbird', 'openbao', 'zitadel']);
+        ->toEqualCanonicalizing(['openbao', 'zitadel']);
 
     foreach ($wholesale as $tool) {
         expect($tool->namespace())->not->toBe('larakube-shared');
@@ -95,7 +95,6 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
 
     expect($noPlex)->toEqualCanonicalizing([
         'zitadel',
-        'netbird',
     ]);
 
     // A tool that leases no Commons tenant has nothing to bypass.
@@ -125,7 +124,7 @@ test('deploymentName() matches the actual Deployment name each tool\'s own manif
     // SharedClusterService::presenceProbe() and the tools' own manifests,
     // not just re-asserting whatever the enum currently says.
     expect(ClusterTool::ZITADEL->deploymentName())->toBe('zitadel');
-    expect(ClusterTool::NETBIRD->deploymentName())->toBe('netbird');
+    expect(ClusterTool::OPENBAO->deploymentName())->toBe('openbao');
 });
 
 test('supportsMultipleInstances() pins the 2026-08 multi-instance capability audit', function (): void {
@@ -139,7 +138,6 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
     // exists so that change has to touch this file too.
     $expectedFalse = [
         ClusterTool::ZITADEL, ClusterTool::OPENBAO,
-        ClusterTool::NETBIRD,
         ClusterTool::EXTERNAL_DNS,
     ];
 
@@ -236,7 +234,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::ZITADEL, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::ZITADEL] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -245,8 +243,6 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
 
     expect($names)->toBe([
         'zitadel' => [null, 'zitadel-secrets-inst'],
-        // otherwise the shape its manifests still write.
-        'netbird' => ['netbird-secrets-inst', 'netbird-store-inst'],
     ]);
 });
 
@@ -343,6 +339,4 @@ test('every tool describes itself for its card', function (): void {
             ->and($tool->logo())->not->toBe('', "{$tool->value} has no logo")
             ->and($tool->categories())->not->toBe([], "{$tool->value} has no category");
     }
-
-    expect(ClusterTool::NETBIRD->stack())->toContain('Management');
 });

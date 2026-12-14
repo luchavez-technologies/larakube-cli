@@ -7,18 +7,18 @@ use Tests\Support\FakeToolRegistry;
 
 function toolLogsJsonFakes(): array
 {
-    FakeToolRegistry::install([['tool' => 'netbird', 'instance' => 'vpn-example-com', 'host' => 'vpn.example.com']]);
+    FakeToolRegistry::install([['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com']]);
 
     $pods = ['items' => [
-        ['metadata' => ['name' => 'netbird-vpn-example-com-abc', 'labels' => [Labels::COMPONENT => 'management']]],
-        ['metadata' => ['name' => 'netbird-signal-vpn-example-com-def', 'labels' => [Labels::COMPONENT => 'signal']]],
+        ['metadata' => ['name' => 'zitadel-sso-example-com-abc', 'labels' => [Labels::COMPONENT => 'zitadel']]],
+        ['metadata' => ['name' => 'zitadel-db-sso-example-com-def', 'labels' => [Labels::COMPONENT => 'db']]],
     ]];
 
     return [
         '*get pods*' => Process::result(output: json_encode($pods)),
         '* logs *' => Process::result(output: implode("\n", [
-            '[pod/netbird-vpn-example-com-abc/management] 2026-11-18T01:00:02.000000000Z started',
-            '[pod/netbird-signal-vpn-example-com-def/signal] 2026-11-18T01:00:01.000000000Z listening',
+            '[pod/zitadel-sso-example-com-abc/zitadel] 2026-11-18T01:00:02.000000000Z started',
+            '[pod/zitadel-db-sso-example-com-def/db] 2026-11-18T01:00:01.000000000Z listening',
             'not a log line',
         ])),
         '*' => Process::result(output: ''),
@@ -28,18 +28,18 @@ function toolLogsJsonFakes(): array
 test('--json merges every component\'s lines in time order, each tagged with its component', function (): void {
     Process::fake(toolLogsJsonFakes());
 
-    Artisan::call('netbird:logs', ['--json' => true, '--domain' => 'vpn.example.com']);
+    Artisan::call('zitadel:logs', ['--json' => true, '--domain' => 'sso.example.com']);
     $payload = json_decode(Artisan::output(), true);
 
-    expect($payload['components'])->toEqualCanonicalizing(['management', 'signal'])
-        ->and(array_column($payload['lines'], 'component'))->toBe(['signal', 'management'])
-        ->and($payload['lines'][0])->toMatchArray(['pod' => 'netbird-signal-vpn-example-com-def', 'container' => 'signal', 'line' => 'listening']);
+    expect($payload['components'])->toEqualCanonicalizing(['zitadel', 'db'])
+        ->and(array_column($payload['lines'], 'component'))->toBe(['db', 'zitadel'])
+        ->and($payload['lines'][0])->toMatchArray(['pod' => 'zitadel-db-sso-example-com-def', 'container' => 'db', 'line' => 'listening']);
 });
 
 test('--json passes --since-time through, so a caller can ask only for new lines', function (): void {
     Process::fake(toolLogsJsonFakes());
 
-    Artisan::call('netbird:logs', ['--json' => true, '--domain' => 'vpn.example.com', '--since-time' => '2026-11-18T01:00:00Z']);
+    Artisan::call('zitadel:logs', ['--json' => true, '--domain' => 'sso.example.com', '--since-time' => '2026-11-18T01:00:00Z']);
 
     Process::assertRan(fn ($process): bool => str_contains((string) $process->command, ' logs ')
         && str_contains((string) $process->command, '--since-time=2026-11-18T01:00:00Z')

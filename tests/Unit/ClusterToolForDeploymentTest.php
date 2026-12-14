@@ -7,19 +7,15 @@ use App\Enums\ClusterTool;
  * discovery relies on to decide whether a live Deployment is backup-worthy.
  */
 test('resolves an instance-suffixed PRIMARY component', function (): void {
-    $match = ClusterTool::forDeployment('netbird-vpn-example-com');
-    expect($match['tool'])->toBe(ClusterTool::NETBIRD)
-        ->and($match['component']->key)->toBe('management');
+    $match = ClusterTool::forDeployment('zitadel-sso-example-com');
+    expect($match['tool'])->toBe(ClusterTool::ZITADEL)
+        ->and($match['component']->key)->toBe('zitadel');
 });
 
 test('the longest component name wins, so a WORKER is not mistaken for its primary', function (): void {
-    // "netbird-client" is itself the client component's own base deployment
-    // name — the exact-match-first pass must resolve it directly to the
-    // "client" component without ever falling through to the suffix-stripping
-    // pass that would read it as the "netbird" primary.
-    $match = ClusterTool::forDeployment('netbird-client-vpn-example-com');
-    expect($match['tool'])->toBe(ClusterTool::NETBIRD)
-        ->and($match['component']->key)->toBe('client');
+    $match = ClusterTool::forDeployment('zitadel-db-sso-example-com');
+    expect($match['tool'])->toBe(ClusterTool::ZITADEL)
+        ->and($match['component']->key)->toBe('db');
 });
 
 test('resolves an instance-suffixed Deployment to its base component', function (): void {
@@ -29,8 +25,8 @@ test('resolves an instance-suffixed Deployment to its base component', function 
 });
 
 test('resolves an instance-suffixed worker component', function (): void {
-    $match = ClusterTool::forDeployment('netbird-relay-flow-example-com');
-    expect($match['tool'])->toBe(ClusterTool::NETBIRD);
+    $match = ClusterTool::forDeployment('proxy-flow-example-com');
+    expect($match['tool'])->toBe(ClusterTool::ZITADEL);
 });
 
 test('returns null for an unmanaged Deployment — the exclusion mechanism itself', function (): void {
@@ -38,9 +34,9 @@ test('returns null for an unmanaged Deployment — the exclusion mechanism itsel
 });
 
 test('a compound tool\'s component resolves by its own exact name', function (): void {
-    $match = ClusterTool::forDeployment('netbird-signal-vpn-example-com');
-    expect($match['tool'])->toBe(ClusterTool::NETBIRD)
-        ->and($match['component']->key)->toBe('signal');
+    $match = ClusterTool::forDeployment('proxy-sso-example-com');
+    expect($match['tool'])->toBe(ClusterTool::ZITADEL)
+        ->and($match['component']->key)->toBe('proxy');
 });
 
 test('a canonical tool\'s bare, instance-less name resolves to nothing', function (): void {

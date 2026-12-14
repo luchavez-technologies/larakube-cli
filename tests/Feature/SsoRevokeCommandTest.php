@@ -143,16 +143,41 @@ test('sso:revoke reports nothing to do when the user holds no role-gated access'
 });
 
 test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project, not two fixed ones', function (): void {
-    ssoRegistered();
-    // Unlike the other discovery tests in this file (which use
-    // static/uniform fakes that happen to tolerate the sweep querying the
-    // same fake data repeatedly), this gives each tool project a genuinely
-    // DIFFERENT id and DIFFERENT grant, so the test fails outright if any
-    // tool's project is silently skipped — the exact failure mode the old
-    // fixed-2-project sweep couldn't have caught for a tool like Grafana.
+    $netbirdSpec = <<<'YAML'
+schema: 1
+name: NetBird
+slug: netbird
+version: 0.36.0
+category: networking
+description: Zero-Trust VPN
+namespace: larakube-shared
+images:
+  netbird:
+    repository: netbirdio/management
+    tag: 0.36.0
+components:
+  - name: netbird
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+provides:
+  vpn: {}
+wiring:
+  oidc:
+    redirect_path: /oauth2/callback
+    rbac_roles:
+      netbird-user: Can join the VPN via SSO
+manifests:
+  - file: manifests/netbird.yaml
+YAML;
+
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'netbird', 'source' => 'data', 'instance' => 'vpn-example-com', 'host' => 'vpn.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'netbird-app-spec-vpn-example-com'],
+        ]))),
+        '*get configmap/netbird-app-spec-vpn-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $netbirdSpec]])),
     ]);
 
     $searchedNames = [];
@@ -172,8 +197,8 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
             // every other project (including the shared one) is empty. If
             // the sweep skipped NetBird's project, this role would never
             // surface at all.
-            return MockResponse::make(['result' => $projectId === 'proj-'.md5('netbird')
-                ? [['id' => 'grant-netbird', 'roleKeys' => ['vpn-user']]]
+            return MockResponse::make(['result' => $projectId === 'proj-'.md5('netbird-vpn-example-com')
+                ? [['id' => 'grant-netbird', 'roleKeys' => ['netbird-user']]]
                 : []]);
         },
     ]);
@@ -182,14 +207,13 @@ test('sso:revoke\'s discovery sweep checks every RBAC-gated tool\'s OWN project,
         ->expectsChoice(
             "jamescarloluchavez@gmail.com's current access — select what to revoke",
             [],
-            ['vpn-user' => 'NetBird (Zero-Trust VPN) — Can join the VPN via SSO'],
+            ['netbird-user' => 'NetBird (vpn.example.com) — Can join the VPN via SSO'],
         )
         ->assertExitCode(0);
 
-    // Confirms the sweep actually reached every RBAC-gated tool's project,
-    // not just the two the old code hardcoded.
+    // Confirms the sweep actually reached both built-in and data-app RBAC-gated projects.
     expect($searchedNames)->toContain('openbao')
-        ->and($searchedNames)->toContain('netbird')
+        ->and($searchedNames)->toContain('netbird-vpn-example-com')
         ->and($searchedNames)->toContain('LaraKube Shared Tools');
 });
 
@@ -204,7 +228,7 @@ test('sso:revoke\'s discovery picker defaults to an empty selection under non-in
         SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1']]]),
         SearchUsersRequest::class => MockResponse::make(['result' => [['userId' => 'uid-1']]]),
         SearchUserGrantsRequest::class => MockResponse::make(['result' => [
-            ['id' => 'grant-1', 'roleKeys' => ['openbao-admin', 'vpn-user']],
+            ['id' => 'grant-1', 'roleKeys' => ['openbao-admin', 'openbao-operator']],
         ]]),
     ]);
 
@@ -219,7 +243,7 @@ test('sso:revoke\'s discovery picker defaults to an empty selection under non-in
             [],
             [
                 'openbao-admin' => 'OpenBao (Secrets & Encryption) — Full read/write on all secrets and Commons database credentials',
-                'vpn-user' => 'NetBird (Zero-Trust VPN) — Can join the VPN via SSO',
+                'openbao-operator' => 'OpenBao (Secrets & Encryption) — Read-only on production secrets and static database roles',
             ],
         )
         ->assertExitCode(0);

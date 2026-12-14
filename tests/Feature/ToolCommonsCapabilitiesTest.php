@@ -19,12 +19,12 @@ test('every tool declares standardized commons capabilities', function (): void 
 });
 
 test('specific tools report accurate commons capabilities', function (): void {
-    $netbird = ClusterTool::NETBIRD->commonsCapabilities();
-    expect($netbird['databases'])->toBe(['sqlite', 'postgresql'])
-        ->and($netbird['cache'])->toBeEmpty()
-        ->and($netbird['storage'])->toBeEmpty()
-        ->and($netbird['auth'])->toBe(['oidc'])
-        ->and($netbird['mail'])->toBeEmpty();
+    $zitadel = ClusterTool::ZITADEL->commonsCapabilities();
+    expect($zitadel['databases'])->toBe(['postgresql'])
+        ->and($zitadel['cache'])->toBeEmpty()
+        ->and($zitadel['storage'])->toBeEmpty()
+        ->and($zitadel['auth'])->toBeEmpty()
+        ->and($zitadel['mail'])->toBe(['smtp']);
 });
 
 test('tool:list includes commonsCapabilities in json output', function (): void {
@@ -48,9 +48,10 @@ test('tool:list includes commonsCapabilities in json output', function (): void 
 });
 
 test('plexDatabases excludes sqlite while supportsSqlite accurately reflects standalone sqlite support', function (): void {
-    expect(ClusterTool::NETBIRD->plexDatabases())->toBe(['postgresql'])
-        ->and(ClusterTool::NETBIRD->supportsSqlite())->toBeTrue()
-        ->and(ClusterTool::NETBIRD->supportsNoPlex())->toBeTrue()
+    expect(ClusterTool::OPENBAO->plexDatabases())->toBeEmpty()
+        ->and(ClusterTool::OPENBAO->supportsSqlite())->toBeFalse()
+        ->and(ClusterTool::OPENBAO->supportsNoPlex())->toBeFalse()
         ->and(ClusterTool::ZITADEL->plexDatabases())->toBe(['postgresql'])
-        ->and(ClusterTool::ZITADEL->supportsSqlite())->toBeFalse();
+        ->and(ClusterTool::ZITADEL->supportsSqlite())->toBeFalse()
+        ->and(ClusterTool::ZITADEL->supportsNoPlex())->toBeTrue();
 });

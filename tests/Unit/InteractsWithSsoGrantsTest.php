@@ -46,5 +46,5 @@ test('resolveInstanceForTool honours --domain= outright, even for a single-insta
 test('resolveInstanceForTool returns null for a single-instance tool with no registered instances yet', function (): void {
     ssoGrantsRegistryFake([]);
 
-    expect(ssoGrantsInstanceResolver()->resolve(ClusterTool::NETBIRD, 'kubectl', ''))->toBeNull();
+    expect(ssoGrantsInstanceResolver()->resolve(ClusterTool::ZITADEL, 'kubectl', ''))->toBeNull();
 });

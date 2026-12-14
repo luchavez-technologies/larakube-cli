@@ -68,15 +68,15 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
 });
 
 test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits verdicts accurately', function (): void {
-    // 1. fits: Netbird on a 2Gi node with 600Mi used -> plenty of free RAM.
+    // 1. fits: Zitadel on a 2Gi node with 600Mi used -> plenty of free RAM.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '2Gi', nodeUsedMemory: '600Mi'));
-    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
+    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($fits['verdict'])->toBe('fits');
 
-    // 2. tight: 1Gi usable (~922Mi), 600Mi used (~322Mi free); Netbird plus the Commons it starts
+    // 2. tight: 1Gi usable (~922Mi), 700Mi used (~222Mi free); Zitadel plus the Commons it starts
     // fits but leaves less than 15% of 922Mi (138Mi).
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '600Mi'));
-    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '700Mi'));
+    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($tight['verdict'])->toBe('tight');
 
     // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Netbird (~224Mi), 1700Mi used (~143Mi free) vs running grafana (1400Mi) -> pausing grafana frees room!
@@ -94,7 +94,7 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
             ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'stalwart-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
-    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
+    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
         ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('stalwart');
 

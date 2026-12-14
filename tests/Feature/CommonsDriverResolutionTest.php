@@ -59,7 +59,7 @@ test('SupportedDriversTrait resolves cache driver for tool', function (): void {
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::NETBIRD);
+    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::ZITADEL);
     expect($driver)->toBe(CacheDriver::REDIS);
 });
 
@@ -70,7 +70,7 @@ test('SupportedDriversTrait resolves storage driver for tool', function (): void
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::NETBIRD);
+    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::ZITADEL);
     expect($driver)->toBe(StorageDriver::SEAWEEDFS);
 });
 

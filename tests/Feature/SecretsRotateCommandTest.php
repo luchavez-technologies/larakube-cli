@@ -31,7 +31,7 @@ test('secrets:rotate fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=netbird --force')
+    $this->artisan('secrets:rotate local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -46,7 +46,7 @@ test('secrets:rotate fails when the database engine is not mounted', function ()
 
     Saloon::fake([MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]])]);
 
-    $this->artisan('secrets:rotate local --tool=netbird --force')
+    $this->artisan('secrets:rotate local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -55,7 +55,7 @@ test('secrets:rotate rotates an OpenBao-wired tool immediately', function (): vo
     openBaoRegistered();
     Process::fake(array_merge(fakeSyncedRotateExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment*' => Process::result(output: 'netbird'),
+        '*get deployment*' => Process::result(output: 'zitadel'),
         '*port-forward*' => Process::result(output: ''),
         '*annotate externalsecret*' => Process::result(output: 'annotated'),
         '*rollout restart*' => Process::result(output: 'restarted'),
@@ -65,16 +65,16 @@ test('secrets:rotate rotates an OpenBao-wired tool immediately', function (): vo
     Saloon::fake([
         // databaseEngineMounted()
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // staticRoleExists('netbird') -> GET /v1/database/static-roles/netbird
-        MockResponse::make(['data' => ['username' => 'netbird']]),
-        // rotateStaticRole('netbird') -> POST /v1/database/rotate-role/netbird
+        // staticRoleExists('zitadel') -> GET /v1/database/static-roles/zitadel
+        MockResponse::make(['data' => ['username' => 'zitadel']]),
+        // rotateStaticRole('zitadel') -> POST /v1/database/rotate-role/zitadel
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=netbird --force')
+    $this->artisan('secrets:rotate local --tool=zitadel --force')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/netbird'));
+    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel'));
 });
 
 test('secrets:rotate --tool=X with no --domain never resolves the instance against an unrelated SECRETS registry entry', function (): void {
@@ -84,8 +84,8 @@ test('secrets:rotate --tool=X with no --domain never resolves the instance again
             openBaoRegistryRow(),
             ['tool' => 'openbao', 'host' => 'secrets.example.com', 'instance' => 'secrets-own-instance'],
         ]))),
-        '*get deployment netbird -n*' => Process::result(output: 'netbird'),
-        '*get deployment netbird-*' => Process::result(output: '', exitCode: 1),
+        '*get deployment zitadel -n*' => Process::result(output: 'zitadel'),
+        '*get deployment zitadel-*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*annotate externalsecret*' => Process::result(output: 'annotated'),
         '*rollout restart*' => Process::result(output: 'restarted'),
@@ -94,16 +94,16 @@ test('secrets:rotate --tool=X with no --domain never resolves the instance again
 
     Saloon::fake([
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // staticRoleExists('netbird') — the BARE name, proving no instance
+        // staticRoleExists('zitadel') — the BARE name, proving no instance
         // suffix leaked in from SECRETS' unrelated registry entry.
-        MockResponse::make(['data' => ['username' => 'netbird']]),
+        MockResponse::make(['data' => ['username' => 'zitadel']]),
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=netbird --force')
+    $this->artisan('secrets:rotate local --tool=zitadel --force')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/static-roles/netbird')
+    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel')
         && ! str_contains($request->resolveEndpoint(), 'secrets-own-instance'));
 });
 
@@ -111,7 +111,7 @@ test('secrets:rotate rejects an un-wired tool', function (): void {
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment*' => Process::result(output: 'netbird'),
+        '*get deployment*' => Process::result(output: 'zitadel'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -119,12 +119,12 @@ test('secrets:rotate rejects an un-wired tool', function (): void {
     Saloon::fake([
         // databaseEngineMounted()
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
-        // staticRoleExists('netbird') -> GET /v1/database/static-roles/netbird (404)
+        // staticRoleExists('zitadel') -> GET /v1/database/static-roles/zitadel (404)
         MockResponse::make([], 404),
-        // staticRoleExists('tenant-netbird') -> GET /v1/database/static-roles/tenant-netbird (404)
+        // staticRoleExists('tenant-zitadel') -> GET /v1/database/static-roles/tenant-zitadel (404)
         MockResponse::make([], 404),
     ]);
 
-    $this->artisan('secrets:rotate local --tool=netbird --force')
+    $this->artisan('secrets:rotate local --tool=zitadel --force')
         ->assertExitCode(1);
 });

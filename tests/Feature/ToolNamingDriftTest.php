@@ -29,8 +29,6 @@ function toolNamingKnownDrift(): array
         'vaultwarden' => $refusesDomain,
         'sso' => $refusesDomain,
         'zitadel' => $refusesDomain,
-        'vpn' => $refusesDomain,
-        'netbird' => $refusesDomain,
     ];
 }
 

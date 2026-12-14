@@ -21,21 +21,19 @@ test('a bare component name is deliberately NOT matched', function (): void {
 });
 
 test('the longest matching component wins', function (): void {
-    // Otherwise netbird-client-vpn-x resolves to the netbird component with the
-    // instance "client-vpn-x".
-    $hit = ClusterTool::forInstancedDeployment('netbird-client-vpn-luchtech-dev');
+    // Otherwise zitadel-db-sso-x resolves to the zitadel component with the
+    // instance "db-sso-x".
+    $hit = ClusterTool::forInstancedDeployment('zitadel-db-sso-luchtech-dev');
 
-    expect($hit['tool'])->toBe(ClusterTool::NETBIRD)
-        ->and($hit['component']->deployment)->toBe('netbird-client')
-        ->and($hit['instance'])->toBe('vpn-luchtech-dev');
+    expect($hit['tool'])->toBe(ClusterTool::ZITADEL)
+        ->and($hit['component']->deployment)->toBe('zitadel-db')
+        ->and($hit['instance'])->toBe('sso-luchtech-dev');
 });
 
 test('components added to close the enum gaps are now discoverable', function (): void {
-    // These follow the convention exactly but were invisible because
-    // components() never declared them.
     foreach ([
-        'netbird-relay-vpn-luchtech-dev' => [ClusterTool::NETBIRD, 'vpn-luchtech-dev'],
-        'netbird-signal-vpn-luchtech-dev' => [ClusterTool::NETBIRD, 'vpn-luchtech-dev'],
+        'zitadel-db-sso-luchtech-dev' => [ClusterTool::ZITADEL, 'sso-luchtech-dev'],
+        'proxy-sso-luchtech-dev' => [ClusterTool::ZITADEL, 'sso-luchtech-dev'],
     ] as $deployment => [$tool, $instance]) {
         $hit = ClusterTool::forInstancedDeployment($deployment);
 
@@ -62,22 +60,20 @@ test('a headless tool is identified by a null service(), not a parallel contract
     }
 });
 
-test('netbird components map to their respective component roles and share the same instance', function (): void {
+test('zitadel components map to their respective component roles and share the same instance', function (): void {
     $expected = [
-        'netbird-vpn-luchtech-dev' => ['comp' => 'netbird', 'role' => App\Enums\ClusterToolComponentRole::PRIMARY],
-        'netbird-client-vpn-luchtech-dev' => ['comp' => 'netbird-client', 'role' => App\Enums\ClusterToolComponentRole::WORKER],
-        'netbird-dashboard-vpn-luchtech-dev' => ['comp' => 'netbird-dashboard', 'role' => App\Enums\ClusterToolComponentRole::INGRESS],
-        'netbird-relay-vpn-luchtech-dev' => ['comp' => 'netbird-relay', 'role' => App\Enums\ClusterToolComponentRole::WORKER],
-        'netbird-signal-vpn-luchtech-dev' => ['comp' => 'netbird-signal', 'role' => App\Enums\ClusterToolComponentRole::WORKER],
+        'zitadel-sso-luchtech-dev' => ['comp' => 'zitadel', 'role' => App\Enums\ClusterToolComponentRole::PRIMARY],
+        'zitadel-db-sso-luchtech-dev' => ['comp' => 'zitadel-db', 'role' => App\Enums\ClusterToolComponentRole::DATABASE],
+        'proxy-sso-luchtech-dev' => ['comp' => 'proxy', 'role' => App\Enums\ClusterToolComponentRole::AUTH],
     ];
 
     foreach ($expected as $deployment => $data) {
         $hit = ClusterTool::forInstancedDeployment($deployment);
 
         expect($hit)->not->toBeNull()
-            ->and($hit['tool'])->toBe(ClusterTool::NETBIRD)
+            ->and($hit['tool'])->toBe(ClusterTool::ZITADEL)
             ->and($hit['component']->deployment)->toBe($data['comp'])
             ->and($hit['component']->role)->toBe($data['role'])
-            ->and($hit['instance'])->toBe('vpn-luchtech-dev');
+            ->and($hit['instance'])->toBe('sso-luchtech-dev');
     }
 });

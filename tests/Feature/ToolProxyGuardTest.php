@@ -64,13 +64,6 @@ test('a proxiable host on a ready cluster passes', function (): void {
     expect($command->resolveProxied(false))->toBeTrue();
 });
 
-test('tools that can\'t sit behind Cloudflare refuse --proxied', function (ClusterTool $tool): void {
-    proxyGuardCluster();
-
-    guardProxy(proxyGuardCommand(['--proxied' => true]), 'x.example.com', $tool);
-})->with([ClusterTool::NETBIRD])
-    ->throws(RuntimeException::class, 'Not proxying x.example.com');
-
 test('--vpn-only with --proxied is refused', function (): void {
     proxyGuardCluster();
 
@@ -99,7 +92,7 @@ test('local installs are never checked or proxied', function (): void {
     Process::fake(['*' => Process::result(output: '')]);
     $command = proxyGuardCommand(['--proxied' => true]);
 
-    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, ClusterTool::NETBIRD, 'local', 'kubectl', 'vpn.test');
+    (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, ClusterTool::ZITADEL, 'local', 'kubectl', 'sso.test');
 
     expect($command->resolveProxied(true))->toBeFalse();
     Process::assertNothingRan();

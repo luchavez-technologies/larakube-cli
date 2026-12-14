@@ -43,10 +43,10 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'netbird', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.luchtech.dev'],
             ])),
         ),
-        '*deployment netbird -n larakube-vpn*' => Process::result(output: 'deployment.apps/netbird created'),
+        '*deployment zitadel -n larakube-sso*' => Process::result(output: 'deployment.apps/zitadel created'),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -55,7 +55,7 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
     Saloon::fake([
         DynamicNoBodyRequest::class => openBaoFake([
             // One listing answers every row; no per-role lookup.
-            '*/database/static-roles?list=true' => ['data' => ['keys' => ['netbird']]],
+            '*/database/static-roles?list=true' => ['data' => ['keys' => ['zitadel']]],
         ]),
     ]);
 
@@ -63,11 +63,11 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $vpnRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'netbird'))[0] ?? null;
+    $ssoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'zitadel'))[0] ?? null;
 
-    expect($vpnRow)->not->toBeNull()
-        ->and($vpnRow['db_role'])->toBe('netbird')
-        ->and($vpnRow['rotation'])->toContain('OpenBao');
+    expect($ssoRow)->not->toBeNull()
+        ->and($ssoRow['db_role'])->toBe('zitadel')
+        ->and($ssoRow['rotation'])->toContain('OpenBao');
 
     // A tool with no Commons database at all (e.g. DNS) never even checks —
     // no per-row port-forward for something that can never have a schedule.
@@ -81,10 +81,10 @@ test('tool:list tells no static roles at all apart from OpenBao being unreachabl
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'netbird', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.luchtech.dev'],
             ])),
         ),
-        '*deployment netbird -n larakube-vpn*' => Process::result(output: 'deployment.apps/netbird created'),
+        '*deployment zitadel -n larakube-sso*' => Process::result(output: 'deployment.apps/zitadel created'),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -98,7 +98,7 @@ test('tool:list tells no static roles at all apart from OpenBao being unreachabl
 
     Artisan::call('tool:list local --json');
 
-    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'netbird')['rotation'])->toBe($rotation);
+    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'zitadel')['rotation'])->toBe($rotation);
 })->with([
     'no roles yet (404)' => [404, 'manual (.env)'],
     'sealed or erroring (503)' => [503, 'unreachable'],
@@ -127,18 +127,14 @@ test('tool:list lists multiple registered instances of a tool as separate rows',
         ->and($notesRows[1]['brand'])->toBe('Zitadel [docs]');
 });
 
-test('tool:list surfaces OpenBao KV secret sync status for wired and unwired tools', function (): void {
+test('tool:list reports N/A for OpenBao KV secret sync on tools without HasOpenbaoSync', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'netbird', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.luchtech.dev'],
-                ['tool' => 'netbird', 'instance' => 'edge', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'edge.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.example.com'],
             ])),
         ),
-        // The main NetBird instance has its OpenBao KV sync ExternalSecret on the cluster;
-        // edge never got its KV sync wired, so it isn't listed.
-        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/netbird-secrets-main\n"),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -146,7 +142,7 @@ test('tool:list surfaces OpenBao KV secret sync status for wired and unwired too
 
     Saloon::fake([
         DynamicNoBodyRequest::class => openBaoFake([
-            '*static-roles/*' => ['data' => ['db_name' => 'plex-postgres']],
+            '*static-roles*' => ['data' => ['keys' => []]],
         ]),
     ]);
 
@@ -154,56 +150,17 @@ test('tool:list surfaces OpenBao KV secret sync status for wired and unwired too
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $mainRow = collect($output)->firstWhere('instance', 'main');
-    $edgeRow = collect($output)->firstWhere('instance', 'edge');
-
-    expect($mainRow['sync'])->toBe('synced')
-        ->and($edgeRow['sync'])->toBe('unsynced');
-
-    // A tool with no OpenBao KV sync surface (e.g. DNS) never even checks.
+    $ssoRow = collect($output)->firstWhere('tool', 'zitadel');
     $dnsRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'external-dns'))[0] ?? null;
-    expect($dnsRow['sync'])->toBe('N/A');
-});
 
-test('tool:list also treats the dynamic "{secret}-db" ExternalSecret as synced, not just the bare legacy name', function (): void {
-    // Regression guard: tool:init --tool=openbao's static KV-mirror sweep deliberately
-    // skips creating the bare-named ExternalSecret once a tool's dynamic
-    // '{secret}-db' one exists (secrets:wire's own, to avoid racing it) — so
-    // a properly secrets:wire'd tool only ever HAS the '-db' name. Checking
-    // just the bare name showed "unsynced" forever for every correctly
-    // rotated tool, right next to Rotation showing the opposite.
-    Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(
-            output: base64_encode((string) json_encode([
-                openBaoRegistryRow(),
-                ['tool' => 'netbird', 'instance' => 'design-luchtech-dev', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'design.luchtech.dev'],
-            ])),
-        ),
-        // Only the dynamic '-db' ExternalSecret exists.
-        '*get externalsecret -n * -o name*' => Process::result(output: "externalsecret.external-secrets.io/netbird-secrets-design-luchtech-dev-db\n"),
-        '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
-        '*port-forward*' => Process::result(output: ''),
-        '*' => Process::result(output: ''),
-    ]);
-
-    Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
-            '*static-roles/*' => ['data' => ['db_name' => 'plex-postgres']],
-        ]),
-    ]);
-
-    $exit = Artisan::call('tool:list local --json');
-    $output = json_decode(Artisan::output(), true);
-
-    expect($exit)->toBe(0);
-    $designRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'netbird'))[0] ?? null;
-    expect($designRow['sync'])->toBe('synced');
+    expect($ssoRow['sync'])->toBe('N/A')
+        ->and($dnsRow['sync'])->toBe('N/A');
 });
 
 test('tool:list --registry-only answers from the registry alone, with no live probes, and marks rows unverified', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'netbird', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'vpn.example.com'],
+            ['tool' => 'openbao', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'secrets.example.com'],
         ]))),
         // Zitadel is live on the cluster but unregistered: only the full check may find it.
         '*deployment zitadel -n larakube-sso*' => Process::result(output: 'deployment.apps/zitadel'),
@@ -213,10 +170,10 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
     expect(Artisan::call('tool:list local --registry-only --json'))->toBe(0);
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($rows['netbird']['installed'])->toBeTrue()
-        ->and($rows['netbird']['host'])->toBe('vpn.example.com')
-        ->and($rows['netbird']['verified'])->toBeFalse()
-        ->and($rows['netbird']['sso'])->toBe('unverified')
+    expect($rows['openbao']['installed'])->toBeTrue()
+        ->and($rows['openbao']['host'])->toBe('secrets.example.com')
+        ->and($rows['openbao']['verified'])->toBeFalse()
+        ->and($rows['openbao']['sso'])->toBe('unverified')
         ->and($rows['zitadel']['installed'])->toBeFalse()
         ->and($rows['zitadel']['verified'])->toBeFalse()
         ->and($rows['zitadel']['sso'])->toBe('unverified');
@@ -283,12 +240,12 @@ function toolListRefreshFakes(string $registryJson = ''): void
             'kube-state-metrics',            // not a tool at all
         ])),
         '*get deployment *larakube-shared*' => Process::result(output: 'external-dns-luchtech-dev'),
-        '*get deployment *larakube-vpn*' => Process::result(output: 'netbird-relay-monitor-luchtech-dev'),
+        '*get deployment *larakube-sso*' => Process::result(output: 'zitadel-monitor-luchtech-dev'),
         '*get deployment -n*' => Process::result(output: ''),
         "*get ingress -n 'larakube-secrets'*" => Process::result(
             output: 'notes.luchtech.dev',
         ),
-        "*get ingress -n 'larakube-vpn'*" => Process::result(
+        "*get ingress -n 'larakube-sso'*" => Process::result(
             output: 'monitor.luchtech.dev',
         ),
         '*get ingress -n*' => Process::result(output: ''),
@@ -422,9 +379,9 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
-                ['tool' => 'netbird', 'instance' => 'client-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
-                ['tool' => 'netbird', 'instance' => 'dashboard-vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => 'sso-luchtech-dev', 'host' => 'sso.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => 'db-sso-luchtech-dev', 'host' => 'sso.luchtech.dev'],
+                ['tool' => 'zitadel', 'instance' => 'proxy-sso-luchtech-dev', 'host' => 'sso.luchtech.dev'],
                 ['tool' => 'gitea', 'instance' => 'git-luchtech-dev', 'host' => 'git.luchtech.dev'],
                 ['tool' => 'openbao', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
                 ['tool' => 'openbao', 'instance' => 'openbao-forwarder'],
@@ -432,7 +389,7 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
         ),
         '*get deployment -n larakube-shared*' => Process::result(output: ''),
         '*get deployment -n larakube-secrets*' => Process::result(output: ''),
-        '*get deployment -n larakube-vpn*' => Process::result(output: ''),
+        '*get deployment -n larakube-sso*' => Process::result(output: ''),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -442,9 +399,9 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
 
     expect($exit)->toBe(0);
 
-    $netbirdRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'netbird' && $r['installed']));
-    expect($netbirdRows)->toHaveCount(1)
-        ->and($netbirdRows[0]['instance'])->toBe('vpn-luchtech-dev');
+    $zitadelRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'zitadel' && $r['installed']));
+    expect($zitadelRows)->toHaveCount(1)
+        ->and($zitadelRows[0]['instance'])->toBe('sso-luchtech-dev');
 
     $openbaoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao' && $r['installed']));
     expect($openbaoRows)->toHaveCount(1)
@@ -458,10 +415,10 @@ test('discoverConventionTools only discovers primary components and ignores subc
     Process::fake([
         '*config get-contexts*' => Process::result(output: 'local'),
         '*get secret larakube-tools-registry*' => Process::result(output: ''),
-        '*get deployment*larakube-vpn*' => Process::result(
-            output: "netbird-vpn-luchtech-dev\nnetbird-client-vpn-luchtech-dev\nnetbird-dashboard-vpn-luchtech-dev\nnetbird-relay-vpn-luchtech-dev\nnetbird-signal-vpn-luchtech-dev",
+        '*get deployment*larakube-sso*' => Process::result(
+            output: "zitadel-sso-luchtech-dev\nzitadel-db-sso-luchtech-dev\nproxy-sso-luchtech-dev",
         ),
-        '*get ingress*larakube-vpn*' => Process::result(output: 'vpn.luchtech.dev'),
+        '*get ingress*larakube-sso*' => Process::result(output: 'sso.luchtech.dev'),
         '*get deployment*larakube-secrets*' => Process::result(
             output: "openbao-forwarder\nopenbao-monitor-luchtech-dev",
         ),
@@ -479,17 +436,13 @@ test('discoverConventionTools only discovers primary components and ignores subc
     };
 
     $discovered = $command->testDiscovery();
-    expect($discovered['found'])->toHaveKey('netbird|vpn-luchtech-dev')
+    expect($discovered['found'])->toHaveKey('zitadel|sso-luchtech-dev')
         ->and($discovered['found'])->toHaveKey('openbao|monitor-luchtech-dev')
-        ->and(array_keys($discovered['found']))->not->toContain('netbird|client-vpn-luchtech-dev')
-        ->and(array_keys($discovered['found']))->not->toContain('netbird|dashboard-vpn-luchtech-dev')
-        ->and(array_keys($discovered['found']))->not->toContain('netbird|relay-vpn-luchtech-dev')
-        ->and(array_keys($discovered['found']))->not->toContain('netbird|signal-vpn-luchtech-dev')
+        ->and(array_keys($discovered['found']))->not->toContain('zitadel|db-sso-luchtech-dev')
+        ->and(array_keys($discovered['found']))->not->toContain('zitadel|proxy-sso-luchtech-dev')
         ->and(array_keys($discovered['found']))->not->toContain('openbao|openbao-forwarder')
-        ->and($discovered['skipped'])->toContain('netbird-client-vpn-luchtech-dev')
-        ->and($discovered['skipped'])->toContain('netbird-dashboard-vpn-luchtech-dev')
-        ->and($discovered['skipped'])->toContain('netbird-relay-vpn-luchtech-dev')
-        ->and($discovered['skipped'])->toContain('netbird-signal-vpn-luchtech-dev')
+        ->and($discovered['skipped'])->toContain('zitadel-db-sso-luchtech-dev')
+        ->and($discovered['skipped'])->toContain('proxy-sso-luchtech-dev')
         ->and($discovered['skipped'])->toContain('openbao-forwarder');
 });
 
@@ -592,13 +545,13 @@ test('an installed tool row names what the instance holds on the Commons', funct
 test('a --no-plex instance never reports a Commons tenant, even though the tool itself can join one', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'netbird', 'instance' => 'vpn-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'vpn-lite.larakube.app', 'noPlex' => true],
+            ['tool' => 'zitadel', 'instance' => 'sso-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'sso-lite.larakube.app', 'noPlex' => true],
         ]))),
         '*' => Process::result(output: ''),
     ]);
 
     Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'netbird');
+    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'zitadel');
 
     expect($row['commons'])->toBe(['databases' => [], 'redis' => [], 'buckets' => []]);
 });

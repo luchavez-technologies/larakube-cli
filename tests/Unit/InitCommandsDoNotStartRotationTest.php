@@ -12,7 +12,6 @@
  */
 dataset('tool inits that must not start rotation', [
     'openbao' => 'OpenBao/OpenBaoInitCommand.php',
-    'netbird' => 'NetBird/NetBirdInitCommand.php',
 ]);
 
 test('a tool init never registers an OpenBao static role', function (string $file): void {

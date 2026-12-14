@@ -54,7 +54,6 @@ test('hosts, emails, storage choices and Commons services are checked before any
 })->with([
     'bad host' => [['app' => 'openbao', '--domain' => 'not a host'], 'not a valid host'],
     'bad email' => [['app' => 'zitadel', '--domain' => 'blog.example.com', '--admin-email' => 'nope'], 'admin email'],
-    'unknown storage choice' => [['app' => 'netbird', '--domain' => 'vpn.example.com', '--db' => 'oracle'], 'storage choice'],
     'no Commons services' => [['app' => 'plex'], 'Commons services'],
     'unknown Commons service' => [['app' => 'plex', '--plex-services' => 'postgres,mongodb'], 'Commons services'],
 ]);
@@ -261,10 +260,10 @@ test('safe install options are forwarded per tool spec and unsupported options a
         return (fn (): array => $this->initArguments((string) $argv['app'], 'larakube-cloud-installer'))->call($command);
     };
 
-    $netbirdSqlite = $buildArgs([
-        'app' => 'netbird',
-        '--domain' => 'vpn.example.com',
-        '--db' => 'sqlite',
+    $openbaoDomain = $buildArgs([
+        'app' => 'openbao',
+        '--domain' => 'secrets.example.com',
+        '--admin-email' => null,
     ]);
     $zitadelPrivate = $buildArgs([
         'app' => 'zitadel',
@@ -273,7 +272,7 @@ test('safe install options are forwarded per tool spec and unsupported options a
         '--proxied' => '1',
     ]);
 
-    expect($netbirdSqlite['--db'] ?? null)->toBe('sqlite')
+    expect($openbaoDomain['--domain'] ?? null)->toBe('secrets.example.com')
         ->and($zitadelPrivate['--vpn-only'] ?? null)->toBeTrue()
         ->and($zitadelPrivate['--proxied'] ?? null)->toBeTrue();
 

@@ -1,7 +1,6 @@
 <?php
 
 use App\Data\GlobalConfigData;
-use App\Enums\ClusterTool;
 use App\Http\Integrations\Netbird\Requests\CreateIdentityProviderRequest;
 use App\Http\Integrations\Netbird\Requests\ListAccountsRequest;
 use App\Http\Integrations\Netbird\Requests\ListIdentityProvidersRequest;
@@ -523,20 +522,64 @@ test('sso:unwire deregisters the data app client and deletes its OIDC secret', f
         && $request->resolveEndpoint() === 'management/v1/projects/proj-1/apps/app-1');
 });
 
+function ssoWireNetbirdSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: NetBird
+slug: netbird
+version: 0.36.0
+category: networking
+description: Zero-Trust VPN
+namespace: larakube-shared
+images:
+  netbird:
+    repository: netbirdio/management
+    tag: 0.36.0
+  dashboard:
+    repository: netbirdio/dashboard
+    tag: 2.30.0
+components:
+  - name: netbird
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+  - name: dashboard
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+provides:
+  vpn: {}
+wiring:
+  oidc:
+    redirect_path: /oauth2/callback
+    post_logout_redirect_paths:
+      - /oauth2/logout/callback
+    rbac_roles:
+      netbird-user: Can join the VPN via SSO
+manifests:
+  - file: manifests/netbird.yaml
+YAML;
+}
+
 test('sso:wire registers NetBird as a Zitadel identity provider via its own REST API', function (): void {
-    ssoRegistered();
+    $vpnHost = 'vpn.'.GlobalConfigData::load()->getLocalTld();
+    $vpnInstance = str_replace('.', '-', $vpnHost);
+
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment netbird*' => Process::result(output: 'netbird   1/1   1   1   10d'),
-        '*rollout restart deployment/netbird-dashboard*' => Process::result(output: 'restarted'),
-        '*patch secret netbird-sso*' => Process::result(output: 'patched'),
+        '*get deployment netbird*' => Process::result(output: "netbird-{$vpnInstance}   1/1   1   1   10d"),
+        "*rollout restart deployment/dashboard-{$vpnInstance}*" => Process::result(output: 'restarted'),
+        "*patch secret netbird-sso-{$vpnInstance}*" => Process::result(output: 'patched'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
-        '*get secret netbird-sso*' => Process::result(output: ''),
-        // vpnName() resolves the instance suffix from the tool registry.
-        '*larakube-tools-registry*' => Process::result(output: ''),
+        "*get secret netbird-sso-{$vpnInstance}*" => Process::result(output: ''),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'netbird', 'source' => 'data', 'instance' => $vpnInstance, 'host' => $vpnHost, 'namespace' => 'larakube-shared', 'spec_configmap' => "netbird-app-spec-{$vpnInstance}"],
+        ]))),
+        "*get configmap/netbird-app-spec-{$vpnInstance}*" => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoWireNetbirdSpecYaml()]])),
         '*netbird-secrets*data.pat*' => Process::result(output: base64_encode('netbird-pat')),
         '*create secret generic*' => Process::result(output: 'secret created'),
         '*apply -f -*' => Process::result(output: 'applied'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -549,29 +592,21 @@ test('sso:wire registers NetBird as a Zitadel identity provider via its own REST
         CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
         CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-vpn', 'clientId' => 'cid-vpn', 'clientSecret' => 'csecret-vpn']),
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'netbird', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        // The fixture's project still carries its un-instanced name, so the
-        // wire brings it up to date in place instead of making a second one.
         UpdateProjectRequest::class => MockResponse::make(['details' => ['sequence' => '2']]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
         // Empty list — first-time registration, so wireNetbirdOidc() must
         // POST a new provider, not PUT an update.
         ListIdentityProvidersRequest::class => MockResponse::make([], 200),
-        // wireNetbirdOidc() now inspects the account afterwards to decide whether
-        // the domain-less bootstrap account needs retiring. One with a domain is
-        // already correct, so this leaves it alone.
         ListAccountsRequest::class => MockResponse::make([['id' => 'acc-1', 'domain' => 'example.com']], 200),
         CreateIdentityProviderRequest::class => MockResponse::make(['id' => 'idp-1', 'type' => 'zitadel', 'name' => 'Zitadel'], 200),
     ]);
 
     $this->artisan('sso:wire', ['--tool' => 'netbird', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('is wired to Zitadel SSO');
+        ->expectsOutputToContain('now signs in through Zitadel');
 
     Saloon::assertSent(function ($request) {
-        // Untyped on purpose: the dashboard's public client is registered as a
-        // second Zitadel app, so more request types now flow through this
-        // closure and a typed parameter would TypeError before matching.
         if (! $request instanceof CreateIdentityProviderRequest) {
             return false;
         }
@@ -584,50 +619,47 @@ test('sso:wire registers NetBird as a Zitadel identity provider via its own REST
             && $body['issuer'] === 'https://sso.'.GlobalConfigData::load()->getLocalTld();
     });
 
-    // Regression guard, same reasoning as OpenBao/Forgejo above: tool:list
-    // marks an OIDC tool as SSO-wired by probing for the `{tool}-oidc`
-    // Secret — NetBird's wiring lives in its own storage (the API call
-    // above), so wireNetbirdOidc() must write the marker secret itself.
+    // Regression guard: tool:list marks an OIDC tool as SSO-wired by probing for
+    // the `{tool}-oidc` Secret — NetBird's wiring lives in its own storage (the
+    // API call above), so wireNetbirdOidc() writes the marker secret itself.
     Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'netbird-oidc')
-        && appliedSecret($process)['namespace'] === 'larakube-vpn'
+        && appliedSecret($process)['namespace'] === 'larakube-shared'
         && (appliedSecret($process)['data']['client-id'] ?? null) === 'cid-vpn');
 
-    // No auth-* keys: the dashboard logs in against the EMBEDDED IdP with its
-    // own static client, and Dex federates to the Zitadel client above.
-    // Writing them here is the retired standalone-IdP topology.
     Process::assertRan(fn ($process) => str_starts_with(appliedSecret($process)['name'] ?? '', 'netbird-oidc')
         && ! isset(appliedSecret($process)['data']['auth-authority'])
         && ! isset(appliedSecret($process)['data']['auth-client-id']));
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/netbird-dashboard'));
-
-    // VPN grants private network access, not just a web login — gated via
-    // rbacRoles(), not open to any org member.
-    // Derived, not hardcoded: the project name follows deploymentName(), which
-    // is instance-suffixed since VPN joined the naming convention (2026-08-29).
-    $expectedProject = ClusterTool::NETBIRD->deploymentName(
-        ClusterTool::NETBIRD->instanceSlugFromHost('vpn.'.GlobalConfigData::load()->getLocalTld()),
-    );
+    Process::assertRan(fn ($process) => str_contains($process->command, "rollout restart deployment/dashboard-{$vpnInstance}"));
 
     Saloon::assertSent(fn ($request) => $request instanceof CreateProjectRequest
-        && $request->body()->get('name') === $expectedProject);
+        && $request->body()->get('name') === "netbird-{$vpnInstance}");
 });
 
 test('sso:wire re-wiring NetBird updates the existing identity provider via PUT, not a duplicate POST', function (): void {
-    ssoRegistered();
+    $vpnHost = 'vpn.'.GlobalConfigData::load()->getLocalTld();
+    $vpnInstance = str_replace('.', '-', $vpnHost);
+
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get deployment netbird*' => Process::result(output: 'netbird   1/1   1   1   10d'),
-        '*rollout restart deployment/netbird-dashboard*' => Process::result(output: 'restarted'),
-        '*patch secret netbird-sso*' => Process::result(output: 'patched'),
+        '*get deployment netbird*' => Process::result(output: "netbird-{$vpnInstance}   1/1   1   1   10d"),
+        "*rollout restart deployment/dashboard-{$vpnInstance}*" => Process::result(output: 'restarted'),
+        "*patch secret netbird-sso-{$vpnInstance}*" => Process::result(output: 'patched'),
         '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ssoRegistryRow(),
+            ['tool' => 'netbird', 'source' => 'data', 'instance' => $vpnInstance, 'host' => $vpnHost, 'namespace' => 'larakube-shared', 'spec_configmap' => "netbird-app-spec-{$vpnInstance}"],
+        ]))),
+        "*get configmap/netbird-app-spec-{$vpnInstance}*" => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoWireNetbirdSpecYaml()]])),
         '*netbird-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
+        '*netbird-sso*owns-project*' => Process::result(output: base64_encode('true')),
         '*netbird-sso*app-id*' => Process::result(output: base64_encode('app-vpn')),
         '*netbird-sso*client-id*' => Process::result(output: base64_encode('cid-vpn')),
         '*netbird-sso*client-secret*' => Process::result(output: base64_encode('csecret-vpn')),
         '*netbird-secrets*data.pat*' => Process::result(output: base64_encode('netbird-pat')),
         '*create secret generic*' => Process::result(output: 'secret created'),
         '*apply -f -*' => Process::result(output: 'applied'),
+        '*' => Process::result(output: ''),
     ]);
 
     Saloon::fake([
@@ -635,39 +667,35 @@ test('sso:wire re-wiring NetBird updates the existing identity provider via PUT,
         CreateActionRequest::class => MockResponse::make(['id' => 'action-1']),
         GetFlowRequest::class => MockResponse::make(['flow' => ['triggerActions' => []]]),
         SetFlowTriggerActionsRequest::class => MockResponse::make([]),
-        // zitadelEnsureProject() always resolves the project id first, reuse
-        // or not.
-        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1', 'name' => 'netbird']]]),
-        // Registered app still exists, redirect URIs still match — reused,
-        // not re-registered.
+        SearchProjectsRequest::class => MockResponse::make(['result' => [['id' => 'proj-1', 'name' => "netbird-{$vpnInstance}"]]]),
         SearchProjectAppsRequest::class => MockResponse::make(['result' => []]),
         GetProjectAppRequest::class => MockResponse::make(['app' => [
             'oidcConfig' => [
-                'redirectUris' => ['https://vpn.'.GlobalConfigData::load()->getLocalTld().'/oauth2/callback'],
-                'postLogoutRedirectUris' => ['https://vpn.'.GlobalConfigData::load()->getLocalTld().'/oauth2/logout/callback'],
+                'redirectUris' => ["https://{$vpnHost}/oauth2/callback"],
+                'postLogoutRedirectUris' => ["https://{$vpnHost}/oauth2/logout/callback"],
                 'authMethodType' => 'OIDC_AUTH_METHOD_TYPE_BASIC',
             ],
         ]]),
-        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'netbird', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
-        // The fixture's project still carries its un-instanced name, so the
-        // wire brings it up to date in place instead of making a second one.
+        GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => "netbird-{$vpnInstance}", 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
         UpdateProjectRequest::class => MockResponse::make(['details' => ['sequence' => '2']]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
         CreateProjectRoleRequest::class => MockResponse::make([]),
-        // The 'zitadel' entry already exists from a previous wire — must PUT.
-        // The dashboard's public client is a SECOND app in the same project.
-        CreateOidcAppRequest::class => MockResponse::make(['appId' => 'dash-app-1', 'clientId' => 'dash-cid-1', 'clientSecret' => '']),
         ListIdentityProvidersRequest::class => MockResponse::make([
             ['id' => 'idp-1', 'type' => 'zitadel', 'name' => 'Zitadel'],
         ], 200),
+        ListAccountsRequest::class => MockResponse::make([['id' => 'acc-1', 'domain' => 'example.com']], 200),
         UpdateIdentityProviderRequest::class => MockResponse::make(['id' => 'idp-1', 'type' => 'zitadel', 'name' => 'Zitadel'], 200),
     ]);
 
     $this->artisan('sso:wire', ['--tool' => 'netbird', '--no-interaction' => true])
         ->assertExitCode(0)
-        ->expectsOutputToContain('is wired to Zitadel SSO');
+        ->expectsOutputToContain('now signs in through Zitadel');
 
-    Saloon::assertSent(function (UpdateIdentityProviderRequest $request) {
+    Saloon::assertSent(function ($request) {
+        if (! $request instanceof UpdateIdentityProviderRequest) {
+            return false;
+        }
+
         $body = $request->body()->all();
 
         return $body['type'] === 'zitadel' && str_contains($request->resolveEndpoint(), 'idp-1');

@@ -30,7 +30,6 @@ enum SharedClusterService: string
             self::MAILPIT => 'k8s.mailpit.shared',
             self::TRAEFIK_DASHBOARD => 'k8s.traefik-dashboard',
             self::CONSOLE => 'k8s.console-ingress',
-            self::VPN => 'k8s.netbird.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
             self::SSO => 'k8s.zitadel.ingress',
         };
@@ -93,7 +92,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::VPN, self::SECRETS, self::SSO => false,
+            self::SECRETS, self::SSO => false,
             default => true,
         };
     }
@@ -111,7 +110,6 @@ enum SharedClusterService: string
             self::MAILPIT => 'Mailpit',
             self::TRAEFIK_DASHBOARD => 'Traefik dashboard',
             self::CONSOLE => 'LaraKube Console',
-            self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
             self::SSO => 'Zitadel',
         };
@@ -132,9 +130,6 @@ enum SharedClusterService: string
             // (like Mailpit) instead of vestigial install-gated indirection.
             self::MAILPIT, self::TRAEFIK_DASHBOARD => null,
             self::CONSOLE => 'namespace larakube-system',
-            // By label: NetBird's management Deployment is per-instance
-            // (netbird-{instance}), and a bare name matches nothing.
-            self::VPN => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::NETBIRD).' -n larakube-vpn',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
             // By label: Zitadel's Deployment is named per instance.
@@ -209,7 +204,6 @@ enum SharedClusterService: string
             self::MAILPIT => 'Ensuring shared Mailpit (catch-all SMTP) is running...',
             self::TRAEFIK_DASHBOARD => 'Refreshing Traefik dashboard ingress...',
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
-            self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
         };
@@ -226,7 +220,6 @@ enum SharedClusterService: string
     case MAILPIT = 'mailpit';
     case TRAEFIK_DASHBOARD = 'traefik-dashboard';
     case CONSOLE = 'console';
-    case VPN = 'vpn';
     case SECRETS = 'secrets';
     case SSO = 'sso';
 }

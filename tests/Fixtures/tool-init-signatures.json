@@ -45,32 +45,6 @@
    "kind": "list"
   }
  },
- "netbird:init": {
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "db": {
-   "default": "postgres",
-   "kind": "select"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "no-plex": {
-   "default": false,
-   "kind": "flag"
-  },
-  "sso-domain": {
-   "default": null,
-   "kind": "value"
-  }
- },
  "openbao:init": {
   "context": {
    "default": null,

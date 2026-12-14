@@ -105,22 +105,21 @@ test('GuestSpace::ensure is idempotent and applies PSA/guest labels out-of-band 
 
 test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shared namespaces without mutating owner scope', function (): void {
     expect(ClusterTool::ZITADEL->namespace())->toBe('larakube-sso')
-        ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
+        ->and(ClusterTool::OPENBAO->namespace())->toBe('larakube-secrets')
         ->and(ClusterTool::ZITADEL->removesNamespace())->toBeTrue()
-        ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
+        ->and(ClusterTool::OPENBAO->removesNamespace())->toBeTrue();
 
     GuestSpace::runAs('team99aa', function (): void {
         expect(GuestSpace::activeToken())->toBe('team99aa')
             ->and(ClusterTool::ZITADEL->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::OPENBAO->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::NETBIRD->removesNamespace())->toBeFalse();
+            ->and(ClusterTool::OPENBAO->removesNamespace())->toBeFalse();
     });
 
     expect(GuestSpace::activeToken())->toBeNull()
         ->and(ClusterTool::ZITADEL->namespace())->toBe('larakube-sso')
-        ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-vpn')
-        ->and(ClusterTool::NETBIRD->removesNamespace())->toBeTrue();
+        ->and(ClusterTool::OPENBAO->namespace())->toBe('larakube-secrets')
+        ->and(ClusterTool::OPENBAO->removesNamespace())->toBeTrue();
 });
 
 test('isolated shared-server apps render dynamic guest namespaces instead of hardcoded larakube-shared', function (string $toolName, string $view): void {

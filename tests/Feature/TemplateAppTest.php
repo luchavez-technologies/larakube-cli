@@ -51,10 +51,8 @@ test('Cluster Tool release manifests include Cloud-safe install options schema',
 
     $builder = app(ReleaseManifestBuilder::class);
 
-    $netbird = $builder->build(TemplateApp::find('netbird'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
-    $netbirdKeys = array_column($netbird, 'key');
-    expect($netbirdKeys)->toContain('db')
-        ->and($netbirdKeys)->not->toContain('noPlex');
+    $openbao = $builder->build(TemplateApp::find('openbao'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
+    expect(array_column($openbao, 'key'))->toContain('vpnOnly');
 
     $zitadel = $builder->build(TemplateApp::find('zitadel'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
     expect(array_column($zitadel, 'key'))->toContain('noPlex', 'proxied');

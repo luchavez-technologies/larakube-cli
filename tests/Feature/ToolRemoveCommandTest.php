@@ -153,7 +153,7 @@ test('a failed delete exits non-zero instead of reporting success', function ():
 });
 
 test('namespace-wholesale tools delete their own namespace and nothing shared', function (): void {
-    foreach ([ClusterTool::NETBIRD, ClusterTool::OPENBAO] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::OPENBAO] as $tool) {
         Process::fake([...registeredToolRemoveFakes($tool->removeCommand()),
             '*delete namespace*' => Process::result(output: 'deleted'),
             '*' => Process::result(output: ''),
@@ -231,15 +231,15 @@ test('the confirmation names the host of the registered instance being removed',
 });
 
 test('removing a tool also removes its secrets:wire database-password sync', function (): void {
-    Process::fake([...registeredToolRemoveFakes('netbird:remove', 'sign-example-com', 'sign.example.com'),
-        '*get secret netbird-store*' => Process::result(output: 'secret/netbird-store-sign-example-com'),
+    Process::fake([...registeredToolRemoveFakes('zitadel:remove', 'sign-example-com', 'sign.example.com'),
+        '*get secret zitadel-secrets*' => Process::result(output: 'secret/zitadel-secrets-sign-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('netbird:remove local --force')->assertExitCode(0);
+    $this->artisan('zitadel:remove local --force')->assertExitCode(0);
 
     // Both objects secrets:wire creates, for this instance's DB secret.
-    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io netbird-store-sign-example-com-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'delete externalsecret,vaultdynamicsecret.generators.external-secrets.io zitadel-secrets-sign-example-com-db'));
 });
 
 test('removing an SSO-wired tool deletes its Zitadel app, then the Secret recording it', function (): void {

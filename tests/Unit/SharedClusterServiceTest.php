@@ -36,7 +36,6 @@ test('hostFor combines the host prefix with the given cluster domain', function 
     expect(SharedClusterService::MAILPIT->hostFor('localhost'))->toBe('mailpit.localhost')
         ->and(SharedClusterService::CONSOLE->hostFor('kube'))->toBe('console.kube')
         ->and(SharedClusterService::SSO->hostFor('example.com'))->toBe('sso.example.com')
-        ->and(SharedClusterService::VPN->hostFor('example.com'))->toBe('vpn.example.com')
         ->and(SharedClusterService::SECRETS->hostFor('example.com'))->toBe('secrets.example.com')
         // TRAEFIK_DASHBOARD's value is the manifest name, its host label is "traefik".
         ->and(SharedClusterService::TRAEFIK_DASHBOARD->hostFor('localhost'))->toBe('traefik.localhost');
@@ -59,10 +58,9 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     expect(SharedClusterService::SSO->hostFor('sso-blog.example.com', 'blog'))->toBe('sso-blog.example.com');
 });
 
-test('only NetBird VPN, OpenBao, and SSO target non-local environments; the rest are local-only', function (): void {
+test('only OpenBao and SSO target non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
-            SharedClusterService::VPN,
             SharedClusterService::SECRETS,
             SharedClusterService::SSO,
         ]);

@@ -36,7 +36,6 @@ class CloudAppsInstallCommand extends Command
         'plex',
         'openbao',
         'zitadel',
-        'netbird',
     ];
 
     protected $signature = 'cloud:apps:install
@@ -80,11 +79,6 @@ class CloudAppsInstallCommand extends Command
         $result = ['success' => false, 'app' => $app, 'host' => null, 'error' => null];
 
         try {
-            $isDataApp = $this->isDataAppRequest($app);
-            in_array($app, self::APPS, true) || $isDataApp || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
-            if ($isDataApp && ! $this->hasDataAppSource($app)) {
-                throw new InvalidArgumentException("{$app} has no release to install: pass --release, --path or --inputs-file, or install it from LaraKube Cloud first.");
-            }
             $guestRaw = trim((string) ($this->option('guest') ?: ''));
             $guestToken = $guestRaw !== '' ? GuestSpace::validateToken($guestRaw) : null;
             if ($guestToken !== null) {
@@ -92,6 +86,11 @@ class CloudAppsInstallCommand extends Command
                     throw new InvalidArgumentException("{$app} cannot be installed in a guest namespace.");
                 }
                 $result['namespace'] = GuestSpace::namespace($guestToken);
+            }
+            $isDataApp = $this->isDataAppRequest($app);
+            in_array($app, self::APPS, true) || $isDataApp || throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
+            if ($isDataApp && ! $this->hasDataAppSource($app)) {
+                throw new InvalidArgumentException("{$app} has no release to install: pass --release, --path or --inputs-file, or install it from LaraKube Cloud first.");
             }
 
             if ($isDataApp) {

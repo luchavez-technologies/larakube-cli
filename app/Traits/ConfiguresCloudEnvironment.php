@@ -745,12 +745,12 @@ trait ConfiguresCloudEnvironment
         }
 
         $vpnKubectl = Kubectl::forContext($context)->prefix();
-        $vpnNamespace = $this->vpnNamespace();
+        $vpnNamespace = $this->vpnNamespace($vpnKubectl);
         if (! $this->isVpnInstalled($vpnKubectl, $vpnNamespace)) {
             return null;
         }
 
-        $host = $this->resolveVpnHostReadOnly($environment, $config);
+        $host = $this->resolveVpnHostReadOnly($environment, $config, $vpnKubectl);
         if (! $host) {
             return null;
         }

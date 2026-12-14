@@ -35,26 +35,6 @@ function bladeYamlDocuments(string $rendered): array
     );
 }
 
-test('vpn ingress manifest parses as valid YAML across isLocal/proxied branches', function (bool $isLocal, bool $proxied): void {
-    $rendered = view('k8s.netbird.shared', ['host' => 'vpn.example.com', 'isLocal' => $isLocal, 'noPlex' => false,
-        'plexNamespace' => 'larakube-plex',
-        'storeDb' => 'netbird',
-        'ssoDomain' => 'example.com'])->render();
-    $documents = bladeYamlDocuments($rendered);
-
-    expect($documents)->not->toBeEmpty();
-    foreach ($documents as $document) {
-        expect($document['kind'] ?? null)->not->toBeNull();
-    }
-
-    $ingress = collect($documents)->firstWhere('kind', 'Ingress');
-    expect($ingress)->not->toBeNull()
-        ->and($ingress['spec']['rules'][0]['host'] ?? null)->toBe('vpn.example.com');
-})->with([
-    'local' => [true, false],
-    'cloud, not proxied' => [false, false],
-]);
-
 test('sso oauth2-proxy ingress manifest parses as valid YAML across isLocal/proxied branches', function (bool $isLocal, bool $proxied): void {
     $rendered = view('k8s.zitadel.proxy', [
         'names' => App\Data\ToolInstance::forInstance(App\Enums\ClusterTool::ZITADEL, 'sso-example-com'),

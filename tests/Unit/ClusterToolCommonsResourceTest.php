@@ -3,8 +3,7 @@
 use App\Enums\ClusterTool;
 
 test('forCommonsResource resolves a tool from its Commons DB name', function (): void {
-    expect(ClusterTool::forCommonsResource('netbird'))->toBe(ClusterTool::NETBIRD)
-        ->and(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
+    expect(ClusterTool::forCommonsResource('zitadel'))->toBe(ClusterTool::ZITADEL);
 });
 
 test('forCommonsResource returns null for a genuine Application Tenant', function (): void {
@@ -15,7 +14,7 @@ test('forCommonsResource returns null for a genuine Application Tenant', functio
 test('resolveCommonsResource names the tool and the instance an instanced tenant belongs to', function (): void {
     $cases = [
         'zitadel_docs_example_com' => [ClusterTool::ZITADEL, 'docs-example-com'],
-        'netbird_vpn_luchtech_dev' => [ClusterTool::NETBIRD, 'vpn-luchtech-dev'],
+        'zitadel_sso_luchtech_dev' => [ClusterTool::ZITADEL, 'sso-luchtech-dev'],
     ];
 
     foreach ($cases as $name => [$tool, $instance]) {

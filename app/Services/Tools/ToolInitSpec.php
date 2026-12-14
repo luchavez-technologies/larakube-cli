@@ -47,23 +47,6 @@ final class ToolInitSpec
                 InitOption::context(),
                 InitOption::force(),
             ],
-            ClusterTool::NETBIRD => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for NetBird VPN (example.com → vpn.example.com; vpn.example.com used as-is)'),
-                InitOption::value('sso-domain', 'Email domain every SSO login is grouped under (defaults to the base domain of --domain)'),
-                InitOption::select(
-                    'db',
-                    'Choose storage backend for NetBird control plane',
-                    [
-                        'postgres' => 'PostgreSQL (Plex Commons)',
-                        'sqlite' => 'SQLite (Embedded, lightweight)',
-                    ],
-                    default: 'postgres',
-                    label: 'Database Engine',
-                ),
-                InitOption::flag('no-plex', 'Keep NetBird on its own SQLite file instead of Commons Postgres')->hiddenFromForm(),
-                InitOption::force(),
-            ],
             ClusterTool::OPENBAO => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for OpenBao (example.com → secrets.example.com; secrets.example.com used as-is)'),
@@ -117,7 +100,6 @@ final class ToolInitSpec
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
-            ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
             ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',

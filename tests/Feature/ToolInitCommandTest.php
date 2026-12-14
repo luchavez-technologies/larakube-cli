@@ -42,9 +42,9 @@ test('tool:init refuses to run without a tool, or with one it does not know', fu
 test('tool:init refuses an option the chosen tool does not take, and says what it does take', function (): void {
     toolInitFakes();
 
-    $this->artisan('tool:init local --tool=zitadel --db=sqlite --no-interaction')
+    $this->artisan('tool:init local --tool=zitadel --zone=example.com --no-interaction')
         ->assertExitCode(1)
-        ->expectsOutputToContain('has no --db option')
+        ->expectsOutputToContain('has no --zone option')
         ->expectsOutputToContain('--domain');
 
     Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'apply -f'));
@@ -119,15 +119,15 @@ test('instructions point at tool:init, never at an old name', function (): void 
 test('tool:add takes every tool\'s own init options, and refuses one a chosen tool lacks before installing anything', function (): void {
     $definition = Artisan::all()['tool:add']->getDefinition();
 
-    foreach (['sso-domain', 'no-plex', 'db', 'zone'] as $name) {
+    foreach (['no-plex', 'vpn-only', 'zone'] as $name) {
         expect($definition->hasOption($name))->toBeTrue("tool:add has no --{$name}");
     }
 
     toolInitFakes();
 
-    $this->artisan('tool:add local --tool=zitadel --sso-domain=example.com --force --no-interaction')
+    $this->artisan('tool:add local --tool=zitadel --zone=example.com --force --no-interaction')
         ->assertExitCode(1)
-        ->expectsOutputToContain('has no --sso-domain option');
+        ->expectsOutputToContain('has no --zone option');
 
     Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'apply -f'));
 });

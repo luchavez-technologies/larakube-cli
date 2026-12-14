@@ -111,7 +111,7 @@ test('secrets:status --json reports a wired static role and its rotation period'
     ]);
 
     Process::fake([
-        '*get deployment netbird*' => Process::result(output: 'netbird'),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*get deployment openbao*' => Process::result(output: 'openbao'),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
@@ -124,16 +124,16 @@ test('secrets:status --json reports a wired static role and its rotation period'
     Saloon::fake([
         // GET /v1/sys/seal-status
         MockResponse::make(['sealed' => false]),
-        // staticRoleRotationInfo('netbird') -> GET /v1/database/static-creds/netbird
-        MockResponse::make(['data' => ['username' => 'netbird', 'rotation_period' => 3600, 'last_vault_rotation' => '2026-11-01T00:00:00Z']]),
+        // staticRoleRotationInfo('zitadel') -> GET /v1/database/static-creds/zitadel
+        MockResponse::make(['data' => ['username' => 'zitadel', 'rotation_period' => 3600, 'last_vault_rotation' => '2026-11-01T00:00:00Z']]),
     ]);
 
     Artisan::call('secrets:status', ['--json' => true]);
     $output = json_decode(Artisan::output(), true);
 
     expect($output['staticRoles'])->toHaveCount(1)
-        ->and($output['staticRoles'][0]['role'])->toBe('netbird')
-        ->and($output['staticRoles'][0]['slug'])->toBe('netbird')
+        ->and($output['staticRoles'][0]['role'])->toBe('zitadel')
+        ->and($output['staticRoles'][0]['slug'])->toBe('zitadel')
         ->and($output['staticRoles'][0]['wired'])->toBeTrue()
         ->and($output['staticRoles'][0]['rotationPeriod'])->toBe('1h')
         ->and($output['staticRoles'][0]['lastRotatedAt'])->toBe('2026-11-01T00:00:00Z');
@@ -148,7 +148,7 @@ test('secrets:status formats a whole-week rotation period as days, not a wrapped
     ]);
 
     Process::fake([
-        '*get deployment netbird*' => Process::result(output: 'netbird'),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*get deployment openbao*' => Process::result(output: 'openbao'),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
@@ -160,7 +160,7 @@ test('secrets:status formats a whole-week rotation period as days, not a wrapped
 
     Saloon::fake([
         MockResponse::make(['sealed' => false]),
-        MockResponse::make(['data' => ['username' => 'netbird', 'rotation_period' => 604800]]),
+        MockResponse::make(['data' => ['username' => 'zitadel', 'rotation_period' => 604800]]),
     ]);
 
     Artisan::call('secrets:status', ['--json' => true]);
@@ -175,7 +175,7 @@ test('secrets:status reports an unwired tool after a confirmed 404 on both role 
     ]);
 
     Process::fake([
-        '*get deployment netbird*' => Process::result(output: 'netbird'),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*get deployment openbao*' => Process::result(output: 'openbao'),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
@@ -187,9 +187,9 @@ test('secrets:status reports an unwired tool after a confirmed 404 on both role 
 
     Saloon::fake([
         MockResponse::make(['sealed' => false]),
-        // staticRoleRotationInfo('netbird') -> 404, confirmed not wired
+        // staticRoleRotationInfo('zitadel') -> 404, confirmed not wired
         MockResponse::make([], 404),
-        // falls back to 'tenant-netbird' -> also 404
+        // falls back to 'tenant-zitadel' -> also 404
         MockResponse::make([], 404),
     ]);
 
@@ -197,7 +197,7 @@ test('secrets:status reports an unwired tool after a confirmed 404 on both role 
     $output = json_decode(Artisan::output(), true);
 
     expect($output['staticRoles'])->toHaveCount(1)
-        ->and($output['staticRoles'][0]['role'])->toBe('tenant-netbird')
+        ->and($output['staticRoles'][0]['role'])->toBe('tenant-zitadel')
         ->and($output['staticRoles'][0]['wired'])->toBeFalse()
         ->and($output['staticRoles'][0]['rotationPeriod'])->toBeNull();
 });

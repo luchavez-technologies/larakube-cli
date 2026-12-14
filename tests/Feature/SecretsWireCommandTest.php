@@ -36,7 +36,7 @@ test('secrets:wire fails when OpenBao is not deployed', function (): void {
         '*' => Process::result(),
     ]);
 
-    $this->artisan('secrets:wire local --tool=netbird --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('OpenBao is not deployed.');
 });
@@ -53,7 +53,7 @@ test('secrets:wire fails when the database engine is not mounted', function (): 
         MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=netbird --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('database secrets engine is not mounted');
 });
@@ -73,23 +73,23 @@ test('secrets:wire fails when Vault Kubernetes auth is not configured', function
         MockResponse::make(['data' => ['token/' => ['type' => 'token']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=netbird --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('Vault Kubernetes auth is not configured');
 });
 
-test('secrets:wire --tool=netbird registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
+test('secrets:wire --tool=zitadel registers a static role, wires the ExternalSecret, waits for sync, and restarts the deployment', function (): void {
     // fakeSyncedExternalSecret()'s patterns must come BEFORE the catch-all
     // '*' below — Process::fake() matches in array declaration order, and a
     // '*' listed first would swallow the more specific refreshTime/status/
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret netbird-store*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment netbird*' => Process::result(output: 'netbird-vpn-kube'),
+        '*get secret zitadel-secrets-sso-kube*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel-sso-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'netbird', 'instance' => 'vpn-kube', 'host' => 'vpn.kube'],
+            ['tool' => 'zitadel', 'instance' => 'sso-kube', 'host' => 'sso.kube'],
         ]))),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
@@ -102,27 +102,27 @@ test('secrets:wire --tool=netbird registers a static role, wires the ExternalSec
         MockResponse::make(['data' => ['database/' => ['type' => 'database']]]),
         // kubernetesAuthEnabled()
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
-        // registerStaticRole() -> POST /v1/database/static-roles/netbird_vpn_kube
+        // registerStaticRole() -> POST /v1/database/static-roles/zitadel_sso_kube
         MockResponse::make([]),
-        // rotateStaticRole() -> POST /v1/database/rotate-role/netbird_vpn_kube
+        // rotateStaticRole() -> POST /v1/database/rotate-role/zitadel_sso_kube
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=netbird --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("NetBird (Zero-Trust VPN)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/netbird_vpn_kube')
-        && ($request->body()->get('username') ?? null) === 'netbird_vpn_kube'
+        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel_sso_kube')
+        && ($request->body()->get('username') ?? null) === 'zitadel_sso_kube'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/netbird_vpn_kube'));
+        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel_sso_kube'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret netbird-store-vpn-kube-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/netbird-vpn-kube'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret zitadel-secrets-sso-kube-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel-sso-kube'));
 });
 
 test('waitForExternalSecretSynced requires status=True, reason=SecretSynced, AND a fresh refreshTime', function (): void {
@@ -168,7 +168,7 @@ test('secrets:wire rejects a tool that is not installed', function (): void {
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment netbird*' => Process::result(output: '', exitCode: 1),
+        '*get deployment zitadel*' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -178,7 +178,7 @@ test('secrets:wire rejects a tool that is not installed', function (): void {
         MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=netbird --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
         ->expectsOutputToContain('is not installed');
 });
@@ -190,11 +190,11 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
     // reason patterns before they ever get a chance to match.
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret netbird-store*' => Process::result(output: base64_encode('db-pw')),
-        '*get deployment netbird*' => Process::result(output: 'netbird-vpn-kube'),
+        '*get secret zitadel-secrets-sso-kube*' => Process::result(output: base64_encode('db-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel-sso-kube'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             openBaoRegistryRow(),
-            ['tool' => 'netbird', 'instance' => 'vpn-kube', 'host' => 'vpn.kube'],
+            ['tool' => 'zitadel', 'instance' => 'sso-kube', 'host' => 'sso.kube'],
         ]))),
         '*get deployment *' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
@@ -212,10 +212,10 @@ test('secrets:wire --all wires every installed DB-rotatable tool and skips unins
 
     $this->artisan('secrets:wire local --all --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("NetBird (Zero-Trust VPN)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/netbird-vpn-kube'));
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel-sso-kube'));
+    Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/openbao'));
 });
 
 test('secrets:wire rejects Drive (oCIS has no Commons database password to rotate)', function (): void {
@@ -244,7 +244,7 @@ test('secrets:wire requires --tool or --all when it cannot prompt', function ():
     openBaoRegistered();
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get deployment netbird*' => Process::result(output: 'netbird'),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*get deployment *' => Process::result(output: '', exitCode: 1),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
@@ -258,12 +258,14 @@ test('secrets:wire requires --tool or --all when it cannot prompt', function ():
     $this->artisan('secrets:wire local --no-interaction')->run();
 })->throws(MissingFlagException::class, 'Missing required --tool');
 
-test('secrets:wire --tool=netbird registers a static role for netbird and restarts netbird deployment', function (): void {
-    openBaoRegistered();
+test('secrets:wire --tool=zitadel registers a static role for zitadel and restarts zitadel deployment', function (): void {
+    Tests\Support\FakeToolRegistry::install([
+        ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+    ]);
     Process::fake(array_merge(fakeSyncedExternalSecret(), [
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret netbird*' => Process::result(output: base64_encode('store-pw')),
-        '*get deployment netbird*' => Process::result(output: 'netbird'),
+        '*get secret sso-secrets*' => Process::result(output: base64_encode('store-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*port-forward*' => Process::result(output: ''),
         '*apply -f *' => Process::result(output: 'applied'),
         '*rollout restart*' => Process::result(output: 'restarted'),
@@ -277,29 +279,31 @@ test('secrets:wire --tool=netbird registers a static role for netbird and restar
         MockResponse::make([]),
     ]);
 
-    $this->artisan('secrets:wire local --tool=netbird --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(0)
-        ->expectsOutputToContain("NetBird (Zero-Trust VPN)'s DB password is now rotated by OpenBao every 168h");
+        ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/netbird')
-        && ($request->body()->get('username') ?? null) === 'netbird'
+        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel')
+        && ($request->body()->get('username') ?? null) === 'zitadel'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
     Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/netbird'));
+        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret netbird-store-db'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/netbird'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret sso-secrets-db'));
+    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel'));
 });
 
-test('secrets:wire --tool=netbird does not restart the deployment when the forced rotation fails', function (): void {
-    openBaoRegistered();
+test('secrets:wire --tool=zitadel does not restart the deployment when the forced rotation fails', function (): void {
+    Tests\Support\FakeToolRegistry::install([
+        ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+    ]);
     Process::fake([
         '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
-        '*get secret netbird*' => Process::result(output: base64_encode('store-pw')),
-        '*get deployment netbird*' => Process::result(output: 'netbird'),
+        '*get secret sso-secrets*' => Process::result(output: base64_encode('store-pw')),
+        '*get deployment zitadel*' => Process::result(output: 'zitadel'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
@@ -313,17 +317,17 @@ test('secrets:wire --tool=netbird does not restart the deployment when the force
         MockResponse::make([], 500),
     ]);
 
-    $this->artisan('secrets:wire local --tool=netbird --force')
+    $this->artisan('secrets:wire local --tool=zitadel --force')
         ->assertExitCode(1)
-        ->expectsOutputToContain("Could not confirm NetBird (Zero-Trust VPN)'s static role password with OpenBao.");
+        ->expectsOutputToContain("Could not confirm Zitadel (Identity Provider & SSO)'s static role password with OpenBao.");
 
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'apply -f'));
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart'));
 });
 
-test('secrets:wire supports zitadel and netbird tools', function (): void {
+test('secrets:wire supports zitadel', function (): void {
     openBaoRegistered();
-    foreach (['zitadel' => 'sso-secrets', 'netbird' => 'netbird-store'] as $toolSlug => $secretName) {
+    foreach (['zitadel' => 'sso-secrets'] as $toolSlug => $secretName) {
         expect(App\Enums\ClusterTool::from($toolSlug)->dbSecretRef())->not->toBeNull();
     }
 });

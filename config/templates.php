@@ -25,7 +25,6 @@ return [
         'external-dns',
         'plex',
         'zitadel',
-        'netbird',
     ],
 
 ];

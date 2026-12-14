@@ -28,7 +28,6 @@ use App\Services\Tools\ToolInitSpec;
 use App\Vendors\DnsTool;
 use App\Vendors\SecretTool;
 use App\Vendors\SsoTool;
-use App\Vendors\VpnTool;
 use LogicException;
 
 enum ClusterTool: string implements HasWorkloadComponents
@@ -62,7 +61,6 @@ enum ClusterTool: string implements HasWorkloadComponents
             self::OPENBAO => new SecretTool,
             self::ZITADEL => new SsoTool,
             self::EXTERNAL_DNS => new DnsTool,
-            self::NETBIRD => new VpnTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
         };
     }
@@ -71,7 +69,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
-            self::NETBIRD => 'NetBird (Zero-Trust VPN)',
             self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
             self::EXTERNAL_DNS => 'ExternalDNS (Cloudflare Sync)',
         };
@@ -90,7 +87,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => '🔒',
-            self::NETBIRD => '🔑',
             self::ZITADEL => '🪪',
             self::EXTERNAL_DNS => '🌐',
         };
@@ -106,7 +102,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => 'OpenBao',
-            self::NETBIRD => 'NetBird',
             self::ZITADEL => 'Zitadel',
             self::EXTERNAL_DNS => 'ExternalDNS',
         };
@@ -141,7 +136,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => SharedClusterService::SECRETS,
-            self::NETBIRD => SharedClusterService::VPN,
             self::ZITADEL => SharedClusterService::SSO,
             self::EXTERNAL_DNS => null,
         };
@@ -164,7 +158,6 @@ enum ClusterTool: string implements HasWorkloadComponents
         return match ($this) {
             self::OPENBAO => 'larakube-secrets',
             self::ZITADEL => 'larakube-sso',
-            self::NETBIRD => 'larakube-vpn',
             default => 'larakube-shared',
         };
     }
@@ -446,8 +439,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsNoPlex(): bool
     {
         return match ($this) {
-            self::ZITADEL,
-            self::NETBIRD => true,
+            self::ZITADEL => true,
             default => false,
         };
     }
@@ -500,7 +492,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => 'secrets',
-            self::NETBIRD => 'vpn',
             self::ZITADEL => 'sso',
             self::EXTERNAL_DNS => 'dns',
         };
@@ -526,7 +517,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::OPENBAO => 'Secrets Vault & Encryption',
-            self::NETBIRD => 'Zero-Trust VPN Mesh',
             self::ZITADEL => 'Identity Provider & SSO',
             self::EXTERNAL_DNS => 'Automated DNS Sync',
             default => $this->getLabel(),
@@ -541,10 +531,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function stack(): array
     {
-        return match ($this->canonicalTool()) {
-            self::NETBIRD => ['Management', 'Signal', 'Relay', 'Dashboard', 'Client'],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -556,7 +543,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
-            self::NETBIRD => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
             self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             self::EXTERNAL_DNS => [ToolCategory::DEVOPS],
             default => [ToolCategory::PRODUCTIVITY],
@@ -595,13 +581,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => [],
                 'auth' => [],
                 'mail' => ['smtp'],
-            ],
-            self::NETBIRD => [
-                'databases' => ['sqlite', 'postgresql'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => ['oidc'],
-                'mail' => [],
             ],
             self::EXTERNAL_DNS => [
                 'databases' => [],
@@ -799,9 +778,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'openbao-operator' => 'Read-only on production secrets and static database roles',
                 'openbao-auditor' => 'Read-only on audit logs and secret metadata (no values)',
             ],
-            // VPN grants private NETWORK access (reach cluster-internal-only
-            // services), not just a web login, so it is always gated.
-            self::NETBIRD => ['vpn-user' => 'Can join the VPN via SSO'],
             default => [],
         };
     }
@@ -904,7 +880,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::ZITADEL, self::OPENBAO,
-            self::NETBIRD,
             self::EXTERNAL_DNS => false,
             default => true,
         };
@@ -1015,12 +990,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function oidcPostLogoutRedirectUris(string $toolHost): array
     {
-        return match ($this) {
-            // Fixed NetBird dashboard-frontend path (IdentityProviderModal.tsx),
-            // not derived from redirect_path.
-            self::NETBIRD => ["https://{$toolHost}/oauth2/logout/callback"],
-            default => [],
-        };
+        return [];
     }
 
     /**
@@ -1203,7 +1173,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::NETBIRD,
             self::OPENBAO, self::ZITADEL,
             // ExternalDNS is keyed by a zone group, not a host: `external-dns-{group}` already is
             // {component}-{instance}, so listing it changes no name.
@@ -1427,7 +1396,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
     // Canonical Individual Tool Cases
     case OPENBAO = 'openbao';
-    case NETBIRD = 'netbird';
     case ZITADEL = 'zitadel';
     case EXTERNAL_DNS = 'external-dns';
 }

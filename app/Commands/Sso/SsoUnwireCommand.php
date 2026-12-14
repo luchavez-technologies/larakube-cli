@@ -146,7 +146,14 @@ class SsoUnwireCommand extends Command
 
         $cluster = Kubectl::fromPrefix($kubectl);
         $cluster->delete(new ResourceRef('Secret', $appSecret, $ssoNs));
-        app(AppLifecycleManager::class)->unwire($cluster, $spec, $app->instance(), $app->namespace(), 'oidc');
+        if (array_key_exists('vpn', $spec->provides)) {
+            $cluster->delete(new ResourceRef('Secret', $spec->tokenName('oidc', $app->instance()), $app->namespace()));
+            if ($app->host() !== null) {
+                $this->unwireNetbirdOidc($kubectl, $app->namespace(), $app->host());
+            }
+        } else {
+            app(AppLifecycleManager::class)->unwire($cluster, $spec, $app->instance(), $app->namespace(), 'oidc');
+        }
         $this->laraKubeInfo("✅ {$app->label()} no longer signs in through Zitadel.");
 
         return 0;
@@ -203,15 +210,6 @@ class SsoUnwireCommand extends Command
 
         if ($tool === ClusterTool::OPENBAO) {
             $this->unwireOpenBaoOidc($kubectl, $schema['namespace']);
-            $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
-
-            return 0;
-        }
-
-        if ($tool === ClusterTool::NETBIRD) {
-            if ($toolHost !== null) {
-                $this->unwireNetbirdOidc($kubectl, $schema['namespace'], $toolHost);
-            }
             $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
 
             return 0;

@@ -7,7 +7,6 @@ use App\Apps\InstalledDataApps;
 use App\Apps\OidcDiscovery;
 use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
-use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
 use App\Enums\SecretsBackend;
@@ -244,16 +243,20 @@ class SsoWireCommand extends Command
             $this->laraKubeInfo("Reusing {$app->label()}'s existing Zitadel OIDC client (run `sso:unwire` then re-wire to rotate it).");
         }
 
-        $ok = $this->withSpin("Wiring {$app->label()}'s login to Zitadel...", fn () => (bool) app(AppLifecycleManager::class)->wireOidc(
-            Kubectl::fromPrefix($kubectl),
-            $spec,
-            $instance,
-            $app->namespace(),
-            $host,
-            'zitadel',
-            ['client_id' => $clientId, 'client_secret' => $clientSecret, 'sso_host' => $ssoHost],
-            ssoOnly: (bool) $this->option('sso-only'),
-        ));
+        if (array_key_exists('vpn', $spec->provides)) {
+            $ok = $this->wireNetbirdOidc($kubectl, $app->namespace(), $host, $ssoHost, $clientId, $clientSecret);
+        } else {
+            $ok = $this->withSpin("Wiring {$app->label()}'s login to Zitadel...", fn () => (bool) app(AppLifecycleManager::class)->wireOidc(
+                Kubectl::fromPrefix($kubectl),
+                $spec,
+                $instance,
+                $app->namespace(),
+                $host,
+                'zitadel',
+                ['client_id' => $clientId, 'client_secret' => $clientSecret, 'sso_host' => $ssoHost],
+                ssoOnly: (bool) $this->option('sso-only'),
+            ));
+        }
         if (! $ok) {
             return 1;
         }
@@ -426,11 +429,8 @@ class SsoWireCommand extends Command
         ];
 
         // OpenBao is configured via its CLI inside the pod (bao auth enable oidc).
-        // NetBird is configured via its own REST API (/api/identity-providers).
         if ($tool === ClusterTool::OPENBAO) {
             $ok = $this->wireOpenBaoOidc($kubectl, $schema['namespace'], $ssoHost, $toolHost, $clientId, $clientSecret, $env);
-        } elseif ($tool === ClusterTool::NETBIRD) {
-            $ok = $this->wireNetbirdOidc($kubectl, $schema['namespace'], $toolHost, $ssoHost, $clientId, $clientSecret);
         } else {
             $ok = $this->applyToolEnv($kubectl, $schema, $logical);
         }
@@ -1283,8 +1283,7 @@ class SsoWireCommand extends Command
             // IdP with its own static `netbird-dashboard` OIDC client, and Dex
             // federates to the Zitadel client registered above. Pointing the
             // dashboard straight at Zitadel is the retired standalone topology.
-            $vpnInstance = $this->vpnInstance($kubectl);
-            $vpnLabels = $vpnInstance !== '' ? ToolInstance::forInstance(ClusterTool::NETBIRD, $vpnInstance)->labels() : [];
+            $vpnLabels = $this->vpnLabels($kubectl);
             Kubectl::fromPrefix($kubectl)->putSecret(
                 $ns,
                 $this->vpnSecret($kubectl, SecretKind::OIDC),

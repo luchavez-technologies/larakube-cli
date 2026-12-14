@@ -43,7 +43,7 @@ test('cloud:access:bootstrap creates read-only access, optional Tier 3 installer
         ])),
         '*get deployments,statefulsets*' => Process::result(output: json_encode([
             'items' => [
-                ['metadata' => ['namespace' => 'larakube-vpn', 'name' => 'netbird-vpn', 'labels' => ['app.kubernetes.io/component' => 'netbird']]],
+                ['metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel', 'labels' => ['app.kubernetes.io/component' => 'zitadel']]],
                 ['metadata' => ['namespace' => 'larakube-secrets', 'name' => 'openbao', 'labels' => []]],
                 ['metadata' => ['namespace' => 'larakube-plex', 'name' => 'postgres', 'labels' => []]],
             ],
@@ -51,8 +51,8 @@ test('cloud:access:bootstrap creates read-only access, optional Tier 3 installer
         '*get ingresses*' => Process::result(output: json_encode([
             'items' => [
                 [
-                    'metadata' => ['namespace' => 'larakube-vpn', 'name' => 'netbird-vpn', 'labels' => ['app.kubernetes.io/component' => 'netbird']],
-                    'spec' => ['rules' => [['host' => 'vpn.example.com']]],
+                    'metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel', 'labels' => ['app.kubernetes.io/component' => 'zitadel']],
+                    'spec' => ['rules' => [['host' => 'sso.example.com']]],
                 ],
                 [
                     'metadata' => ['namespace' => 'larakube-secrets', 'name' => 'openbao', 'labels' => []],
@@ -98,7 +98,7 @@ test('cloud:access:bootstrap creates read-only access, optional Tier 3 installer
         ->and($result['installerAccess']['kubeconfig'])->toContain('installer-sa-jwt')
         ->and($result['cluster']['api_host'])->toBe('abc123.k8s.ondigitalocean.com')
         ->and($result['cluster']['ip'])->toBe('198.51.100.42')
-        ->and($result['installed_apps'])->toContain(['app' => 'netbird', 'host' => 'vpn.example.com'])
+        ->and($result['installed_apps'])->toContain(['app' => 'zitadel', 'host' => 'sso.example.com'])
         ->and($result['installed_apps'])->toContain(['app' => 'openbao', 'host' => 'secrets.example.com'])
         ->and($result['installed_apps'])->toContain(['app' => 'plex', 'host' => null]);
 });

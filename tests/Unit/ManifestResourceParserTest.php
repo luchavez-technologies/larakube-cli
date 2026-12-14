@@ -3,9 +3,9 @@
 use App\Data\WorkloadResourceProfile;
 use App\Services\K8s\ManifestResourceParser;
 
-function netbirdRenderedManifest(): string
+function openbaoRenderedManifest(): string
 {
-    return implode("\n---\n", (new App\Services\K8s\ToolFootprint)->renderManifests(App\Enums\ClusterTool::NETBIRD));
+    return implode("\n---\n", (new App\Services\K8s\ToolFootprint)->renderManifests(App\Enums\ClusterTool::OPENBAO));
 }
 
 /** @return list<WorkloadResourceProfile> */
@@ -44,8 +44,8 @@ test('memory quantity parsing handles binary and decimal suffixes, distinct from
         ->and(ManifestResourceParser::memoryQuantityToBytes('garbage'))->toBeNull();
 });
 
-test('netbird stack parses declared resources across both Deployment and DaemonSet components', function (): void {
-    $profiles = parseManifest(netbirdRenderedManifest());
+test('openbao stack parses declared resources across Deployment components', function (): void {
+    $profiles = parseManifest(openbaoRenderedManifest());
 
     $byContainer = [];
     foreach ($profiles as $profile) {
@@ -54,17 +54,13 @@ test('netbird stack parses declared resources across both Deployment and DaemonS
         }
     }
 
-    foreach (['management', 'dashboard', 'signal', 'relay', 'client'] as $name) {
-        expect($byContainer)->toHaveKey($name);
-        [, $container] = $byContainer[$name];
-        expect($container->declared)->toBeTrue()
-            ->and($container->requestsCpuMillicores)->not->toBeNull()
-            ->and($container->requestsMemoryBytes)->not->toBeNull();
-    }
-
-    [$clientWorkload] = $byContainer['client'];
-    expect($clientWorkload->kind)->toBe('Deployment')
-        ->and($clientWorkload->replicas)->toBe(1);
+    expect($byContainer)->toHaveKey('openbao');
+    [$workload, $container] = $byContainer['openbao'];
+    expect($container->declared)->toBeTrue()
+        ->and($container->requestsCpuMillicores)->not->toBeNull()
+        ->and($container->requestsMemoryBytes)->not->toBeNull()
+        ->and($workload->kind)->toBe('Deployment')
+        ->and($workload->replicas)->toBe(1);
 });
 
 test('DaemonSet workloads default to 1 replica per live node for capacity calculation', function (): void {

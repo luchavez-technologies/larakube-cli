@@ -291,17 +291,6 @@ test('a gateway that kept its identity across a pod restart is found by hostname
     Saloon::assertSent(SaveNameserverGroupRequest::class);
 });
 
-test('the client PVC is mounted where NetBird actually keeps peer identity', function (): void {
-    // /etc/netbird was empty on a live pod: the PVC persisted nothing, so every
-    // restart registered a NEW peer with a NEW overlay address and orphaned the
-    // old one. Identity lives in /var/lib/netbird (default.json + state.json).
-    $manifest = view('k8s.netbird.client', ['instance' => 'vpn-example-com', 'isLocal' => false])->render();
-
-    expect($manifest)
-        ->toContain('mountPath: /var/lib/netbird')
-        ->not->toContain('mountPath: /etc/netbird');
-});
-
 test('reconcile waits for a connected gateway rather than writing a dead address', function (): void {
     // Registration lands a few seconds after the pod is Running. Reading peers
     // immediately can see only the previous, disconnected gateway.

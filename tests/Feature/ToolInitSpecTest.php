@@ -113,19 +113,6 @@ test('an option builds the signature fragment the init commands use', function (
         ->and(InitOption::list('alias', 'More')->signature())->toBe('{--alias=* : More}');
 });
 
-test('sqlite-capable tools expose a db select in fields() and hide duplicate no-plex from forms', function (string $toolName): void {
-    $tool = ClusterTool::from($toolName);
-    $fields = collect(ToolInitSpec::fields($tool))->keyBy('key');
-
-    expect($fields->has('db'))->toBeTrue()
-        ->and($fields->get('db')['type'])->toBe('select')
-        ->and(array_column($fields->get('db')['options'] ?? [], 'value'))->toBe(['postgres', 'sqlite'])
-        ->and($fields->has('noPlex'))->toBeFalse();
-
-    $specOptions = collect(ToolInitSpec::for($tool))->keyBy('name');
-    expect($specOptions->get('no-plex')?->hiddenFromForm)->toBeTrue();
-})->with(['netbird']);
-
 test('ram-saving flags carry savesMemoryMb estimates for capacity checks', function (): void {
     $field = InitOption::flag('no-logs', 'Skip logs')->savesMemoryMb(300)->field();
 

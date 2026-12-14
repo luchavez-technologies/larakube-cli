@@ -11,7 +11,6 @@ test('whiteLabel() returns null for all remaining built-in tools', function (): 
 test('whiteLabel() returns null for unsupported tools like DNS, NetBird, OpenBao', function (): void {
     $unsupportedTools = [
         ClusterTool::EXTERNAL_DNS,
-        ClusterTool::NETBIRD,
         ClusterTool::OPENBAO,
     ];
 
