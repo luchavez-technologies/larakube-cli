@@ -67,12 +67,22 @@ trait InteractsWithSso
         return $names !== null && Kubectl::fromPrefix($kubectl)->hasDeployment($ns, $names->deployment());
     }
 
-    /** Read a key from Zitadel's credentials Secret. */
+    /** Read a key from Zitadel's credentials Secret (legacy `*-secrets` or data-app `*-credentials`). */
     protected function readSsoSecret(string $kubectl, string $ns, string $key): ?string
     {
         $names = $this->ssoNames($kubectl);
+        if ($names === null) {
+            return null;
+        }
 
-        return $names === null ? null : $this->readClusterSecretKey($kubectl, $ns, $names->secret(), $key);
+        $value = $this->readClusterSecretKey($kubectl, $ns, $names->secret(), $key);
+        if ($value !== null) {
+            return $value;
+        }
+
+        $dataSecret = $names->instance === '' ? 'zitadel-credentials' : "zitadel-credentials-{$names->instance}";
+
+        return $this->readClusterSecretKey($kubectl, $ns, $dataSecret, $key);
     }
 
     /**

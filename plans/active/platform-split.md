@@ -13,9 +13,13 @@
   - `cloud/database/data/apps/external-dns/` ships `registry.k8s.io/external-dns/external-dns:v0.24.0` with pinned digest, `ClusterRole` + `ClusterRoleBinding` platform `exceptions:`, multi-provider patches (`cloudflare`, `aws`, `google`), and `--regex-domain-filter`.
   - CLI replaces `ClusterTool::EXTERNAL_DNS`, `DnsTool`, `ExternalDns*Command`, and `resources/views/k8s/external-dns/` with operational `dns:init`, `dns:list`, and `dns:remove` commands delegating deployment/removal to `AppLifecycleManager` while keeping zone discovery, conflict checks, TXT owner ID, and provider credential Secret management.
   - Follow-up: update `ServerController`, `ClusterStatus`, and `ConnectDomainTool` in `desktop/` to call `dns:init` / `dns:list` / `dns:remove` instead of `tool:init --tool=external-dns` / `external-dns:list` / `external-dns:remove`.
-- [ ] **Milestone 2: Zitadel (`zitadel`, `provides: oidc_provider`)**
-  - Package Zitadel with `requires.postgres.createdb` engine support, Zitadel complexity-compliant password generation, and `pat-reader` capture bridged into operational `sso:*` commands.
-- [ ] **Milestone 3: OpenBao (`openbao`, `provides: secrets_backend`)**
-  - Package OpenBao + External Secrets Operator CRDs (server-side apply support in `AppLifecycleManager`), keeping `bao operator init`, unseal, and ESO wiring as operational `secrets:*` engine commands.
+- [~] **Milestone 2: Zitadel (`zitadel`, `provides: oidc_provider`)**
+  - `cloud/database/data/apps/zitadel/` ships `ghcr.io/zitadel/zitadel:v4.21.0` + `pat-reader` as a critical `oidc_provider` data package.
+  - CLI engine supports `requires.postgres.createdb` (`DatabaseHandler`), `complex: true` passwords (`AppSecretGenerator`), `pat-reader` PAT capture (`AppLifecycleManager`), and `InteractsWithSso::readSsoSecret()` fallback (`*-credentials`).
+  - Remaining: retire `ClusterTool::ZITADEL` together with Milestone 3/4 `ClusterTool` removal.
+- [~] **Milestone 3: OpenBao (`openbao`, `provides: secrets_backend`)**
+  - `cloud/database/data/apps/openbao/` ships `openbao/openbao:2.6.1` with `ClusterRoleBinding` (`system:auth-delegator`) exception approval.
+  - CLI engine supports server-side apply for platform/large packages + `bootstrapOpenBao()` (`bao operator init` + unseal) in `AppLifecycleManager` and `resolveSecretsSecretName()` fallback in `InteractsWithSecrets`.
+  - Remaining: ESO packaging + retiring `ClusterTool` enum together with Milestone 4 (Plex Commons).
 - [ ] **Milestone 4: Plex Commons (`provides: database/redis/s3`)**
   - Package Postgres/MariaDB/Valkey/SeaweedFS Commons components and retire `CloudAppsInstallCommand::APPS`.
