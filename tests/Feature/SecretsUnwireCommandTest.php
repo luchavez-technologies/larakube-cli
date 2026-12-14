@@ -58,9 +58,9 @@ test('secrets:unwire errors when OpenBao is not deployed', function (): void {
         ->expectsOutputToContain('OpenBao is not deployed on this cluster');
 });
 
-test('secrets:unwire supports unwiring stalwart and matrix tools', function (): void {
+test('secrets:unwire supports unwiring stalwart and netbird tools', function (): void {
     openBaoRegistered();
-    foreach (['stalwart' => 'stalwart-store', 'matrix' => 'synapse-secrets'] as $toolSlug => $secretName) {
+    foreach (['stalwart' => 'stalwart-store', 'netbird' => 'netbird-store'] as $toolSlug => $secretName) {
         fakeOpenBaoUnwireHttp();
         Process::fake([
             '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('root-token')),

@@ -85,22 +85,22 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
         nodeMemory: '2Gi',
         nodeUsedMemory: '1700Mi',
         pods: [
-            fakePod('larakube-shared', 'matrix-jobs', '500m', '1400Mi', [
-                Labels::TOOL => 'matrix',
+            fakePod('larakube-shared', 'stalwart-jobs', '500m', '1400Mi', [
+                Labels::TOOL => 'stalwart',
                 Labels::INSTANCE => 'jobs-example-com',
             ]),
         ],
         podMetrics: [
-            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'matrix-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
+            ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'stalwart-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
     $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::NETBIRD);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
-        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('matrix');
+        ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('stalwart');
 
-    // 4. never_fits: Matrix on a 256Mi node.
-    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '256Mi', nodeUsedMemory: '100Mi'));
-    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::MATRIX);
+    // 4. never_fits: Stalwart on a 128Mi node.
+    Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '128Mi', nodeUsedMemory: '50Mi'));
+    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::STALWART);
     expect($neverFits['verdict'])->toBe('never_fits');
 });
 
@@ -108,22 +108,22 @@ test('re-applying an app counts only what it adds on top of what already runs', 
     $deployment = [
         'apiVersion' => 'apps/v1',
         'kind' => 'Deployment',
-        'metadata' => ['name' => 'synapse-monitor-example-com', 'namespace' => 'larakube-shared'],
+        'metadata' => ['name' => 'stalwart-monitor-example-com', 'namespace' => 'larakube-shared'],
         'spec' => ['replicas' => 1, 'template' => ['spec' => ['containers' => [[
-            'name' => 'synapse',
+            'name' => 'stalwart',
             'resources' => ['requests' => ['cpu' => '200m', 'memory' => '900Mi']],
         ]]]]],
     ];
 
     // A 1Gi node already busy with that very Deployment.
     Process::fake([
-        '*get deployment synapse-monitor-example-com -n larakube-shared*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
+        '*get deployment stalwart-monitor-example-com -n larakube-shared*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
         ...capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '950Mi', pods: [
-            fakePod('larakube-shared', 'synapse-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'matrix']),
+            fakePod('larakube-shared', 'stalwart-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'stalwart']),
         ]),
     ]);
 
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::MATRIX, renderedManifest: json_encode($deployment));
+    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::STALWART, renderedManifest: json_encode($deployment));
 
     expect($assessment['verdict'])->toBe($verdict);
 })->with([

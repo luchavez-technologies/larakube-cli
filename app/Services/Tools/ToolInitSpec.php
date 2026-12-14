@@ -47,18 +47,6 @@ final class ToolInitSpec
                 InitOption::context(),
                 InitOption::force(),
             ],
-            ClusterTool::MATRIX => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Matrix (example.com → prefix.example.com)'),
-                InitOption::value('app-name', 'Custom branding name for the Element Web UI (defaults to Matrix)'),
-                InitOption::value('logo-url', 'Custom logo URL for the Element Web UI'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons and bundle dedicated storage'),
-                InitOption::vpnOnly(),
-                InitOption::flag('no-host-port', 'Skip hostPort on Coturn — use on managed K8s with a real LoadBalancer'),
-                InitOption::value('media-retention', 'Keep media local for this long after last access; older files live only in S3 (s, h, d, m, y)', default: '30d'),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             ClusterTool::NETBIRD => [
                 InitOption::context(),
                 InitOption::domain('Base domain OR full host for NetBird VPN (example.com → vpn.example.com; vpn.example.com used as-is)'),
@@ -140,7 +128,6 @@ final class ToolInitSpec
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::EXTERNAL_DNS => 'Deploy an ExternalDNS instance for one or more Cloudflare zones sharing a token',
-            ClusterTool::MATRIX => 'Deploy the Matrix / Synapse chat stack into larakube-shared',
             ClusterTool::NETBIRD => 'Deploy the cluster-wide NetBird VPN stack into larakube-vpn',
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
             ClusterTool::STALWART => 'Deploy the Stalwart mail server (SMTP/IMAP/JMAP) into larakube-shared',

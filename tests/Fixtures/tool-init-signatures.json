@@ -45,48 +45,6 @@
    "kind": "list"
   }
  },
- "matrix:init": {
-  "app-name": {
-   "default": null,
-   "kind": "value"
-  },
-  "context": {
-   "default": null,
-   "kind": "value"
-  },
-  "domain": {
-   "default": null,
-   "kind": "value"
-  },
-  "force": {
-   "default": false,
-   "kind": "flag"
-  },
-  "logo-url": {
-   "default": null,
-   "kind": "value"
-  },
-  "media-retention": {
-   "default": "30d",
-   "kind": "value"
-  },
-  "no-host-port": {
-   "default": false,
-   "kind": "flag"
-  },
-  "no-plex": {
-   "default": false,
-   "kind": "flag"
-  },
-  "proxied": {
-   "default": false,
-   "kind": "flag"
-  },
-  "vpn-only": {
-   "default": false,
-   "kind": "flag"
-  }
- },
  "netbird:init": {
   "context": {
    "default": null,

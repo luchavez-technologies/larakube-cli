@@ -81,11 +81,11 @@ test('the given kubeconfig is merged into the default one, never replacing other
 test('an app install confirms Commons restarts, since the Install click in LaraKube Cloud is the confirmation', function (): void {
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
-    $command->setInput(new ArrayInput(['app' => 'matrix'], $command->getDefinition()));
+    $command->setInput(new ArrayInput(['app' => 'zitadel'], $command->getDefinition()));
 
-    $arguments = (fn (): array => $this->initArguments('matrix', 'larakube-cloud-installer'))->call($command);
+    $arguments = (fn (): array => $this->initArguments('zitadel', 'larakube-cloud-installer'))->call($command);
 
-    expect($arguments)->toMatchArray(['--tool' => 'matrix', '--confirm-commons-restart' => true, '--no-interaction' => true]);
+    expect($arguments)->toMatchArray(['--tool' => 'zitadel', '--confirm-commons-restart' => true, '--no-interaction' => true]);
 });
 
 test('Plex Commons accepts every engine the LaraKube CLI can provision, and refuses planned ones', function (): void {
@@ -107,11 +107,11 @@ test('--ignore-capacity is omitted by default and forwarded only when requested'
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
 
-    $command->setInput(new ArrayInput(['app' => 'matrix', '--domain' => 'jobs.example.com'], $command->getDefinition()));
-    $defaultArgs = (fn (): array => $this->initArguments('matrix', 'larakube-cloud-installer'))->call($command);
+    $command->setInput(new ArrayInput(['app' => 'zitadel', '--domain' => 'jobs.example.com'], $command->getDefinition()));
+    $defaultArgs = (fn (): array => $this->initArguments('zitadel', 'larakube-cloud-installer'))->call($command);
 
-    $command->setInput(new ArrayInput(['app' => 'matrix', '--domain' => 'jobs.example.com', '--ignore-capacity' => true], $command->getDefinition()));
-    $overrideArgs = (fn (): array => $this->initArguments('matrix', 'larakube-cloud-installer'))->call($command);
+    $command->setInput(new ArrayInput(['app' => 'zitadel', '--domain' => 'jobs.example.com', '--ignore-capacity' => true], $command->getDefinition()));
+    $overrideArgs = (fn (): array => $this->initArguments('zitadel', 'larakube-cloud-installer'))->call($command);
 
     expect($defaultArgs)->not->toHaveKey('--ignore-capacity')
         ->and($overrideArgs['--ignore-capacity'] ?? null)->toBeTrue();
@@ -132,7 +132,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
         public function handle(): int
         {
-            $this->line('Installed matrix.');
+            $this->line('Installed zitadel.');
 
             return 0;
         }
@@ -140,7 +140,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     app(Kernel::class)->registerCommand(new class($showCalls) extends Command
     {
-        protected $signature = 'matrix:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'zitadel:show {environment=local} {--context=} {--domain=} {--json}';
 
         /** @param  array<int, array<string, mixed>>  $calls */
         public function __construct(private array &$calls)
@@ -157,7 +157,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
             ];
 
             $this->line((string) json_encode([
-                'tool' => 'matrix',
+                'tool' => 'zitadel',
                 'instance' => 'pb2',
                 'environment' => 'production',
                 'installed' => true,
@@ -174,7 +174,7 @@ test('a successful install captures bootstrap credentials for the targeted host 
 
     $outerOutput = new BufferedOutput;
     $exit = Artisan::call('cloud:apps:install', [
-        'app' => 'matrix',
+        'app' => 'zitadel',
         '--domain' => 'pb2.example.com',
         '--kubeconfig' => cloudAppsInstallKubeconfig($directory),
         '--json' => true,
@@ -209,7 +209,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
     $payload = [];
     app(Kernel::class)->registerCommand(new class($payload) extends Command
     {
-        protected $signature = 'matrix:show {environment=local} {--context=} {--domain=} {--json}';
+        protected $signature = 'zitadel:show {environment=local} {--context=} {--domain=} {--json}';
 
         public function __construct(private mixed &$payload)
         {
@@ -230,7 +230,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ]];
-    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::MATRIX, 'ctx', 'pb1.example.com'))->call($command);
+    $listResult = (fn (): ?array => $this->captureCredentials(ClusterTool::ZITADEL, 'ctx', 'pb1.example.com'))->call($command);
 
     // Mismatched host must be rejected
     $payload = [
@@ -238,7 +238,7 @@ test('credential capture ignores multi-instance arrays, mismatched hosts, and fa
         'host' => 'pb1.example.com',
         'credentials' => ['admin_password' => 'wrong'],
     ];
-    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::MATRIX, 'ctx', 'pb2.example.com'))->call($command);
+    $mismatchResult = (fn (): ?array => $this->captureCredentials(ClusterTool::ZITADEL, 'ctx', 'pb2.example.com'))->call($command);
 
     expect($listResult)->toBeNull()
         ->and($mismatchResult)->toBeNull();
@@ -266,19 +266,19 @@ test('safe install options are forwarded per tool spec and unsupported options a
         '--domain' => 'vpn.example.com',
         '--db' => 'sqlite',
     ]);
-    $matrixPrivate = $buildArgs([
-        'app' => 'matrix',
+    $zitadelPrivate = $buildArgs([
+        'app' => 'zitadel',
         '--domain' => 'monitor.example.com',
         '--vpn-only' => true,
         '--proxied' => '1',
     ]);
 
     expect($netbirdSqlite['--db'] ?? null)->toBe('sqlite')
-        ->and($matrixPrivate['--vpn-only'] ?? null)->toBeTrue()
-        ->and($matrixPrivate['--proxied'] ?? null)->toBeTrue();
+        ->and($zitadelPrivate['--vpn-only'] ?? null)->toBeTrue()
+        ->and($zitadelPrivate['--proxied'] ?? null)->toBeTrue();
 
     $optOut = $buildArgs([
-        'app' => 'matrix',
+        'app' => 'zitadel',
         '--domain' => 'blog.example.com',
         '--proxied' => '0',
     ]);
@@ -307,10 +307,10 @@ test('a release, path or inputs file installs a built-in tool from Cloud\'s data
         return (fn (): bool => $this->isDataAppRequest((string) $argv['app']))->call($command);
     };
 
-    expect(ClusterTool::tryFrom('matrix'))->not->toBeNull()
-        ->and($isDataApp(['app' => 'matrix', '--release' => '1.0.0', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
-        ->and($isDataApp(['app' => 'matrix', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
-        ->and($isDataApp(['app' => 'matrix']))->toBeFalse()
+    expect(ClusterTool::tryFrom('zitadel'))->not->toBeNull()
+        ->and($isDataApp(['app' => 'zitadel', '--release' => '1.0.0', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
+        ->and($isDataApp(['app' => 'zitadel', '--inputs-file' => '/secrets/inputs.json']))->toBeTrue()
+        ->and($isDataApp(['app' => 'zitadel']))->toBeFalse()
         // The Commons and platform installs never take the data path.
         ->and($isDataApp(['app' => 'plex', '--release' => '1.0.0']))->toBeFalse();
 });

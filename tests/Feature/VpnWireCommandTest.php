@@ -57,11 +57,11 @@ test('vpn:wire creates the Middleware and re-applies the ingress with --vpn-only
         '*apply -f *' => Process::result(output: 'applied'),
     ]);
 
-    $exit = $command->testWire(App\Enums\ClusterTool::MATRIX, 'kubectl', 'local');
+    $exit = $command->testWire(App\Enums\ClusterTool::OPENBAO, 'kubectl', 'local');
 
     expect($exit)->toBe(0)
         ->and($command->calledWith['command'])->toBe('tool:init')
-        ->and($command->calledWith['arguments']['--tool'])->toBe('matrix')
+        ->and($command->calledWith['arguments']['--tool'])->toBe('openbao')
         ->and($command->calledWith['arguments']['--vpn-only'])->toBeTrue()
         ->and($command->calledWith['arguments']['--no-interaction'])->toBeTrue();
 });
@@ -101,15 +101,15 @@ test('vpn:wire --domain= passes the domain through to the re-applied {tool}:init
         '*get ingress *' => Process::result(output: ''),
     ]);
 
-    $command->testWire(App\Enums\ClusterTool::MATRIX, 'kubectl', 'local', 'blog.example.com');
+    $command->testWire(App\Enums\ClusterTool::OPENBAO, 'kubectl', 'local', 'blog.example.com');
 
     expect($command->calledWith['command'])->toBe('tool:init')
-        ->and($command->calledWith['arguments']['--tool'])->toBe('matrix')
+        ->and($command->calledWith['arguments']['--tool'])->toBe('openbao')
         ->and($command->calledWith['arguments']['--domain'])->toBe('blog.example.com');
 });
 
 test('vpn:wire rejects --domain on a tool that does not support multiple instances', function (): void {
-    $this->artisan('vpn:wire', ['--tool' => 'matrix', '--domain' => 'blog.example.com'])
+    $this->artisan('vpn:wire', ['--tool' => 'openbao', '--domain' => 'blog.example.com'])
         ->assertExitCode(1)
         ->expectsOutputToContain('does not support multiple instances');
 });
@@ -142,14 +142,14 @@ test('vpn:wire --remove re-applies the ingress without the annotation, then dele
     ]);
 
     $exit = $command->testUnwire(
-        App\Enums\ClusterTool::MATRIX,
-        ['name' => 'notes-vpn-only', 'namespace' => 'larakube-shared'],
+        App\Enums\ClusterTool::OPENBAO,
+        ['name' => 'openbao-vpn-only', 'namespace' => 'larakube-secrets'],
         'kubectl',
         'local',
     );
 
     expect($exit)->toBe(0)
         ->and($command->calledWith['command'])->toBe('tool:init')
-        ->and($command->calledWith['arguments']['--tool'])->toBe('matrix')
+        ->and($command->calledWith['arguments']['--tool'])->toBe('openbao')
         ->and($command->calledWith['arguments'])->not->toHaveKey('--vpn-only');
 });

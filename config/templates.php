@@ -27,7 +27,6 @@ return [
         'zitadel',
         'stalwart',
         'netbird',
-        'matrix',
     ],
 
 ];

@@ -6,9 +6,7 @@ use App\Apps\AppLifecycleManager;
 use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
 use App\Enums\ClusterTool;
-use App\Enums\SecretKind;
 use App\Services\Kubectl;
-use App\Traits\InteractsWithChat;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMail;
 use App\Traits\InteractsWithSso;
@@ -24,11 +22,10 @@ use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
-use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class MailUnwireCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, ResolvesToolHost, StreamsProcessOutput, SyncsClusterSecrets;
+    use InteractsWithClusterContext, InteractsWithMail, InteractsWithSso, InteractsWithToolRegistry, InteractsWithZitadelApi, LaraKubeOutput, PicksRegisteredTool, RequiresFlagsWhenNonInteractive, ResolvesToolEngine, ResolvesToolHost, StreamsProcessOutput, SyncsClusterSecrets;
 
     protected $signature = 'mail:unwire
         {environment=local : Environment whose mail settings to unwire}
@@ -196,14 +193,6 @@ class MailUnwireCommand extends Command
 
             $engine = $tool->engines() !== [] ? $this->resolveInstanceEngine($kubectl, $tool, '', (string) ($this->option('engine') ?: '') ?: null) : null;
 
-            if ($tool->configuresViaConfigFile($engine)) {
-                if ($this->unwireSynapseSmtp($kubectl, $tool)) {
-                    $unwired[] = $tool->getLabel();
-                }
-
-                continue;
-            }
-
             // Previously called with no $engine at all — for a multi-engine
             // tool (DATA) this always resolved Directus's schema regardless
             // of the engine just computed above, the same bug class as
@@ -251,56 +240,5 @@ class MailUnwireCommand extends Command
         }
 
         return 0;
-    }
-
-    protected function unwireSynapseSmtp(string $kubectl, ClusterTool $tool): bool
-    {
-        $schema = $tool->smtpEnv('matrix');
-        if ($schema === null) {
-            return false;
-        }
-
-        $chat = $this->chatNames($kubectl);
-        if ($chat === null) {
-            return false;
-        }
-
-        $ns = $schema['namespace'];
-        $ok = true;
-
-        $this->withSpin('Unwiring Matrix (Synapse) mail from homeserver.yaml...', function () use ($kubectl, $ns, $chat, &$ok): void {
-            $oidc = $this->readChatWiredOidc($kubectl, $ns);
-            $mas = $this->readChatWiredMas($kubectl, $ns);
-
-            $raw = Process::run("{$kubectl} get secret {$chat->secret(SecretKind::CONFIG)} -n {$ns} -o jsonpath=".escapeshellarg('{.data.homeserver\.yaml}'))->output();
-            if (trim($raw) === '') {
-                $ok = false;
-
-                return;
-            }
-            $rawYaml = (string) base64_decode(trim($raw));
-
-            $homeserver = $this->renderSynapseConfig($rawYaml, null, $oidc, $mas);
-
-            $temporaryDirectory = (new TemporaryDirectory)->permission(0700)->deleteWhenDestroyed()->create();
-            $tmp = $temporaryDirectory->path().'/homeserver.yaml';
-            file_put_contents($tmp, $homeserver);
-            $result = Process::run(
-                "{$kubectl} create secret generic {$chat->secret(SecretKind::CONFIG)} -n {$ns} --from-file=homeserver.yaml={$tmp} --dry-run=client -o yaml | {$kubectl} apply -f -",
-            );
-            $temporaryDirectory->delete();
-
-            $ok = $result->successful();
-            if ($ok) {
-                Process::run("{$kubectl} rollout restart deployment/{$chat->deployment()} -n {$ns}");
-                Process::run("{$kubectl} delete secret {$chat->secret(SecretKind::SMTP)} -n {$ns} --ignore-not-found");
-            }
-        });
-
-        if (! $ok) {
-            $this->laraKubeError('Failed to unwire Synapse mail from homeserver.yaml.');
-        }
-
-        return $ok;
     }
 }

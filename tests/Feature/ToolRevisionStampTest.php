@@ -43,15 +43,15 @@ function toolRevisionStampCommand(): ?string
 test('an install stamps its workloads with the revision that rendered them and the options it ran with', function (): void {
     Process::fake(toolRevisionStampFakes());
 
-    $this->artisan('tool:init --tool=matrix local --vpn-only --no-plex --no-interaction')->assertExitCode(0);
+    $this->artisan('tool:init --tool=zitadel local --no-plex --admin-email=admin@example.com --no-interaction')->assertExitCode(0);
 
     $stamp = toolRevisionStampCommand();
 
     expect($stamp)->not->toBeNull()
         ->and($stamp)->toContain('deployment,statefulset,daemonset')
-        ->and($stamp)->toContain(Labels::TOOL.'=matrix')
-        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::MATRIX))
-        ->and($stamp)->toContain('"vpn-only":true')
+        ->and($stamp)->toContain(Labels::TOOL.'=zitadel')
+        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::ZITADEL))
+        ->and($stamp)->toContain('"no-plex":true')
         ->and($stamp)->toContain('--overwrite')
         // Mechanics are never replayed.
         ->and($stamp)->not->toContain('"force"')
@@ -59,11 +59,11 @@ test('an install stamps its workloads with the revision that rendered them and t
 });
 
 test('a revision changes when the tool\'s templates or pins would render differently, and only then', function (): void {
-    $matrix = ToolRevision::for(ClusterTool::MATRIX);
+    $zitadel = ToolRevision::for(ClusterTool::ZITADEL);
 
-    expect($matrix)->toMatch('/^[0-9a-f]{12}$/')
-        ->and(ToolRevision::for(ClusterTool::MATRIX))->toBe($matrix)
-        ->and(ToolRevision::for(ClusterTool::ZITADEL))->not->toBe($matrix);
+    expect($zitadel)->toMatch('/^[0-9a-f]{12}$/')
+        ->and(ToolRevision::for(ClusterTool::ZITADEL))->toBe($zitadel)
+        ->and(ToolRevision::for(ClusterTool::STALWART))->not->toBe($zitadel);
 });
 
 test('credentials passed at install are never recorded in the install-options annotation', function (): void {

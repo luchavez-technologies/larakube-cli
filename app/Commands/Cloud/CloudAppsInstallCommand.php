@@ -38,7 +38,6 @@ class CloudAppsInstallCommand extends Command
         'zitadel',
         'stalwart',
         'netbird',
-        'matrix',
     ];
 
     protected $signature = 'cloud:apps:install

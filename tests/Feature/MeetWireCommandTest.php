@@ -47,21 +47,45 @@ manifests:
 YAML;
 }
 
+function matrixMeetSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Matrix
+slug: matrix
+version: 1.159.0
+category: communication
+description: Federated team chat
+namespace: larakube-shared
+images:
+  synapse:
+    repository: matrixdotorg/synapse
+    tag: v1.159.0
+components:
+  - name: synapse
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+provides:
+  chat: {}
+manifests:
+  - file: manifests/matrix.yaml
+YAML;
+}
+
 function meetWireFakes(array $overrides = [], bool $synapseWired = false): array
 {
-    $homeserver = base64_encode("server_name: \"chat.example.com\"\nreport_stats: false\n");
     $specConfigMap = json_encode(['data' => ['spec.yaml' => livekitSpecYaml()]]);
+    $matrixSpecConfigMap = json_encode(['data' => ['spec.yaml' => matrixMeetSpecYaml()]]);
 
     return array_merge([
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
             ['tool' => 'livekit', 'host' => 'meet.example.com', 'instance' => 'meet-example-com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'livekit-app-spec-meet-example-com'],
-            ['tool' => 'matrix', 'host' => 'chat.example.com', 'instance' => 'chat-example-com'],
+            ['tool' => 'matrix', 'host' => 'chat.example.com', 'instance' => 'chat-example-com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'synapse-app-spec-chat-example-com'],
         ]))),
         '*get configmap/livekit-app-spec-meet-example-com*' => Process::result(output: $specConfigMap),
-        '*get deployment -l luchtech.dev/tool=matrix*' => Process::result(output: 'synapse-chat-example-com 1/1'),
+        '*get configmap/synapse-app-spec-chat-example-com*' => Process::result(output: $matrixSpecConfigMap),
         '*get deployment synapse-chat-example-com*' => Process::result(output: 'synapse-chat-example-com 1/1'),
         '*get secret synapse-meet-chat-example-com*' => Process::result(output: $synapseWired ? 'synapse-meet-chat-example-com' : '', exitCode: $synapseWired ? 0 : 1),
-        '*get secret synapse-config-chat-example-com*' => Process::result(output: $homeserver),
         '*create secret*' => Process::result(output: 'secret created'),
         '*apply -f *' => Process::result(output: 'applied'),
         '*rollout *' => Process::result(output: 'restarted'),
@@ -115,7 +139,8 @@ test('meet:wire points Synapse at the SFU package bridge without re-deploying lk
         ->expectsOutputToContain('Team Chat is wired to Meet.')
         ->expectsOutputToContain('https://jwt.meet.example.com');
 
-    Process::assertRan(fn ($job) => (appliedSecret($job)['name'] ?? null) === 'synapse-meet-chat-example-com');
+    Process::assertRan(fn ($job) => (appliedSecret($job)['name'] ?? null) === 'synapse-meet-chat-example-com'
+        && (appliedSecret($job)['data']['MEET_JWT_URL'] ?? null) === 'https://jwt.meet.example.com');
     Process::assertRan(fn ($job) => str_contains($job->command, 'rollout restart deployment/synapse-chat-example-com'));
     Process::assertNotRan(fn ($job) => str_contains($job->command, 'meet-lkjwt.yaml'));
 });

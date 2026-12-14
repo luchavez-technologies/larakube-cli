@@ -30,12 +30,12 @@ function toolOutdatedWorkload(string $tool, string $instance, array $annotations
 test('tool:outdated tells current, outdated and never-stamped instances apart', function (): void {
     Process::fake(toolOutdatedFakes(
         [
-            ['tool' => 'matrix', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'netbird', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
             ['tool' => 'openbao', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
             ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ],
         [
-            toolOutdatedWorkload('matrix', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::MATRIX)], 'matrixdotorg/synapse:v1.123.0'),
+            toolOutdatedWorkload('netbird', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::NETBIRD)], 'netbirdio/management:0.30.0'),
             toolOutdatedWorkload('openbao', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
             // Zitadel still carries no stamp: installed before revisions existed.
             toolOutdatedWorkload('zitadel', 'notes-example-com'),
@@ -47,14 +47,14 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
     $decoded = json_decode(Artisan::output(), true);
     $rows = collect($decoded)->keyBy('tool');
 
-    expect($rows['matrix']['status'])->toBe('current')
-        ->and($rows['matrix']['images'])->toBe(['matrixdotorg/synapse:v1.123.0'])
+    expect($rows['netbird']['status'])->toBe('current')
+        ->and($rows['netbird']['images'])->toBe(['netbirdio/management:0.30.0'])
         ->and($rows['openbao']['status'])->toBe('outdated')
         ->and($rows['openbao']['installedRevision'])->toBe('aaaaaaaaaaaa')
         ->and($rows['openbao']['installOptions'])->toBe(['vpn-only' => true])
         ->and($rows['zitadel']['status'])->toBe('unstamped')
         // Worst first, so the table leads with what needs attention.
-        ->and(array_column($decoded, 'tool'))->toBe(['zitadel', 'openbao', 'matrix']);
+        ->and(array_column($decoded, 'tool'))->toBe(['zitadel', 'openbao', 'netbird']);
 });
 
 test('tool:outdated points at tool:update for the same cluster when anything is behind', function (): void {
@@ -68,10 +68,10 @@ test('tool:outdated points at tool:update for the same cluster when anything is 
 test('a workload missing its stamp makes the whole instance count as unstamped', function (): void {
     // What a half-finished update looks like: one component re-applied, one not.
     Process::fake(toolOutdatedFakes(
-        [['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com']],
+        [['tool' => 'netbird', 'instance' => 'vpn-example-com', 'host' => 'vpn.example.com']],
         [
-            toolOutdatedWorkload('matrix', 'chat-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::MATRIX)]),
-            toolOutdatedWorkload('matrix', 'chat-example-com'),
+            toolOutdatedWorkload('netbird', 'vpn-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::NETBIRD)]),
+            toolOutdatedWorkload('netbird', 'vpn-example-com'),
         ],
     ));
 

@@ -8,10 +8,38 @@ use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
+function chatDataAppSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Matrix
+slug: matrix
+version: 1.159.0
+category: communication
+description: Federated team chat
+namespace: larakube-shared
+images:
+  synapse:
+    repository: matrixdotorg/synapse
+    tag: v1.159.0
+components:
+  - name: synapse
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+provides:
+  chat: {}
+manifests:
+  - file: manifests/matrix.yaml
+YAML;
+}
+
 function chatUserBaseProcessFakes(): array
 {
     return [
-        '*get deployment -l luchtech.dev/tool=matrix*' => Process::result(output: 'synapse-chat-test   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'namespace' => 'larakube-shared', 'spec_configmap' => 'synapse-app-spec-chat-luchtech-dev'],
+        ]))),
+        '*get configmap/synapse-app-spec-chat-luchtech-dev*' => Process::result(output: json_encode(['data' => ['spec.yaml' => chatDataAppSpecYaml()]])),
         '*get secret synapse-secrets-*admin-access-token*' => Process::result(output: '', exitCode: 1),
         '*get secret synapse-secrets-*registration-secret*' => Process::result(output: base64_encode('shared-registration-secret')),
         '*get secret synapse-secrets-*automation-password*' => Process::result(output: '', exitCode: 1),
@@ -30,7 +58,7 @@ test('chat:user is registered', function (): void {
 });
 
 test('chat:user requires installed chat', function (): void {
-    Process::fake(['*get deployment -l luchtech.dev/tool=matrix*' => Process::result(output: '', exitCode: 1)]);
+    Process::fake(['*get secret larakube-tools-registry*' => Process::result(output: '')]);
 
     $this->artisan('chat:user', ['--username' => 'alice', '--no-interaction' => true])
         ->assertExitCode(1)
@@ -58,7 +86,10 @@ test('chat:user bootstraps the automation admin (shared-secret register) then cr
 
 test('chat:user reuses a cached admin token without re-bootstrapping', function (): void {
     Process::fake([
-        '*get deployment -l luchtech.dev/tool=matrix*' => Process::result(output: 'synapse-chat-test   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'namespace' => 'larakube-shared', 'spec_configmap' => 'synapse-app-spec-chat-luchtech-dev'],
+        ]))),
+        '*get configmap/synapse-app-spec-chat-luchtech-dev*' => Process::result(output: json_encode(['data' => ['spec.yaml' => chatDataAppSpecYaml()]])),
         '*get secret synapse-secrets-*admin-access-token*' => Process::result(output: base64_encode('cached-admin-token')),
     ]);
 

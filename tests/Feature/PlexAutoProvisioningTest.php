@@ -18,7 +18,7 @@ test('correctly maps supported database drivers for ClusterTool', function (): v
         use SupportedDriversTrait;
     };
 
-    expect($traitObject->getSupportedDatabaseDrivers(ClusterTool::MATRIX))
-        ->toEqual([DatabaseDriver::POSTGRESQL])
-        ->and($traitObject->getSupportedDatabaseDrivers(ClusterTool::ZITADEL))->toContain(DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL);
+    expect($traitObject->getSupportedDatabaseDrivers(ClusterTool::ZITADEL))
+        ->toEqual([DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL])
+        ->and($traitObject->getSupportedDatabaseDrivers(ClusterTool::STALWART))->toContain(DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL);
 });

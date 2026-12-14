@@ -47,12 +47,12 @@ test('stray dots and whitespace do not create empty labels', function (): void {
 });
 
 test('the doubling guard is per-service, not global', function (): void {
-    // mail.luchtech.dev is a BASE domain as far as the Chat service is
-    // concerned — only a matching prefix should suppress prefixing.
-    expect(domainResolver()->host(SharedClusterService::CHAT, 'mail.luchtech.dev'))
-        ->toBe('chat.mail.luchtech.dev')
-        ->and(domainResolver()->host(SharedClusterService::CHAT, 'chat.luchtech.dev'))
-        ->toBe('chat.luchtech.dev');
+    // sso.luchtech.dev is a BASE domain as far as the Mail service is
+    // concerned — only a matching prefix (`send.`) should suppress prefixing.
+    expect(domainResolver()->host(SharedClusterService::MAIL, 'sso.luchtech.dev'))
+        ->toBe('send.sso.luchtech.dev')
+        ->and(domainResolver()->host(SharedClusterService::MAIL, 'send.luchtech.dev'))
+        ->toBe('send.luchtech.dev');
 });
 
 test('no service doubles its own prefix for any of its two readings', function (): void {
@@ -94,21 +94,20 @@ function domainResolverRegisteredAt(?string $registeredHost): object
 }
 
 test('a host the tool already serves is used as-is, whatever its prefix looks like', function (): void {
-    // matrix's prefix is `chat`, so its own registered host does not start
-    // with it — prefixing turned `tool:init --tool=matrix --domain=matrix.luchtech.dev`
-    // into chat.matrix.luchtech.dev and built a second, parallel instance
-    // with its own Deployments, Ingress and Commons database.
-    expect(domainResolverRegisteredAt('matrix.luchtech.dev')
-        ->host(SharedClusterService::CHAT, ClusterTool::MATRIX, 'matrix.luchtech.dev'))
-        ->toBe('matrix.luchtech.dev');
+    // stalwart's prefix is `send`, so its own registered host does not start
+    // with it — prefixing turned `tool:init --tool=stalwart --domain=mail.luchtech.dev`
+    // into send.mail.luchtech.dev and built a second, parallel instance.
+    expect(domainResolverRegisteredAt('mail.luchtech.dev')
+        ->host(SharedClusterService::MAIL, ClusterTool::STALWART, 'mail.luchtech.dev'))
+        ->toBe('mail.luchtech.dev');
 });
 
 test('an unregistered domain is still treated as a base domain', function (): void {
     // The registry check must not swallow the normal reading.
-    expect(domainResolverRegisteredAt('matrix.luchtech.dev')
-        ->host(SharedClusterService::CHAT, ClusterTool::MATRIX, 'example.com'))
-        ->toBe('chat.example.com')
+    expect(domainResolverRegisteredAt('mail.luchtech.dev')
+        ->host(SharedClusterService::MAIL, ClusterTool::STALWART, 'example.com'))
+        ->toBe('send.example.com')
         ->and(domainResolverRegisteredAt(null)
-            ->host(SharedClusterService::CHAT, ClusterTool::MATRIX, 'luchtech.dev'))
-        ->toBe('chat.luchtech.dev');
+            ->host(SharedClusterService::MAIL, ClusterTool::STALWART, 'luchtech.dev'))
+        ->toBe('send.luchtech.dev');
 });

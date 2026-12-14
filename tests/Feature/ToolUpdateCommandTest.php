@@ -52,11 +52,11 @@ test('tool:update needs exactly one of --tool or --all', function (string $argum
 test('--all re-runs every instance that is behind with the options it was installed with, and skips current ones', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
             ['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
         ],
         [
-            toolUpdateWorkload('matrix', 'chat-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true,"app-name":"Ops"}']),
+            toolUpdateWorkload('openbao', 'secrets-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
             toolUpdateWorkload('zitadel', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)]),
         ],
     ));
@@ -64,9 +64,9 @@ test('--all re-runs every instance that is behind with the options it was instal
     $results = toolUpdateDryRun($this, '--all');
 
     expect($results)->toHaveCount(1)
-        ->and($results[0]['tool'])->toBe('matrix')
+        ->and($results[0]['tool'])->toBe('openbao')
         ->and($results[0]['outcome'])->toBe('planned')
-        ->and($results[0]['command'])->toBe('larakube tool:init --tool=matrix --app-name=Ops --vpn-only --domain=chat.example.com --context=test --force');
+        ->and($results[0]['command'])->toBe('larakube tool:init --tool=openbao --vpn-only --domain=secrets.example.com --context=test --force');
 });
 
 test('an untracked install keeps its VPN restriction, Commons choice and admin email from what the cluster still knows', function (): void {
@@ -88,8 +88,8 @@ test('an untracked install keeps its VPN restriction, Commons choice and admin e
 
 test('a public untracked install is not made VPN-only', function (): void {
     Process::fake(toolUpdateFakes(
-        [['tool' => 'matrix', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
-        [toolUpdateWorkload('matrix', 'notes-example-com')],
+        [['tool' => 'openbao', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']],
+        [toolUpdateWorkload('openbao', 'notes-example-com')],
         [['metadata' => ['annotations' => []], 'spec' => ['rules' => [['host' => 'notes.example.com']]]]],
     ));
 
@@ -200,19 +200,19 @@ function toolUpdatePausedWorkload(string $tool, string $instance): array
 test('--all skips a paused instance instead of starting it again, and still updates the rest', function (): void {
     Process::fake(toolUpdateFakes(
         [
-            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com'],
+            ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
             ['tool' => 'zitadel', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com'],
         ],
         [
-            toolUpdatePausedWorkload('matrix', 'chat-example-com'),
+            toolUpdatePausedWorkload('openbao', 'secrets-example-com'),
             toolUpdateWorkload('zitadel', 'monitor-example-com', [Labels::REVISION => 'aaaaaaaaaaaa']),
         ],
     ));
 
     $results = collect(toolUpdateDryRun($this, '--all'))->keyBy('tool');
 
-    expect($results['matrix']['outcome'])->toBe('skipped')
-        ->and($results['matrix']['error'])->toBe('paused')
+    expect($results['openbao']['outcome'])->toBe('skipped')
+        ->and($results['openbao']['error'])->toBe('paused')
         ->and($results['zitadel']['outcome'])->toBe('planned');
 });
 

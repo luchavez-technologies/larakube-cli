@@ -51,44 +51,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
         ->and(ClusterTool::NETBIRD->deploymentName('blog-example-com'))->toBe('netbird-blog-example-com');
 });
 
-test('MATRIX names every component per instance, with the product as the stem', function (): void {
-    openBaoRegistered();
-    // Synapse holds the server's signing key, which is a reason to copy its
-    // volume with care, not to leave it unnamed (ADR 0021 has no exemptions).
-    $components = collect(ClusterTool::MATRIX->components('chat-luchtech-dev'))->keyBy('key');
-
-    expect($components['synapse']->deployment)->toBe('synapse-chat-luchtech-dev')
-        ->and($components['db']->deployment)->toBe('synapse-db-chat-luchtech-dev')
-        ->and($components['web']->deployment)->toBe('element-web-chat-luchtech-dev')
-        ->and($components['coturn']->deployment)->toBe('coturn-chat-luchtech-dev')
-        ->and($components['mas']->deployment)->toBe('mas-chat-luchtech-dev')
-        ->and($components['mas-db']->deployment)->toBe('mas-db-chat-luchtech-dev')
-        ->and($components['admin']->deployment)->toBe('element-admin-chat-luchtech-dev');
-
-    // Every resource NAME inside a component's own resources list gets the
-    // instance appended to the FULL name as one unit too.
-    $webResources = collect($components['web']->resources)->pluck('name');
-    expect($webResources)->toContain('element-web-config-chat-luchtech-dev')
-        ->and($webResources)->not->toContain('element-web-chat-luchtech-dev-config');
-
-    $masResources = collect($components['mas']->resources)->pluck('name');
-    expect($masResources)->toContain('mas-chat-luchtech-dev')
-        ->and($masResources)->toContain('mas-config-chat-luchtech-dev')
-        ->and($masResources)->toContain('mas-secrets-chat-luchtech-dev');
-
-    $synapseResources = collect($components['synapse']->resources)->pluck('name');
-    expect($synapseResources)->toContain('synapse-storage-chat-luchtech-dev')
-        ->and($synapseResources)->toContain('synapse-secrets-chat-luchtech-dev')
-        ->and($synapseResources)->toContain('synapse-config-chat-luchtech-dev')
-        ->and($synapseResources)->toContain('synapse-media-prune-chat-luchtech-dev');
-});
-
-test('MATRIX component lists match today\'s hand-written Blade/teardown deployment names exactly', function (): void {
-    openBaoRegistered();
-    $chatDeployments = array_map(fn ($c) => $c->deployment, ClusterTool::MATRIX->components());
-    expect($chatDeployments)->toBe(['synapse', 'element-web', 'coturn', 'synapse-db', 'mas', 'mas-db', 'element-admin']);
-});
-
 test('backupVolume is only true for the components InteractsWithBackup already covers today', function (): void {
     openBaoRegistered();
     // Every other component defaults to backupVolume: false until a future
@@ -96,14 +58,9 @@ test('backupVolume is only true for the components InteractsWithBackup already c
     // silently start (or stop) a backup as a side effect of this refactor.
     $expected = [
         'openbao' => ['app' => ['/openbao']],
-        'openbao' => ['app' => ['/openbao']],
         'stalwart' => ['app' => ['/var/lib/stalwart']],
-        'stalwart' => ['app' => ['/var/lib/stalwart']],
-        'chat' => ['synapse' => ['/data/chat.luchtech.dev.signing.key']],
-        'matrix' => ['synapse' => ['/data/chat.luchtech.dev.signing.key']],
         // Two files from one mount — the case backupPaths became a list for.
         // Everything else on that volume is re-downloaded on boot.
-        'vpn' => ['management' => ['/var/lib/netbird/idp.db', '/var/lib/netbird/events.db']],
         'netbird' => ['management' => ['/var/lib/netbird/idp.db', '/var/lib/netbird/events.db']],
     ];
 

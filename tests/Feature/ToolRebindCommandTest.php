@@ -77,11 +77,11 @@ test('tool:rebind refuses when the new host already belongs to a different tool'
 
 test('tool:rebind leaves the registry resolving the SAME instance for the new host — the mechanism sso:wire depends on to reuse its Zitadel project instead of orphaning it', function (): void {
     $initialJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
     $updatedJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'talk.newdomain.com', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'talk.newdomain.com', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
     $callCount = 0;
@@ -98,7 +98,7 @@ test('tool:rebind leaves the registry resolving the SAME instance for the new ho
         '*annotate ingress*' => Process::result(output: 'annotated'),
     ]);
 
-    $this->artisan('tool:rebind', ['--tool' => 'matrix', '--to' => 'talk.newdomain.com', '--force' => true])
+    $this->artisan('tool:rebind', ['--tool' => 'netbird', '--to' => 'talk.newdomain.com', '--force' => true])
         ->assertExitCode(0);
 
     // This is exactly what SsoWireCommand::handle() calls (resolveInstanceForDomain,
@@ -106,9 +106,9 @@ test('tool:rebind leaves the registry resolving the SAME instance for the new ho
     // Zitadel app secret — if this resolves to a DIFFERENT instance than
     // before the rebind, sso:wire's "reuse the existing project" lookup
     // misses and zitadelEnsureProject() silently mints a second project.
-    $resolved = ToolRegistry::on('kubectl')->instanceForHost(ClusterTool::MATRIX, 'talk.newdomain.com');
+    $resolved = ToolRegistry::on('kubectl')->instanceForHost(ClusterTool::NETBIRD, 'talk.newdomain.com');
 
-    expect($resolved)->toBe('chat-luchtech-dev');
+    expect($resolved)->toBe('vpn-luchtech-dev');
 });
 
 test('tool:rebind requires --force when running non-interactively', function (): void {
@@ -125,7 +125,7 @@ test('tool:rebind requires --force when running non-interactively', function ():
 
 test('tool:rebind --no-wire-sso skips sso:wire and prints manual reminder', function (): void {
     $registryJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
         ['tool' => 'zitadel', 'instance' => 'sso-luchtech-dev', 'host' => 'sso.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
@@ -139,7 +139,7 @@ test('tool:rebind --no-wire-sso skips sso:wire and prints manual reminder', func
     ]);
 
     $this->artisan('tool:rebind', [
-        '--tool' => 'matrix',
+        '--tool' => 'netbird',
         '--to' => 'talk.newdomain.com',
         '--no-wire-sso' => true,
         '--force' => true,
@@ -151,7 +151,7 @@ test('tool:rebind --no-wire-sso skips sso:wire and prints manual reminder', func
 
 test('tool:rebind --wire-sso triggers sso:wire', function (): void {
     $registryJson = json_encode([
-        ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
+        ['tool' => 'netbird', 'instance' => 'vpn-luchtech-dev', 'host' => 'vpn.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
         ['tool' => 'zitadel', 'instance' => 'sso-luchtech-dev', 'host' => 'sso.luchtech.dev', 'installedAt' => '2026-08-01T00:00:00+00:00'],
     ]);
 
@@ -169,7 +169,7 @@ test('tool:rebind --wire-sso triggers sso:wire', function (): void {
     ]);
 
     $this->artisan('tool:rebind', [
-        '--tool' => 'matrix',
+        '--tool' => 'netbird',
         '--to' => 'talk.newdomain.com',
         '--wire-sso' => true,
         '--force' => true,

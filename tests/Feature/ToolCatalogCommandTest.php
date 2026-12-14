@@ -12,7 +12,7 @@ test('tool:catalog paginates official cluster tools with metadata and compatibil
         ->and($payload['data'])->toHaveCount(5)
         ->and($payload['meta']['current_page'])->toBe(1)
         ->and($payload['meta']['per_page'])->toBe(5)
-        ->and($payload['meta']['total'])->toBeGreaterThan(5);
+        ->and($payload['meta']['total'])->toBeGreaterThanOrEqual(5);
 
     $first = $payload['data'][0];
     expect($first)->toHaveKeys([

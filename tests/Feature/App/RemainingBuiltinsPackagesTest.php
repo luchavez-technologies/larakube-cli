@@ -150,6 +150,12 @@ test('Matrix package renders VPS TURN port range and custom Ingress and refuses 
 
     $ingress = findDoc($vps->documents, 'Ingress', 'synapse-chat');
     expect($ingress)->not->toBeNull();
+    $synapseDeploy = findDoc($vps->documents, 'Deployment', 'synapse-chat');
+    $initEnvFrom = array_column($synapseDeploy['spec']['template']['spec']['initContainers'][0]['envFrom'] ?? [], 'secretRef');
+    $initScript = $synapseDeploy['spec']['template']['spec']['initContainers'][0]['command'][2] ?? '';
+    expect($initEnvFrom)->toContain(['name' => 'synapse-meet-chat', 'optional' => true])
+        ->and($initScript)->toContain('MEET_JWT_URL');
+
     $paths = array_column($ingress['spec']['rules'][0]['http']['paths'], 'path');
     expect($paths)->toBe(['/_matrix', '/_synapse', '/.well-known/matrix', '/'])
         ->and(fn () => $renderer->render($spec, new RenderContext(

@@ -16,7 +16,7 @@ use Symfony\Component\Console\Output\BufferedOutput;
  * and tools that can't sit behind Cloudflare refuse it. Exercised through
  * tool:init --tool=matrix, which has both --proxied and --vpn-only like most tools.
  */
-function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::MATRIX): object
+function proxyGuardCommand(array $options, ClusterTool $tool = ClusterTool::ZITADEL): object
 {
     $command = App\Services\Tools\ToolInitCommands::for($tool);
     $input = new ArrayInput($options, $command->getDefinition());
@@ -46,7 +46,7 @@ function proxyGuardCluster(bool $dnsChallenge = true, string $sslMode = 'strict'
     ]);
 }
 
-function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::MATRIX): void
+function guardProxy(object $command, string $host, ClusterTool $tool = ClusterTool::ZITADEL): void
 {
     (new ReflectionMethod($command, 'guardRequestedProxy'))->invoke($command, $tool, 'production', 'kubectl', $host);
 }

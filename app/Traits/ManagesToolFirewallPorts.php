@@ -84,7 +84,7 @@ trait ManagesToolFirewallPorts
             $service->label(),
             $service->firewallPorts(),
             $env,
-            $service === SharedClusterService::CHAT,
+            false,
         );
     }
 

@@ -104,17 +104,17 @@ function mailWireRegistryFakes(array $rows): array
 
 test('mail:wire --domain for a host with no instance names the hosts that have one', function (): void {
     Process::fake(mailWireRegistryFakes([
-        ['tool' => 'matrix', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+        ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'],
     ]));
 
-    $this->artisan('mail:wire production --tool=matrix --domain=typo.example.com')
+    $this->artisan('mail:wire production --tool=zitadel --domain=typo.example.com')
         ->expectsOutputToContain('has no instance at typo.example.com')
-        ->expectsOutputToContain('notes.example.com');
+        ->expectsOutputToContain('sso.example.com');
 });
 
 test('mail:wire for a tool with no instance at all says how to install it', function (): void {
     Process::fake(mailWireRegistryFakes([]));
 
-    $this->artisan('mail:wire production --tool=matrix --domain=notes.example.com')
-        ->expectsOutputToContain('is not installed. Run `larakube tool:init production --tool=matrix` first.');
+    $this->artisan('mail:wire production --tool=zitadel --domain=sso.example.com')
+        ->expectsOutputToContain('is not installed. Run `larakube tool:init production --tool=zitadel` first.');
 });

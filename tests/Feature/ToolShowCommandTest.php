@@ -49,22 +49,17 @@ test('show exits non-zero and points at init when the tool is not installed', fu
 });
 
 test('the tool:show --tool= proxy forwards --domain= to the underlying {tool}:show', function (): void {
-    // Regression: the dispatcher's own signature never declared --domain, so
-    // `tool:show --tool=matrix --domain=X` failed outright ("The
-    // --domain option does not exist") before this was fixed — silently
-    // breaking any caller (e.g. the Desktop app) that targets one instance
-    // through the generic entry point instead of matrix:show directly.
     Process::fake([
         '*larakube-tools-registry*' => Process::result(output: ''),
-        '*get deployment -n larakube-shared *' => Process::result(output: 'synapse-peanut-example-com'),
+        '*get deployment -n larakube-secrets *' => Process::result(output: 'openbao-peanut-example-com'),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('tool:show local --tool=matrix --domain=peanut.example.com --json --no-interaction');
+    $exit = Artisan::call('tool:show local --tool=openbao --domain=peanut.example.com --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['tool'])->toBe('matrix')
+        ->and($payload['tool'])->toBe('openbao')
         ->and($payload['instance'])->toBe('peanut-example-com');
 });
 
@@ -120,12 +115,12 @@ test('--json reports component readiness and replicas from live cluster deployme
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'synapse-monitor-main'],
+                'metadata' => ['name' => 'netbird-monitor-main'],
                 'spec' => ['replicas' => 1],
                 'status' => ['readyReplicas' => 1, 'replicas' => 1],
             ],
             [
-                'metadata' => ['name' => 'element-web-monitor-main'],
+                'metadata' => ['name' => 'netbird-dashboard-monitor-main'],
                 'spec' => ['replicas' => 1],
                 'status' => ['readyReplicas' => 1, 'replicas' => 1],
             ],
@@ -135,27 +130,28 @@ test('--json reports component readiness and replicas from live cluster deployme
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'matrix', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'chat.example.com'],
+                ['tool' => 'netbird', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.example.com'],
             ])),
         ),
-        '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) $deploymentListJson),
+        '*get deployment -n larakube-vpn -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('matrix:show local --json');
+    $exit = Artisan::call('netbird:show local --json');
     $payload = json_decode(Artisan::output(), true);
+    $components = collect($payload['components'])->keyBy('key');
 
     expect($exit)->toBe(0)
         ->and($payload['components'])->not->toBeEmpty()
-        ->and($payload['components'][0])->toMatchArray([
-            'key' => 'synapse',
+        ->and($components['management'])->toMatchArray([
+            'key' => 'management',
             'deployed' => true,
             'ready' => true,
             'replicas' => '1/1',
             'paused' => false,
         ])
-        ->and($payload['components'][1])->toMatchArray([
-            'key' => 'web',
+        ->and($components['dashboard'])->toMatchArray([
+            'key' => 'dashboard',
             'deployed' => true,
             'ready' => true,
             'replicas' => '1/1',
@@ -167,12 +163,12 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'synapse-monitor-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
+                'metadata' => ['name' => 'netbird-monitor-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
                 'spec' => ['replicas' => 0],
                 'status' => ['readyReplicas' => 0, 'replicas' => 0],
             ],
             [
-                'metadata' => ['name' => 'element-web-monitor-main'],
+                'metadata' => ['name' => 'netbird-dashboard-monitor-main'],
                 'spec' => ['replicas' => 0],
                 'status' => ['readyReplicas' => 0, 'replicas' => 0],
             ],
@@ -182,17 +178,18 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'matrix', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'chat.example.com'],
+                ['tool' => 'netbird', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'vpn.example.com'],
             ])),
         ),
-        '*get deployment -n larakube-shared -o json*' => Process::result(output: (string) $deploymentListJson),
+        '*get deployment -n larakube-vpn -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('matrix:show local --json');
+    $exit = Artisan::call('netbird:show local --json');
     $payload = json_decode(Artisan::output(), true);
+    $components = collect($payload['components'])->keyBy('key');
 
     expect($exit)->toBe(0)
-        ->and($payload['components'][0])->toMatchArray(['key' => 'synapse', 'paused' => true])
-        ->and($payload['components'][1])->toMatchArray(['key' => 'web', 'paused' => false]);
+        ->and($components['management'])->toMatchArray(['key' => 'management', 'paused' => true])
+        ->and($components['dashboard'])->toMatchArray(['key' => 'dashboard', 'paused' => false]);
 });

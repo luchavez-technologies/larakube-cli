@@ -55,14 +55,36 @@ manifests:
   - file: manifests/livekit.yaml
 YAML;
 
+    $matrixSpecYaml = <<<'YAML'
+schema: 1
+name: Matrix
+slug: matrix
+version: 1.159.0
+category: communication
+description: Federated team chat
+namespace: larakube-shared
+images:
+  synapse:
+    repository: matrixdotorg/synapse
+    tag: v1.159.0
+components:
+  - name: synapse
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+provides:
+  chat: {}
+manifests:
+  - file: manifests/matrix.yaml
+YAML;
+
     Process::fake([
         '*get configmap/livekit-app-spec-meet-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $specYaml]])),
+        '*get configmap/synapse-app-spec-chat-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $matrixSpecYaml]])),
         '*get deployment synapse-chat-example-com*' => Process::result(output: 'synapse-chat-example-com 1/1'),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode(json_encode([
             ['tool' => 'livekit', 'host' => 'meet.example.com', 'instance' => 'meet-example-com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'livekit-app-spec-meet-example-com'],
-            ['tool' => 'matrix', 'host' => 'chat.example.com', 'instance' => 'chat-example-com'],
+            ['tool' => 'matrix', 'host' => 'chat.example.com', 'instance' => 'chat-example-com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'synapse-app-spec-chat-example-com'],
         ]))),
-        '*get secret synapse-config-chat-example-com*' => Process::result(output: $homeserver),
         '*apply -f *' => Process::result(output: 'applied'),
         '*rollout *' => Process::result(output: 'restarted'),
     ]);
@@ -72,12 +94,7 @@ YAML;
 
     Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
         && $secret['name'] === 'synapse-meet-chat-example-com'
-        && ($secret['labels'][Labels::TOOL] ?? null) === ClusterTool::MATRIX->value
-        && ($secret['labels'][Labels::INSTANCE] ?? null) === 'chat-example-com');
-
-    Process::assertRan(fn ($job): bool => ($secret = appliedSecret($job)) !== null
-        && $secret['name'] === 'synapse-config-chat-example-com'
-        && ($secret['labels'][Labels::TOOL] ?? null) === ClusterTool::MATRIX->value
+        && ($secret['labels'][Labels::TOOL] ?? null) === 'matrix'
         && ($secret['labels'][Labels::INSTANCE] ?? null) === 'chat-example-com');
 });
 
@@ -190,16 +207,16 @@ test('secrets:wire labels VaultDynamicSecret, ExternalSecret, and target Secret 
     $rendered = view('k8s.openbao.eso-db-static', [
         'namespace' => 'larakube-shared',
         'openbaoServer' => 'http://openbao.larakube-secrets.svc.cluster.local:8200',
-        'secretName' => 'matrix-secrets-design-example-com',
-        'roleName' => 'matrix_design_example_com',
+        'secretName' => 'stalwart-secrets-design-example-com',
+        'roleName' => 'stalwart_design_example_com',
         'passwordKey' => 'db-password',
         'labels' => [
-            Labels::TOOL => ClusterTool::MATRIX->value,
+            Labels::TOOL => ClusterTool::STALWART->value,
             Labels::INSTANCE => 'design-example-com',
         ],
     ])->render();
 
-    $expected = [Labels::TOOL => 'matrix', Labels::INSTANCE => 'design-example-com'];
+    $expected = [Labels::TOOL => 'stalwart', Labels::INSTANCE => 'design-example-com'];
     [$generator, $externalSecret] = array_map(
         fn (string $doc): array => Symfony\Component\Yaml\Yaml::parse($doc),
         preg_split('/^---$/m', $rendered) ?: [],

@@ -34,8 +34,8 @@ test('components added to close the enum gaps are now discoverable', function ()
     // These follow the convention exactly but were invisible because
     // components() never declared them.
     foreach ([
-        'mas-chat-luchtech-dev' => [ClusterTool::MATRIX, 'chat-luchtech-dev'],
-        'coturn-chat-luchtech-dev' => [ClusterTool::MATRIX, 'chat-luchtech-dev'],
+        'netbird-relay-vpn-luchtech-dev' => [ClusterTool::NETBIRD, 'vpn-luchtech-dev'],
+        'netbird-signal-vpn-luchtech-dev' => [ClusterTool::NETBIRD, 'vpn-luchtech-dev'],
     ] as $deployment => [$tool, $instance]) {
         $hit = ClusterTool::forInstancedDeployment($deployment);
 
@@ -57,7 +57,7 @@ test('a headless tool is identified by a null service(), not a parallel contract
     // could disagree.
     expect(ClusterTool::EXTERNAL_DNS->service())->toBeNull();
 
-    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::MATRIX] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART] as $tool) {
         expect($tool->service())->not->toBeNull();
     }
 });

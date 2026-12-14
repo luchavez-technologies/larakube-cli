@@ -33,8 +33,37 @@ afterEach(function (): void {
     MockClient::destroyGlobal();
 });
 
+function chatApiSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Matrix
+slug: matrix
+version: 1.159.0
+category: communication
+description: Federated team chat
+namespace: larakube-shared
+images:
+  synapse:
+    repository: matrixdotorg/synapse
+    tag: v1.159.0
+components:
+  - name: synapse
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+provides:
+  chat: {}
+manifests:
+  - file: manifests/matrix.yaml
+YAML;
+}
+
 test('matrixAdminToken falls back to a password login when shared-secret registration says the user already exists', function (): void {
     Process::fake([
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'synapse-app-spec-chat-example-com'],
+        ]))),
+        '*get configmap*synapse-app-spec-chat-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => chatApiSpecYaml()]])),
         '*get secret synapse-secrets-chat-example-com*admin-access-token*' => Process::result(output: '', exitCode: 1),
         '*get secret synapse-secrets-chat-example-com*registration-secret*' => Process::result(output: base64_encode('shared-secret')),
         '*get secret synapse-secrets-chat-example-com*automation-password*' => Process::result(output: base64_encode('cached-password')),
@@ -54,6 +83,10 @@ test('matrixAdminToken falls back to a password login when shared-secret registr
 
 test('matrixAdminToken returns null when both registration and the login fallback fail', function (): void {
     Process::fake([
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ['tool' => 'matrix', 'instance' => 'chat-example-com', 'host' => 'chat.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'synapse-app-spec-chat-example-com'],
+        ]))),
+        '*get configmap*synapse-app-spec-chat-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => chatApiSpecYaml()]])),
         '*get secret synapse-secrets-chat-example-com*admin-access-token*' => Process::result(output: '', exitCode: 1),
         '*get secret synapse-secrets-chat-example-com*registration-secret*' => Process::result(output: base64_encode('shared-secret')),
         '*get secret synapse-secrets-chat-example-com*automation-password*' => Process::result(output: '', exitCode: 1),

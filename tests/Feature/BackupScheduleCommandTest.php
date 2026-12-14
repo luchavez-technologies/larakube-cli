@@ -266,29 +266,6 @@ test('the projected storage is shown, since it still matters with pruning off', 
         ->and($method->invoke($cmd, 'nonsense', 55))->toBeNull();
 });
 
-test('the backup and the media prune do not run at the same time', function (): void {
-    // chat-media-prune uploads media INTO SeaweedFS; the backup tars
-    // SeaweedFS's data directory. Overlapping risks archiving that volume
-    // mid-write — and both are I/O heavy on a single node.
-    $chat = view('k8s.matrix.matrix', [
-        'host' => 'chat.example.com', 'appName' => 'Chat', 'logoUrl' => '',
-        'plexNamespace' => 'larakube-plex', 'noPlex' => false, 'vpnOnly' => false,
-        'isLocal' => false, 'proxied' => false,
-        's3Endpoint' => 'http://sw:8333', 's3Bucket' => 'chat-media',
-        's3AccessKey' => 'k', 's3SecretKey' => 's',
-        'dbName' => 'd', 'dbUser' => 'u', 'dbPassword' => 'p',
-        'registrationSecret' => 'r', 'turnSecret' => 't', 'meetJwtUrl' => null,
-        'hostPort' => true, 'externalIp' => '1.2.3.4', 'smtp' => null, 'oidc' => null,
-    ])->render();
-
-    $pruneCron = backupCronJobDoc($chat)['spec']['schedule'];
-
-    $reflection = new ReflectionClass(BackupScheduleCommand::class);
-    $backupCron = $reflection->getConstant('DEFAULT_SCHEDULE');
-
-    expect($pruneCron)->not->toBe($backupCron);
-});
-
 test('every image the backup job uses is one that still exists', function (): void {
     // bitnami/kubectl:1.31 passed a server-side dry-run and then 404'd at pull
     // time — Bitnami withdrew their Docker Hub images in 2025. Schema

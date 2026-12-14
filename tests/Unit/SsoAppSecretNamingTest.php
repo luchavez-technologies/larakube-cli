@@ -39,6 +39,6 @@ test('the Zitadel app Secret carries the instance so two instances cannot collid
 test('a tool with two OIDC clients names the second after its component', function (): void {
     $namer = ssoAppNamer();
 
-    expect($namer->name(ClusterTool::MATRIX, 'chat-luchtech-dev', 'mas'))
-        ->toBe('mas-sso-chat-luchtech-dev');
+    expect($namer->name(ClusterTool::NETBIRD, 'vpn-luchtech-dev', 'dashboard'))
+        ->toBe('netbird-dashboard-sso-vpn-luchtech-dev');
 });

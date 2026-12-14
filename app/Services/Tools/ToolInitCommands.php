@@ -3,7 +3,6 @@
 namespace App\Services\Tools;
 
 use App\Commands\ExternalDns\ExternalDnsInitCommand;
-use App\Commands\Matrix\MatrixInitCommand;
 use App\Commands\NetBird\NetBirdInitCommand;
 use App\Commands\OpenBao\OpenBaoInitCommand;
 use App\Commands\Stalwart\StalwartInitCommand;
@@ -23,7 +22,6 @@ final class ToolInitCommands
         $base = self::family($tool);
 
         return match ($base) {
-            MatrixInitCommand::class => new class($tool) extends MatrixInitCommand {},
             ExternalDnsInitCommand::class => new class($tool) extends ExternalDnsInitCommand {},
             StalwartInitCommand::class => new class($tool) extends StalwartInitCommand {},
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
@@ -40,7 +38,6 @@ final class ToolInitCommands
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::EXTERNAL_DNS => ExternalDnsInitCommand::class,
-            ClusterTool::MATRIX => MatrixInitCommand::class,
             ClusterTool::NETBIRD => NetBirdInitCommand::class,
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
             ClusterTool::STALWART => StalwartInitCommand::class,

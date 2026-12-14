@@ -330,9 +330,9 @@ test('secrets:wire --tool=stalwart does not restart the deployment when the forc
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'rollout restart'));
 });
 
-test('secrets:wire supports stalwart and matrix tools', function (): void {
+test('secrets:wire supports stalwart and netbird tools', function (): void {
     openBaoRegistered();
-    foreach (['stalwart' => 'stalwart-store', 'matrix' => 'synapse-secrets'] as $toolSlug => $secretName) {
+    foreach (['stalwart' => 'stalwart-store', 'netbird' => 'netbird-store'] as $toolSlug => $secretName) {
         expect(App\Enums\ClusterTool::from($toolSlug)->dbSecretRef())->not->toBeNull();
     }
 });

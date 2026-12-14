@@ -58,10 +58,10 @@ test('each registered instance is its own row, labelled by the host that identif
     $subject = picksSubject((string) json_encode([
         ['tool' => 'openbao', 'host' => 'notes.example.com'],
         ['tool' => 'openbao', 'host' => 'team.notes.example.com'],
-        ['tool' => 'matrix', 'host' => 'chat.example.com'],
+        ['tool' => 'netbird', 'host' => 'vpn.example.com'],
     ]));
 
-    $choices = $subject->choicesFor('kubectl', fn (ClusterTool $t): bool => $t->hasVpnWire());
+    $choices = $subject->choicesFor('kubectl', fn (ClusterTool $t): bool => $t->hasSsoWire());
 
     // Two OpenBao rows, distinguishable by host.
     expect($choices)->toHaveCount(3)
@@ -75,7 +75,7 @@ test('keys are strings, never integers', function (): void {
     // to whatever sits first. Confirmed live 2026-08-29 — picking NetBird
     // wired Matrix.
     $subject = picksSubject((string) json_encode([
-        ['tool' => 'matrix', 'host' => 'chat.example.com'],
+        ['tool' => 'openbao', 'host' => 'secrets.example.com'],
     ]));
 
     $choices = $subject->choicesFor('kubectl', fn (ClusterTool $t): bool => $t->hasVpnWire());
@@ -85,14 +85,14 @@ test('keys are strings, never integers', function (): void {
 
 test('the capability predicate keeps out tools the pair cannot act on', function (): void {
     $subject = picksSubject((string) json_encode([
-        ['tool' => 'matrix', 'host' => 'chat.example.com'],
+        ['tool' => 'openbao', 'host' => 'secrets.example.com'],
         ['tool' => 'external-dns', 'host' => 'dns.example.com'],
     ]));
 
     $choices = $subject->choicesFor('kubectl', fn (ClusterTool $t): bool => $t->hasVpnWire());
 
-    expect($choices)->toHaveKey('matrix|chat.example.com')
-        ->and($choices)->not->toHaveKey('dns|dns.example.com');
+    expect($choices)->toHaveKey('openbao|secrets.example.com')
+        ->and($choices)->not->toHaveKey('external-dns|dns.example.com');
 });
 
 test('the wired gate narrows unwire to instances that are actually wired', function (): void {
@@ -116,7 +116,7 @@ test('--tool narrows the list to that tool\'s instances instead of skipping the 
     $subject = picksSubject((string) json_encode([
         ['tool' => 'openbao', 'host' => 'notes.example.com'],
         ['tool' => 'openbao', 'host' => 'team.notes.example.com'],
-        ['tool' => 'matrix', 'host' => 'chat.example.com'],
+        ['tool' => 'netbird', 'host' => 'vpn.example.com'],
     ]));
 
     $choices = $subject->choicesFor(

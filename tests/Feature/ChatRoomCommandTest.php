@@ -9,10 +9,38 @@ use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
+function chatRoomDataAppSpecYaml(): string
+{
+    return <<<'YAML'
+schema: 1
+name: Matrix
+slug: matrix
+version: 1.159.0
+category: communication
+description: Federated team chat
+namespace: larakube-shared
+images:
+  synapse:
+    repository: matrixdotorg/synapse
+    tag: v1.159.0
+components:
+  - name: synapse
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+provides:
+  chat: {}
+manifests:
+  - file: manifests/matrix.yaml
+YAML;
+}
+
 function chatRoomBaseProcessFakes(): array
 {
     return [
-        '*get deployment -l luchtech.dev/tool=matrix*' => Process::result(output: 'synapse-chat-test   1/1   1   1   10d'),
+        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
+            ['tool' => 'matrix', 'instance' => 'chat-luchtech-dev', 'host' => 'chat.luchtech.dev', 'namespace' => 'larakube-shared', 'spec_configmap' => 'synapse-app-spec-chat-luchtech-dev'],
+        ]))),
+        '*get configmap/synapse-app-spec-chat-luchtech-dev*' => Process::result(output: json_encode(['data' => ['spec.yaml' => chatRoomDataAppSpecYaml()]])),
         '*get secret synapse-secrets-*admin-access-token*' => Process::result(output: base64_encode('cached-admin-token')),
     ];
 }
@@ -28,7 +56,7 @@ test('chat:room is registered', function (): void {
 });
 
 test('chat:room requires installed chat', function (): void {
-    Process::fake(['*get deployment -l luchtech.dev/tool=matrix*' => Process::result(output: '', exitCode: 1)]);
+    Process::fake(['*get secret larakube-tools-registry*' => Process::result(output: '')]);
 
     $this->artisan('chat:room', ['--alias' => 'partner-team', '--no-interaction' => true])
         ->assertExitCode(1)

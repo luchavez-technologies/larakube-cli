@@ -94,7 +94,7 @@ test('only tools that can bundle their own storage advertise --no-plex', functio
     );
 
     expect($noPlex)->toEqualCanonicalizing([
-        'matrix', 'zitadel',
+        'zitadel',
         'netbird',
     ]);
 
@@ -138,8 +138,7 @@ test('supportsMultipleInstances() pins the 2026-08 multi-instance capability aud
     // this list is a deliberate capability change, not drift — this test
     // exists so that change has to touch this file too.
     $expectedFalse = [
-        ClusterTool::MATRIX,
-        ClusterTool::STALWART, ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::ZITADEL, ClusterTool::OPENBAO, ClusterTool::OPENBAO,
+        ClusterTool::STALWART, ClusterTool::ZITADEL, ClusterTool::OPENBAO,
         ClusterTool::NETBIRD,
         ClusterTool::EXTERNAL_DNS,
     ];
@@ -237,7 +236,7 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     // cannot create its target, so a suffix the tool's templates don't use
     // leaves the synced values reaching nothing. Live names as deployed.
     $names = [];
-    foreach ([ClusterTool::MATRIX, ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::NETBIRD] as $tool) {
+    foreach ([ClusterTool::ZITADEL, ClusterTool::STALWART, ClusterTool::NETBIRD] as $tool) {
         $names[$tool->value] = [
             $tool->openbaoSyncConfig('inst')['secret'] ?? null,
             $tool->dbSecretRef('inst')['secret'] ?? null,
@@ -245,7 +244,6 @@ test('a tool\'s OpenBao sync and rotation Secret carry the name its own manifest
     }
 
     expect($names)->toBe([
-        'matrix' => ['synapse-secrets-inst', 'synapse-secrets-inst'],
         'zitadel' => [null, 'zitadel-secrets-inst'],
         // otherwise the shape its manifests still write.
         'stalwart' => ['stalwart-store-inst', 'stalwart-store-inst'],
@@ -347,5 +345,5 @@ test('every tool describes itself for its card', function (): void {
             ->and($tool->categories())->not->toBe([], "{$tool->value} has no category");
     }
 
-    expect(ClusterTool::MATRIX->stack())->toContain('Synapse');
+    expect(ClusterTool::NETBIRD->stack())->toContain('Management');
 });

@@ -38,7 +38,7 @@ function backupRunFakes(array $overrides = []): array
         '*get deployment -n larakube-vault -o jsonpath*' => Process::result(output: 'vaultwarden-vault-luchtech-dev'),
         '*get deployment -n larakube-secrets -o jsonpath*' => Process::result(output: 'openbao-secrets-example-com'),
         '*get deployment -n larakube-sso -o jsonpath*' => Process::result(output: 'zitadel-sso-example-com'),
-        '*get deployment -n larakube-vpn -o jsonpath*' => Process::result(output: 'netbird'),
+        '*get deployment -n larakube-vpn -o jsonpath*' => Process::result(output: 'netbird-vpn-luchtech-dev netbird-signal-vpn-luchtech-dev'),
         '*get deployment -n larakube-plex -o jsonpath*' => Process::result(output: 'seaweedfs postgres'),
     ], $overrides, ['*' => Process::result(output: '')]);
 }
@@ -74,7 +74,7 @@ test('backup:run aborts when the cluster reports no databases', function (): voi
         ->expectsOutputToContain('no databases to back up');
 });
 
-test('the inventory excludes Prometheus and includes the Synapse signing key', function (): void {
+test('the inventory excludes Prometheus and includes multi-file NetBird mounts', function (): void {
     Process::fake(backupRunFakes());
 
     $cmd = new class
@@ -96,11 +96,9 @@ test('the inventory excludes Prometheus and includes the Synapse signing key', f
     // metrics history, rebuildable by waiting. Backing it up would quadruple
     // every archive for nothing.
     expect($names)->not->toContain('prometheus')
-        // 59 bytes, and losing it permanently breaks federation and every
-        // existing device session.
-        ->and($names)->toContain('synapse-chat-luchtech-dev')
-        ->and($paths)->toContain('/data/chat.luchtech.dev.signing.key')
-        // The object store holds chat media and mail blobs.
+        ->and($names)->toContain('netbird-vpn-luchtech-dev')
+        ->and($names)->not->toContain('netbird-signal-vpn-luchtech-dev')
+        ->and($paths)->toContain('/var/lib/netbird/idp.db', '/var/lib/netbird/events.db')
         // Plex Commons infrastructure, so it keeps its explicit name.
         ->and($names)->toContain('seaweedfs')
         // The Deployment's own name, which already IS {category}-{app}-{instance}

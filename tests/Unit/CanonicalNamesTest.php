@@ -9,7 +9,8 @@ use App\Enums\SecretKind;
  * category (`design-`, `errors-`, `support-`...) never appears in a name.
  */
 dataset('tools on the canonical naming', [
-    'matrix' => [ClusterTool::MATRIX, 'synapse'],
+    'openbao' => [ClusterTool::OPENBAO, 'openbao'],
+    'netbird' => [ClusterTool::NETBIRD, 'netbird'],
 ]);
 
 test('a migrated tool names its resources after the component, then the instance', function (ClusterTool $tool, string $component): void {
@@ -25,8 +26,7 @@ test('a migrated tool names its resources after the component, then the instance
     }
 
     foreach ($tool->components('x-example-com') as $c) {
-        expect($c->deployment)->not->toStartWith($tool->value.'-')
-            ->and($c->deployment)->toEndWith('-x-example-com');
+        expect($c->deployment)->toEndWith('-x-example-com');
     }
 })->with('tools on the canonical naming');
 
@@ -45,7 +45,7 @@ test('a Cluster Tool manifest pack takes its names from ToolInstance', function 
     // Hand-built names are how init and remove drift apart. WordPress (names passed in by its init)
     // and `external-dns` (keyed by zone group) are the only packs that do not read it.
     $exempt = ['external-dns', 'wordpress'];
-    $packs = ['matrix', 'stalwart',
+    $packs = ['stalwart',
         'openbao', 'zitadel',
         'netbird', ...$exempt];
 

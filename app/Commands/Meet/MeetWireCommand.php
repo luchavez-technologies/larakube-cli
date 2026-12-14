@@ -2,15 +2,15 @@
 
 namespace App\Commands\Meet;
 
-use App\Enums\ClusterTool;
-use App\Enums\SecretKind;
+use App\Apps\InstalledApp;
 use App\Services\Kubectl;
-use App\Traits\InteractsWithChat;
+use App\Support\Labels;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithMeet;
 use App\Traits\InteractsWithToolRegistry;
 use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
+use App\Traits\ResolvesEnvironmentContext;
 use App\Traits\ResolvesMeetWireTarget;
 use App\Traits\ResolvesToolEnvironment;
 use App\Traits\ResolvesToolHost;
@@ -22,12 +22,12 @@ use LaravelZero\Framework\Commands\Command;
  * Connect a consumer to the installed LiveKit SFU (Meet).
  *
  * The LiveKit data package ships the lk-jwt bridge on jwt.<meetHost> out of
- * the box, so wiring Matrix Chat points Synapse's MatrixRTC calling focus at
- * that bridge and restarts Synapse.
+ * the box, so wiring Matrix Chat writes its `synapse-meet-<instance>` Secret
+ * and restarts Synapse so the init container re-renders homeserver.yaml.
  */
 class MeetWireCommand extends Command
 {
-    use InteractsWithChat, InteractsWithClusterContext, InteractsWithMeet, InteractsWithToolRegistry, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesMeetWireTarget, ResolvesToolEnvironment, ResolvesToolHost, StreamsProcessOutput;
+    use InteractsWithClusterContext, InteractsWithMeet, InteractsWithToolRegistry, LaraKubeOutput, RequiresFlagsWhenNonInteractive, ResolvesEnvironmentContext, ResolvesMeetWireTarget, ResolvesToolEnvironment, ResolvesToolHost, StreamsProcessOutput;
 
     protected $signature = 'meet:wire
         {environment=local : Environment whose Meet install to wire}
@@ -46,7 +46,6 @@ class MeetWireCommand extends Command
 
         $context = $this->resolveMeetContext($env);
         $kubectl = Kubectl::forContext($context)->prefix();
-        $ns = ClusterTool::MATRIX->namespace();
 
         $sfu = $this->installedSfu($kubectl);
         if ($sfu === null) {
@@ -55,13 +54,14 @@ class MeetWireCommand extends Command
             return 1;
         }
 
-        if ($this->resolveMeetWireTarget($kubectl, 'wire') === null) {
+        $chat = $this->resolveMeetWireTarget($kubectl, 'wire');
+        if ($chat === null) {
             return 1;
         }
 
         $jwtUrl = $this->sfuJwtUrl($sfu);
 
-        if (! $this->wireSynapseCalling($kubectl, $ns, $jwtUrl)) {
+        if (! $this->wireSynapseCalling($kubectl, $chat, $jwtUrl)) {
             return 1;
         }
 
@@ -77,51 +77,39 @@ class MeetWireCommand extends Command
     }
 
     /**
-     * Rewrite Synapse's calling block in place and restart it. The Meet Secret
-     * is what Chat re-renders read back on re-run.
+     * Write Synapse's `synapse-meet-<instance>` Secret and restart its Deployment.
      */
-    protected function wireSynapseCalling(string $kubectl, string $ns, string $jwtUrl): bool
+    protected function wireSynapseCalling(string $kubectl, InstalledApp $chat, string $jwtUrl): bool
     {
-        $chat = $this->chatNames($kubectl);
-        if ($chat === null) {
-            $this->laraKubeError('Chat is not installed, so there is no Synapse to point at the Meet bridge.');
-
+        $spec = $chat->appSpec();
+        if ($spec === null) {
             return false;
         }
 
+        $ns = $chat->namespace();
+        $instance = $chat->instance();
         $ok = true;
 
-        $this->withSpin('Pointing Synapse at the Meet bridge...', function () use ($kubectl, $ns, $jwtUrl, $chat, &$ok): void {
-            Kubectl::fromPrefix($kubectl)->putSecret($ns, $chat->name('meet', 'synapse'), ['jwt-url' => $jwtUrl], $chat->labels());
-
-            $raw = Process::run(
-                "{$kubectl} get secret {$chat->secret(SecretKind::CONFIG)} -n {$ns} -o jsonpath=".escapeshellarg('{.data.homeserver\.yaml}'),
-            )->output();
-
-            if (trim($raw) === '') {
-                $ok = false;
-
-                return;
-            }
-
-            $masPublicIssuer = $this->readChatWiredMas($kubectl, $ns)['public_issuer'] ?? null;
-            $homeserver = $this->renderSynapseCalling((string) base64_decode(trim($raw)), $jwtUrl, $masPublicIssuer ?: null);
-
+        $this->withSpin('Pointing Synapse at the Meet bridge...', function () use ($kubectl, $ns, $instance, $spec, $jwtUrl, &$ok): void {
             $result = Kubectl::fromPrefix($kubectl)->putSecret(
                 $ns,
-                $chat->secret(SecretKind::CONFIG),
-                ['homeserver.yaml' => $homeserver],
-                $chat->labels(),
+                $spec->tokenName('meet', $instance),
+                ['MEET_JWT_URL' => $jwtUrl, 'jwt-url' => $jwtUrl],
+                [
+                    Labels::MANAGED_BY => 'larakube',
+                    Labels::TOOL => $spec->slug,
+                    Labels::INSTANCE => $instance,
+                ],
             );
 
             $ok = $result->ok;
             if ($ok) {
-                Process::run("{$kubectl} rollout restart deployment/{$chat->deployment()} -n {$ns}");
+                Process::run("{$kubectl} rollout restart deployment/{$spec->resourceStem($instance)} -n {$ns}");
             }
         });
 
         if (! $ok) {
-            $this->laraKubeError('Failed to update Synapse — its config Secret could not be read or written.');
+            $this->laraKubeError('Failed to write Synapse\'s Meet Secret.');
         }
 
         return $ok;

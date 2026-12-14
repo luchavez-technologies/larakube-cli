@@ -16,9 +16,18 @@ class CommonsDriverResolutionTest
     use SupportedDriversTrait;
 }
 
-test('SupportedDriversTrait resolves database driver for single supported tool', function (): void {
+test('SupportedDriversTrait resolves database driver for tool', function (): void {
+    Process::fake([
+        '*get configmap plex-commons*' => Process::result(output: json_encode([
+            'services' => [
+                'postgres' => ['enabled' => true],
+            ],
+        ])),
+        '*' => Process::result(),
+    ]);
+
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::MATRIX);
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::ZITADEL);
     expect($driver)->toBe(DatabaseDriver::POSTGRESQL);
 });
 
@@ -50,7 +59,7 @@ test('SupportedDriversTrait resolves cache driver for tool', function (): void {
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::MATRIX);
+    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::STALWART);
     expect($driver)->toBe(CacheDriver::REDIS);
 });
 

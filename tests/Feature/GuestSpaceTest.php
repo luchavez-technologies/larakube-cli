@@ -113,7 +113,7 @@ test('GuestSpace::runAs scopes ClusterTool namespaces and prevents deleting shar
         expect(GuestSpace::activeToken())->toBe('team99aa')
             ->and(ClusterTool::STALWART->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::NETBIRD->namespace())->toBe('larakube-guest-team99aa')
-            ->and(ClusterTool::MATRIX->namespace())->toBe('larakube-guest-team99aa')
+            ->and(ClusterTool::OPENBAO->namespace())->toBe('larakube-guest-team99aa')
             ->and(ClusterTool::NETBIRD->removesNamespace())->toBeFalse();
     });
 
@@ -177,14 +177,14 @@ test('isolated shared-server apps render dynamic guest namespaces instead of har
 test('ToolRegistry tracks guest metadata and unregisters all entries for a departed guest', function (): void {
     $registry = FakeToolRegistry::install([
         [
-            'tool' => 'matrix',
+            'tool' => 'stalwart',
             'host' => 'pb-owner.example.com',
             'namespace' => 'larakube-shared',
             'storage' => 'sqlite',
             'installed_at' => '2026-12-01T00:00:00Z',
         ],
         [
-            'tool' => 'matrix',
+            'tool' => 'stalwart',
             'host' => 'pb-guest.example.com',
             'namespace' => 'larakube-guest-guest01',
             'guest' => 'guest01',
@@ -192,16 +192,16 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
             'installed_at' => '2026-12-02T00:00:00Z',
         ],
         [
-            'tool' => 'stalwart',
-            'host' => 'stalwart-guest.example.com',
+            'tool' => 'external-dns',
+            'host' => 'dns-guest.example.com',
             'namespace' => 'larakube-guest-guest01',
             'guest' => 'guest01',
             'storage' => 'sqlite',
             'installed_at' => '2026-12-02T00:00:00Z',
         ],
         [
-            'tool' => 'matrix',
-            'host' => 'matrix-other.example.com',
+            'tool' => 'stalwart',
+            'host' => 'other-guest.example.com',
             'namespace' => 'larakube-guest-guest02',
             'guest' => 'guest02',
             'storage' => 'postgres',
@@ -209,10 +209,10 @@ test('ToolRegistry tracks guest metadata and unregisters all entries for a depar
         ],
     ]);
 
-    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['matrix', 'stalwart'])
+    expect(array_column($registry->entriesForGuest('guest01'), 'tool'))->toBe(['stalwart', 'external-dns'])
         ->and($registry->unregisterGuest('guest01'))->toBeTrue()
         ->and($registry->entriesForGuest('guest01'))->toBeEmpty()
-        ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'matrix-other.example.com']);
+        ->and(array_column($registry->rows(), 'host'))->toBe(['pb-owner.example.com', 'other-guest.example.com']);
 });
 
 test('CloudAppsInstallCommand forwards guest and quota flags and rejects platform tools in guest mode', function (string $platformTool): void {
@@ -243,7 +243,7 @@ test('CloudAppsInstallCommand maps guest and quota flags onto delegated tool ini
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
     $command->setInput(new ArrayInput([
-        'app' => 'matrix',
+        'app' => 'stalwart',
         '--guest' => 'team0001',
         '--guest-memory' => '1536Mi',
         '--guest-cpu' => '1200m',
@@ -251,10 +251,10 @@ test('CloudAppsInstallCommand maps guest and quota flags onto delegated tool ini
         '--guest-pods' => '15',
     ], $command->getDefinition()));
 
-    $arguments = (fn (): array => $this->initArguments('matrix', 'larakube-cloud-installer', 'team0001'))->call($command);
+    $arguments = (fn (): array => $this->initArguments('stalwart', 'larakube-cloud-installer', 'team0001'))->call($command);
 
     expect($arguments)->toMatchArray([
-        '--tool' => 'matrix',
+        '--tool' => 'stalwart',
         '--guest' => 'team0001',
         '--guest-memory' => '1536Mi',
         '--guest-cpu' => '1200m',
@@ -268,7 +268,7 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
     $kubeconfig = guestSpaceKubeconfig($directory);
     FakeToolRegistry::install([
         [
-            'tool' => 'matrix',
+            'tool' => 'stalwart',
             'host' => 'pb-guest.example.com',
             'namespace' => 'larakube-guest-team44',
             'guest' => 'team44',
@@ -281,7 +281,7 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
     Process::fake([
         '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
         '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
-        '*scale*' => Process::result(output: "deployment.apps/synapse-pb-guest-example-com scaled\n"),
+        '*scale*' => Process::result(output: "deployment.apps/stalwart-pb-guest-example-com scaled\n"),
         '*wait*' => Process::result(output: "condition met\n"),
         '*delete*' => Process::result(output: "deleted\n"),
         '*get*' => Process::result(output: '[]'),
@@ -308,7 +308,7 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
 
     $removeOut = new BufferedOutput;
     $removeExit = Artisan::call('cloud:apps:remove', [
-        'app' => 'matrix',
+        'app' => 'stalwart',
         '--domain' => 'pb-guest.example.com',
         '--guest' => 'team44',
         '--kubeconfig' => $kubeconfig,
@@ -324,7 +324,7 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
 test('guest:remove requires --force when non-interactive and deletes the guest namespace when forced', function (): void {
     FakeToolRegistry::install([
         [
-            'tool' => 'matrix',
+            'tool' => 'stalwart',
             'host' => 'pb-owner.example.com',
             'namespace' => 'larakube-shared',
             'storage' => 'sqlite',
@@ -428,7 +428,7 @@ test('cloud:guest:remove deletes the guest namespace with a short-lived kubeconf
     $directory = TemporaryDirectory::make();
     FakeToolRegistry::install([
         [
-            'tool' => 'matrix',
+            'tool' => 'stalwart',
             'host' => 'pb.example.com',
             'namespace' => 'larakube-guest-team88',
             'guest' => 'team88',

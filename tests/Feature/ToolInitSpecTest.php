@@ -93,17 +93,17 @@ test('the form fields leave out the command mechanics and use the new:frameworks
 });
 
 test('proxied is a checkbox, not a bare text field', function (): void {
-    $matrix = collect(ToolInitSpec::fields(ClusterTool::MATRIX))->keyBy('key')['proxied'];
+    $zitadel = collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->keyBy('key')['proxied'];
 
-    expect($matrix['type'])->toBe('confirm')
-        ->and($matrix['flag'])->toBe('--proxied')
-        ->and($matrix['default'])->toBeFalse();
+    expect($zitadel['type'])->toBe('confirm')
+        ->and($zitadel['flag'])->toBe('--proxied')
+        ->and($zitadel['default'])->toBeFalse();
 });
 
 test('proxied defaults to off for local clusters', function (): void {
-    $matrix = collect(ToolInitSpec::fields(ClusterTool::MATRIX, isLocal: true))->keyBy('key')['proxied'];
+    $zitadel = collect(ToolInitSpec::fields(ClusterTool::ZITADEL, isLocal: true))->keyBy('key')['proxied'];
 
-    expect($matrix['default'])->toBeFalse();
+    expect($zitadel['default'])->toBeFalse();
 });
 
 test('an option builds the signature fragment the init commands use', function (): void {

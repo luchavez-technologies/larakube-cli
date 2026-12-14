@@ -28,20 +28,19 @@ test('resolves an instance-suffixed Deployment to its base component', function 
         ->and($match['component']->key)->toBe('zitadel');
 });
 
-test('checks every engine variant, not just the default', function (): void {
-    // A matrix instance must resolve to its own identity.
-    $match = ClusterTool::forDeployment('synapse-flow-example-com');
-    expect($match['tool'])->toBe(ClusterTool::MATRIX);
+test('resolves an instance-suffixed worker component', function (): void {
+    $match = ClusterTool::forDeployment('netbird-relay-flow-example-com');
+    expect($match['tool'])->toBe(ClusterTool::NETBIRD);
 });
 
 test('returns null for an unmanaged Deployment — the exclusion mechanism itself', function (): void {
     expect(ClusterTool::forDeployment('prometheus-server'))->toBeNull();
 });
 
-test('a compound tool\'s bundled-storage component resolves by its own exact name', function (): void {
-    $match = ClusterTool::forDeployment('synapse-db-chat-example-com');
-    expect($match['tool'])->toBe(ClusterTool::MATRIX)
-        ->and($match['component']->key)->toBe('db');
+test('a compound tool\'s component resolves by its own exact name', function (): void {
+    $match = ClusterTool::forDeployment('netbird-signal-vpn-example-com');
+    expect($match['tool'])->toBe(ClusterTool::NETBIRD)
+        ->and($match['component']->key)->toBe('signal');
 });
 
 test('a canonical tool\'s bare, instance-less name resolves to nothing', function (): void {

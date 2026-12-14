@@ -40,10 +40,7 @@ test('every tool has a remove command and none of them still accept --remove on 
  */
 function flowRemoveFakes(array $extra = [], bool $bundled = false, string $tool = 'stalwart'): array
 {
-    $deployment = match ($tool) {
-        'matrix' => 'synapse-jobs-example-com',
-        default => "{$tool}-jobs-example-com",
-    };
+    $deployment = "{$tool}-jobs-example-com";
 
     return [...registeredToolRemoveFakes("{$tool}:remove", 'jobs-example-com', 'jobs.example.com'),
         "*get deployment/{$deployment} *-o json*" => Process::result(output: json_encode([
@@ -107,14 +104,14 @@ test('a database the probe confirms is absent is reported as nothing to drop', f
         ->doesntExpectOutputToContain('Could not check whether');
 });
 
-test('matrix:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
-    // Matrix's --no-plex install is recognised by its own bundled Postgres Deployment.
+test('zitadel:remove --purge leaves the Commons alone for a --no-plex install', function (): void {
+    // Zitadel's --no-plex install is recognised by its bundled Postgres Deployment / label.
     Process::fake(flowRemoveFakes([
-        '*get deployment synapse-db-jobs-example-com*' => Process::result(output: 'deployment.apps/synapse-db-jobs-example-com'),
+        '*get deployment zitadel-db-jobs-example-com*' => Process::result(output: 'deployment.apps/zitadel-db-jobs-example-com'),
         '* delete *' => Process::result(output: 'deleted'),
-    ], bundled: true, tool: 'matrix'));
+    ], bundled: true, tool: 'zitadel'));
 
-    $this->artisan('matrix:remove local --force --purge')
+    $this->artisan('zitadel:remove local --force --purge')
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('Dropping database');
 });

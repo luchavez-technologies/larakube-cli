@@ -85,11 +85,6 @@ final class ToolFootprint
         $vars = $this->placeholderVars($tool, $options);
 
         $views = match ($tool) {
-            ClusterTool::MATRIX => [
-                ['name' => 'synapse', 'view' => 'k8s.matrix.matrix', 'optional' => false],
-                ['name' => 'mas', 'view' => 'k8s.matrix.mas', 'optional' => true],
-                ['name' => 'admin', 'view' => 'k8s.matrix.admin', 'optional' => true],
-            ],
             ClusterTool::OPENBAO => [
                 ['name' => 'openbao', 'view' => 'k8s.openbao.openbao', 'optional' => false],
                 ['name' => 'external-secrets', 'view' => 'k8s.openbao.eso', 'optional' => false],

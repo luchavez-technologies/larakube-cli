@@ -33,7 +33,6 @@ enum SharedClusterService: string
             self::VPN => 'k8s.netbird.ingress',
             self::SECRETS => 'k8s.openbao.ingress',
             self::MAIL => 'k8s.stalwart.ingress',
-            self::CHAT => 'k8s.matrix.ingress',
             self::SSO => 'k8s.zitadel.ingress',
         };
     }
@@ -96,7 +95,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::VPN, self::SECRETS, self::MAIL, self::CHAT, self::SSO => false,
+            self::VPN, self::SECRETS, self::MAIL, self::SSO => false,
             default => true,
         };
     }
@@ -117,7 +116,6 @@ enum SharedClusterService: string
             self::VPN => 'NetBird VPN',
             self::SECRETS => 'OpenBao',
             self::MAIL => 'Stalwart',
-            self::CHAT => 'Team Chat (Matrix)',
             self::SSO => 'Zitadel',
         };
     }
@@ -144,9 +142,6 @@ enum SharedClusterService: string
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
             // By label: Stalwart's Deployment is named per instance.
             self::MAIL => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::STALWART).' -n larakube-shared',
-            // Synapse is named per instance, so a probe on a bare name never
-            // matches; select on the identity label instead.
-            self::CHAT => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::MATRIX, 'synapse').' -n larakube-shared',
             // By label: Zitadel's Deployment is named per instance.
             self::SSO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ZITADEL, 'zitadel').' -n larakube-sso',
         };
@@ -170,15 +165,6 @@ enum SharedClusterService: string
     {
         return match ($this) {
             self::MAIL => [25, 465, 587, 993, 4190],
-            // Forgejo's SSH listener, for `git clone ssh://git@<host>:2222/…`.
-            // Deliberately not 22: that's the node's own sshd, and the LaraKube
-            // hardening step allows it for admin access only.
-            // Coturn's STUN/TURN listener (both transports) + its relay range,
-            // backing Synapse's legacy 1:1 turn_uris. Keep this in lockstep with
-            // turnserver.conf's min-port/max-port in
-            // resources/views/k8s/matrix/matrix.blade.php. The SFU's own ports
-            // belong to MEET below — chat no longer runs one.
-            self::CHAT => [3478, '3478/udp', '49160-49179/udp'],
             default => [],
         };
     }
@@ -234,7 +220,6 @@ enum SharedClusterService: string
             self::VPN => 'Refreshing NetBird VPN ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
             self::MAIL => 'Refreshing Stalwart (Mail) ingress...',
-            self::CHAT => 'Refreshing Matrix (Chat) ingress...',
             self::SSO => 'Refreshing Zitadel (SSO) ingress...',
         };
     }
@@ -253,6 +238,5 @@ enum SharedClusterService: string
     case VPN = 'vpn';
     case SECRETS = 'secrets';
     case MAIL = 'mail';
-    case CHAT = 'chat';
     case SSO = 'sso';
 }
