@@ -78,7 +78,9 @@ final class AppSecretGenerator
                 continue;
             }
 
-            if ((bool) ($def['reuse_existing'] ?? true) && isset($resolved[$name]) && $resolved[$name] !== '') {
+            $requiresComplex = $kind === 'password' && (bool) ($def['complex'] ?? false);
+            $reusable = (bool) ($def['reuse_existing'] ?? true) && isset($resolved[$name]) && $resolved[$name] !== '';
+            if ($reusable && (! $requiresComplex || self::isComplexPassword($resolved[$name]))) {
                 continue;
             }
 
@@ -125,13 +127,37 @@ final class AppSecretGenerator
         return Vocabulary::secretSources($def);
     }
 
+    public static function isComplexPassword(string $password): bool
+    {
+        return strlen($password) >= 8
+            && preg_match('/[A-Z]/', $password) === 1
+            && preg_match('/[a-z]/', $password) === 1
+            && preg_match('/[0-9]/', $password) === 1
+            && preg_match('/[^A-Za-z0-9]/', $password) === 1;
+    }
+
+    public static function generateComplexPassword(int $length = 20): string
+    {
+        $sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!@#%^&*+-'];
+        $chars = '';
+        foreach ($sets as $set) {
+            $chars .= $set[random_int(0, strlen($set) - 1)];
+        }
+        $chars .= Str::random(max(4, $length - 4));
+
+        return str_shuffle($chars);
+    }
+
     /** @param  array<string, mixed>  $def */
     private function generateValue(string $kind, array $def): string
     {
         $length = max(8, (int) ($def['length'] ?? 32));
 
         return match ($kind) {
-            'password', 'random_string' => Str::random($length),
+            'password' => (bool) ($def['complex'] ?? false)
+                ? self::generateComplexPassword($length)
+                : Str::random($length),
+            'random_string' => Str::random($length),
             'hex' => bin2hex(random_bytes(max(1, intdiv($length, 2)))),
             'base64' => base64_encode(random_bytes(max(1, $length))),
             'uuid' => (string) Str::uuid(),

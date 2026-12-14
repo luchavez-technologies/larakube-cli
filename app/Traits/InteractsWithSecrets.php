@@ -69,15 +69,38 @@ trait InteractsWithSecrets
         return $names !== null && Kubectl::fromPrefix($kubectl)->hasDeployment($ns, $names->deployment());
     }
 
-    /** True when OpenBao's credentials Secret (root token, unseal key) exists. */
-    protected function secretsBackendReady(string $kubectl, string $ns): bool
+    /**
+     * Resolve the bootstrap Secret name for OpenBao (legacy `openbao-secrets-<instance>` or
+     * data-app `openbao-credentials-<instance>`).
+     */
+    protected function resolveSecretsSecretName(string $kubectl, string $ns): ?string
     {
         $names = $this->secretsNames($kubectl);
         if ($names === null) {
+            return null;
+        }
+
+        $legacy = $names->secret();
+        if (Kubectl::fromPrefix($kubectl)->get(new \App\Data\ResourceRef('Secret', $legacy, $ns)) !== null) {
+            return $legacy;
+        }
+
+        $dataSecret = $names->instance === '' ? 'openbao-credentials' : "openbao-credentials-{$names->instance}";
+
+        return Kubectl::fromPrefix($kubectl)->get(new \App\Data\ResourceRef('Secret', $dataSecret, $ns)) !== null
+            ? $dataSecret
+            : $legacy;
+    }
+
+    /** True when OpenBao's credentials Secret (root token, unseal key) exists. */
+    protected function secretsBackendReady(string $kubectl, string $ns): bool
+    {
+        $secret = $this->resolveSecretsSecretName($kubectl, $ns);
+        if ($secret === null) {
             return false;
         }
 
-        $openbao = Process::run("{$kubectl} get secret {$names->secret()} -n {$ns} --no-headers")->output();
+        $openbao = Process::run("{$kubectl} get secret {$secret} -n {$ns} --no-headers")->output();
 
         return trim($openbao) !== '';
     }
@@ -211,9 +234,9 @@ trait InteractsWithSecrets
      */
     protected function readOpenBaoBootstrapSecret(string $kubectl, string $ns, string $key): ?string
     {
-        $names = $this->secretsNames($kubectl);
+        $secret = $this->resolveSecretsSecretName($kubectl, $ns);
 
-        return $names === null ? null : $this->readClusterSecretKey($kubectl, $ns, $names->secret(), $key);
+        return $secret === null ? null : $this->readClusterSecretKey($kubectl, $ns, $secret, $key);
     }
 
     /**
@@ -273,7 +296,7 @@ trait InteractsWithSecrets
                     'apiVersion: v1',
                     'kind: Secret',
                     'metadata:',
-                    "  name: {$this->secretsNames($kubectl)?->secret()}",
+                    '  name: '.($this->resolveSecretsSecretName($kubectl, $ns) ?? ''),
                     "  namespace: {$ns}",
                     'type: Opaque',
                     'data:',
@@ -440,7 +463,7 @@ trait InteractsWithSecrets
         }
 
         if ($isNew) {
-            Kubectl::fromPrefix($kubectl)->patchSecret($ns, $this->secretsNames($kubectl)?->secret() ?? '', ['admin-username' => $username, 'admin-password' => $password]);
+            Kubectl::fromPrefix($kubectl)->patchSecret($ns, $this->resolveSecretsSecretName($kubectl, $ns) ?? '', ['admin-username' => $username, 'admin-password' => $password]);
         }
 
         return [$username, $password, $isNew];

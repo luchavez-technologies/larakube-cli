@@ -52,6 +52,7 @@ final class DatabaseHandler implements CommonsHandler
 
         $request->plex->registerTenantDatabase($tenant, $driver);
         $this->grantRoles($request, $driver, $tenant);
+        $this->grantCreateDb($request, $driver, $tenant);
 
         return [
             'source' => 'commons',
@@ -99,6 +100,31 @@ final class DatabaseHandler implements CommonsHandler
 
         if (! $result->ok) {
             throw new RuntimeException('Granting the Postgres roles '.implode(', ', $roles)." to '{$tenant}' failed: ".trim($result->error ?: $result->output));
+        }
+    }
+
+    /**
+     * `requires.postgres.createdb`: grant CREATEDB to the tenant role when an app's startup init
+     * unconditionally runs `CREATE DATABASE` (for example Zitadel's schema bootstrap).
+     */
+    private function grantCreateDb(CommonsRequest $request, DatabaseDriver $driver, string $tenant): void
+    {
+        if (! (bool) ($request->spec->requires[$request->key]['createdb'] ?? false)) {
+            return;
+        }
+        if ($driver !== DatabaseDriver::POSTGRESQL) {
+            throw new RuntimeException("requires.{$request->key}.createdb needs Postgres; the Commons chose {$driver->getLabel()}.");
+        }
+
+        $result = Kubectl::fromPrefix($request->plex->kubectl())->exec(
+            PlexService::NAMESPACE,
+            'deploy/'.$driver->value,
+            ['sh', '-c', $driver->commonsAdminClient()],
+            stdin: "ALTER ROLE \"{$tenant}\" CREATEDB;\n",
+        );
+
+        if (! $result->ok) {
+            throw new RuntimeException("Granting CREATEDB to '{$tenant}' failed: ".trim($result->error ?: $result->output));
         }
     }
 }

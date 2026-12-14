@@ -159,7 +159,8 @@ final class AppLifecycleManager
 
         $rendered = $this->renderer->render($spec, $effectiveContext);
         $progress('Applying its manifests...');
-        $applyResult = $kubectl->apply($rendered->yaml, $namespace);
+        $serverSide = $spec->isPlatformPackage() || strlen($rendered->yaml) > 200_000;
+        $applyResult = $kubectl->apply($rendered->yaml, $namespace, serverSide: $serverSide);
         if (! $applyResult->ok) {
             throw new RuntimeException("Failed applying manifests for '{$spec->slug}': {$applyResult->error}");
         }
@@ -206,6 +207,14 @@ final class AppLifecycleManager
         }
 
         ToolRegistry::on($kubectl)->registerSlug($spec->slug, $registryMeta, $instance);
+
+        if (array_key_exists('oidc_provider', $spec->provides)) {
+            $this->captureZitadelMachinePat($kubectl, $namespace, $spec, $instance, $context->host);
+        }
+
+        if (array_key_exists('secrets_backend', $spec->provides)) {
+            $this->bootstrapOpenBao($kubectl, $namespace, $spec, $instance);
+        }
 
         return [
             'namespace' => $namespace,
@@ -548,6 +557,86 @@ final class AppLifecycleManager
     {
         $kubectl->delete(new ResourceRef('Secret', $spec->tokenName($capability, $instance), $namespace));
         $this->restartComponents($kubectl, $spec, $instance, $namespace);
+    }
+
+    /**
+     * Best-effort capture of Zitadel's first-instance machine PAT from its pat-reader sidecar
+     * into `{credentials_secret}[machine-pat]` so operational `sso:*` commands can manage Zitadel.
+     */
+    private function captureZitadelMachinePat(Kubectl $kubectl, string $namespace, AppSpec $spec, string $instance, string $host): void
+    {
+        $secretName = $spec->tokenName('credentials', $instance);
+        $secret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
+        $encoded = $secret['data']['machine-pat'] ?? null;
+        if (is_string($encoded) && $encoded !== '' && base64_decode($encoded, true) !== '') {
+            return;
+        }
+
+        $deployment = $spec->tokenName('name', $instance);
+        $pods = $kubectl->raw(['get', 'pod', '-n', $namespace, '-l', "app={$deployment}", '-o', 'name', '--no-headers']);
+        if (! $pods->ok || trim($pods->output) === '') {
+            return;
+        }
+
+        $pod = trim((string) strtok(trim($pods->output), "\n"));
+        if ($pod === '') {
+            return;
+        }
+
+        $patResult = $kubectl->exec($namespace, $pod, ['cat', '/machinekey/pat.txt'], container: 'pat-reader');
+        $pat = trim($patResult->output);
+        if (! $patResult->ok || $pat === '') {
+            return;
+        }
+
+        $kubectl->patchSecret($namespace, $secretName, array_filter([
+            'machine-pat' => $pat,
+            'admin-email' => $secret['data']['admin-email'] ?? null ? null : $host,
+        ], static fn (?string $v): bool => $v !== null));
+    }
+
+    /**
+     * Best-effort idempotent bootstrap for an OpenBao data-app install: initializes and unseals
+     * OpenBao via `bao` inside its pod and persists `root-token` + `unseal-key` into `{credentials_secret}`.
+     */
+    private function bootstrapOpenBao(Kubectl $kubectl, string $namespace, AppSpec $spec, string $instance): void
+    {
+        $secretName = $spec->tokenName('credentials', $instance);
+        $secret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
+        $data = is_array($secret['data'] ?? null) ? $secret['data'] : [];
+
+        if (is_string($data['root-token'] ?? null) && $data['root-token'] !== ''
+            && is_string($data['unseal-key'] ?? null) && $data['unseal-key'] !== '') {
+            return;
+        }
+
+        $deployment = $spec->tokenName('name', $instance);
+        $pods = $kubectl->raw(['get', 'pod', '-n', $namespace, '-l', "app={$deployment}", '-o', 'name', '--no-headers']);
+        $pod = trim((string) strtok(trim($pods->output), "\n"));
+        if (! $pods->ok || $pod === '') {
+            return;
+        }
+
+        $statusRes = $kubectl->exec($namespace, $pod, ['sh', '-c', 'BAO_ADDR=http://127.0.0.1:8200 bao status -format=json']);
+        $status = json_decode($statusRes->output, true);
+        if (! is_array($status) || ($status['initialized'] ?? false) === true) {
+            return;
+        }
+
+        $initRes = $kubectl->exec($namespace, $pod, ['sh', '-c', 'BAO_ADDR=http://127.0.0.1:8200 bao operator init -key-shares=1 -key-threshold=1 -format=json']);
+        $init = json_decode($initRes->output, true);
+        $rootToken = is_array($init) ? ($init['root_token'] ?? null) : null;
+        $unsealKey = is_array($init) ? ($init['unseal_keys_b64'][0] ?? $init['keys'][0] ?? null) : null;
+        if (! $initRes->ok || ! is_string($rootToken) || $rootToken === '' || ! is_string($unsealKey) || $unsealKey === '') {
+            return;
+        }
+
+        $kubectl->patchSecret($namespace, $secretName, [
+            'root-token' => $rootToken,
+            'unseal-key' => $unsealKey,
+        ]);
+
+        $kubectl->exec($namespace, $pod, ['sh', '-c', 'BAO_ADDR=http://127.0.0.1:8200 bao operator unseal '.escapeshellarg($unsealKey)]);
     }
 
     /**
