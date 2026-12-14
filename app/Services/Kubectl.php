@@ -226,6 +226,12 @@ final readonly class Kubectl
         return trim($this->run(['get', 'deployment', '-n', $namespace, '-l', $selector, '--no-headers', '--ignore-not-found'])->output) !== '';
     }
 
+    /** Whether the cluster knows a CustomResourceDefinition, e.g. `middlewares.traefik.io`. */
+    public function hasCrd(string $name): bool
+    {
+        return trim($this->run(['get', 'crd', $name, '--no-headers', '--ignore-not-found'])->output) !== '';
+    }
+
     public function exists(ResourceRef $ref): bool
     {
         return trim($this->run(['get', $ref->ref(), '-n', $ref->namespace, '-o', 'name', '--ignore-not-found'])->output) !== '';

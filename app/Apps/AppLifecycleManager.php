@@ -165,6 +165,7 @@ final class AppLifecycleManager
         }
 
         $rendered = $this->renderer->render($spec, $effectiveContext);
+        $this->assertTraefikMiddlewaresSupported($kubectl, $spec, $rendered);
         $progress('Applying its manifests...');
         $serverSide = $spec->isPlatformPackage() || strlen($rendered->yaml) > 200_000;
         $applyResult = $kubectl->apply($rendered->yaml, $namespace, serverSide: $serverSide);
@@ -863,6 +864,27 @@ final class AppLifecycleManager
 
         foreach ($names === [] ? [null] : $names as $component) {
             $kubectl->rolloutRestart($namespace, $spec->resourceStem($instance, $component));
+        }
+    }
+
+    /**
+     * An app that ships its own Traefik Middleware needs Traefik's CRDs on the cluster. Without
+     * them kubectl applies the rest and refuses the Middleware, leaving the app half-installed, so
+     * stop before applying anything. The CLI's own VPN-only Middleware is left out: it has always
+     * been applied this way.
+     */
+    private function assertTraefikMiddlewaresSupported(Kubectl $kubectl, AppSpec $spec, RenderedManifests $rendered): void
+    {
+        $shipsMiddleware = false;
+        foreach ($rendered->documents as $doc) {
+            if (($doc['kind'] ?? null) === 'Middleware' && ! str_contains((string) ($doc['metadata']['name'] ?? ''), 'vpn-only')) {
+                $shipsMiddleware = true;
+                break;
+            }
+        }
+
+        if ($shipsMiddleware && ! $kubectl->hasCrd('middlewares.traefik.io')) {
+            throw new RuntimeException("{$spec->name} ships a Traefik Middleware, but this cluster has no Traefik Middleware CRD (middlewares.traefik.io). Install it on a cluster that runs Traefik.");
         }
     }
 }
