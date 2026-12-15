@@ -63,6 +63,7 @@ class StartCommand extends Command
 
         $this->withSpin('Scaling up application pods...', function () use ($cluster, $namespace) {
             $this->startNamespaceDeployments($cluster, $namespace);
+            $this->resumeNamespaceCronJobs($cluster, $namespace);
 
             return true;
         });

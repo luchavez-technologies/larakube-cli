@@ -41,6 +41,7 @@ class StopCommand extends Command
 
         $this->withSpin('Scaling down application pods to zero...', function () use ($cluster, $namespace) {
             $this->stopNamespaceDeployments($cluster, $namespace);
+            $this->suspendNamespaceCronJobs($cluster, $namespace);
 
             return true;
         });
