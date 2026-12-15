@@ -87,7 +87,7 @@ final class ManifestRenderer
 
         $documents = $this->ensureDefaultsConfigMap($documents, $spec, $context->instance, $namespace, $labels);
         $documents = $this->stampDefaultsChecksum($documents, $spec->tokenName('defaults', $context->instance));
-        $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations, $effectiveInputs, $cluster, $requires);
+        $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations, $effectiveInputs, $cluster, $requires, $placeholders);
         $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
         $documents = $this->ensureDeclaredPorts($documents, $spec, $context, $namespace, $labels);
         $documents = $this->ensureSetupJob($documents, $spec, $context, $namespace, $labels, $placeholders);
@@ -751,12 +751,42 @@ final class ManifestRenderer
     }
 
     /**
+     * Add a host's own Middlewares (`hosts[].middlewares`) to its Ingress, after the VPN-only and
+     * SSO ones, so a header change never runs before the visitor is let in. Each name is a
+     * Middleware the app ships in its own namespace, so Traefik knows it as
+     * `<namespace>-<name>@kubernetescrd`.
+     *
+     * @param  array<string, string>  $annotations
+     * @param  list<string>  $names
+     * @param  array<string, string>  $placeholders
+     * @return array<string, string>
+     */
+    private function withHostMiddlewares(array $annotations, array $names, string $namespace, array $placeholders): array
+    {
+        if ($names === []) {
+            return $annotations;
+        }
+
+        $key = 'traefik.ingress.kubernetes.io/router.middlewares';
+        $existing = array_filter(explode(',', $annotations[$key] ?? ''), static fn (string $m): bool => $m !== '');
+        $own = array_map(
+            fn (string $name): string => $namespace.'-'.$this->interpolatePlaceholdersOnly($name, $placeholders).'@kubernetescrd',
+            $names,
+        );
+
+        $annotations[$key] = implode(',', array_values(array_unique([...$existing, ...$own])));
+
+        return $annotations;
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $documents
      * @param  array<string, string>  $labels
      * @param  array<string, string>  $annotations
      * @param  array<string, mixed>  $inputs
      * @param  array<string, mixed>  $cluster
      * @param  array<string, array{enabled: bool, engine: string, source: string}>  $requires
+     * @param  array<string, string>  $placeholders
      * @return list<array<string, mixed>>
      */
     private function ensureIngresses(
@@ -770,6 +800,7 @@ final class ManifestRenderer
         array $inputs = [],
         array $cluster = [],
         array $requires = [],
+        array $placeholders = [],
     ): array {
         if ($spec->hosts === []) {
             return $documents;
@@ -832,7 +863,7 @@ final class ManifestRenderer
                     'name' => $ingressName,
                     'namespace' => $namespace,
                     'labels' => $labels,
-                    'annotations' => $annotations,
+                    'annotations' => $this->withHostMiddlewares($annotations, $spec->hostMiddlewares($idx), $namespace, $placeholders),
                 ],
                 'spec' => [
                     'rules' => $rules,

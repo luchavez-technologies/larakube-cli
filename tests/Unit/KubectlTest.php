@@ -407,3 +407,15 @@ test('isLocalContextName distinguishes local distributions from remote and cloud
         ->and(Kubectl::isLocalContextName('arn:aws:eks:us-east-1:123456789012:cluster/prod'))->toBeFalse()
         ->and(Kubectl::isLocalContextName(''))->toBeFalse();
 });
+
+test('hasCrd is true only when the cluster lists the CustomResourceDefinition', function (): void {
+    Process::fake([
+        '*get crd middlewares.traefik.io*' => Process::result(output: "middlewares.traefik.io   2026-01-01T00:00:00Z\n"),
+        '*get crd ingressroutes.traefik.io*' => Process::result(output: ''),
+    ]);
+
+    $kubectl = Kubectl::forContext('ctx');
+
+    expect($kubectl->hasCrd('middlewares.traefik.io'))->toBeTrue()
+        ->and($kubectl->hasCrd('ingressroutes.traefik.io'))->toBeFalse();
+});

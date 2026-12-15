@@ -684,3 +684,75 @@ test('a host the caller names wins over the subdomain rule, and a host without i
         ->and($spec->reservedExtraHosts('drive.example.com'))->toBe(['office.drive.example.com'])
         ->and(rendererOfficeHostApp('')->reservedExtraHosts('drive.example.com'))->toBeEmpty();
 });
+
+/** A package whose first host lists its own Middleware, and whose second host lists none. */
+function rendererHostMiddlewaresApp(): AppSpec
+{
+    $digest = 'sha256:'.str_repeat('e', 64);
+
+    return makeRendererTestApp(<<<YAML
+schema: 1
+name: HostMw
+slug: hostmw
+version: 1.0.0
+category: productivity
+description: Host middlewares
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+    digest: {$digest}
+hosts:
+  - prefix: app
+    port: 80
+    middlewares:
+      - \${name}-headers
+  - prefix: api
+    port: 80
+manifests:
+  - file: manifests/app.yaml
+YAML, ['manifests/app.yaml' => <<<'YAML'
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${name}
+spec:
+  ports:
+    - port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: ${name}-headers
+spec:
+  headers:
+    customRequestHeaders:
+      X-Example: "1"
+YAML]);
+}
+
+test('a host\'s own middlewares follow the VPN-only one on its Ingress, by their rendered names', function (): void {
+    $rendered = app(ManifestRenderer::class)->render(rendererHostMiddlewaresApp(), new RenderContext(
+        host: 'app.example.com',
+        instance: 'app-example-com',
+        vpnOnly: true,
+    ));
+    $ingresses = array_values(array_filter($rendered->documents, fn (array $doc): bool => $doc['kind'] === 'Ingress'));
+    $middlewares = array_map(fn (array $ingress): string => $ingress['metadata']['annotations']['traefik.ingress.kubernetes.io/router.middlewares'] ?? '', $ingresses);
+
+    expect($ingresses)->toHaveCount(2)
+        ->and($middlewares[0])->toBe('larakube-hostmw-hostmw-vpn-only-app-example-com@kubernetescrd,larakube-hostmw-hostmw-app-example-com-headers@kubernetescrd')
+        ->and($middlewares[1])->toBe('larakube-hostmw-hostmw-vpn-only-app-example-com@kubernetescrd');
+});
+
+test('a host\'s own middlewares are the only ones when the app is neither VPN-only nor behind SSO', function (): void {
+    $rendered = app(ManifestRenderer::class)->render(rendererHostMiddlewaresApp(), new RenderContext(
+        host: 'app.example.com',
+        instance: 'app-example-com',
+    ));
+    $ingresses = array_values(array_filter($rendered->documents, fn (array $doc): bool => $doc['kind'] === 'Ingress'));
+
+    expect($ingresses[0]['metadata']['annotations']['traefik.ingress.kubernetes.io/router.middlewares'])
+        ->toBe('larakube-hostmw-hostmw-app-example-com-headers@kubernetescrd')
+        ->and($ingresses[1]['metadata']['annotations'])->not->toHaveKey('traefik.ingress.kubernetes.io/router.middlewares');
+});
