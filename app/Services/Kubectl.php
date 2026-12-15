@@ -476,6 +476,15 @@ final readonly class Kubectl
         return $this->run(['scale', "deployment/{$deployment}", '-n', $namespace, "--replicas={$replicas}"]);
     }
 
+    /** A CronJob has no replica count, so "scaling it to zero" means suspending it: no new Jobs start while it's suspended. */
+    public function suspendCronJob(string $namespace, string $cronJob, bool $suspend): KubectlResult
+    {
+        return $this->run(
+            ['patch', 'cronjob', $cronJob, '-n', $namespace, '--type=merge', '--patch-file=/dev/stdin'],
+            (string) json_encode(['spec' => ['suspend' => $suspend]]),
+        );
+    }
+
     /**
      * Anything the typed methods don't cover yet. Kept deliberately visible:
      * its use should only shrink.
