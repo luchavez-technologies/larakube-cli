@@ -20,6 +20,8 @@ use App\Support\K8sAnnotations;
  */
 trait RemembersAppReplicaCounts
 {
+    use SuspendsCronJobs;
+
     protected function stopNamespaceDeployments(Kubectl $cluster, string $namespace): void
     {
         foreach ($this->enumerateDeployments($cluster, $namespace) as $name => $replicas) {
@@ -32,40 +34,19 @@ trait RemembersAppReplicaCounts
         }
     }
 
-    /**
-     * Suspend every running CronJob in the namespace and remove the Jobs it
-     * still has running, so nothing it started keeps going (or keeps waiting
-     * on a web pod that is now scaled to zero).
-     */
+    /** Suspend every running CronJob in the namespace (see SuspendsCronJobs). */
     protected function suspendNamespaceCronJobs(Kubectl $cluster, string $namespace): void
     {
-        foreach ($this->enumerateCronJobs($cluster, $namespace) as $name => $cronJob) {
-            if ($cronJob['suspended']) {
-                continue; // already suspended (by Stop or on purpose) — leave it as it is
-            }
-
-            $cluster->raw(['annotate', 'cronjob', $name, '-n', $namespace, K8sAnnotations::PAUSED_CRONJOB_ANNOTATION.'=true', '--overwrite']);
-            $cluster->suspendCronJob($namespace, $name, true);
-
-            foreach ($cronJob['activeJobs'] as $job) {
-                $cluster->raw(['delete', 'job', $job, '-n', $namespace, '--ignore-not-found']);
-            }
+        foreach ($this->namespaceCronJobs($cluster, $namespace) as $cronJob) {
+            $this->suspendCronJobForPause($cluster, $namespace, $cronJob);
         }
     }
 
     /** Resume only the CronJobs Stop suspended (they carry its marker). */
     protected function resumeNamespaceCronJobs(Kubectl $cluster, string $namespace): void
     {
-        foreach ($this->enumerateCronJobs($cluster, $namespace) as $name => $cronJob) {
-            if (! $cronJob['pausedByStop']) {
-                continue;
-            }
-
-            if ($cronJob['suspended']) {
-                $cluster->suspendCronJob($namespace, $name, false);
-            }
-
-            $cluster->raw(['annotate', 'cronjob', $name, '-n', $namespace, K8sAnnotations::PAUSED_CRONJOB_ANNOTATION.'-']);
+        foreach ($this->namespaceCronJobs($cluster, $namespace) as $cronJob) {
+            $this->resumeCronJobFromPause($cluster, $namespace, $cronJob);
         }
     }
 
@@ -95,32 +76,6 @@ trait RemembersAppReplicaCounts
                 continue;
             }
             $out[$name] = (int) ($item['spec']['replicas'] ?? 0);
-        }
-
-        return $out;
-    }
-
-    /** @return array<string, array{suspended: bool, pausedByStop: bool, activeJobs: list<string>}> every CronJob in the namespace. */
-    private function enumerateCronJobs(Kubectl $cluster, string $namespace): array
-    {
-        $result = $cluster->raw(['get', 'cronjobs', '-n', $namespace, '-o', 'json']);
-        $decoded = json_decode($result->output, true);
-
-        $out = [];
-        foreach ($decoded['items'] ?? [] as $item) {
-            $name = $item['metadata']['name'] ?? null;
-            if ($name === null) {
-                continue;
-            }
-
-            $out[$name] = [
-                'suspended' => (bool) ($item['spec']['suspend'] ?? false),
-                'pausedByStop' => isset($item['metadata']['annotations'][K8sAnnotations::PAUSED_CRONJOB_ANNOTATION]),
-                'activeJobs' => array_values(array_filter(
-                    array_map(static fn (array $ref): ?string => $ref['name'] ?? null, $item['status']['active'] ?? []),
-                    static fn (?string $job): bool => $job !== null && $job !== '',
-                )),
-            ];
         }
 
         return $out;
