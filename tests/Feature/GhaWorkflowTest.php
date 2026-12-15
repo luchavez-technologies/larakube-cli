@@ -146,7 +146,7 @@ test('GHA workflow generation uses correct literal injection syntax', function (
     // The runner uses a namespace-scoped credential, so the apply must strip the
     // cluster-scoped Namespace doc (the scoped SA can't apply it).
     expect($workflowContent)
-        ->toContain('drop=1')
+        ->toContain('if (kind == "Namespace") { drop = 1 }')
         ->toContain('kind:[ \\t]+Namespace');
 
     // The image tags must render as real GitHub expressions — NOT mangled into
@@ -179,7 +179,7 @@ test('GHA workflow with default audit config emits security gates and scans the 
         ->not->toContain('aquasecurity/trivy-action')
         ->toContain('fetch-depth: 0');
 
-    // Phase 2 — Podman builds, the saved image is scanned, and only then pushed.
+    // Phase 2 — the image builds, is scanned in the builder's own store, and only then pushed.
     $build = strpos($workflowContent, 'podman build');
     $scan = strpos($workflowContent, 'Trivy image scan');
     $push = strpos($workflowContent, 'podman push --digestfile');
@@ -187,14 +187,16 @@ test('GHA workflow with default audit config emits security gates and scans the 
     expect($workflowContent)
         ->toContain('--target deploy')
         ->toContain('--file Dockerfile.php')
-        ->toContain('$BUILDER save -o image.tar')
-        ->toContain('--input image.tar --ignore-unfixed --severity CRITICAL --exit-code 1')
+        ->toContain('--image-src docker --ignore-unfixed --severity CRITICAL --exit-code 1')
+        ->toContain('--image-src podman --ignore-unfixed --severity CRITICAL --exit-code 1')
+        ->not->toContain('$BUILDER save -o image.tar')
         ->not->toContain('docker/build-push-action')
         ->and($build)->toBeLessThan($scan)
         ->and($scan)->toBeLessThan($push);
 
-    // Job name reflects audit is active
-    expect($workflowContent)->toContain('Audit, Build & Push');
+    // The gates are a job of their own, beside the build.
+    expect($workflowContent)->toContain('Security audit')
+        ->toContain('Build & Push');
 });
 
 test('GHA workflow with --skip-audit produces the lean pipeline without gates', function (): void {
@@ -209,7 +211,6 @@ test('GHA workflow with --skip-audit produces the lean pipeline without gates', 
         ->not->toContain('Trivy')
         ->not->toContain('composer audit')
         ->not->toContain('npm audit')
-        ->not->toContain('fetch-depth')
         ->not->toContain('podman save');
 
     // Still builds and pushes by digest.
@@ -217,10 +218,11 @@ test('GHA workflow with --skip-audit produces the lean pipeline without gates', 
         ->toContain('podman build')
         ->toContain('podman push --digestfile');
 
-    // Job name is the lean version
-    expect($workflowContent)
-        ->toContain('Build & Push')
-        ->not->toContain('Audit, Build & Push');
+    // No audit job at all, and the deploy waits on the build alone.
+    $jobs = Symfony\Component\Yaml\Yaml::parse($workflowContent)['jobs'];
+    expect(array_keys($jobs))->toBe(['build', 'deploy'])
+        ->and($jobs['deploy']['needs'])->toBe(['build'])
+        ->and($workflowContent)->not->toContain('Security audit');
 });
 
 test('a single gate can be dropped without losing the rest of the audit', function (): void {
@@ -231,17 +233,19 @@ test('a single gate can be dropped without losing the rest of the audit', functi
         'audit' => ['gitleaks' => false],
     ]))->render();
 
-    expect($workflowContent)
-        ->not->toContain('gitleaks')
-        // fetch-depth: 0 exists only so Gitleaks can scan history — it goes too.
-        ->not->toContain('fetch-depth');
+    $audit = Symfony\Component\Yaml\Yaml::parse($workflowContent)['jobs']['audit'];
+
+    expect($workflowContent)->not->toContain('gitleaks')
+        // The audit's full-history checkout exists only so Gitleaks can scan
+        // history — it goes too.
+        ->and($audit['steps'][0])->not->toHaveKey('with');
 
     // Everything else survives.
     expect($workflowContent)
         ->toContain('composer audit')
         ->toContain('semgrep scan')
         ->toContain('Trivy image scan')
-        ->toContain('Audit, Build & Push');
+        ->toContain('Security audit');
 });
 
 test('each remaining gate can be dropped on its own', function (): void {
@@ -361,15 +365,110 @@ test('every audit combination renders a workflow that parses as YAML', function 
     foreach ([[], ['skip' => true], ['trivy' => false], ['gitleaks' => false], ['withTests' => true]] as $audit) {
         $parsed = Symfony\Component\Yaml\Yaml::parse(view('k8s.cloud-pilot-deploy', ghaViewData(['audit' => $audit, 'vpnHost' => 'vpn.example.com']))->render());
 
-        expect(array_keys($parsed['jobs']))->toBe(['build', 'deploy'])
+        $expected = array_values(array_filter([
+            ($audit['skip'] ?? false) ? null : 'audit',
+            ($audit['withTests'] ?? false) ? 'test' : null,
+            'build',
+            'deploy',
+        ]));
+
+        expect(array_keys($parsed['jobs']))->toBe($expected)
+            ->and($parsed['jobs']['deploy']['needs'])->toBe(array_slice($expected, 0, -1))
             ->and(collect($parsed['jobs']['build']['steps'])->pluck('name')->filter()->count())->toBeGreaterThan(3);
     }
 });
 
 test('the CI test step makes a throwaway APP_KEY, so no key is committed and a public-only .env still runs the suite', function (): void {
     $parsed = Symfony\Component\Yaml\Yaml::parse(view('k8s.cloud-pilot-deploy', ghaViewData(['audit' => ['withTests' => true]]))->render());
-    $step = collect($parsed['jobs']['build']['steps'])->firstWhere('name', '🧪 Application tests');
+    $step = collect($parsed['jobs']['test']['steps'])->firstWhere('name', '🧪 Application tests');
 
     expect($step['run'])->toContain('APP_KEY="base64:$(php -r \'echo base64_encode(random_bytes(32));\')" php artisan test')
         ->toContain('$([ -d vendor/brianium/paratest ] && echo --parallel)');
+});
+
+test('the tests run in their own job beside the build, and the build no longer waits on them', function (): void {
+    $jobs = Symfony\Component\Yaml\Yaml::parse(view('k8s.cloud-pilot-deploy', ghaViewData(['audit' => ['withTests' => true]]))->render())['jobs'];
+
+    $buildSteps = collect($jobs['build']['steps'])->pluck('name');
+
+    expect($jobs['test'])->not->toHaveKey('needs')
+        ->and($jobs['build'])->not->toHaveKey('needs')
+        ->and($jobs['audit'])->not->toHaveKey('needs')
+        ->and($jobs['deploy']['needs'])->toBe(['audit', 'test', 'build'])
+        ->and($buildSteps)->not->toContain('🧪 Application tests')
+        ->and($buildSteps)->not->toContain('🔑 Gitleaks (secret gate)')
+        ->and($buildSteps)->not->toContain('🛡 Semgrep (SAST, ERROR-only gate)');
+});
+
+test('one deploy per environment runs at a time, and a running one is never cancelled', function (): void {
+    $parsed = Symfony\Component\Yaml\Yaml::parse(view('k8s.cloud-pilot-deploy', ghaViewData())->render());
+
+    expect($parsed['concurrency'])->toBe(['group' => 'larakube-deploy-production', 'cancel-in-progress' => false]);
+});
+
+test('the image build reads and writes a layer cache in the registry, keyed on the injected env', function (): void {
+    $workflow = view('k8s.cloud-pilot-deploy', ghaViewData())->render();
+
+    expect($workflow)
+        ->toContain('--cache-from "$IMAGE" --cache-to "$IMAGE" --cache-ttl 168h')
+        ->toContain('--cache-from "type=registry,ref=$IMAGE:buildcache-production"')
+        ->toContain('--cache-to "type=registry,ref=$IMAGE:buildcache-production,mode=max"')
+        ->toContain('BUILD_ENV_HASH=$(sha256sum .env | cut -d\' \' -f1)')
+        ->toContain('--build-arg "BUILD_ENV_HASH=$BUILD_ENV_HASH"')
+        // A refused cache export must not fail an image that already built.
+        ->toContain('exporting the build cache failed')
+        ->toContain('if: steps.builder.outputs.builder == \'docker\'');
+});
+
+test('the deploy splits the manifests and rolls out web before the workers', function (): void {
+    $config = new ConfigData(name: 'test-app');
+    $config->setPackageManager(PackageManager::NPM);
+    $config->features = [App\Enums\LaravelFeature::HORIZON, App\Enums\LaravelFeature::REVERB];
+
+    $workflow = view('k8s.cloud-pilot-deploy', ghaViewData(['config' => $config]))->render();
+    $steps = collect(Symfony\Component\Yaml\Yaml::parse($workflow)['jobs']['deploy']['steps'])->pluck('name')->values()->all();
+
+    $infra = array_search('🧱 Apply supporting objects', $steps, true);
+    $web = array_search('🚀 Roll out web', $steps, true);
+    $workers = array_search('⚙️ Roll out workers', $steps, true);
+
+    expect($infra)->not->toBeFalse()
+        ->and($web)->toBeGreaterThan($infra)
+        ->and($workers)->toBeGreaterThan($web)
+        ->and($workflow)->toContain('-v workers=" horizon reverb "')
+        ->toContain('kubectl rollout status deployment/horizon -n "$NAMESPACE" --timeout=240s || failed=1')
+        ->toContain('kubectl rollout status deployment/reverb -n "$NAMESPACE" --timeout=240s || failed=1')
+        ->not->toContain('deployment/queues');
+});
+
+test('a failed web rollout goes back automatically only when the release changes no migrations', function (): void {
+    $workflow = view('k8s.cloud-pilot-deploy', ghaViewData())->render();
+    $deploy = Symfony\Component\Yaml\Yaml::parse($workflow)['jobs']['deploy'];
+    $roll = collect($deploy['steps'])->firstWhere('name', '🚀 Roll out web')['run'];
+
+    expect($deploy['steps'][0]['with'])->toMatchArray(['fetch-depth' => 0])
+        ->and($deploy['steps'][0]['with']['sparse-checkout'])->toContain('database/migrations')
+        ->and($workflow)->toContain('git diff --quiet "$prev_commit" "$GITHUB_SHA" -- database/migrations')
+        ->and($roll)->toContain('if [ "$MIGRATIONS_CHANGED" = "no" ]; then')
+        ->toContain('kubectl rollout undo deployment/web -n "$NAMESPACE"')
+        // The live commit is recorded only once the new pods are ready.
+        ->toContain('"larakube.app/commit=$GITHUB_SHA"');
+});
+
+test('the smoke test runs only once the environment has a public address', function (): void {
+    $withoutHost = view('k8s.cloud-pilot-deploy', ghaViewData())->render();
+
+    $config = new ConfigData(name: 'test-app');
+    $config->setPackageManager(PackageManager::NPM);
+    $config->setHost('production', 'web', 'app.example.com');
+    $withHost = view('k8s.cloud-pilot-deploy', ghaViewData(['config' => $config]))->render();
+
+    $smoke = collect(Symfony\Component\Yaml\Yaml::parse($withHost)['jobs']['deploy']['steps'])->firstWhere('name', '🩺 Smoke test the live site');
+
+    expect($withoutHost)->not->toContain('Smoke test the live site')
+        ->and($smoke['env']['PUBLIC_URL'])->toBe('https://app.example.com')
+        ->and($smoke['run'])->toContain('path=/up')
+        ->toContain('home=$(http_code "$PUBLIC_URL/")')
+        // An unreachable site is inconclusive, never a failed deploy.
+        ->toContain('so the smoke test is inconclusive');
 });

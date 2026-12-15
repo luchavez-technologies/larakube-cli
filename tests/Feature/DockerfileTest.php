@@ -78,6 +78,15 @@ test('the assets stage installs packages before copying the source, so the insta
         ->and(strpos($assets, 'COPY --chown=www-data:www-data . .'))->toBeLessThan(strpos($assets, 'npm run build'));
 });
 
+test('the assets build layer is keyed on a digest of the injected env, which BuildKit leaves out of the cache key', function (): void {
+    $assets = renderDockerfile();
+    $assets = substr($assets, strpos($assets, 'AS assets'), strpos($assets, 'AS deploy') - strpos($assets, 'AS assets'));
+
+    expect($assets)->toContain('ARG BUILD_ENV_HASH=unset')
+        ->toContain('echo "build env digest: $BUILD_ENV_HASH" && npm run build')
+        ->and(strpos($assets, 'ARG BUILD_ENV_HASH=unset'))->toBeLessThan(strpos($assets, 'npm run build'));
+});
+
 test('Node is no longer baked into the base stage', function (): void {
     foreach ([['features' => ['ssr']], ['features' => ['horizon']]] as $overrides) {
         $dockerfile = renderDockerfile($overrides);
