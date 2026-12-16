@@ -312,6 +312,49 @@ trait PushesBuildEnvToCi
     }
 
     /**
+     * The names of the Actions secrets a Forgejo repository already holds (a
+     * secret's value can never be read back). Null when tea can't list them.
+     *
+     * @return list<string>|null
+     */
+    protected function teaSecretNames(string $tea, string $repositorySlug, string $login): ?array
+    {
+        $result = Process::run(rtrim($tea).' actions secrets list --repo '.escapeshellarg($repositorySlug)
+            .' --login '.escapeshellarg($login).' --limit 100 --output json');
+
+        if (! $result->successful()) {
+            return null;
+        }
+
+        // tea prints a plain sentence instead of JSON when there are none.
+        $output = trim($result->output());
+        if ($output === '' || str_starts_with($output, 'No secrets found')) {
+            return [];
+        }
+
+        return $this->secretNamesFromJson($output);
+    }
+
+    /**
+     * The names of the Actions secrets a GitHub repository already holds. Null
+     * when gh can't list them.
+     *
+     * @return list<string>|null
+     */
+    protected function githubSecretNames(string $gh, string $repoFlag): ?array
+    {
+        $result = Process::run(rtrim($gh).' secret list '.($repoFlag !== '' ? $repoFlag.' ' : '').'--json name');
+
+        if (! $result->successful()) {
+            return null;
+        }
+
+        $output = trim($result->output());
+
+        return $output === '' ? [] : $this->secretNamesFromJson($output);
+    }
+
+    /**
      * Store one Actions secret on a Forgejo repository through tea. The value
      * travels on stdin from a 0600 temp file, never in the command line.
      */
@@ -581,5 +624,26 @@ trait PushesBuildEnvToCi
             'keys' => $keys,
             'error' => null,
         ];
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function secretNamesFromJson(string $json): ?array
+    {
+        $rows = json_decode($json, true);
+        if (! is_array($rows)) {
+            return null;
+        }
+
+        $names = [];
+        foreach ($rows as $row) {
+            $name = is_array($row) ? trim((string) ($row['name'] ?? '')) : '';
+            if ($name !== '') {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
     }
 }
