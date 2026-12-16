@@ -476,6 +476,7 @@ trait ConfiguresCloudEnvironment
 
             $this->info("  🛰 Targeting repository: {$repository['host']}/{$repository['slug']}");
             $setSecret = fn (string $name, string $value) => $this->setTeaSecret($tea, $name, $value, $repository['slug'], $teaLogin);
+            $secretNames = fn (): ?array => $this->teaSecretNames($tea, $repository['slug'], $teaLogin);
         } else {
             $repoFlag = '';
             if ($repository !== null && str_contains($repository['host'], 'github')) {
@@ -494,6 +495,7 @@ trait ConfiguresCloudEnvironment
 
             $gh = $this->getGhCommand();
             $setSecret = fn (string $name, string $value) => $this->setGithubSecret($gh, $name, $value, $repoFlag);
+            $secretNames = fn (): ?array => $this->githubSecretNames($gh, $repoFlag);
         }
 
         // Domain guard — same check as cloud:deploy and configureBase. Fires when
@@ -558,7 +560,7 @@ trait ConfiguresCloudEnvironment
         // 1. Upload secrets (env file + scoped kubeconfig). Abort if this fails —
         //    there's no point generating a workflow with no/broken credentials.
         $this->laraKubeInfo("Step 1: Configuring {$forgeLabel} Secrets for '{$environment}'...");
-        if ($this->uploadGhaSecrets($projectPath, $environment, $setSecret, $rotate) !== 0) {
+        if ($this->uploadGhaSecrets($projectPath, $environment, $setSecret, $rotate, $secretNames) !== 0) {
             $this->laraKubeError("{$forgeLabel} secret configuration failed — aborting before generating the workflow.");
 
             return 1;
@@ -898,8 +900,9 @@ trait ConfiguresCloudEnvironment
      */
     /**
      * @param  callable(string, string): void  $setSecret  Stores one repository secret on the forge.
+     * @param  (callable(): ?list<string>)|null  $secretNames  The names of the secrets the repository already holds, null when they can't be listed.
      */
-    protected function uploadGhaSecrets(string $projectPath, string $environment, callable $setSecret, bool $rotate = false): int
+    protected function uploadGhaSecrets(string $projectPath, string $environment, callable $setSecret, bool $rotate = false, ?callable $secretNames = null): int
     {
         $upperEnv = strtoupper($environment);
 
@@ -919,18 +922,31 @@ trait ConfiguresCloudEnvironment
                 ? $this->forgejoRegistryCredentials($config, $environment, $registry->getRegistryHost())
                 : null;
 
-            $regUser = $forgejoCredentials['username'] ?? $this->registryCredential('USERNAME', 'Registry Username for '.$registry->provider->label(), secret: false);
-            $regPass = $forgejoCredentials['token'] ?? $this->registryCredential('TOKEN', 'Registry Password/Token for '.$registry->provider->label(), secret: true);
+            // A login typed in by hand can't be read back from the forge, so
+            // asking for it on every re-run only makes the operator paste the
+            // same token again. Keep the one CI already holds unless they
+            // rotate, or hand over a new one through LARAKUBE_REGISTRY_*.
+            $keepRegistryLogin = $forgejoCredentials === null
+                && ! $rotate
+                && ! $this->registryCredentialsInEnvironment()
+                && $this->repositoryHoldsSecrets($secretNames, ["{$upperEnv}_REGISTRY_USERNAME", "{$upperEnv}_REGISTRY_PASSWORD"]);
 
-            if ($regUser === null || $regPass === null) {
-                $this->laraKubeError("No registry credentials for {$registry->getRegistryHost()}, and this run can't ask for them.");
-                $this->line('  Set <fg=yellow>LARAKUBE_REGISTRY_USERNAME</> and <fg=yellow>LARAKUBE_REGISTRY_TOKEN</> for this run, or run the command in a terminal.');
+            if ($keepRegistryLogin) {
+                $this->info("  🔑 Keeping the registry login CI already has ({$upperEnv}_REGISTRY_USERNAME/PASSWORD). Pass <fg=yellow>--rotate</> to replace it.");
+            } else {
+                $regUser = $forgejoCredentials['username'] ?? $this->registryCredential('USERNAME', 'Registry Username for '.$registry->provider->label(), secret: false);
+                $regPass = $forgejoCredentials['token'] ?? $this->registryCredential('TOKEN', 'Registry Password/Token for '.$registry->provider->label(), secret: true);
 
-                return 1;
+                if ($regUser === null || $regPass === null) {
+                    $this->laraKubeError("No registry credentials for {$registry->getRegistryHost()}, and this run can't ask for them.");
+                    $this->line('  Set <fg=yellow>LARAKUBE_REGISTRY_USERNAME</> and <fg=yellow>LARAKUBE_REGISTRY_TOKEN</> for this run, or run the command in a terminal.');
+
+                    return 1;
+                }
+
+                $setSecret("{$upperEnv}_REGISTRY_USERNAME", $regUser);
+                $setSecret("{$upperEnv}_REGISTRY_PASSWORD", $regPass);
             }
-
-            $setSecret("{$upperEnv}_REGISTRY_USERNAME", $regUser);
-            $setSecret("{$upperEnv}_REGISTRY_PASSWORD", $regPass);
         }
 
         // Mint + upload a namespace-scoped kubeconfig.
@@ -1040,6 +1056,27 @@ trait ConfiguresCloudEnvironment
         }
 
         return $secret ? password(label: $label, required: true) : text(label: $label, required: true);
+    }
+
+    /** Whether this run was handed a registry login through LARAKUBE_REGISTRY_USERNAME and LARAKUBE_REGISTRY_TOKEN. */
+    protected function registryCredentialsInEnvironment(): bool
+    {
+        return trim((string) (getenv('LARAKUBE_REGISTRY_USERNAME') ?: '')) !== ''
+            && trim((string) (getenv('LARAKUBE_REGISTRY_TOKEN') ?: '')) !== '';
+    }
+
+    /**
+     * Whether the repository already holds every one of $names. False when the
+     * names can't be listed, so an unreadable repository still gets asked.
+     *
+     * @param  (callable(): ?list<string>)|null  $secretNames
+     * @param  list<string>  $names
+     */
+    protected function repositoryHoldsSecrets(?callable $secretNames, array $names): bool
+    {
+        $existing = $secretNames === null ? null : $secretNames();
+
+        return $existing !== null && array_diff($names, $existing) === [];
     }
 
     /**
