@@ -355,27 +355,6 @@ trait PushesBuildEnvToCi
     }
 
     /**
-     * @return list<string>|null
-     */
-    private function secretNamesFromJson(string $json): ?array
-    {
-        $rows = json_decode($json, true);
-        if (! is_array($rows)) {
-            return null;
-        }
-
-        $names = [];
-        foreach ($rows as $row) {
-            $name = is_array($row) ? trim((string) ($row['name'] ?? '')) : '';
-            if ($name !== '') {
-                $names[] = $name;
-            }
-        }
-
-        return $names;
-    }
-
-    /**
      * Store one Actions secret on a Forgejo repository through tea. The value
      * travels on stdin from a 0600 temp file, never in the command line.
      */
@@ -645,5 +624,26 @@ trait PushesBuildEnvToCi
             'keys' => $keys,
             'error' => null,
         ];
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function secretNamesFromJson(string $json): ?array
+    {
+        $rows = json_decode($json, true);
+        if (! is_array($rows)) {
+            return null;
+        }
+
+        $names = [];
+        foreach ($rows as $row) {
+            $name = is_array($row) ? trim((string) ($row['name'] ?? '')) : '';
+            if ($name !== '') {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
     }
 }

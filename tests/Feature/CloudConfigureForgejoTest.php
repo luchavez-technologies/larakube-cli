@@ -215,7 +215,7 @@ test('a Forgejo repository with no secrets lists none, and one tea cannot read l
 });
 
 test('the secret names a GitHub repository holds are read from gh', function (): void {
-    Process::fake(["gh secret list -R acme/portal --json name" => json_encode([['name' => 'PRODUCTION_KUBECONFIG']])]);
+    Process::fake(['gh secret list -R acme/portal --json name' => json_encode([['name' => 'PRODUCTION_KUBECONFIG']])]);
 
     expect(cloudConfigureForgejoRunner()->githubNames('gh', '-R acme/portal'))->toBe(['PRODUCTION_KUBECONFIG']);
 });
