@@ -569,7 +569,7 @@ trait ConfiguresCloudEnvironment
         // 2. Pull secret for a private registry — created via the cluster
         //    API (works on VPS and managed clusters; self-skips for public registries).
         $this->laraKubeInfo('Step 2: Ensuring private-registry pull access...');
-        $this->setupRegistrySecret($environment);
+        $this->setupRegistrySecret($environment, $rotate);
 
         // 2.5. Offer to connect CI to the environment's NetBird VPN — a no-op
         //      unless one is actually installed (self-skips silently).
@@ -797,7 +797,7 @@ trait ConfiguresCloudEnvironment
         return $host;
     }
 
-    protected function setupRegistrySecret(string $environment): void
+    protected function setupRegistrySecret(string $environment, bool $rotate = false): void
     {
         $config = $this->getProjectConfigObject(getcwd());
 
@@ -859,10 +859,26 @@ trait ConfiguresCloudEnvironment
             }
 
             $credentials = $this->forgejoRegistryCredentials($config, $environment, $registry->host);
-            $username = $credentials['username'] ?? text(label: 'Forgejo Username', required: true);
-            $token = $credentials['token'] ?? password(label: 'Forgejo Password (or Personal Access Token)', required: true);
             $server = 'https://'.$registry->host;
             $secretName = 'forgejo-login';
+
+            // A login typed in by hand can't be read back, so asking for it on
+            // every re-run only makes the operator paste the same token again.
+            // Keep the pull secret the cluster already has for this registry
+            // unless they rotate, or hand over a new one through LARAKUBE_REGISTRY_*.
+            $keepPullSecret = $credentials === null
+                && ! $rotate
+                && ! $this->registryCredentialsInEnvironment()
+                && $this->pullSecretCovers(Kubectl::forContext($context), $config->getName().'-'.$environment, $secretName, $registry->host);
+
+            if ($keepPullSecret) {
+                $this->info("  🔑 Keeping the image pull secret '{$secretName}' the cluster already has. Pass <fg=yellow>--rotate</> to replace it.");
+
+                return;
+            }
+
+            $username = $credentials['username'] ?? $this->registryCredential('USERNAME', 'Forgejo Username', secret: false);
+            $token = $credentials['token'] ?? $this->registryCredential('TOKEN', 'Forgejo Password (or Personal Access Token)', secret: true);
         } elseif ($provider === RegistryProvider::GAR) {
             $username = '_json_key';
             $keyPath = $this->getGcpCredentials() ?? text(label: 'Path to GCP Service Account JSON key', required: true);
@@ -1058,6 +1074,24 @@ trait ConfiguresCloudEnvironment
         return $secret ? password(label: $label, required: true) : text(label: $label, required: true);
     }
 
+    /**
+     * Whether the namespace already holds a docker-registry Secret $name with a
+     * login for $host. False when it can't be read, so a fresh cluster still gets asked.
+     */
+    protected function pullSecretCovers(Kubectl $kubectl, string $namespace, string $name, string $host): bool
+    {
+        $config = json_decode((string) $kubectl->secretValue($namespace, $name, '.dockerconfigjson'), true);
+        $auths = is_array($config) && is_array($config['auths'] ?? null) ? $config['auths'] : [];
+
+        foreach (array_keys($auths) as $server) {
+            if (strtolower((string) preg_replace('#^https?://#i', '', rtrim((string) $server, '/'))) === strtolower($host)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Whether this run was handed a registry login through LARAKUBE_REGISTRY_USERNAME and LARAKUBE_REGISTRY_TOKEN. */
     protected function registryCredentialsInEnvironment(): bool
     {
@@ -1230,7 +1264,7 @@ trait ConfiguresCloudEnvironment
 
         // Ensured private-registry pull access
         $this->laraKubeInfo('Ensuring private-registry pull access in the cluster...');
-        $this->setupRegistrySecret($environment);
+        $this->setupRegistrySecret($environment, $rotate);
 
         // Regenerate .gitlab-ci.yml covering ALL cloud environments
         $this->laraKubeInfo('Step 2: Generating GitLab CI pipeline...');

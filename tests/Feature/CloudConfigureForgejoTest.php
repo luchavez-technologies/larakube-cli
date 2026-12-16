@@ -5,6 +5,7 @@ use App\Data\ConfigData;
 use App\Data\EnvironmentData;
 use App\Data\GlobalConfigData;
 use App\Data\StackData;
+use App\Services\Kubectl;
 use App\Traits\ConfiguresCloudEnvironment;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\InteractsWithEnvironments;
@@ -59,6 +60,11 @@ function cloudConfigureForgejoRunner(string $gitRemote = ''): object
         public function holds(?callable $secretNames, array $names): bool
         {
             return $this->repositoryHoldsSecrets($secretNames, $names);
+        }
+
+        public function covers(Kubectl $kubectl, string $namespace, string $name, string $host): bool
+        {
+            return $this->pullSecretCovers($kubectl, $namespace, $name, $host);
         }
 
         public function info($string, $verbosity = null): void {}
@@ -228,4 +234,25 @@ test('a registry login is kept only when every one of its secrets is already sto
         ->and($runner->holds(fn (): array => ['STAGING_REGISTRY_USERNAME'], $both))->toBeFalse()
         ->and($runner->holds(fn (): ?array => null, $both))->toBeFalse()
         ->and($runner->holds(null, $both))->toBeFalse();
+});
+
+test('an image pull secret is kept only when it already holds a login for the same registry host', function (): void {
+    $runner = cloudConfigureForgejoRunner();
+    $kubectl = Kubectl::fromPrefix('kubectl');
+    $dockerConfig = fn (string $server): string => base64_encode((string) json_encode(['auths' => [$server => ['username' => 'james', 'password' => 'tok', 'auth' => base64_encode('james:tok')]]]));
+
+    Process::fake(['*get secret forgejo-login -n cloud-staging*' => $dockerConfig('https://git.example.com')]);
+    expect($runner->covers($kubectl, 'cloud-staging', 'forgejo-login', 'git.example.com'))->toBeTrue();
+
+    Process::fake(['*get secret forgejo-login -n cloud-staging*' => $dockerConfig('git.example.com')]);
+    expect($runner->covers($kubectl, 'cloud-staging', 'forgejo-login', 'GIT.example.com'))->toBeTrue();
+
+    Process::fake(['*get secret forgejo-login -n cloud-staging*' => $dockerConfig('https://old-git.example.com')]);
+    expect($runner->covers($kubectl, 'cloud-staging', 'forgejo-login', 'git.example.com'))->toBeFalse();
+
+    Process::fake(['*get secret forgejo-login -n cloud-staging*' => Process::result(errorOutput: 'Error from server (NotFound): secrets "forgejo-login" not found', exitCode: 1)]);
+    expect($runner->covers($kubectl, 'cloud-staging', 'forgejo-login', 'git.example.com'))->toBeFalse();
+
+    Process::fake(['*get secret forgejo-login -n cloud-staging*' => base64_encode('not json')]);
+    expect($runner->covers($kubectl, 'cloud-staging', 'forgejo-login', 'git.example.com'))->toBeFalse();
 });
