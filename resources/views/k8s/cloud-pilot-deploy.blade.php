@@ -97,8 +97,9 @@ jobs:
 
       - name: 🧪 Dependency audit (Composer & NPM)
         run: |
-          # Both read the lock files; neither needs the packages installed.
-          composer audit
+          # Both read the lock files, so this job installs no PHP packages. Composer
+          # audits installed packages unless told to read composer.lock instead.
+          composer audit --locked
 @if(! $wordpress)
           npm audit --audit-level={{ $audit['auditLevel'] }}
 @endif

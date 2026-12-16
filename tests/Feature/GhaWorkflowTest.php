@@ -172,7 +172,7 @@ test('GHA workflow with default audit config emits security gates and scans the 
         ->toContain('gitleaks/releases/download/v8.30.1/')
         ->toContain('/tmp/gitleaks git --redact')
         ->not->toContain('uses: gitleaks/gitleaks-action')
-        ->toContain('composer audit')
+        ->toContain('composer audit --locked')
         ->toContain('npm audit --audit-level=critical')
         ->toContain('semgrep scan --config=auto --severity=ERROR --error')
         ->toContain('/tmp/trivy fs --quiet --ignore-unfixed --exit-code 0 .')
@@ -242,7 +242,7 @@ test('a single gate can be dropped without losing the rest of the audit', functi
 
     // Everything else survives.
     expect($workflowContent)
-        ->toContain('composer audit')
+        ->toContain('composer audit --locked')
         ->toContain('semgrep scan')
         ->toContain('Trivy image scan')
         ->toContain('Security audit');
@@ -255,13 +255,13 @@ test('each remaining gate can be dropped on its own', function (): void {
 
     expect($render('semgrep'))
         ->not->toContain('semgrep scan')
-        ->toContain('composer audit')
+        ->toContain('composer audit --locked')
         ->toContain('Trivy image scan')
         ->and($render('dependencyAudit'))->not->toContain('composer audit')->not->toContain('npm audit')
         ->toContain('semgrep scan')
         ->and($render('trivy'))->not->toContain('Trivy')
         ->toContain('semgrep scan')
-        ->toContain('composer audit');
+        ->toContain('composer audit --locked');
 });
 
 test('dropping Trivy skips exporting the image, and it is still built once and pushed', function (): void {
