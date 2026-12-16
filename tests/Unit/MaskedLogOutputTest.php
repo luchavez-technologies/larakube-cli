@@ -59,3 +59,19 @@ test('an app whose name or address only looks like a credential word keeps its a
     'pass inside a name' => ['  Installed Yopass v14.8.1 at https://paste.larakube.app (larakube-shared).'],
     'secret inside a host' => ['  Installed OpenBao v2.4.0 at https://secrets.larakube.app (larakube-secrets).'],
 ]);
+
+test('a login error keeps the reason it failed, so LaraKube Cloud can show it', function (string $line): void {
+    [$log, $captured] = maskedLogOutputRun([$line]);
+
+    expect($log)->not->toContain('••••••')->toContain('predates per-app logins')
+        ->and($captured)->toContain('predates per-app logins');
+})->with([
+    'redis owner' => ["  LARAKUBE  The Redis login for 'chatwoot_support' isn't working (owner): This Commons Valkey predates per-app logins. Fix: larakube plex:init (it keeps existing data), then run this command again."],
+    'valkey owner' => ["  The Valkey login for 'shop_production' isn't working (owner): This Commons Valkey predates per-app logins."],
+]);
+
+test('a credential label after a login error is still masked', function (): void {
+    [$log] = maskedLogOutputRun(["  The Redis login for 'shop' isn't working (check): retry with password: Leak-123456"]);
+
+    expect($log)->not->toContain('Leak-123456')->toContain("isn't working (check)");
+});
