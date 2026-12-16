@@ -46,6 +46,21 @@ function cloudConfigureForgejoRunner(string $gitRemote = ''): object
             return $this->forgejoRegistryCredentials($config, $environment, $host);
         }
 
+        public function teaNames(string $tea, string $slug, string $login): ?array
+        {
+            return $this->teaSecretNames($tea, $slug, $login);
+        }
+
+        public function githubNames(string $gh, string $repoFlag): ?array
+        {
+            return $this->githubSecretNames($gh, $repoFlag);
+        }
+
+        public function holds(?callable $secretNames, array $names): bool
+        {
+            return $this->repositoryHoldsSecrets($secretNames, $names);
+        }
+
         public function info($string, $verbosity = null): void {}
 
         protected function gitRemoteUrl(): string
@@ -176,4 +191,41 @@ test('registry credentials are found on whichever managed server runs the forge,
 
     expect(cloudConfigureForgejoRunner()->credentials($config, 'staging', 'git.example.com'))
         ->toBe(['username' => 'larakube-registry', 'token' => 'tok-999']);
+});
+
+test('the secret names a Forgejo repository holds are read from tea, never their values', function (): void {
+    Process::fake(["tea actions secrets list --repo 'acme/portal' --login 'git.example.com' --limit 100 --output json" => json_encode([
+        ['name' => 'STAGING_REGISTRY_PASSWORD', 'created' => '2026-11-25T10:00:00Z'],
+        ['name' => 'STAGING_REGISTRY_USERNAME', 'created' => '2026-11-25T10:00:00Z'],
+    ])]);
+
+    expect(cloudConfigureForgejoRunner()->teaNames('tea ', 'acme/portal', 'git.example.com'))
+        ->toBe(['STAGING_REGISTRY_PASSWORD', 'STAGING_REGISTRY_USERNAME']);
+});
+
+test('a Forgejo repository with no secrets lists none, and one tea cannot read lists as unknown', function (): void {
+    Process::fake(['*tea actions secrets list*' => "No secrets found\n"]);
+    expect(cloudConfigureForgejoRunner()->teaNames('tea', 'acme/portal', 'git.example.com'))->toBe([]);
+
+    Process::fake(['*tea actions secrets list*' => Process::result(errorOutput: '404 Not Found', exitCode: 1)]);
+    expect(cloudConfigureForgejoRunner()->teaNames('tea', 'acme/portal', 'git.example.com'))->toBeNull();
+
+    Process::fake(['*tea actions secrets list*' => 'NAME  CREATED']);
+    expect(cloudConfigureForgejoRunner()->teaNames('tea', 'acme/portal', 'git.example.com'))->toBeNull();
+});
+
+test('the secret names a GitHub repository holds are read from gh', function (): void {
+    Process::fake(["gh secret list -R acme/portal --json name" => json_encode([['name' => 'PRODUCTION_KUBECONFIG']])]);
+
+    expect(cloudConfigureForgejoRunner()->githubNames('gh', '-R acme/portal'))->toBe(['PRODUCTION_KUBECONFIG']);
+});
+
+test('a registry login is kept only when every one of its secrets is already stored', function (): void {
+    $runner = cloudConfigureForgejoRunner();
+    $both = ['STAGING_REGISTRY_USERNAME', 'STAGING_REGISTRY_PASSWORD'];
+
+    expect($runner->holds(fn (): array => ['STAGING_KUBECONFIG', ...$both], $both))->toBeTrue()
+        ->and($runner->holds(fn (): array => ['STAGING_REGISTRY_USERNAME'], $both))->toBeFalse()
+        ->and($runner->holds(fn (): ?array => null, $both))->toBeFalse()
+        ->and($runner->holds(null, $both))->toBeFalse();
 });
