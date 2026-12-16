@@ -5,6 +5,9 @@ metadata:
 spec:
   schedule: "* * * * *"
   concurrencyPolicy: Replace
+  # Stated outright so a deploy after `larakube stop` resumes the scheduler,
+  # the same way it restores the Deployments' replica counts.
+  suspend: false
   jobTemplate:
     spec:
       template:

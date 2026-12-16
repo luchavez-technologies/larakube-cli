@@ -11,6 +11,22 @@ on:
     branches:
       - develop
       - main
+  # The Release button on the Actions page. A push to main releases only when a
+  # feat, fix or perf commit landed since the last tag, so a main that holds
+  # only chore or docs commits needs this to ship. It runs the same tests and
+  # build as a push, then tags and publishes in this one run: a tag pushed with
+  # GITHUB_TOKEN would not start a second workflow. Pre-v1 offers patch and
+  # minor only; v1.0.0 stays a hand-made tag (ADR 0025).
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Which part of the version to bump'
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
 
 jobs:
   ci:
@@ -27,6 +43,24 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      # Before the tests, so a dispatch from the wrong branch or onto a commit
+      # that is already released fails in seconds.
+      - name: Check Manual Release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_NAME" != "main" ]; then
+            echo "::error::Run the Release workflow from main, not $REF_NAME."
+            exit 1
+          fi
+          EXISTING="$(git tag --points-at HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+          if [ -n "$EXISTING" ]; then
+            echo "::error::main is already released as $EXISTING."
+            exit 1
+          fi
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -98,14 +132,42 @@ jobs:
 
       - name: Calculate Next Version
         id: version
-        if: github.event_name == 'push' && github.ref_name == 'main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main'
         run: php scripts/calculate-next-version.php
+
+      - name: Calculate Manual Version
+        id: manual
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          LAST="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+          LAST="${LAST:-v0.0.0}"
+          IFS=. read -r MAJOR MINOR PATCH <<< "${LAST#v}"
+          case "$BUMP" in
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            patch) PATCH=$((PATCH + 1)) ;;
+            *) echo "::error::Unknown bump '$BUMP'."; exit 1 ;;
+          esac
+          NEXT="v${MAJOR}.${MINOR}.${PATCH}"
+          if git rev-parse -q --verify "refs/tags/$NEXT" >/dev/null; then
+            echo "::error::$NEXT already exists."
+            exit 1
+          fi
+          echo "Releasing $NEXT (was $LAST, $BUMP bump)."
+          echo "version=$NEXT" >> "$GITHUB_OUTPUT"
 
       - name: Determine Release Target
         id: release_target
-        if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref_name == 'develop' || github.ref_name == 'main')
+        if: (github.event_name == 'push' && (github.ref_type == 'tag' || github.ref_name == 'develop' || github.ref_name == 'main')) || (github.event_name == 'workflow_dispatch' && github.ref_name == 'main')
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "publish=true" >> $GITHUB_OUTPUT
+            echo "version=${{ steps.manual.outputs.version }}" >> $GITHUB_OUTPUT
+            echo "tag=${{ steps.manual.outputs.version }}" >> $GITHUB_OUTPUT
+            echo "is_canary=false" >> $GITHUB_OUTPUT
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
             echo "publish=true" >> $GITHUB_OUTPUT
             echo "version=${{ github.ref_name }}" >> $GITHUB_OUTPUT
             echo "tag=${{ github.ref_name }}" >> $GITHUB_OUTPUT
@@ -131,7 +193,7 @@ jobs:
       # version tag on main is immutable: created once, never moved. A push that
       # was itself triggered by a tag already has one.
       - name: Create and Push Git Tag
-        if: github.event_name == 'push' && steps.release_target.outputs.publish == 'true' && github.ref_type != 'tag'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.release_target.outputs.publish == 'true' && github.ref_type != 'tag'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -266,7 +328,7 @@ jobs:
   tap-canary:
     name: Update Homebrew Tap (Canary)
     needs: ci
-    if: github.ref_type == 'branch' && github.ref_name == 'develop'
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'develop'
     runs-on: ubuntu-latest
     steps:
       - name: Check tap credentials
@@ -356,7 +418,7 @@ jobs:
   wsl-image-canary:
     name: Rebuild larakube-ubuntu WSL image (Canary)
     needs: ci
-    if: github.ref_type == 'branch' && github.ref_name == 'develop'
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'develop'
     runs-on: ubuntu-latest
     steps:
       - name: Check WSL rebuild credentials
@@ -404,7 +466,7 @@ jobs:
   runner-image-canary:
     name: Rebuild larakube-runner image (Canary)
     needs: ci
-    if: github.ref_type == 'branch' && github.ref_name == 'develop'
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'develop'
     runs-on: ubuntu-latest
     steps:
       - name: Check runner rebuild credentials

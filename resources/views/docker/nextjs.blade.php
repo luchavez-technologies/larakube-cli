@@ -54,8 +54,14 @@ RUN if [ -f prisma/schema.prisma ]; then \
 # NEXT_PUBLIC_* are compiled into the bundle here (see header). The env file is
 # mounted for this RUN only; a COPY would persist it as a layer. Absent (no
 # secret passed), the mount is simply empty and the build still succeeds.
+# BuildKit and buildah leave secret mount contents out of a layer's cache key,
+# so without this the build layer below could be reused after the injected .env
+# changed, or from another environment's build on a shared runner or registry
+# cache, baking one environment's public values into another's bundle. The CI
+# passes a digest of the mounted .env; referencing it puts it in the cache key.
+ARG BUILD_ENV_HASH=unset
 RUN --mount=type=secret,id=dotenv,target=/app/.env.production \
-    npm run build
+    echo "build env digest: $BUILD_ENV_HASH" && npm run build
 
 # create-next-app does not always scaffold a public/ dir; guarantee one so the
 # final stage's COPY never fails.

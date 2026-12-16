@@ -67,8 +67,14 @@ WORKDIR /var/www/html
 COPY --chown=www-data:www-data package.json package-lock.json ./
 RUN npm ci
 COPY --chown=www-data:www-data . .
+# BuildKit and buildah leave secret mount contents out of a layer's cache key,
+# so without this the build layer below could be reused after the injected .env
+# changed, or from another environment's build on a shared runner or registry
+# cache, baking one environment's public values into another's bundle. The CI
+# passes a digest of the mounted .env; referencing it puts it in the cache key.
+ARG BUILD_ENV_HASH=unset
 RUN --mount=type=secret,id=dotenv,target=/var/www/html/.env \
-    npm run build
+    echo "build env digest: $BUILD_ENV_HASH" && npm run build
 @endunless
 
 ############################################

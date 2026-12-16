@@ -2,7 +2,17 @@
       - name: 🛰 Checkout repository
         uses: actions/checkout@v7
         with:
+@if($history ?? false)
+          # The deploy decides whether a failed rollout may be reverted by
+          # diffing the migrations against the commit that is live, so it needs
+          # the commit graph. Sparse checkout still skips every other file.
+          fetch-depth: 0
+          sparse-checkout: |
+            .infrastructure
+            database/migrations
+@else
           sparse-checkout: .infrastructure
+@endif
 
       - name: 🔍 Resolve & Verify Secrets
         run: |
@@ -53,5 +63,6 @@
 {{-- The deploy job's opening steps, shared by every GitHub-Actions-format
      workflow: fetch the manifests, load the namespace-scoped kubeconfig, refuse
      a localhost target, join the VPN when the cluster needs it, and install
-     kubectl (not every runner image ships it). Rendered views are ltrim()med,
+     kubectl (not every runner image ships it). Pass $history to fetch the
+     commit graph and the migrations as well. Rendered views are ltrim()med,
      so this file must open with the indentation-insensitive YAML comment above. --}}

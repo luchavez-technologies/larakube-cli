@@ -12,9 +12,16 @@ use App\Support\K8sAnnotations;
  * in this namespace" — while remembering each one's real prior replica
  * count durably via the same k8s annotation Cluster Tools' pause uses, so
  * resuming restores what was actually running instead of guessing 1.
+ *
+ * CronJobs (the Laravel scheduler) have no replica count, so Stop suspends
+ * them instead — otherwise the scheduler keeps creating a Job every minute
+ * while everything else is paused. Each one Stop suspends gets a marker, so
+ * Start resumes only those and leaves a CronJob suspended on purpose alone.
  */
 trait RemembersAppReplicaCounts
 {
+    use SuspendsCronJobs;
+
     protected function stopNamespaceDeployments(Kubectl $cluster, string $namespace): void
     {
         foreach ($this->enumerateDeployments($cluster, $namespace) as $name => $replicas) {
@@ -24,6 +31,22 @@ trait RemembersAppReplicaCounts
 
             $cluster->raw(['annotate', 'deployment', $name, '-n', $namespace, K8sAnnotations::PAUSED_REPLICAS_ANNOTATION."={$replicas}", '--overwrite']);
             $cluster->scale($namespace, $name, 0);
+        }
+    }
+
+    /** Suspend every running CronJob in the namespace (see SuspendsCronJobs). */
+    protected function suspendNamespaceCronJobs(Kubectl $cluster, string $namespace): void
+    {
+        foreach ($this->namespaceCronJobs($cluster, $namespace) as $cronJob) {
+            $this->suspendCronJobForPause($cluster, $namespace, $cronJob);
+        }
+    }
+
+    /** Resume only the CronJobs Stop suspended (they carry its marker). */
+    protected function resumeNamespaceCronJobs(Kubectl $cluster, string $namespace): void
+    {
+        foreach ($this->namespaceCronJobs($cluster, $namespace) as $cronJob) {
+            $this->resumeCronJobFromPause($cluster, $namespace, $cronJob);
         }
     }
 

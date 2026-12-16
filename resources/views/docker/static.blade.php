@@ -16,12 +16,19 @@ RUN npm ci
 
 COPY . .
 
+# BuildKit and buildah leave secret mount contents out of a layer's cache key,
+# so without this the build layer below could be reused after the injected .env
+# changed, or from another environment's build on a shared runner or registry
+# cache, baking one environment's public values into another's bundle. The CI
+# passes a digest of the mounted .env; referencing it puts it in the cache key.
+ARG BUILD_ENV_HASH=unset
+
 @if($bakesEnv)
 # The env file is mounted for this RUN only: the build reads .env.{mode} and
 # compiles its public values into the output, so it must be present here, and
 # must not be baked into a layer, which a COPY would do.
 RUN --mount=type=secret,id=dotenv,target=/app/.env.production \
-    {{ $buildCommand }}
+    echo "build env digest: $BUILD_ENV_HASH" && {{ $buildCommand }}
 
 # Refuse to ship a bundle still pointing at a developer's machine. The values
 # are compiled in, so by the time the image is running nothing downstream can
@@ -42,7 +49,7 @@ RUN if [ "$STRICT_HOSTS" = "1" ] && grep -rEq "https?://[a-z0-9.-]+[.](kube|test
 # Docusaurus loads .env via dotenv/config at build time, while its docs
 # prose legitimately mentions local (.dev.test / .kube) example URLs.
 RUN --mount=type=secret,id=dotenv,target=/app/.env \
-    {{ $buildCommand }}
+    echo "build env digest: $BUILD_ENV_HASH" && {{ $buildCommand }}
 @endif
 
 ############################################

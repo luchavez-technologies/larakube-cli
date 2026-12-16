@@ -226,6 +226,12 @@ final readonly class Kubectl
         return trim($this->run(['get', 'deployment', '-n', $namespace, '-l', $selector, '--no-headers', '--ignore-not-found'])->output) !== '';
     }
 
+    /** Whether the cluster knows a CustomResourceDefinition, e.g. `middlewares.traefik.io`. */
+    public function hasCrd(string $name): bool
+    {
+        return trim($this->run(['get', 'crd', $name, '--no-headers', '--ignore-not-found'])->output) !== '';
+    }
+
     public function exists(ResourceRef $ref): bool
     {
         return trim($this->run(['get', $ref->ref(), '-n', $ref->namespace, '-o', 'name', '--ignore-not-found'])->output) !== '';
@@ -468,6 +474,15 @@ final readonly class Kubectl
     public function scale(string $namespace, string $deployment, int $replicas): KubectlResult
     {
         return $this->run(['scale', "deployment/{$deployment}", '-n', $namespace, "--replicas={$replicas}"]);
+    }
+
+    /** A CronJob has no replica count, so "scaling it to zero" means suspending it: no new Jobs start while it's suspended. */
+    public function suspendCronJob(string $namespace, string $cronJob, bool $suspend): KubectlResult
+    {
+        return $this->run(
+            ['patch', 'cronjob', $cronJob, '-n', $namespace, '--type=merge', '--patch-file=/dev/stdin'],
+            (string) json_encode(['spec' => ['suspend' => $suspend]]),
+        );
     }
 
     /**

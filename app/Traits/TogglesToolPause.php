@@ -25,10 +25,16 @@ use function Laravel\Prompts\select;
  * annotation on each Deployment, not in any Desktop-side store, so `tool:pause`
  * and `tool:resume` both work from the CLI alone and survive a Desktop reinstall.
  *
+ * A catalog app's CronJobs have no replica count, so a pause suspends them
+ * (see SuspendsCronJobs) before scaling, and a resume turns them back on after,
+ * or a scheduled job keeps running while the app is paused.
+ *
  * Needs LaraKubeOutput, RunsKubectlSteps.
  */
 trait TogglesToolPause
 {
+    use SuspendsCronJobs;
+
     protected function pauseTool(): int
     {
         return $this->toggleToolPause(pausing: true);
@@ -52,6 +58,7 @@ trait TogglesToolPause
             return 1;
         }
 
+        $cronJobs = [];
         $slug = (string) ($row['tool'] ?? '');
         $tool = ClusterTool::tryFrom($slug);
         $host = (string) $row['host'];
@@ -69,6 +76,7 @@ trait TogglesToolPause
             if ($loaded !== null) {
                 $app = InstalledApp::fromDataApp($loaded['spec'], $row, $loaded['meta']);
                 $deployments = $app->deploymentNames();
+                $cronJobs = $this->appliedCronJobs($loaded['meta'], $namespace);
             } else {
                 $deployments = [$instance !== '' ? "{$slug}-{$instance}" : $slug];
             }
@@ -88,6 +96,14 @@ trait TogglesToolPause
         }
 
         $anyChanged = false;
+        if ($pausing) {
+            $changed = $this->toggleAppCronJobs($cluster, $cronJobs, pausing: true);
+            if ($changed === null) {
+                return 1;
+            }
+            $anyChanged = $changed;
+        }
+
         foreach ($deployments as $deployment) {
             $changed = $pausing
                 ? $this->pauseDeployment($cluster, $namespace, $deployment)
@@ -97,6 +113,14 @@ trait TogglesToolPause
                 return 1;
             }
 
+            $anyChanged = $anyChanged || $changed;
+        }
+
+        if (! $pausing) {
+            $changed = $this->toggleAppCronJobs($cluster, $cronJobs, pausing: false);
+            if ($changed === null) {
+                return 1;
+            }
             $anyChanged = $anyChanged || $changed;
         }
 
@@ -196,6 +220,70 @@ trait TogglesToolPause
         );
 
         return true;
+    }
+
+    /**
+     * The app's own CronJobs, from the resources its install applied. Only
+     * these are touched, since a guest namespace can hold other apps' CronJobs.
+     *
+     * @param  array<string, mixed>  $meta
+     * @return list<array{name: string, namespace: string}>
+     */
+    private function appliedCronJobs(array $meta, string $namespace): array
+    {
+        $out = [];
+        foreach ((array) ($meta['appliedResources'] ?? []) as $ref) {
+            if (! is_array($ref) || ($ref['kind'] ?? null) !== 'CronJob' || ! is_string($ref['name'] ?? null) || $ref['name'] === '') {
+                continue;
+            }
+
+            $out[] = [
+                'name' => $ref['name'],
+                'namespace' => is_string($ref['namespace'] ?? null) && $ref['namespace'] !== '' ? $ref['namespace'] : $namespace,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Suspend (pausing) or turn back on (resuming) the given CronJobs. True if
+     * any changed, false if none needed to, null on error. One that is no
+     * longer on the cluster is skipped.
+     *
+     * @param  list<array{name: string, namespace: string}>  $cronJobs
+     */
+    private function toggleAppCronJobs(Kubectl $cluster, array $cronJobs, bool $pausing): ?bool
+    {
+        $anyChanged = false;
+        foreach ($cronJobs as $ref) {
+            $cronJob = $this->fetchCronJob($cluster, $ref['namespace'], $ref['name']);
+            if ($cronJob === null) {
+                continue;
+            }
+
+            $changed = $pausing
+                ? $this->suspendCronJobForPause($cluster, $ref['namespace'], $cronJob)
+                : $this->resumeCronJobFromPause($cluster, $ref['namespace'], $cronJob);
+
+            if ($changed === null) {
+                $this->laraKubeError($pausing
+                    ? "Could not suspend CronJob {$ref['name']} in {$ref['namespace']}."
+                    : "Could not resume CronJob {$ref['name']} in {$ref['namespace']}.");
+
+                return null;
+            }
+
+            if ($changed) {
+                $this->line($pausing
+                    ? "  <fg=gray>Suspended CronJob {$ref['name']}</>"
+                    : "  <fg=gray>Resumed CronJob {$ref['name']}</>");
+            }
+
+            $anyChanged = $anyChanged || $changed;
+        }
+
+        return $anyChanged;
     }
 
     private function liveReplicas(Kubectl $cluster, string $namespace, string $deployment): ?int
