@@ -70,24 +70,9 @@ final class MaskedLogOutput extends BufferedOutput
                 continue;
             }
 
-            if (preg_match(self::CREDENTIAL, $plain, $match, PREG_OFFSET_CAPTURE) !== 1) {
-                continue;
-            }
-
-            // The value starts at the first colon after the credential word. When the text in
-            // between is a sentence or a command (prose mentioning Secrets, then `tool:resume`),
-            // that colon isn't a label's.
-            $colon = self::labelColon($plain, $match[0][1]);
+            $colon = self::credentialColon($plain);
             if ($colon === false) {
-                $colon = self::labelColon($plain, 0);
-                if ($colon === false) {
-                    continue;
-                }
-            } else {
-                $between = substr($plain, $match[0][1], $colon - $match[0][1]);
-                if (str_contains($between, '`') || preg_match('/[.!?]\s/', $between) === 1) {
-                    continue;
-                }
+                continue;
             }
 
             if ($colon === strlen($plain) - 1) {
@@ -107,6 +92,35 @@ final class MaskedLogOutput extends BufferedOutput
         $masked = $this->mask($message);
         parent::doWrite($masked, $newline);
         $this->log->write($masked, $newline, OutputInterface::OUTPUT_RAW);
+    }
+
+    /**
+     * Where the value of the first credential label on the line starts, or false when there is
+     * none. The value starts at the first colon after a credential word. When the text in between
+     * is a sentence or a command (prose mentioning Secrets, then `tool:resume`), or names
+     * something in quotes ("The Redis login for 'shop' isn't working (owner): …"), that colon
+     * isn't a label's: an error says why it failed after it, so the search goes on past it.
+     */
+    private static function credentialColon(string $plain): int|false
+    {
+        $offset = 0;
+
+        while (preg_match(self::CREDENTIAL, $plain, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $colon = self::labelColon($plain, $match[0][1]);
+            if ($colon === false) {
+                // "Admin: password Pw-1": the credential follows a label instead of naming one.
+                return $offset === 0 ? self::labelColon($plain, 0) : false;
+            }
+
+            $between = substr($plain, $match[0][1], $colon - $match[0][1]);
+            if (! str_contains($between, '`') && ! str_contains($between, "'") && preg_match('/[.!?]\s/', $between) !== 1) {
+                return $colon;
+            }
+
+            $offset = $colon + 1;
+        }
+
+        return false;
     }
 
     /** The first colon from $offset that ends a label: a URL's `https:` isn't one. */
