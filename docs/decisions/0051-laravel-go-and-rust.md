@@ -11,7 +11,7 @@ The CLI also had separate Gin and Axum scaffolders. Those produced unrelated Go 
 ## Decision
 
 1. Represent the three Laravel targets as distinct frameworks: `laravel`, `laravel-go`, and `laravel-rust`. `larakube new --php`, `larakube new --go`, and `larakube new --rust` select the target; headless invocations must specify one.
-2. Use the Laravel CLI for project creation. Go and Rust builder images provide the Laravel CLI and their toolchains; separate LaraKube runtime images define the production runtime contract. The CLI fallback remains pinned and checksum-verified.
+2. Use the Laravel CLI for project creation. For Go and Rust, use the one on the developer's computer when it, npm and the language's toolchain are installed: `laravel new` compiles the app, and only a compile there is reused by `cargo run` or `go run .`. Otherwise, or with `--container`, use the builder images. Go and Rust builder images provide the Laravel CLI and their toolchains; separate LaraKube runtime images define the production runtime contract. The CLI fallback remains pinned and checksum-verified.
 3. Keep the Go and Rust runtime contract independent from PHP:
    - run `/app/app` from `/app` as a non-root runtime user;
    - listen on port `8000` and probe `/up`;
