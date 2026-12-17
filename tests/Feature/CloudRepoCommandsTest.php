@@ -171,9 +171,51 @@ test('Laravel Go and Rust repos get their own image, and Rust its crate features
     'Rust' => ['laravel-rust', ['Cargo.toml' => "[dependencies]\nlaravel-rust = \"0.3\"\n"], ['Cargo.lock', 'src/main.rs'], 'Dockerfile.laravel-rust'],
 ]);
 
-test('a repo file cannot reach outside its folder, and an existing blueprint is left alone', function (): void {
+test('a new repo gets the publish environment, with nothing about a server in it', function (): void {
+    $environments = json_decode(generatedFiles(runRepoCommand(laravelRepo(), []))['.larakube.json'], true)['environments'];
+
+    expect(array_keys($environments))->toBe(['local', 'publish'])
+        ->and($environments['publish'])->toBe(['excludeFeatures' => [], 'registry' => ['provider' => 'ghcr', 'image' => null, 'host' => null], 'resources' => [], 'replicas' => []]);
+});
+
+test('a repo with a blueprint gets only what publishing still needs', function (): void {
+    $blueprint = json_encode(['name' => 'blog', 'framework' => 'laravel', 'database' => 'postgres', 'phpVersion' => '8.4', 'serverVariation' => 'fpm-nginx', 'fromTheFuture' => ['a' => 1.0], 'environments' => ['local' => ['plex' => ['postgres']], 'production' => ['hosts' => ['web' => 'blog.example.com']]]], JSON_PRETTY_PRINT | JSON_PRESERVE_ZERO_FRACTION)."\n";
+    $result = runRepoCommand([...laravelRepo(), '.larakube.json' => $blueprint, 'Dockerfile.php' => "FROM mine\n"], []);
+    $files = generatedFiles($result);
+    $after = json_decode($files['.larakube.json'], true);
+
+    expect(array_keys($files))->toEqualCanonicalizing(['.larakube.json', '.dockerignore', '.github/workflows/larakube-publish.yml'])
+        ->and(array_keys($after['environments']))->toBe(['local', 'production', 'publish'])
+        ->and(json_decode($blueprint, true))->toBe([...$after, 'environments' => array_diff_key($after['environments'], ['publish' => 1])])
+        ->and($files['.larakube.json'])->toEndWith("}\n")
+        ->and($files['.github/workflows/larakube-publish.yml'])->toContain("php-version: '8.4'")
+        ->and($result['files'][0]['about'])->toContain('publish');
+
+    // Once merged, there is nothing left to add.
+    expect(generatedFiles(runRepoCommand([...laravelRepo(), ...$files, 'Dockerfile.php' => "FROM mine\n"], [])))->toBeEmpty();
+});
+
+test('a blueprint that names no environment keeps its default ones', function (): void {
+    $after = json_decode(generatedFiles(runRepoCommand([...laravelRepo(), '.larakube.json' => '{"name":"blog","phpVersion":"8.4"}', 'Dockerfile.php' => 'FROM mine'], []))['.larakube.json'], true);
+
+    expect(array_keys($after['environments']))->toBe(['local', 'production', 'publish']);
+});
+
+test('a formatter in the repo is told to skip the generated files', function (array $files, array $paths, ?string $expected): void {
+    $generated = generatedFiles(runRepoCommand([...laravelRepo(), ...$files], [], paths: ['package-lock.json', ...$paths]));
+
+    expect($generated['.prettierignore'] ?? null)->toBe($expected);
+})->with(fn (): array => [
+    'no formatter' => [[], [], null],
+    'Vite+' => [['package.json' => ['scripts' => ['build' => 'vp build'], 'devDependencies' => ['vite-plus' => '1.8.0']]], [], ".larakube.json\n.github/workflows/larakube-*.yml\n"],
+    'an ignore file' => [['.prettierignore' => "dist\n.larakube.json"], [], "dist\n.larakube.json\n.github/workflows/larakube-*.yml\n"],
+    'an ignore file Cloud did not read' => [[], ['.prettierignore'], null],
+]);
+
+test('a repo file cannot reach outside its folder, and a broken blueprint is refused', function (): void {
     expect(runRepoCommand([...laravelRepo(), '../evil.php' => 'x'])['error'])->toContain('not a path inside a repo')
-        ->and(runRepoCommand([...laravelRepo(), '.larakube.json' => '{}'], [])['error'])->toContain('already has')
+        ->and(runRepoCommand([...laravelRepo(), '.larakube.json' => '{oops'], [])['error'])->toContain('not valid JSON')
+        ->and(runRepoCommand(laravelRepo(), [], paths: ['package-lock.json', '.larakube.json'])['error'])->toContain('contents')
         ->and(runRepoCommand(laravelRepo(), framework: 'django')['success'])->toBeFalse();
 });
 

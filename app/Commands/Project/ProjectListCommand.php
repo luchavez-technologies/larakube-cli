@@ -82,9 +82,9 @@ class ProjectListCommand extends Command
         }
 
         $environments = [];
-        foreach (array_keys($config->environments) as $environment) {
+        foreach ($config->getEnvironments() as $environment) {
             $host = $config->getWebHost($environment);
-            $environments[] = ['name' => (string) $environment, 'host' => $host !== '' ? $host : null];
+            $environments[] = ['name' => $environment, 'host' => $host !== '' ? $host : null];
         }
 
         $namespace = $config->getNamespace('local');

@@ -45,6 +45,12 @@ class ConfigData extends Data
     // infra coordinates are never pushed. Gitignored; merged in at load time.
     const string LOCAL_CONFIG_FILE = '.larakube.local.json';
 
+    /** The reserved environment that describes the app's store version. It never runs anywhere (ADR 0058). */
+    const string PUBLISH_ENVIRONMENT = 'publish';
+
+    /** All that the publish environment may hold: nothing about a server, a host or a secret. */
+    const array PUBLISH_FIELDS = ['excludeFeatures', 'registry', 'resources', 'replicas'];
+
     // The RWX StorageClass that `cloud:init:nfs` installs (in-cluster NFS),
     // used by envs that opt into shared cross-node storage (sharedStorage).
     const string NFS_STORAGE_CLASS = 'larakube-nfs';
@@ -492,14 +498,33 @@ class ConfigData extends Data
     }
 
     /**
-     * Names of all configured environments (e.g. ['local', 'production']).
-     * Use getEnvironment() to access an environment's full overrides.
+     * Names of the environments the app can run in (e.g. ['local', 'production']), so never the
+     * reserved publish one. Use getEnvironment() to access an environment's full overrides.
      *
      * @return array<int, string>
      */
     public function getEnvironments(): array
     {
+        return array_values(array_diff(array_keys($this->environments), [self::PUBLISH_ENVIRONMENT]));
+    }
+
+    /**
+     * The environments whose resources and replicas can be set: the ones the app runs in, plus the
+     * publish one when the project has it.
+     *
+     * @return array<int, string>
+     */
+    public function getTunableEnvironments(): array
+    {
         return array_keys($this->environments);
+    }
+
+    /** Why a name can't be given to an environment the app runs in, or null when it can. */
+    public static function reservedEnvironmentName(string $name): ?string
+    {
+        return strtolower(trim($name)) === self::PUBLISH_ENVIRONMENT
+            ? "'".self::PUBLISH_ENVIRONMENT."' is a reserved name. It describes the version of the app people install from LaraKube Cloud, and never runs anywhere itself."
+            : null;
     }
 
     public function getEnvironment(string $environment): ?EnvironmentData
@@ -2301,6 +2326,12 @@ class ConfigData extends Data
         unset($data['isScaffolding'], $data['path'], $data['cloud'], $data['cloudflareToken']);
         if (($data['envKeys'] ?? []) === []) {
             unset($data['envKeys']);
+        }
+        if (isset($data['environments'][self::PUBLISH_ENVIRONMENT])) {
+            $data['environments'][self::PUBLISH_ENVIRONMENT] = array_intersect_key(
+                $data['environments'][self::PUBLISH_ENVIRONMENT],
+                array_flip(self::PUBLISH_FIELDS),
+            );
         }
 
         // Split the per-env cloud CONNECTIONS into the gitignored local file —

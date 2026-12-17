@@ -62,6 +62,12 @@ final readonly class RepoSnapshot
         return new self($name, $framework, $files, $paths);
     }
 
+    /** Whether the repo has the file, even when its contents weren't handed over. */
+    public function has(string $path): bool
+    {
+        return isset($this->files[$path]) || in_array($path, $this->paths, true);
+    }
+
     public function writeTo(string $directory): void
     {
         foreach ([...array_fill_keys($this->paths, ''), ...$this->files] as $path => $contents) {
@@ -88,7 +94,9 @@ final readonly class RepoSnapshot
             }
 
             $contents = (string) file_get_contents("{$directory}/{$path}");
-            if (($this->files[$path] ?? null) !== $contents) {
+            // A file the repo has but whose contents weren't handed over was written empty by writeTo().
+            $before = $this->files[$path] ?? ($this->has($path) ? '' : null);
+            if ($before !== $contents) {
                 $changed[$path] = $contents;
             }
         }

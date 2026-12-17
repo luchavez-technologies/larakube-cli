@@ -61,7 +61,7 @@ class ReplicasCommand extends Command
         $projectPath = getcwd();
         $config = $this->getProjectConfigObject($projectPath);
 
-        $environments = $config->getEnvironments();
+        $environments = $config->getTunableEnvironments();
         $envName = $this->argument('environment');
 
         if (! $envName) {
@@ -300,6 +300,8 @@ class ReplicasCommand extends Command
         $this->line('  <fg=gray>Next steps:</>');
         if ($envName === 'local') {
             $this->line('  Run <fg=yellow>larakube up</> to apply changes locally.');
+        } elseif ($envName === ConfigData::PUBLISH_ENVIRONMENT) {
+            $this->line('  Commit <fg=yellow>'.ConfigData::CONFIG_FILE.'</> and push a version tag. The next published version uses it.');
         } else {
             $this->line("  Run <fg=yellow>larakube cloud:deploy {$envName}</> to apply changes to the cloud.");
         }

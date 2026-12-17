@@ -5,6 +5,8 @@ namespace App\Commands\Cloud;
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
 use App\Enums\LaravelFeature;
+use App\Services\Onboarding\FormatterIgnores;
+use App\Services\Onboarding\PublishEnvironment;
 use App\Services\Onboarding\RepoAnswers;
 use App\Services\Onboarding\RepoQuestions;
 use App\Services\Onboarding\RepoSnapshot;
@@ -19,6 +21,8 @@ use Throwable;
 /**
  * The files that make a repo a LaraKube app, for the pull request LaraKube Cloud opens: the blueprint,
  * the production image and the workflow that publishes it. They come from the same code as `larakube init`.
+ *
+ * A repo that already has a blueprint only gets what publishing still needs, and keeps every file it has.
  */
 class CloudRepoFilesCommand extends Command
 {
@@ -45,20 +49,20 @@ class CloudRepoFilesCommand extends Command
 
         try {
             $snapshot = RepoSnapshot::fromFile((string) $this->option('repo-file'));
-            if (isset($snapshot->files[ConfigData::CONFIG_FILE]) || in_array(ConfigData::CONFIG_FILE, $snapshot->paths, true)) {
-                throw new InvalidArgumentException("{$snapshot->repository} already has a ".ConfigData::CONFIG_FILE.'.');
-            }
-
             $snapshot->writeTo($folder->path());
             $questions = new RepoQuestions($folder->path(), $snapshot->framework);
-            if ($questions->problems() !== []) {
-                throw new InvalidArgumentException(implode(' ', $questions->problems()));
+            $existing = $snapshot->has(ConfigData::CONFIG_FILE);
+
+            if ($existing) {
+                $config = $this->addWhatIsMissing($snapshot, $folder->path(), $questions);
+            } else {
+                $this->refuseProblems($questions);
+                $config = RepoAnswers::blueprint($snapshot, $folder->path(), $questions, $this->answers());
+                $this->writeFiles($config, $snapshot);
             }
+            FormatterIgnores::add($snapshot, $folder->path());
 
-            $config = RepoAnswers::blueprint($snapshot, $folder->path(), $questions, $this->answers());
-            $this->writeFiles($config, $snapshot);
-
-            $about = $this->about($config);
+            $about = $this->about($config, $existing);
             foreach ($snapshot->changedIn($folder->path(), array_keys($about)) as $path => $contents) {
                 $result['files'][] = ['path' => $path, 'contents' => $contents, 'about' => $about[$path]];
             }
@@ -94,7 +98,48 @@ class CloudRepoFilesCommand extends Command
             $this->ensureRustCrateFeatures($config);
         }
 
-        $workflow = $path.'/'.self::WORKFLOW;
+        $this->writeWorkflow($config, $snapshot);
+    }
+
+    /** Adds the publish environment, and the workflow and image files the repo doesn't have. */
+    private function addWhatIsMissing(RepoSnapshot $snapshot, string $path, RepoQuestions $questions): ConfigData
+    {
+        if (! isset($snapshot->files[ConfigData::CONFIG_FILE])) {
+            throw new InvalidArgumentException("The contents of {$snapshot->repository}'s ".ConfigData::CONFIG_FILE.' are missing.');
+        }
+
+        file_put_contents($path.'/'.ConfigData::CONFIG_FILE, PublishEnvironment::addTo($snapshot->files[ConfigData::CONFIG_FILE]));
+        $config = ConfigData::loadFromFile($path);
+        $config->path = $path;
+        $config->framework ??= $snapshot->framework;
+
+        if (! $snapshot->has($config->framework->dockerfile())) {
+            $this->refuseProblems($questions);
+            $this->generateDockerfiles($config);
+        } elseif (! $snapshot->has('.dockerignore')) {
+            $this->generateDockerIgnore($config);
+        }
+        if (isset($snapshot->files['.dockerignore'])) {
+            file_put_contents("{$path}/.dockerignore", $snapshot->files['.dockerignore']);
+        }
+
+        if (! $snapshot->has(self::WORKFLOW)) {
+            $this->writeWorkflow($config, $snapshot);
+        }
+
+        return $config;
+    }
+
+    private function refuseProblems(RepoQuestions $questions): void
+    {
+        if ($questions->problems() !== []) {
+            throw new InvalidArgumentException(implode(' ', $questions->problems()));
+        }
+    }
+
+    private function writeWorkflow(ConfigData $config, RepoSnapshot $snapshot): void
+    {
+        $workflow = $config->getPath().'/'.self::WORKFLOW;
         if (! is_dir(dirname($workflow))) {
             mkdir(dirname($workflow), 0700, true);
         }
@@ -119,13 +164,20 @@ class CloudRepoFilesCommand extends Command
      *
      * @return array<string, string>
      */
-    private function about(ConfigData $config): array
+    private function about(ConfigData $config, bool $existing): array
     {
-        return [
-            ConfigData::CONFIG_FILE => 'How the app runs: its framework, database, cache and background services.',
+        $files = [
+            ConfigData::CONFIG_FILE => $existing
+                ? 'Adds the `publish` environment: the settings of the version people install. Your own environments stay as they are.'
+                : 'How the app runs: its framework, database, cache and background services.',
             (string) $config->framework?->dockerfile() => 'Builds the production image.',
             '.dockerignore' => 'Keeps secrets and local files out of the image.',
             self::WORKFLOW => 'Builds the image when you push a version tag, and publishes it to your GitHub packages.',
+            FormatterIgnores::FILE => 'Keeps your code formatter from checking the files above, which are generated.',
+        ];
+
+        return $existing ? $files : [
+            ...$files,
             '.gitignore' => 'Keeps local settings and certificates out of the repo.',
             'bootstrap/app.php' => 'Trusts the proxy in front of the app, so it knows visitors use HTTPS.',
             'app/Providers/AppServiceProvider.php' => 'Makes links use https:// when the app runs on HTTPS.',

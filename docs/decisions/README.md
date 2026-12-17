@@ -71,3 +71,4 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0055](0055-random-bootstrap-credentials.md) | Data-app initial passwords are generated per installation and exposed only through Cloud's audited Credentials action | Accepted |
 | [0056](0056-the-cli-sets-up-repos-for-cloud.md) | The LaraKube CLI generates every file in the pull request that sets a GitHub repo up for LaraKube Cloud: questions, blueprint, Dockerfile and a publish-only workflow | Accepted |
 | [0057](0057-node-modules-belongs-to-the-computer.md) | A project's `node_modules` is installed for the developer's computer when its package manager is there; containers use their own copy | Accepted |
+| [0058](0058-the-publish-environment.md) | `publish` is a reserved environment that describes an app's store version; it never runs, and only `resources` and `replicas` accept it | Accepted |
