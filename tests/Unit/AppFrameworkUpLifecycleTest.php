@@ -67,7 +67,7 @@ test('hasMissingDependencies detects missing vendor and node_modules appropriate
     expect(AppFramework::LARAVEL->hasMissingDependencies($path, $configWithFrontend))->toBeTrue();
 
     // Add node_modules/
-    mkdir("{$path}/node_modules");
+    mkdir("{$path}/node_modules/react", recursive: true);
     expect(AppFramework::LARAVEL->hasMissingDependencies($path, $configWithFrontend))->toBeFalse();
 
     // Node frameworks: require node_modules

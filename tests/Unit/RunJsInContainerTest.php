@@ -59,7 +59,7 @@ test('without a builder image the JS step adds Node to the base image first, ins
     $command = jsStepCommand([]);
 
     expect($command)->toContain('serversideup/php:'.jsStepPhp().'-cli')
-        ->toContain('apk add --no-cache nodejs npm && npm install laravel-echo');
+        ->toContain('apk add --no-cache nodejs npm && npm install && npm install laravel-echo');
 });
 
 test('once the project image is built the JS step uses it', function (): void {

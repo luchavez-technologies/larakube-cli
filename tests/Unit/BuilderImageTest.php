@@ -77,6 +77,7 @@ test('scaffolding keeps package downloads in a named volume, and only Rust mount
         ->toContain('-e GOCACHE=/larakube-cache/go/build')
         ->and($rust)->toContain('-v larakube-scaffold-cargo:/usr/local/cargo/registry')
         ->toContain('-v larakube-scaffold-cargo-build:/usr/local/cargo/build')
+        ->toContain('-e CARGO_BUILD_BUILD_DIR=/usr/local/cargo/build/laravel-rust')
         ->not->toContain('CARGO_HOME');
 });
 

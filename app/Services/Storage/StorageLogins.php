@@ -210,7 +210,7 @@ final class StorageLogins
 
     private function fix(): string
     {
-        return 'Run the command that set up this bucket again (larakube plex:join <environment> for a project).';
+        return 'Run the command that set up this bucket again (larakube plex:join for a project).';
     }
 
     private function kube(): Kubectl

@@ -5,6 +5,7 @@ namespace App\Enums;
 use App\Contracts\HasLabel;
 use App\Contracts\RequiresPhpExtensions;
 use App\Data\ConfigData;
+use App\Support\HostNodeModules;
 
 enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 {
@@ -634,7 +635,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             $needsNode = $config->getFrontend()?->requiresNodePod()
                 || $config->hasFeature(LaravelFeature::SSR);
 
-            if ($needsNode && ! is_dir("{$projectPath}/node_modules")) {
+            if ($needsNode && HostNodeModules::isMissing($projectPath)) {
                 return true;
             }
 

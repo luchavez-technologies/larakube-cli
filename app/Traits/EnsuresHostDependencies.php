@@ -7,6 +7,8 @@ use App\Contracts\HasComposerDependencies;
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
 use App\Enums\LaravelFeature;
+use App\Enums\PackageManager;
+use App\Support\HostNodeModules;
 
 trait EnsuresHostDependencies
 {
@@ -83,14 +85,36 @@ trait EnsuresHostDependencies
 
         $pm = $config->getPackageManager();
 
-        if ($pm && ! is_dir("$projectPath/node_modules")) {
+        if ($pm && HostNodeModules::canInstallHere($pm)) {
+            $this->installHostNodeModules($projectPath, $pm);
+        } elseif ($pm && HostNodeModules::isMissing($projectPath)) {
             $this->laraKubeInfo("node_modules/ not found — running {$pm->installCommand()}...");
             $this->runInContainer($pm->installCommand(), $projectPath, 'node');
         }
 
         if ($pm && $config->hasFeature(LaravelFeature::SSR) && ! file_exists("$projectPath/bootstrap/ssr/ssr.js")) {
             $this->laraKubeInfo("bootstrap/ssr/ssr.js not found — running {$pm->buildSsrCommand()}...");
-            $this->runInContainer($pm->buildSsrCommand(), $projectPath, 'node');
+            $ownCopy = HostNodeModules::containerNeedsOwnCopy($projectPath, $pm);
+            $this->runInContainer(
+                ($ownCopy ? $pm->installCommand().' && ' : '').$pm->buildSsrCommand(),
+                $projectPath,
+                'node',
+                envs: $ownCopy ? HostNodeModules::OWN_COPY : '',
+            );
+        }
+    }
+
+    /** Make the project's node_modules work on this computer. The pods don't need it, so a failure only warns. */
+    private function installHostNodeModules(string $projectPath, PackageManager $manager): void
+    {
+        $command = HostNodeModules::installCommand($projectPath, $manager);
+        if ($command === null) {
+            return;
+        }
+
+        $this->laraKubeInfo("Installing node_modules/ for this computer — running {$command}...");
+        if ($this->runStreaming('cd '.escapeshellarg($projectPath)." && {$command}") !== 0) {
+            $this->laraKubeWarn("{$command} failed, so JavaScript tools may not run on this computer. The app's pods have their own packages and are not affected.");
         }
     }
 }
