@@ -14,6 +14,7 @@ use App\Traits\CollectsReminders;
 use App\Traits\DeploysMonitoringExporters;
 use App\Traits\DetectsWsl;
 use App\Traits\EnsuresHostDependencies;
+use App\Traits\ExplainsSlowStart;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\HasConsoleInteraction;
 use App\Traits\InstallsPodman;
@@ -43,7 +44,7 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class UpCommand extends Command
 {
-    use CollectsReminders, DeploysMonitoringExporters, DetectsWsl, EnsuresHostDependencies, GeneratesProjectInfrastructure, HasConsoleInteraction, InstallsPodman, InteractsWithArchitecturalEngine, InteractsWithClusterContext, InteractsWithDocker, InteractsWithEnvironments, InteractsWithGlobalConfig, InteractsWithHosts, InteractsWithKustomize, InteractsWithPlex, InteractsWithProjectConfig, InteractsWithSslTrust, InteractsWithTraefik, LaraKubeOutput, ManagesCompanions, ManagesLocalCa, StreamsProcessOutput;
+    use CollectsReminders, DeploysMonitoringExporters, DetectsWsl, EnsuresHostDependencies, ExplainsSlowStart, GeneratesProjectInfrastructure, HasConsoleInteraction, InstallsPodman, InteractsWithArchitecturalEngine, InteractsWithClusterContext, InteractsWithDocker, InteractsWithEnvironments, InteractsWithGlobalConfig, InteractsWithHosts, InteractsWithKustomize, InteractsWithPlex, InteractsWithProjectConfig, InteractsWithSslTrust, InteractsWithTraefik, LaraKubeOutput, ManagesCompanions, ManagesLocalCa, StreamsProcessOutput;
 
     /**
      * The name and signature of the console command.
@@ -417,7 +418,9 @@ class UpCommand extends Command
         }
 
         // 1. Build image if local (Docker-Compose logic: only if missing or forced)
-        if ($environment === 'local' && ! $this->option('no-build')) {
+        // A project that runs from its own folder has no local image to build.
+        $fromSource = $environment === 'local' && $config->runsFromSource();
+        if ($environment === 'local' && ! $fromSource && ! $this->option('no-build')) {
             $imageTag = "{$appName}:local";
             $imageReady = true;
 
@@ -615,11 +618,22 @@ class UpCommand extends Command
         $this->laraKubeInfo('Restarting deployments to apply potential configuration changes...');
         $this->runStreaming(Kubectl::current()->prefix().' rollout restart deployment -l '.Kubectl::arg(\App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share')." -n $namespace");
 
+        if ($fromSource) {
+            $this->laraKubeInfo('Your app runs from this folder and rebuilds when you save. The first start compiles every package, so it takes a while: follow it with `larakube logs`.');
+        }
+
         // The links and the route check below describe a running app, so wait for it. A project that is shared
         // also answers 502 through its tunnel until its pods are ready.
-        $this->withSpin('Waiting for the app to be ready...', function () use ($namespace): bool {
-            return Process::timeout(150)->run(Kubectl::current()->prefix().' rollout status deployment -l '.Kubectl::arg(\App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share')." -n $namespace --timeout=120s")->successful();
+        $ready = false;
+        $this->withSpin('Waiting up to 2 minutes for the app to start...', function () use ($namespace, &$ready): bool {
+            $ready = Process::timeout(150)->run(Kubectl::current()->prefix().' rollout status deployment -l '.Kubectl::arg(\App\Support\Labels::PREVIEW.'!=true,'.\App\Support\Labels::ROLE.'!=share')." -n $namespace --timeout=120s")->successful();
+
+            // Not ready isn't a failure yet, so the reason is given below instead.
+            return true;
         });
+        if (! $ready) {
+            $this->explainSlowStart(Kubectl::current(), $fromSource);
+        }
 
         // Its pods now run with the app's own Valkey login, so the open default login may be
         // switched off. Safe either way: it stays open while any app still needs it.

@@ -2129,13 +2129,29 @@ class ConfigData extends Data
         return count($this->getAllPhpExtensions()) > 0;
     }
 
+    /**
+     * Whether local runs the project from its own folder and rebuilds it on save, instead of a built image.
+     * True for a Laravel Go or Rust project whose package.json has the starter's rebuild scripts.
+     */
+    public function runsFromSource(): bool
+    {
+        $scripts = $this->framework?->rebuildScripts() ?? [];
+        if ($scripts === []) {
+            return false;
+        }
+
+        $package = json_decode((string) @file_get_contents($this->getPath().'/package.json'), true);
+
+        return array_diff($scripts, array_keys((array) ($package['scripts'] ?? []))) === [];
+    }
+
     public function getAllHosts(string $environment = 'local'): array
     {
         $hosts = [parse_url($this->getAppUrl($environment), PHP_URL_HOST) => 'Primary Application'];
         foreach ($this->getEnvironment($environment)?->additionalWebHosts ?? [] as $additionalHost) {
             $hosts[$additionalHost] = 'Web (alias)';
         }
-        if ($this->frontend?->requiresNodePod()) {
+        if ($this->frontend?->requiresNodePod() || ($environment === 'local' && $this->runsFromSource())) {
             // Vite host derives from web host on any non-local env (so a
             // renamed/added env like "main" or "staging" works the same
             // as "production" used to).

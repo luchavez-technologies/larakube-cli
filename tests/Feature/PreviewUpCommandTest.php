@@ -80,6 +80,8 @@ test('preview is accepted for every stack whose local and production serving dif
     'vite' => [AppFramework::VITE],
     'astro' => [AppFramework::ASTRO],
     'docusaurus' => [AppFramework::DOCUSAURUS],
+    'laravel go' => [AppFramework::LARAVEL_GO],
+    'laravel rust' => [AppFramework::LARAVEL_RUST],
     // Next.js runs its dev server locally but the standalone image in
     // production, so it has a serving layer to rehearse just like the SPAs.
     'nextjs' => [AppFramework::NEXTJS],

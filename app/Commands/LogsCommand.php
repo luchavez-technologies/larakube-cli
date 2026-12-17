@@ -83,6 +83,9 @@ class LogsCommand extends Command
             if (in_array($service, ['web', 'node', 'horizon', 'reverb', 'queues'], true)) {
                 $labels[] = "laravel-{$service}";
             }
+            if ($service === 'web' && $config?->framework?->usesDatabaseUrl()) {
+                $labels[] = $config->framework->workloadName((string) $config->getName());
+            }
         }
 
         $labelSelector = 'app in ('.implode(',', array_unique($labels)).')';

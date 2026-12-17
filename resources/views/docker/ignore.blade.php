@@ -53,6 +53,14 @@ build
 # only slows the build and bloats the image.
 node_modules
 @endif
+@if($config->framework?->rebuildScripts())
+
+# Vite HMR marker. If this ships in an image, the app loads its assets from the
+# local Vite dev server instead of the built files.
+public/hot
+# The Go starter's rebuild-on-save output.
+storage/framework/air*
+@endif
 @unless($config->framework !== null && ! $config->framework->isPhp())
 
 # Laravel Specifics

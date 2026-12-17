@@ -73,6 +73,12 @@ class ExecCommand extends Command
             $labels[] = "app=laravel-{$service}";
         }
 
+        // Laravel Go and Rust name their workload and container after the framework.
+        $named = $service === 'web' && $config?->framework?->usesDatabaseUrl() ? $config->framework : null;
+        if ($named !== null) {
+            $labels[] = 'app='.$named->workloadName((string) $config->getName());
+        }
+
         if ($service === 'queues') {
             $labels[] = 'app=queue';
             $labels[] = 'app=laravel-queue';
@@ -96,7 +102,7 @@ class ExecCommand extends Command
 
         // Determine the correct container name (default to php for app services, otherwise use service name)
         $cleanService = str_replace('laravel-', '', $service);
-        $container = match ($cleanService) {
+        $container = $named !== null ? $named->value : match ($cleanService) {
             'web', 'horizon', 'reverb', 'scheduler', 'queues', 'queue' => 'php',
             default => $cleanService,
         };
