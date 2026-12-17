@@ -34,12 +34,21 @@ trait RemembersAppReplicaCounts
         }
     }
 
-    /** Suspend every running CronJob in the namespace (see SuspendsCronJobs). */
-    protected function suspendNamespaceCronJobs(Kubectl $cluster, string $namespace): void
+    /**
+     * Suspend every running CronJob in the namespace (see SuspendsCronJobs).
+     *
+     * @return list<string> the CronJobs that could not be fully stopped
+     */
+    protected function suspendNamespaceCronJobs(Kubectl $cluster, string $namespace): array
     {
+        $failed = [];
         foreach ($this->namespaceCronJobs($cluster, $namespace) as $cronJob) {
-            $this->suspendCronJobForPause($cluster, $namespace, $cronJob);
+            if ($this->suspendCronJobForPause($cluster, $namespace, $cronJob) === null) {
+                $failed[] = (string) $cronJob['metadata']['name'];
+            }
         }
+
+        return $failed;
     }
 
     /** Resume only the CronJobs Stop suspended (they carry its marker). */

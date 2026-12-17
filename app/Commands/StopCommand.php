@@ -39,12 +39,19 @@ class StopCommand extends Command
 
         $this->laraKubeInfo("Pausing services in '{$environment}'...");
 
-        $this->withSpin('Scaling down application pods to zero...', function () use ($cluster, $namespace) {
+        $stillRunning = [];
+        $this->withSpin('Scaling down application pods to zero...', function () use ($cluster, $namespace, &$stillRunning) {
             $this->stopNamespaceDeployments($cluster, $namespace);
-            $this->suspendNamespaceCronJobs($cluster, $namespace);
+            $stillRunning = $this->suspendNamespaceCronJobs($cluster, $namespace);
 
             return true;
         });
+
+        if ($stillRunning !== []) {
+            $this->laraKubeError('Could not fully stop these scheduled jobs: '.implode(', ', $stillRunning).". Run `larakube stop {$environment}` again.");
+
+            return 1;
+        }
 
         if ($config && $config->getId()) {
             $this->logToConsole($config->getId(), 'stop', 'Services paused (scaled to zero)', ['environment' => $environment]);

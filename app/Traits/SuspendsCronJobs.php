@@ -18,15 +18,26 @@ trait SuspendsCronJobs
     /**
      * Suspend one CronJob and remove the Jobs it still has running, so nothing
      * it started keeps going (or keeps waiting on pods that are now at zero).
+     * Pausing again removes a Job that an earlier pause missed.
      *
      * @param  array<string, mixed>  $cronJob  its `kubectl get -o json` object
-     * @return bool|null true if it changed anything, false if it was already suspended, null if the suspend failed
+     * @return bool|null true if it changed anything, false if it was already suspended, null if a step failed
      */
     protected function suspendCronJobForPause(Kubectl $cluster, string $namespace, array $cronJob): ?bool
     {
         $name = (string) ($cronJob['metadata']['name'] ?? '');
-        if ($name === '' || (bool) ($cronJob['spec']['suspend'] ?? false)) {
-            return false; // already suspended (by a pause or on purpose): leave it as it is
+        if ($name === '') {
+            return false;
+        }
+
+        if ((bool) ($cronJob['spec']['suspend'] ?? false)) {
+            if (! isset($cronJob['metadata']['annotations'][K8sAnnotations::PAUSED_CRONJOB_ANNOTATION])) {
+                return false; // suspended on purpose: leave it and its Jobs as they are
+            }
+
+            $removed = $this->removeRunningJobs($cluster, $namespace, $cronJob);
+
+            return $removed === null ? null : $removed > 0;
         }
 
         $cluster->raw(['annotate', 'cronjob', $name, '-n', $namespace, K8sAnnotations::PAUSED_CRONJOB_ANNOTATION.'=true', '--overwrite']);
@@ -34,14 +45,7 @@ trait SuspendsCronJobs
             return null;
         }
 
-        foreach ($cronJob['status']['active'] ?? [] as $job) {
-            $jobName = (string) ($job['name'] ?? '');
-            if ($jobName !== '') {
-                $cluster->raw(['delete', 'job', $jobName, '-n', $namespace, '--ignore-not-found']);
-            }
-        }
-
-        return true;
+        return $this->removeRunningJobs($cluster, $namespace, $cronJob) === null ? null : true;
     }
 
     /**
@@ -85,5 +89,45 @@ trait SuspendsCronJobs
             (array) ($decoded['items'] ?? []),
             static fn (mixed $item): bool => is_array($item) && isset($item['metadata']['name']),
         ));
+    }
+
+    /**
+     * Delete the CronJob's unfinished Jobs. Call it after suspending: the Jobs are looked up by owner
+     * then, because `status.active` can miss one that started moments before. Deleting only a Job's
+     * pod doesn't help, since the Job makes another.
+     *
+     * @param  array<string, mixed>  $cronJob  its `kubectl get -o json` object
+     * @return int|null how many were deleted, or null if a step failed
+     */
+    private function removeRunningJobs(Kubectl $cluster, string $namespace, array $cronJob): ?int
+    {
+        $result = $cluster->raw(['get', 'jobs', '-n', $namespace, '-o', 'json']);
+        if (! $result->ok) {
+            return null;
+        }
+
+        $names = array_column((array) ($cronJob['status']['active'] ?? []), 'name');
+        foreach ((array) (json_decode($result->output, true)['items'] ?? []) as $job) {
+            $owned = array_filter(
+                (array) ($job['metadata']['ownerReferences'] ?? []),
+                static fn (array $owner): bool => ($owner['kind'] ?? '') === 'CronJob' && ($owner['name'] ?? '') === $cronJob['metadata']['name'],
+            );
+            $finished = array_filter(
+                (array) ($job['status']['conditions'] ?? []),
+                static fn (array $condition): bool => in_array($condition['type'] ?? '', ['Complete', 'Failed'], true) && ($condition['status'] ?? '') === 'True',
+            );
+            if ($owned !== [] && $finished === []) {
+                $names[] = $job['metadata']['name'] ?? '';
+            }
+        }
+
+        $names = array_values(array_unique(array_filter($names)));
+        foreach ($names as $name) {
+            if (! $cluster->raw(['delete', 'job', $name, '-n', $namespace, '--ignore-not-found'])->ok) {
+                return null;
+            }
+        }
+
+        return count($names);
     }
 }
