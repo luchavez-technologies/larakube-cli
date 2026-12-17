@@ -5,6 +5,7 @@ namespace App\Commands;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
 use App\Services\PlexService;
+use App\Services\PushedEnvNextStep;
 use App\Support\EnvKeyClassifier;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithProjectConfig;
@@ -131,9 +132,11 @@ class DotenvPushCommand extends Command
                     'secretName' => $ciResult['secretName'],
                     'pushed' => $ciResult['count'],
                     'keys' => $ciResult['keys'],
+                    'next' => $this->completeNextStep(PushedEnvNextStep::rebuild($env), $env),
                 ]);
             } else {
                 $this->laraKubeInfo("Pushed {$ciResult['count']} build-time variable(s) from .env.{$env} to {$ciResult['platform']} secret '{$ciResult['secretName']}'.");
+                $this->reportNextStep($this->completeNextStep(PushedEnvNextStep::rebuild($env), $env));
             }
 
             return 0;
@@ -214,9 +217,11 @@ class DotenvPushCommand extends Command
                         'pushed' => $ciSync['count'],
                         'keys' => $ciSync['keys'],
                         'ci' => $ciSync,
+                        'next' => $this->completeNextStep(PushedEnvNextStep::rebuild($env), $env),
                     ]);
                 } else {
                     $this->laraKubeInfo("Pushed {$ciSync['count']} build-time variable(s) from .env.{$env} to {$ciSync['platform']} secret '{$ciSync['secretName']}'.");
+                    $this->reportNextStep($this->completeNextStep(PushedEnvNextStep::rebuild($env), $env));
                 }
 
                 return 0;
@@ -231,11 +236,21 @@ class DotenvPushCommand extends Command
             return 0;
         }
 
+        $nextStep = new PushedEnvNextStep(
+            Kubectl::fromPrefix($kubectl),
+            $namespace,
+            $this->resolveSecretName($namespace, $kubectl, $config),
+            $this->resolveConfigMapName($namespace, $kubectl, $config),
+        );
+
         if ($this->isOpenBaoBootstrapped($kubectl, $this->secretsNamespace())) {
             if ($settings !== []) {
                 $configMap = $this->resolveConfigMapName($namespace, $kubectl, $config);
                 if (! Kubectl::fromPrefix($kubectl)->putConfigMap($namespace, $configMap, $settings)->ok) {
-                    $this->laraKubeError("Could not write the settings to ConfigMap '{$configMap}' in '{$namespace}'.");
+                    $error = "Could not write the settings to ConfigMap '{$configMap}' in '{$namespace}'.";
+                    $this->option('json')
+                        ? $this->jsonOutput(['success' => false, 'error' => $error])
+                        : $this->laraKubeError($error);
 
                     return 1;
                 }
@@ -246,7 +261,24 @@ class DotenvPushCommand extends Command
 
             $moved = $this->removeSettingsFromOpenBao($kubectl, $env, $app, array_keys($settings));
 
-            return $toPush === [] && $moved === 0 ? 0 : $this->pushToOpenBao($kubectl, $namespace, $env, $app, $toPush, $config);
+            if ($toPush === [] && $moved === 0) {
+                $next = $this->completeNextStep($nextStep->decide(), $env);
+                $this->option('json')
+                    ? $this->jsonOutput([
+                        'success' => true,
+                        'environment' => $env,
+                        'namespace' => $namespace,
+                        'backend' => 'configmap',
+                        'pushed' => count($settings),
+                        'keys' => array_keys($settings),
+                        'next' => $next,
+                    ])
+                    : $this->reportNextStep($next);
+
+                return 0;
+            }
+
+            return $this->pushToOpenBao($kubectl, $namespace, $env, $app, $toPush, $nextStep, $config);
         }
 
         if (! $this->option('json')) {
@@ -254,6 +286,7 @@ class DotenvPushCommand extends Command
         }
         $this->syncRemoteEnv($config, $env, $context, $namespace);
         $ciSync = $this->syncHybridBuildEnvIfConfigured($config, $env);
+        $next = $this->completeNextStep($nextStep->decide(), $env, $ciSync);
 
         if ($this->option('json')) {
             $payload = [
@@ -263,6 +296,7 @@ class DotenvPushCommand extends Command
                 'backend' => 'secret',
                 'pushed' => count($toPush),
                 'keys' => array_keys($toPush),
+                'next' => $next,
             ];
             if ($ciSync !== null) {
                 $payload['ci'] = $ciSync;
@@ -273,6 +307,7 @@ class DotenvPushCommand extends Command
             $targetConfig = $this->resolveConfigMapName($namespace, $kubectl, $config);
             $this->laraKubeInfo("Pushed .env.{$env} to '{$targetSecret}'/'{$targetConfig}' in '{$namespace}'.");
             $this->reportHybridCiSync($ciSync);
+            $this->reportNextStep($next);
         }
 
         return 0;
@@ -281,7 +316,7 @@ class DotenvPushCommand extends Command
     /**
      * @param  array<string, string>  $toPush
      */
-    protected function pushToOpenBao(string $kubectl, string $namespace, string $env, string $app, array $toPush, ?\App\Data\ConfigData $config = null): int
+    protected function pushToOpenBao(string $kubectl, string $namespace, string $env, string $app, array $toPush, PushedEnvNextStep $nextStep, ?\App\Data\ConfigData $config = null): int
     {
         $targetSecret = $this->resolveSecretName($namespace, $kubectl, $config);
         $ok = true;
@@ -338,6 +373,7 @@ class DotenvPushCommand extends Command
         }
 
         $ciSync = $config !== null ? $this->syncHybridBuildEnvIfConfigured($config, $env) : null;
+        $next = $this->completeNextStep($nextStep->decide(), $env, $ciSync);
 
         if ($this->option('json')) {
             $payload = [
@@ -347,6 +383,7 @@ class DotenvPushCommand extends Command
                 'backend' => 'openbao',
                 'pushed' => count($toPush),
                 'keys' => array_keys($toPush),
+                'next' => $next,
             ];
             if ($ciSync !== null) {
                 $payload['ci'] = $ciSync;
@@ -355,6 +392,7 @@ class DotenvPushCommand extends Command
         } else {
             $this->laraKubeInfo('Pushed '.count($toPush)." key(s) to OpenBao and synced '{$targetSecret}' in '{$namespace}'.");
             $this->reportHybridCiSync($ciSync);
+            $this->reportNextStep($next);
         }
 
         return 0;
@@ -393,6 +431,38 @@ class DotenvPushCommand extends Command
             $this->laraKubeInfo("Synced {$ciSync['count']} build-time variable(s) to {$ciSync['platform']} secret '{$ciSync['secretName']}'.");
         } elseif ($ciSync['error']) {
             $this->laraKubeWarn("Cluster push succeeded, but CI build env sync skipped: {$ciSync['error']}");
+        }
+    }
+
+    /**
+     * Adds what the command alone knows: the restart command, and that build-time values wait for a build.
+     *
+     * @param  array{action: string, message: string, workloads: list<string>}  $next
+     * @param  array{pushed: bool, platform: string, secretName: string, count: int, keys: list<string>, error: ?string}|null  $ciSync
+     * @return array{action: string, message: string, workloads: list<string>, command: ?string}
+     */
+    private function completeNextStep(array $next, string $env, ?array $ciSync = null): array
+    {
+        if ($ciSync !== null && $ciSync['pushed']) {
+            $next['message'] .= ' Changes to build-time values show after the next build and deploy.';
+        }
+
+        // `restart` reads the environment's own cluster, so it can't be offered for another --context.
+        $next['command'] = $next['action'] === PushedEnvNextStep::RESTART && ! $this->option('context')
+            ? "larakube restart {$env}"
+            : null;
+
+        return $next;
+    }
+
+    /** @param  array{action: string, message: string, workloads: list<string>, command: ?string}  $next */
+    private function reportNextStep(array $next): void
+    {
+        $message = "Next: {$next['message']}";
+        $next['action'] === PushedEnvNextStep::RESTART ? $this->laraKubeWarn($message) : $this->laraKubeInfo($message);
+
+        if ($next['command'] !== null) {
+            $this->line("  <fg=gray>Run</> <fg=yellow>{$next['command']}</>");
         }
     }
 
