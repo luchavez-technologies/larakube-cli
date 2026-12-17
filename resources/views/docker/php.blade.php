@@ -89,7 +89,7 @@ USER root
 # Inertia SSR runs `node bootstrap/ssr/ssr.js` from this production image, so
 # Node.js is required here. Non-SSR apps serve pre-built static assets and never
 # run Node, so it's omitted to keep the image lean.
-RUN apk add --no-cache nodejs npm
+RUN {{ $config->getOs()->getNodeInstallCommand() }}
 @endif
 
 # Copy application files

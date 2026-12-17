@@ -983,7 +983,7 @@ class ConfigData extends Data
 
     public function getOsSuffix(): string
     {
-        return $this->getOs()->getSuffix();
+        return $this->getOs()->getSuffix() ?? '';
     }
 
     public function getPhpVersion(): PhpVersion
