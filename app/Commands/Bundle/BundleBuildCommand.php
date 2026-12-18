@@ -239,14 +239,9 @@ class BundleBuildCommand extends Command
         if (is_dir($k8s)) {
             $this->runStreaming('cp -R '.escapeshellarg($k8s.'/.').' '.escapeshellarg("$outDir/manifests"));
 
-            // Prune overlays for other environments to avoid leaking configs
-            foreach (array_keys($config->getEnvironments()) as $otherEnv) {
-                if ($otherEnv !== $env) {
-                    $overlayPath = "$outDir/manifests/overlays/{$otherEnv}";
-                    if (is_dir($overlayPath)) {
-                        $this->runStreaming('rm -rf '.escapeshellarg($overlayPath));
-                    }
-                }
+            // The bundle carries only this environment's overlay: the others hold their own configuration.
+            foreach ($this->foreignOverlays("{$outDir}/manifests/overlays", $env) as $overlayPath) {
+                $this->runStreaming('rm -rf '.escapeshellarg($overlayPath));
             }
 
         }

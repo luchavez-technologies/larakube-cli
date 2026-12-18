@@ -171,6 +171,40 @@ it('places each .env.example key where the publisher chose, and keeps what LaraK
     expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBeEmpty();
 });
 
+it('gives log keys the framework\'s suggestion unless the publisher chooses', function (): void {
+    $untouched = runAppPackage(appPackageBlueprint(), envExample: "LOG_CHANNEL=stack\nLOG_LEVEL=debug\n");
+    $app = Yaml::parse($untouched['files'][0]['contents']);
+    expect($app['env'])->toMatchArray(['LOG_CHANNEL' => 'stderr', 'LOG_LEVEL' => 'info', 'APP_ENV' => 'production', 'APP_DEBUG' => 'false'])
+        ->and(collect($untouched['env_report'])->firstWhere('key', 'LOG_CHANNEL'))->toBe(['key' => 'LOG_CHANNEL', 'went_to' => 'fixed', 'reason' => 'framework-suggestion', 'value' => 'stderr']);
+
+    $chosen = runAppPackage(appPackageBlueprint(), ['env' => ['LOG_CHANNEL' => ['as' => 'setting', 'label' => 'Log channel'], 'LOG_LEVEL' => ['as' => 'fixed']]], envExample: "LOG_CHANNEL=stack\nLOG_LEVEL=debug\n");
+    $app = Yaml::parse($chosen['files'][0]['contents']);
+    expect($app['settings'])->toBe([['key' => 'LOG_CHANNEL', 'label' => 'Log channel', 'type' => 'string', 'default' => 'stack']])
+        ->and($app['env'])->not->toHaveKey('LOG_CHANNEL')
+        ->and($app['env']['LOG_LEVEL'])->toBe('debug');
+
+    $absent = runAppPackage(appPackageBlueprint(), envExample: "BLOG_TITLE=x\n");
+    expect(Yaml::parse($absent['files'][0]['contents'])['env'])->toMatchArray(['LOG_CHANNEL' => 'stderr', 'LOG_LEVEL' => 'info']);
+});
+
+it('keeps an app\'s Redis address when Redis only runs its queue', function (): void {
+    $result = runAppPackage(appPackageBlueprint(['cacheDriver' => 'database', 'queueDriver' => 'redis']), envExample: "REDIS_URL=redis://127.0.0.1:6379\nREDIS_DB=0\n");
+    $app = Yaml::parse($result['files'][0]['contents']);
+
+    expect(array_column($result['env_report'], 'went_to', 'key'))->toBe(['REDIS_URL' => 'managed', 'REDIS_DB' => 'managed'])
+        ->and($app['env'])->not->toHaveKey('REDIS_URL')
+        ->and($app['requires']['redis'])->toBe(['source' => 'commons']);
+});
+
+it('keeps production values the publisher can\'t change', function (): void {
+    $result = runAppPackage(appPackageBlueprint(), ['env' => ['APP_DEBUG' => ['as' => 'setting'], 'APP_ENV' => ['as' => 'fixed']]], envExample: "APP_ENV=local\nAPP_DEBUG=true\n");
+    $app = Yaml::parse($result['files'][0]['contents']);
+
+    expect(array_column($result['env_report'], 'went_to', 'key'))->toBe(['APP_ENV' => 'managed', 'APP_DEBUG' => 'managed'])
+        ->and($app['env'])->toMatchArray(['APP_ENV' => 'production', 'APP_DEBUG' => 'false'])
+        ->and($app)->not->toHaveKey('settings');
+});
+
 it('refuses a choice it does not know', function (): void {
     $result = runAppPackage(appPackageBlueprint(), ['env' => ['BLOG_TITLE' => ['as' => 'publish']]], envExample: 'BLOG_TITLE=x');
 

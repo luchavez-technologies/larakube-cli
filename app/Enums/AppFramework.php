@@ -7,6 +7,7 @@ use App\Contracts\RequiresPhpExtensions;
 use App\Data\ConfigData;
 use App\Services\Scaffolding\BuilderImage;
 use App\Support\HostNodeModules;
+use LaraKube\AppSchema\Env\StoreEnv;
 
 enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 {
@@ -124,6 +125,20 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function isLaravelApp(): bool
     {
         return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC], true);
+    }
+
+    /**
+     * What an app store package sets for this framework's own keys: `forced` values every install gets,
+     * and `suggested` values for a key the publisher leaves alone. The table lives in app-schema, which
+     * LaraKube Cloud reads for its store form (ADR 0042, amendment "Shared store rules").
+     *
+     * @return array{forced: array<string, string>, suggested: array<string, string>}
+     */
+    public function storeEnv(): array
+    {
+        $env = StoreEnv::framework($this->value);
+
+        return ['forced' => $env['forced'], 'suggested' => $env['suggested']];
     }
 
     public function isLaravelCliFramework(): bool
