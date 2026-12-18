@@ -101,9 +101,38 @@ test('SeaweedFS is not restarted when the key already works', function (): void 
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'rollout restart'));
 });
 
-test('a SeaweedFS that does not mount the keys asks for plex:init instead of handing out a dead key', function (): void {
+/** A Commons spec from an older build, with SeaweedFS on its old image. */
+function storageLoginsOldCommons(): string
+{
+    return (string) json_encode(['services' => ['postgres' => ['enabled' => true], 'redis' => ['enabled' => true], 'seaweedfs' => ['enabled' => true, 'image' => 'chrislusf/seaweedfs:4.56']]]);
+}
+
+test('a SeaweedFS from an older build is updated in place, keeping its volume, then the key is made', function (): void {
     Process::fake([
-        '*secret.secretName*' => Process::result(output: ''),
+        '*get deploy seaweedfs*secret.secretName*' => Process::result(output: ''),
+        '*plex-commons*commons*' => Process::result(output: storageLoginsOldCommons()),
+        '*get secret plex-s3-keys*buckets*' => Process::result(output: ''),
+        '*get secret plex-s3-keys*' => Process::result(output: base64_encode('GKexisting')),
+        '*run s3-check-*' => Process::result(),
+        '*' => Process::result(),
+    ]);
+
+    expect(storageLoginsService()->ensure(storageLoginsSeaweed())->ok)->toBeTrue();
+
+    // Only SeaweedFS's Deployment, mounting the keys, on its own volume.
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'apply')
+        && str_contains((string) $p->input, 'plex-s3-keys')
+        && str_contains((string) $p->input, 'claimName: seaweedfs-data')
+        && ! str_contains((string) $p->input, 'name: postgres'));
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'rollout status deployment/seaweedfs'));
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->input, '"name":"storage-login"'));
+});
+
+test('a SeaweedFS that cannot be updated is reported, with no key handed out', function (): void {
+    Process::fake([
+        '*get deploy seaweedfs*secret.secretName*' => Process::result(output: ''),
+        '*plex-commons*commons*' => Process::result(output: storageLoginsOldCommons()),
+        '*rollout status deployment/seaweedfs*' => Process::result(exitCode: 1),
         '*' => Process::result(),
     ]);
 
@@ -111,7 +140,8 @@ test('a SeaweedFS that does not mount the keys asks for plex:init instead of han
 
     expect($result->ok)->toBeFalse()
         ->and($result->failedStep)->toBe('owner')
-        ->and($result->fix)->toContain('plex:init');
+        ->and($result->reason)->toContain('did not come back')
+        ->and($result->fix)->toContain('plex:update --service=seaweedfs');
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'storage-login'));
 });
 
@@ -194,18 +224,20 @@ test('the extra buckets are patched into the owner Secret, one per line, under t
         && storageLoginsPatchedValue((string) $p->input, 'shop-public.buckets') === "shop-private\nshop-files");
 });
 
-test('SeaweedFS with extra buckets is refused, before any key is written, when its identity builder predates bucket lists', function (): void {
+test('SeaweedFS with extra buckets is updated first when its identity builder predates bucket lists', function (): void {
     Process::fake([
         '*get deploy seaweedfs*secret.secretName*' => Process::result(output: 'plex-s3-keys'),
         '*get deploy seaweedfs*initContainers*' => Process::result(output: '-keys=/keys'),
+        '*plex-commons*commons*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);
 
     $result = storageLoginsService()->ensure(storageLoginsMultiBucket(StorageDriver::SEAWEEDFS));
 
+    // No Commons spec to update from here, so nothing is written.
     expect($result->ok)->toBeFalse()
         ->and($result->failedStep)->toBe('owner')
-        ->and($result->fix)->toContain('plex:init');
+        ->and($result->fix)->toContain('plex:update --service=seaweedfs');
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'patch secret plex-s3-keys'));
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'storage-login'));
 });

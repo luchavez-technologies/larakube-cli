@@ -32,7 +32,7 @@ function storeEnvConformanceExample(ConfigData $config): array
     ];
 }
 
-it('agrees with app-schema on every store app', function (string $framework, ?string $database, array $cache, ?string $storage) {
+it('agrees with app-schema on every store app', function (string $framework, ?string $database, array $cache, ?string $storage): void {
     $blueprint = array_filter([
         'name' => 'conformance',
         'framework' => $framework,
@@ -76,11 +76,11 @@ it('agrees with app-schema on every store app', function (string $framework, ?st
     return $cases;
 });
 
-it('covers exactly the frameworks the store packages', function () {
+it('covers exactly the frameworks the store packages', function (): void {
     expect(array_keys(StoreEnv::FRAMEWORKS))->toEqualCanonicalizing(array_map(fn (AppFramework $framework): string => $framework->value, AppPackage::FRAMEWORKS));
 });
 
-it('has the same build prefixes as the frameworks themselves', function () {
+it('has the same build prefixes as the frameworks themselves', function (): void {
     foreach (AppPackage::FRAMEWORKS as $framework) {
         expect(StoreEnv::framework($framework->value)['build_prefixes'])->toBe($framework->publicEnvPrefixes());
     }

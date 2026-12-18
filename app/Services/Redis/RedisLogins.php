@@ -40,7 +40,15 @@ final class RedisLogins
     public function ensure(RedisLogin $login): LoginResult
     {
         if (! $this->valkeyReadsUsers()) {
-            return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'This Commons Valkey predates per-app logins.', 'larakube plex:init (it keeps existing data), then run this command again.');
+            $others = $this->otherValkeyTenants($login->username);
+            if ($others !== []) {
+                return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'This server\'s shared Valkey needs an update before apps can have their own logins. Updating it restarts Valkey, which clears the cached data, sessions and queued jobs of '.count($others).' other '.(count($others) === 1 ? 'app' : 'apps').' using it ('.implode(', ', $others).').', 'larakube plex:update --service=redis when a short interruption is fine, then install again.');
+            }
+
+            $upgraded = $this->plex->reapplyService('redis');
+            if ($upgraded !== null) {
+                return LoginResult::failed(LoginOwner::CLUSTER, 'owner', "This server's shared Valkey couldn't be updated for per-app logins: {$upgraded}", 'larakube plex:update --service=redis, then install again.');
+            }
         }
 
         $kube = $this->kube();
@@ -158,6 +166,23 @@ final class RedisLogins
         }
 
         return $missing;
+    }
+
+    /**
+     * Commons tenants other than $username with a Valkey index: the apps a Valkey restart would affect.
+     *
+     * @return list<string>
+     */
+    private function otherValkeyTenants(string $username): array
+    {
+        $others = [];
+        foreach ($this->plex->registry()['tenants'] ?? [] as $tenant => $allocation) {
+            if ((string) $tenant !== $username && is_int($allocation['redis_index'] ?? null)) {
+                $others[] = (string) $tenant;
+            }
+        }
+
+        return $others;
     }
 
     /** Whether the running Valkey builds its ACL file from the owner Secret. */

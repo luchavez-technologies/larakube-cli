@@ -77,12 +77,53 @@ test('a login Valkey refuses on the index is reported, not passed', function ():
         ->and($result->reason)->toContain('NOPERM');
 });
 
-test('a Valkey that does not read the logins asks for plex:init instead of handing out a dead login', function (): void {
-    Process::fake(['*secret.secretName*' => Process::result(output: ''), '*' => Process::result()]);
+/** @return array<string, mixed> a Commons Valkey from before per-app logins, with $tenants holding an index */
+function redisLoginsOldValkeyFakes(array $tenants, bool $rolloutOk = true): array
+{
+    $registry = ['tenants' => array_map(fn (int $index): array => ['redis_index' => $index], $tenants)];
+
+    return [
+        '*secret.secretName*' => Process::result(output: ''),
+        '*plex-commons*commons*' => Process::result(output: (string) json_encode(['services' => ['postgres' => ['enabled' => true], 'redis' => ['enabled' => true, 'image' => 'valkey/valkey:8.0-alpine']]])),
+        '*plex-registry*' => Process::result(output: (string) json_encode($registry)),
+        '*rollout status deployment/redis*' => Process::result(output: '', exitCode: $rolloutOk ? 0 : 1),
+        ...redisLoginsFakes(ownerPassword: 'pw'),
+        '*secret.secretName*' => Process::result(output: ''),
+    ];
+}
+
+test('an older Commons Valkey no other app uses is updated in place, then the login is made', function (): void {
+    Process::fake(redisLoginsOldValkeyFakes(['shop_local' => 3]));
+
+    expect(redisLoginsService()->ensure(new RedisLogin('shop_local', 3, 'shop-local'))->ok)->toBeTrue();
+
+    // Only Valkey is re-applied, on this build's image, reading the per-app logins.
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'apply')
+        && str_contains((string) $p->input, 'plex-redis-users')
+        && str_contains((string) $p->input, 'valkey/valkey:9.')
+        && ! str_contains((string) $p->input, 'name: postgres'));
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'rollout status deployment/redis'));
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->input, 'ACL SETUSER shop_local reset on >pw '));
+});
+
+test('an older Commons Valkey other apps use is left alone, and the apps a restart would affect are named', function (): void {
+    Process::fake(redisLoginsOldValkeyFakes(['shop_local' => 3, 'blog_local' => 1]));
 
     $result = redisLoginsService()->ensure(new RedisLogin('shop_local', 3, 'shop-local'));
 
-    expect($result->ok)->toBeFalse()->and($result->fix)->toContain('plex:init');
+    expect($result->ok)->toBeFalse()
+        ->and($result->reason)->toContain('1 other app using it (blog_local)')->toContain('clears the cached data, sessions and queued jobs')
+        ->and($result->fix)->toContain('plex:update --service=redis');
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, ' apply'));
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'redis-login'));
+});
+
+test('a Valkey that does not come back after its update is reported, with no login handed out', function (): void {
+    Process::fake(redisLoginsOldValkeyFakes(['shop_local' => 3], rolloutOk: false));
+
+    $result = redisLoginsService()->ensure(new RedisLogin('shop_local', 3, 'shop-local'));
+
+    expect($result->ok)->toBeFalse()->and($result->reason)->toContain('did not come back');
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'redis-login'));
 });
 
