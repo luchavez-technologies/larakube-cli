@@ -2,6 +2,7 @@
 
 use App\Data\ConfigData;
 use App\Traits\AssemblesBundle;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 function bundleAssembler(): object
 {
@@ -69,4 +70,18 @@ test('bundleManifest records app, env, arch and the deduped image list', functio
         'arch' => 'amd64',
         'images' => ['shop:latest', 'redis:7.4'],
     ])->and($manifest)->toHaveKey('createdAt');
+});
+
+test('a bundle drops every overlay but its own environment\'s, the publish one included', function (): void {
+    $dir = TemporaryDirectory::make();
+    foreach (['local', 'staging', 'production', 'publish'] as $env) {
+        $dir->path("overlays/{$env}");
+    }
+    touch($dir->path('overlays/README.md'));
+
+    $dropped = array_map(basename(...), bundleAssembler()->foreignOverlays($dir->path('overlays'), 'production'));
+    sort($dropped);
+
+    expect($dropped)->toBe(['local', 'publish', 'staging'])
+        ->and(bundleAssembler()->foreignOverlays($dir->path('missing'), 'production'))->toBe([]);
 });

@@ -74,4 +74,18 @@ trait AssemblesBundle
             // k3s version + per-artifact checksums are filled in once those steps land.
         ];
     }
+
+    /**
+     * The overlays a bundle for $env must drop: every one but its own, the publish overlay included,
+     * since each holds that environment's configuration.
+     *
+     * @return list<string> overlay folders to delete
+     */
+    public function foreignOverlays(string $overlaysDir, string $env): array
+    {
+        return array_values(array_filter(
+            glob(rtrim($overlaysDir, '/').'/*', GLOB_ONLYDIR) ?: [],
+            fn (string $path): bool => basename($path) !== $env,
+        ));
+    }
 }
