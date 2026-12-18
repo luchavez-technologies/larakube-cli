@@ -86,7 +86,7 @@ it('packages a Laravel Rust app the community rules accept', function (): void {
 
     $app['images']['app']['digest'] = 'sha256:'.str_repeat('a', 64);
     file_put_contents($folder->path('app.yaml'), Yaml::dump($app, 6, 2));
-    expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBe([]);
+    expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBeEmpty();
 });
 
 it('leaves out what the app does not use', function (): void {
