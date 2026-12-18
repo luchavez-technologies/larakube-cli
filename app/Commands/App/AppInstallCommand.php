@@ -3,9 +3,11 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
+use App\Apps\AppNamespace;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
 use App\Data\ConfigData;
+use App\Data\ResourceRef;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
@@ -19,6 +21,7 @@ use InvalidArgumentException;
 use LaraKube\AppSchema\AppSpec;
 use LaraKube\AppSchema\Vocabulary;
 
+use function Laravel\Prompts\password;
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
 
@@ -132,6 +135,8 @@ class AppInstallCommand extends Command
             cloudProvider: $cloudProvider,
         );
 
+        [$customEnv, $customEnvSecrets] = $this->requireEnvInputs($spec, $cluster, AppNamespace::for($spec, $context->guestToken), $instance, $customEnv, $customEnvSecrets);
+
         try {
             $summary = $manager->install(
                 kubectl: $cluster,
@@ -206,6 +211,48 @@ class AppInstallCommand extends Command
     }
 
     /**
+     * A required env input is satisfied by this run's answer or by the value an earlier install left in
+     * the app's custom env, so reinstalling never asks for a secret again.
+     *
+     * @param  array<string, string>  $customEnv
+     * @param  array<string, string>  $customEnvSecrets
+     * @return array{0: array<string, string>, 1: array<string, string>}
+     */
+    private function requireEnvInputs(AppSpec $spec, Kubectl $cluster, string $namespace, string $instance, array $customEnv, array $customEnvSecrets): array
+    {
+        $existing = null;
+        foreach ($spec->inputs as $def) {
+            $env = (string) ($def['env'] ?? '');
+            if ($env === '' || ! (bool) ($def['required'] ?? false) || isset($customEnv[$env]) || isset($customEnvSecrets[$env])) {
+                continue;
+            }
+
+            $name = $spec->tokenName('custom', $instance);
+            $existing ??= [
+                ...array_keys((array) ($cluster->get(new ResourceRef('ConfigMap', $name, $namespace))['data'] ?? [])),
+                ...array_keys((array) ($cluster->get(new ResourceRef('Secret', $name, $namespace))['data'] ?? [])),
+            ];
+            if (in_array($env, $existing, true)) {
+                continue;
+            }
+
+            $key = (string) ($def['key'] ?? strtolower($env));
+            if ($this->cannotPrompt()) {
+                throw new MissingFlagException(flag: 'input', purpose: "required input '{$key}' for {$spec->slug}", example: "--input={$key}=...");
+            }
+
+            $label = (string) ($def['label'] ?? $key);
+            if (($def['type'] ?? 'text') === 'secret') {
+                $customEnvSecrets[$env] = password(label: $label, required: true);
+            } else {
+                $customEnv[$env] = text(label: $label, required: true);
+            }
+        }
+
+        return [$customEnv, $customEnvSecrets];
+    }
+
+    /**
      * @param  array<string, mixed>  $inputs
      * @return array<string, mixed>
      */
@@ -214,7 +261,8 @@ class AppInstallCommand extends Command
         foreach ($spec->inputs as $def) {
             $key = (string) ($def['key'] ?? '');
             $required = (bool) ($def['required'] ?? false);
-            if ($key === '' || ! $required) {
+            // An env input may already be on the cluster from an earlier install; requireEnvInputs() checks it there.
+            if ($key === '' || ! $required || (string) ($def['env'] ?? '') !== '') {
                 continue;
             }
 

@@ -25,6 +25,7 @@ function makeLifecycleApp(array $opts = []): string
     mkdir("{$base}/manifests", 0755, true);
 
     $version = $opts['version'] ?? '1.0.0';
+    $envInputRequired = ($opts['envInputRequired'] ?? false) ? "    required: true\n" : '';
     $rbac = ($opts['rbac'] ?? false) ? "    rbac_roles:\n      widget-user: Can log in to Widget\n" : '';
     $spa = ($opts['spa'] ?? false)
         ? "    public_client: true\n    extra_redirect_paths: [/silent-renew.html]\n    post_logout_redirect_paths: [/]\n"
@@ -78,7 +79,7 @@ inputs:
     type: secret
   - key: stripe_secret
     type: secret
-    env: STRIPE_SECRET
+{$envInputRequired}    env: STRIPE_SECRET
   - key: support_email
     type: text
     env: SUPPORT_EMAIL
@@ -1172,7 +1173,7 @@ test('an input that names an env key becomes the app\'s custom env, never a save
     lifecycleCommonsFake();
     $fake = FakeKubectl::install();
     FakeToolRegistry::install();
-    $appDir = makeLifecycleApp();
+    $appDir = makeLifecycleApp(['envInputRequired' => true]);
 
     $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --input=stripe_secret=sk_live_x --input=support_email=help@example.com --allow-undigested --no-interaction")
         ->assertExitCode(0);
@@ -1185,4 +1186,19 @@ test('an input that names an env key becomes the app\'s custom env, never a save
         ->and($meta)->not->toContain('sk_live_x')
         ->and($meta)->not->toContain('stripe_secret')
         ->and($meta)->not->toContain('help@example.com');
+
+    // Reinstalling finds the secret on the cluster, so it isn't asked for again.
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+    expect($fake->secretValue('larakube-widget', 'widget-custom-widget-example-com', 'STRIPE_SECRET'))->toBe('sk_live_x');
+});
+
+test('a required env input missing from the run and the cluster stops the install', function (): void {
+    lifecycleCommonsFake();
+    FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp(['envInputRequired' => true]);
+
+    expect(fn () => $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction"))
+        ->toThrow(MissingFlagException::class, 'stripe_secret');
 });
