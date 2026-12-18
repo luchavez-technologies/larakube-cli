@@ -882,6 +882,47 @@ final class PlexService
     }
 
     /**
+     * Re-apply one Commons service's Deployment from this build, as `plex:update --service` does,
+     * keeping its saved size and settings and moving an earlier LaraKube pin to this build's. Used
+     * when a Commons from an older build can't give an app what it asks for, such as per-app logins.
+     * Restarts that service: callers decide whether that's acceptable for the apps already using it.
+     *
+     * @return string|null why it failed, or null when it's applied and ready
+     */
+    public function reapplyService(string $service): ?string
+    {
+        $saved = $this->commonsSpec();
+        if ($saved === null) {
+            return 'there is no Commons spec on this server.';
+        }
+
+        $spec = $this->normalizeCommonsSpec($saved);
+        if (! ($spec['services'][$service]['enabled'] ?? false)) {
+            return "{$service} is not a service on this Commons.";
+        }
+
+        if ($service === 'redis') {
+            $this->ensureRedisAdminPassword();
+        }
+
+        $kube = Kubectl::forContext($this->context);
+        $context = $this->context ?? trim($kube->raw(['config', 'current-context'])->output);
+        $manifest = self::manifestForService($this->renderCommonsManifest($spec, Kubectl::isLocalContextName($context)), $service);
+        if ($manifest === '') {
+            return "this build has no {$service} Deployment to apply.";
+        }
+
+        $applied = $kube->apply($manifest, self::NAMESPACE);
+        if (! $applied->ok) {
+            $lines = array_values(array_filter(array_map('trim', explode("\n", $applied->error.$applied->output))));
+
+            return (string) end($lines);
+        }
+
+        return $kube->rolloutStatus(self::NAMESPACE, $service, 240)->ok ? null : "{$service} did not come back within 4 minutes.";
+    }
+
+    /**
      * Only the Deployment of one Commons service from a rendered manifest, so
      * an update can change that service and leave the others as they run.
      */

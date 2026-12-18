@@ -36,12 +36,14 @@ final class StorageLogins
     {
         $kube = $this->kube();
 
-        if ($login->driver === StorageDriver::SEAWEEDFS && ! $this->seaweedReadsKeys()) {
-            return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'This Commons SeaweedFS predates per-app keys.', 'larakube plex:init (it keeps existing data), then run this command again.');
-        }
-
-        if ($login->driver === StorageDriver::SEAWEEDFS && $login->extraBuckets !== [] && ! $this->seaweedReadsBucketLists()) {
-            return LoginResult::failed(LoginOwner::CLUSTER, 'owner', 'This Commons SeaweedFS predates apps with several buckets.', 'larakube plex:init (it keeps existing data), then run this command again.');
+        // A SeaweedFS from an older build is updated in place: its files stay on its volume, and other
+        // apps lose S3 for the few seconds it restarts, as when a bucket is made public.
+        if ($login->driver === StorageDriver::SEAWEEDFS
+            && (! $this->seaweedReadsKeys() || ($login->extraBuckets !== [] && ! $this->seaweedReadsBucketLists()))) {
+            $updated = $this->plex->reapplyService('seaweedfs');
+            if ($updated !== null) {
+                return LoginResult::failed(LoginOwner::CLUSTER, 'owner', "This server's shared storage couldn't be updated for per-app keys: {$updated}", 'larakube plex:update --service=seaweedfs, then install again.');
+            }
         }
 
         $keys = $this->ownerKeys($login->bucket);
