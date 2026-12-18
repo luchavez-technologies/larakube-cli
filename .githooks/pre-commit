@@ -1,12 +1,27 @@
+#!/bin/bash
+
 echo "==================================="
 echo "Running Pre-Commit Checks..."
 echo "==================================="
 
 echo "👉 Running Code Formatting (Rector + Pint)..."
+# Formatting rewrites files on disk, but a commit takes what is staged. Remember the staged PHP files
+# now, so the ones formatting changes can be staged again and the commit carries the formatted code.
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.php')
+partly=$(git diff --name-only -- $staged 2>/dev/null)
+if [ -n "$staged" ] && [ -n "$partly" ]; then
+    echo "❌ These staged files also have unstaged changes, so formatting can't be staged for you:"
+    echo "$partly"
+    echo "   Stage or stash those changes, then commit again."
+    exit 1
+fi
 composer format
 if [ $? -ne 0 ]; then
     echo "❌ Code formatting failed. Please check the errors above."
     exit 1
+fi
+if [ -n "$staged" ]; then
+    git add -- $staged
 fi
 
 echo "👉 Running PHPStan (Static Analysis)..."
