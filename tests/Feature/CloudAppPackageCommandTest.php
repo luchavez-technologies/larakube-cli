@@ -187,6 +187,15 @@ it('gives log keys the framework\'s suggestion unless the publisher chooses', fu
     expect(Yaml::parse($absent['files'][0]['contents'])['env'])->toMatchArray(['LOG_CHANNEL' => 'stderr', 'LOG_LEVEL' => 'info']);
 });
 
+it('keeps an app\'s Redis address when Redis only runs its queue', function (): void {
+    $result = runAppPackage(appPackageBlueprint(['cacheDriver' => 'database', 'queueDriver' => 'redis']), envExample: "REDIS_URL=redis://127.0.0.1:6379\nREDIS_DB=0\n");
+    $app = Yaml::parse($result['files'][0]['contents']);
+
+    expect(array_column($result['env_report'], 'went_to', 'key'))->toBe(['REDIS_URL' => 'managed', 'REDIS_DB' => 'managed'])
+        ->and($app['env'])->not->toHaveKey('REDIS_URL')
+        ->and($app['requires']['redis'])->toBe(['source' => 'commons']);
+});
+
 it('keeps production values the publisher can\'t change', function (): void {
     $result = runAppPackage(appPackageBlueprint(), ['env' => ['APP_DEBUG' => ['as' => 'setting'], 'APP_ENV' => ['as' => 'fixed']]], envExample: "APP_ENV=local\nAPP_DEBUG=true\n");
     $app = Yaml::parse($result['files'][0]['contents']);

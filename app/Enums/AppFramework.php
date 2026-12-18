@@ -7,6 +7,7 @@ use App\Contracts\RequiresPhpExtensions;
 use App\Data\ConfigData;
 use App\Services\Scaffolding\BuilderImage;
 use App\Support\HostNodeModules;
+use LaraKube\AppSchema\Env\StoreEnv;
 
 enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 {
@@ -127,24 +128,17 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     }
 
     /**
-     * What an app store package sets for this framework's own keys. `forced` keys get the value in every
-     * install, whatever the publisher picks: production values that keep an installed app safe.
-     * `suggested` keys get the value when the publisher leaves them alone in the store form, and stay
-     * the publisher's to choose. Keys the store wires itself (database, cache, storage, mail, address)
-     * are not here: the package sets them from what the app uses.
+     * What an app store package sets for this framework's own keys: `forced` values every install gets,
+     * and `suggested` values for a key the publisher leaves alone. The table lives in app-schema, which
+     * LaraKube Cloud reads for its store form (ADR 0042, amendment "Shared store rules").
      *
      * @return array{forced: array<string, string>, suggested: array<string, string>}
      */
     public function storeEnv(): array
     {
-        return match (true) {
-            $this->isLaravelApp() => [
-                'forced' => ['APP_ENV' => 'production', 'APP_DEBUG' => 'false'],
-                // A container's logs reach the server only through stdout and stderr.
-                'suggested' => ['LOG_CHANNEL' => 'stderr', 'LOG_LEVEL' => 'info'],
-            ],
-            default => ['forced' => [], 'suggested' => []],
-        };
+        $env = StoreEnv::framework($this->value);
+
+        return ['forced' => $env['forced'], 'suggested' => $env['suggested']];
     }
 
     public function isLaravelCliFramework(): bool

@@ -38,3 +38,12 @@ Listing every key in `.larakube.json` was considered and rejected: it duplicates
 - A key the rules get wrong is fixed per project with `env:mark`, not by renaming it.
 - Managed keys become visibly read-only in Desktop.
 - Until it is built, any change to how keys are classified must go into the code listed above consistently, and should move toward this design, not away from it. The plan is `plans/active/env-key-classification.md`.
+
+## Amendment: shared store rules
+
+LaraKube Cloud needs part of the answer, for the store form, without running the LaraKube CLI. Asking it through a runner Job made a Kubernetes Job read two files.
+
+- **The pure rules live in app-schema** (`EnvSecrets`): the name patterns and the value checks. The CLI's classifier calls them, so they still have one copy.
+- **The store key table lives in app-schema** (`StoreEnv`): the keys a store package sets for each framework, database engine, Redis and storage, and each framework's forced and suggested values. It is a description of what the CLI's packaging does, not a second set of rules: a conformance test in the CLI runs every combination the store accepts through both and fails on any difference.
+- **Build prefixes stay on `AppFramework::publicEnvPrefixes()`.** The store table repeats the store frameworks' prefixes, and the conformance test checks they match.
+- LaraKube Cloud never classifies keys itself. It calls `StoreEnv::plan()`.

@@ -4,19 +4,12 @@ namespace App\Support;
 
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
+use LaraKube\AppSchema\Env\EnvSecrets;
 
 final class EnvKeyClassifier
 {
     /** @var list<string> */
-    public const array SECRET_NAME_PATTERNS = [
-        'PASS',
-        'SECRET',
-        'KEY',
-        'TOKEN',
-        'PRIVATE',
-        'CREDENTIAL',
-        'DSN',
-    ];
+    public const array SECRET_NAME_PATTERNS = EnvSecrets::NAME_PATTERNS;
 
     private AppFramework $framework;
 
@@ -255,29 +248,11 @@ final class EnvKeyClassifier
 
     private static function matchingSecretNamePattern(string $key): ?string
     {
-        foreach (self::SECRET_NAME_PATTERNS as $pattern) {
-            if (stripos($key, $pattern) !== false) {
-                return $pattern;
-            }
-        }
-
-        return null;
+        return EnvSecrets::nameMatch($key);
     }
 
     private static function embeddedCredentialReason(string $value): ?string
     {
-        if (preg_match('#^[a-z][a-z0-9+.-]*://[^/@\s]*:[^/@\s]+@#i', trim($value, " \t\"'")) === 1) {
-            return 'value:url-credentials';
-        }
-
-        if (str_contains($value, '"private_key"')) {
-            return 'value:service-account';
-        }
-
-        if (str_contains($value, '-----BEGIN')) {
-            return 'value:pem';
-        }
-
-        return null;
+        return EnvSecrets::valueReason($value);
     }
 }

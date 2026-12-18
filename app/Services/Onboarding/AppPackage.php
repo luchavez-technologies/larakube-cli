@@ -310,8 +310,15 @@ final readonly class AppPackage
      */
     private function packageKeys(): array
     {
+        // Redis is wired for a queue too, where no cache component declares its keys.
+        $redis = $this->usesRedis() ? [
+            ...array_keys(CacheDriver::REDIS->getPublicEnvironmentVariables($this->config, ConfigData::PUBLISH_ENVIRONMENT)),
+            ...array_keys(CacheDriver::REDIS->getSecretEnvironmentVariables($this->config, ConfigData::PUBLISH_ENVIRONMENT)),
+        ] : [];
+
         return array_values(array_unique([
             ...array_keys($this->defaults()),
+            ...$redis,
             ...array_column($this->inlineEnv($this->framework()->containerPort()), 'name'),
             ...array_values(self::SMTP_VARS),
             'MAIL_MAILER',
