@@ -168,6 +168,14 @@ final class RedisLogins
         return $missing;
     }
 
+    /** Whether the running Valkey builds its ACL file from the owner Secret. */
+    public function valkeyReadsUsers(): bool
+    {
+        $volumes = $this->kube()->raw(['get', 'deploy', 'redis', '-n', PlexService::NAMESPACE, '-o', 'jsonpath={.spec.template.spec.volumes[*].secret.secretName}'])->output;
+
+        return in_array(self::OWNER_SECRET, preg_split('/\s+/', trim($volumes)) ?: [], true);
+    }
+
     /**
      * Commons tenants other than $username with a Valkey index: the apps a Valkey restart would affect.
      *
@@ -183,14 +191,6 @@ final class RedisLogins
         }
 
         return $others;
-    }
-
-    /** Whether the running Valkey builds its ACL file from the owner Secret. */
-    public function valkeyReadsUsers(): bool
-    {
-        $volumes = $this->kube()->raw(['get', 'deploy', 'redis', '-n', PlexService::NAMESPACE, '-o', 'jsonpath={.spec.template.spec.volumes[*].secret.secretName}'])->output;
-
-        return in_array(self::OWNER_SECRET, preg_split('/\s+/', trim($volumes)) ?: [], true);
     }
 
     /**
