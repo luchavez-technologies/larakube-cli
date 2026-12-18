@@ -33,7 +33,8 @@ test('new prefers the builder image and keeps the plain image as the fallback', 
 
 test('Go and Rust scaffolding does not receive the PHP-only no-node flag', function (): void {
     $source = (string) file_get_contents(base_path('app/Commands/NewCommand.php'));
-    $languageSetup = substr($source, strpos($source, '// Language-specific scaffolding flags'));
+    $start = (int) strpos($source, '// Language-specific scaffolding flags');
+    $languageSetup = substr($source, $start, (int) strpos($source, '$interactive = ', $start) - $start);
 
     expect($languageSetup)->toContain('if ($isPhp)')
         ->toContain("\$extraArgs[] = '--no-node';")
@@ -75,6 +76,8 @@ test('scaffolding keeps package downloads in a named volume, and only Rust mount
         ->and($go)->toContain('-e GOMODCACHE=/larakube-cache/go/mod')
         ->toContain('-e GOCACHE=/larakube-cache/go/build')
         ->and($rust)->toContain('-v larakube-scaffold-cargo:/usr/local/cargo/registry')
+        ->toContain('-v larakube-scaffold-cargo-build:/usr/local/cargo/build')
+        ->toContain('-e CARGO_BUILD_BUILD_DIR=/usr/local/cargo/build/laravel-rust')
         ->not->toContain('CARGO_HOME');
 });
 

@@ -9,6 +9,7 @@ use App\Contracts\HasLifecycleHooks;
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
 use App\Services\Scaffolding\BuilderImage;
+use App\Support\HostNodeModules;
 
 /**
  * Trait InteractsWithArchitecturalEngine
@@ -159,8 +160,25 @@ trait InteractsWithArchitecturalEngine
      */
     protected function runJsInContainer(ConfigData $config, string $projectPath, string $command): void
     {
+        $manager = $config->getPackageManager();
+        $ownCopy = HostNodeModules::containerNeedsOwnCopy($projectPath, $manager);
+        $volume = $ownCopy ? HostNodeModules::OWN_COPY : '';
+        if ($ownCopy) {
+            $command = $manager->installCommand().' && '.$command;
+        }
+
+        $this->runJsCommand($config, $projectPath, $command, $volume);
+
+        // The container's copy is gone, so add the new packages to this computer's folder too.
+        if ($ownCopy && ! HostNodeModules::isMissing($projectPath) && HostNodeModules::canInstallHere($manager)) {
+            $this->runStreaming('cd '.escapeshellarg($projectPath).' && '.$manager->installCommand());
+        }
+    }
+
+    private function runJsCommand(ConfigData $config, string $projectPath, string $command, string $volume): void
+    {
         if ($this->imageExists(basename($projectPath).':local')) {
-            $this->runInContainer($command, $projectPath, 'php');
+            $this->runInContainer($command, $projectPath, 'php', envs: $volume);
 
             return;
         }
@@ -168,12 +186,12 @@ trait InteractsWithArchitecturalEngine
         $builder = BuilderImage::php($config->getPhpVersion()->value);
 
         if ($builder !== null && $this->imageExists($builder)) {
-            $this->runInContainer($command, $projectPath, 'php', image: $builder);
+            $this->runInContainer($command, $projectPath, 'php', envs: $volume, image: $builder);
 
             return;
         }
 
         $base = $config->getPhpImage(true);
-        $this->runInContainer($this->getNodeInstallationCommand($base).' && '.$command, $projectPath, 'php', image: $base);
+        $this->runInContainer($this->getNodeInstallationCommand($base).' && '.$command, $projectPath, 'php', envs: $volume, image: $base);
     }
 }

@@ -1207,18 +1207,25 @@ trait GeneratesProjectInfrastructure
                 'waitForRedis' => $hasInClusterRedis('local'),
                 'selfHostedRedis' => $hasInClusterRedis('local'),
             ];
-            $render('overlays/local/kustomization.yaml', 'k8s.server.local-kustomization', $localData);
-            $render('overlays/local/deployment.yaml', 'k8s.server.deployment', $localData);
-            $renderDatabase('overlays/local', 'local', $envSecret);
+            $fromSource = $config->runsFromSource();
+            if ($fromSource) {
+                $this->renderSourceWorkloads($config, $localData, $render);
+            } else {
+                $render('overlays/local/kustomization.yaml', 'k8s.server.local-kustomization', $localData);
+                $render('overlays/local/deployment.yaml', 'k8s.server.deployment', $localData);
+                $render('overlays/local/service.yaml', 'k8s.server.service', $localData);
+                $render('overlays/local/ingress.yaml', 'k8s.server.ingress', $localData);
+            }
+            if (! $fromSource || $database !== DatabaseDriver::SQLITE) {
+                $renderDatabase('overlays/local', 'local', $envSecret);
+            }
             $renderRedis('overlays/local', $hasInClusterRedis('local'));
-            if ($workerCommand !== null) {
+            if ($workerCommand !== null && ! $fromSource) {
                 $render('overlays/local/worker-deployment.yaml', 'k8s.server.worker-deployment', $localData);
             }
-            if ($schedulerCommand !== null) {
+            if ($schedulerCommand !== null && ! $fromSource) {
                 $render('overlays/local/scheduler-cronjob.yaml', 'k8s.server.scheduler-cronjob', $localData);
             }
-            $render('overlays/local/service.yaml', 'k8s.server.service', $localData);
-            $render('overlays/local/ingress.yaml', 'k8s.server.ingress', $localData);
             $render('overlays/local/secret.yaml', 'k8s.server.secret', [
                 'envSecret' => $envSecret,
                 'secrets' => array_merge(
@@ -2173,6 +2180,62 @@ trait GeneratesProjectInfrastructure
         if ($dryRun) {
             $this->line('');
             $this->line('  <fg=yellow;options=bold>⚠ No changes have been applied yet.</>');
+        }
+    }
+
+    /**
+     * Local workloads for a project that runs from its own folder: the app and Vite side by side, plus the
+     * queue worker and scheduler when chosen, all rebuilding on save.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  callable(string, string, array<string, mixed>): void  $render
+     */
+    private function renderSourceWorkloads(ConfigData $config, array $data, callable $render): void
+    {
+        $framework = $config->framework ?? AppFramework::LARAVEL;
+        $script = fn (string $name): string => trim($config->getPackageManager()->runScript($name).' '.$framework->rebuildScriptFlags());
+
+        $data += [
+            'devImage' => $framework->developmentImage(),
+            'devEnv' => $framework->developmentEnvironment(),
+            'devCacheMounts' => $framework->developmentCacheMounts(),
+            'devInstallCommand' => implode(' && ', array_filter([$framework->developmentSetupCommand(), $config->getPackageManager()->installCommand()])),
+            'devSchedulerCommand' => $framework->sourceConsoleCommand('schedule:run'),
+        ];
+
+        $render('overlays/local/kustomization.yaml', 'k8s.server.dev.kustomization', $data);
+        $render('overlays/local/dev-volumes.yaml', 'k8s.server.dev.volume-claims', $data);
+        $render('overlays/local/deployment.yaml', 'k8s.server.dev.deployment', $data + [
+            'name' => $data['webServiceName'],
+            'waitForWeb' => false,
+            'containers' => [
+                [
+                    'name' => $framework->value,
+                    // A compile error must not stop the watcher: it recovers on the next save.
+                    // Not quiet, because this is the long first compile and its progress belongs in the logs.
+                    'command' => str_replace(' --quiet', '', (string) $framework->sourceConsoleCommand('migrate --force')).'; exec '.$script('dev:server'),
+                    'port' => $framework->containerPort(),
+                    'path' => $framework->healthProbePath(),
+                ],
+                [
+                    'name' => 'vite',
+                    'command' => 'exec '.$config->getPackageManager()->runScript('dev:vite').' --host 0.0.0.0',
+                    'port' => 5173,
+                ],
+            ],
+        ]);
+        $render('overlays/local/service.yaml', 'k8s.server.dev.network', $data + ['kind' => 'service']);
+        $render('overlays/local/ingress.yaml', 'k8s.server.dev.network', $data + ['kind' => 'ingress']);
+
+        if ($data['workerCommand'] !== null) {
+            $render('overlays/local/worker-deployment.yaml', 'k8s.server.dev.deployment', $data + [
+                'name' => $data['workerName'],
+                'waitForWeb' => true,
+                'containers' => [['name' => 'worker', 'command' => 'exec '.$script('dev:queue')]],
+            ]);
+        }
+        if ($data['schedulerCommand'] !== null) {
+            $render('overlays/local/scheduler-cronjob.yaml', 'k8s.server.dev.scheduler-cronjob', $data);
         }
     }
 

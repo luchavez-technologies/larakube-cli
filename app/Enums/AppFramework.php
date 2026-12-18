@@ -5,6 +5,8 @@ namespace App\Enums;
 use App\Contracts\HasLabel;
 use App\Contracts\RequiresPhpExtensions;
 use App\Data\ConfigData;
+use App\Services\Scaffolding\BuilderImage;
+use App\Support\HostNodeModules;
 
 enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 {
@@ -141,6 +143,100 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::LARAVEL, self::STATAMIC => 'php artisan '.$command,
             default => null,
         };
+    }
+
+    /**
+     * The package scripts that rebuild the app on save, when the framework's starter has them. A project with
+     * all of them runs from its own folder in local; see ConfigData::runsFromSource().
+     *
+     * @return list<string>
+     */
+    public function rebuildScripts(): array
+    {
+        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true) ? ['dev:server', 'dev:queue', 'dev:vite'] : [];
+    }
+
+    /** Runs a console command from source, compiling first when the code changed. */
+    public function sourceConsoleCommand(string $command): ?string
+    {
+        return match ($this) {
+            self::LARAVEL_GO => 'go run . '.$command,
+            self::LARAVEL_RUST => 'cargo run --quiet -- '.$command,
+            default => null,
+        };
+    }
+
+    /** Extra arguments the rebuild scripts need to notice edits made outside the container. */
+    public function rebuildScriptFlags(): string
+    {
+        return $this === self::LARAVEL_GO ? '-build.poll true -build.poll_interval 500' : '';
+    }
+
+    /** The image with the language's toolchain and Node that local development pods run in. */
+    public function developmentImage(): ?string
+    {
+        return match ($this) {
+            self::LARAVEL_GO => BuilderImage::go(BuilderImage::GO_VERSIONS[0]),
+            self::LARAVEL_RUST => BuilderImage::rust(BuilderImage::RUST_VERSIONS[0]),
+            default => null,
+        };
+    }
+
+    /**
+     * Environment for local development pods. Events from the developer's computer don't reliably cross the
+     * mount, so watchers poll, and compiled files stay on the pod's own volume, away from the project's folder.
+     *
+     * @return array<string, string>
+     */
+    public function developmentEnvironment(): array
+    {
+        $cache = match ($this) {
+            self::LARAVEL_GO => ['GOMODCACHE' => '/dev-cache/mod', 'GOCACHE' => '/dev-cache/build'],
+            self::LARAVEL_RUST => [
+                'CARGO_TARGET_DIR' => '/dev-cache/target',
+                'CARGO_BUILD_BUILD_DIR' => '/dev-cache/target',
+                // Full debug info needs far more memory to link.
+                'CARGO_PROFILE_DEV_DEBUG' => 'line-tables-only',
+                // Linking is most of a rebuild, and lld is several times faster than the system's linker.
+                // developmentSetupCommand() puts it where the compiler looks.
+                'RUSTFLAGS' => '-Clink-arg=-fuse-ld=lld',
+                'COMPILER_PATH' => '/dev-cache/linker',
+            ],
+            default => [],
+        };
+
+        return [
+            'SERVER_HOST' => '0.0.0.0',
+            'SERVER_PORT' => (string) $this->containerPort(),
+            'CHOKIDAR_USEPOLLING' => 'true',
+            'CHOKIDAR_INTERVAL' => '500',
+            'npm_config_cache' => '/dev-cache/npm',
+            ...$cache,
+        ];
+    }
+
+    /** Prepares the cache volume before local development pods start. */
+    public function developmentSetupCommand(): ?string
+    {
+        return match ($this) {
+            // The toolchain ships lld in a folder named after its version and the computer's processor.
+            self::LARAVEL_RUST => 'mkdir -p /dev-cache/linker && ln -sf "$(rustc --print target-libdir)/../bin/gcc-ld/ld.lld" /dev-cache/linker/ld.lld',
+            default => null,
+        };
+    }
+
+    /**
+     * Where the development cache volume is mounted, as mount path => folder in the volume.
+     *
+     * @return array<string, string>
+     */
+    public function developmentCacheMounts(): array
+    {
+        return [
+            '/dev-cache' => 'cache',
+            // Only the registry: the rest of CARGO_HOME holds the toolchain.
+            ...($this === self::LARAVEL_RUST ? ['/usr/local/cargo/registry' => 'registry'] : []),
+        ];
     }
 
     public function runsQueueWorkers(?ConfigData $config = null): bool
@@ -634,7 +730,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             $needsNode = $config->getFrontend()?->requiresNodePod()
                 || $config->hasFeature(LaravelFeature::SSR);
 
-            if ($needsNode && ! is_dir("{$projectPath}/node_modules")) {
+            if ($needsNode && HostNodeModules::isMissing($projectPath)) {
                 return true;
             }
 

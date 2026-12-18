@@ -22,13 +22,16 @@ final class BuilderImage
     public const RUST_VERSIONS = ['1.100'];
 
     /** Pinned Laravel CLI release used by scaffolding fallback installs. */
-    public const LARAVEL_CLI_VERSION = 'v0.5.2';
+    public const LARAVEL_CLI_VERSION = 'v0.5.5';
 
     /** Named volume that keeps package downloads between scaffolding runs. */
     public const CACHE_VOLUME = 'larakube-scaffold-cache';
 
     /** Named volume for the Cargo registry (Rust keeps it under CARGO_HOME, next to its own binaries). */
     public const CARGO_CACHE_VOLUME = 'larakube-scaffold-cargo';
+
+    /** Named volume for what Cargo compiles, instead of each app's own target folder, so the next app reuses it. */
+    public const CARGO_BUILD_VOLUME = 'larakube-scaffold-cargo-build';
 
     /** The PHP builder (Laravel installer, Statamic CLI, Node, Bun) for a PHP version, or null when none is published. */
     public static function php(string $version): ?string
@@ -58,7 +61,7 @@ final class BuilderImage
      * What runs inside the container. A builder image already has the Laravel CLI on the PATH.
      * The plain base image downloads the pinned Laravel CLI binary (checksum-verified) instead.
      *
-     * NOTE (2026-12-08): Laravel CLI v0.5.2 publishes aarch64-unknown-linux-gnu but no
+     * The Laravel CLI publishes aarch64-unknown-linux-gnu but no
      * aarch64-unknown-linux-musl asset. On Alpine arm64 we install gcompat so the gnu binary
      * runs. If a future Laravel CLI release adds aarch64-unknown-linux-musl, prefer it on
      * Alpine and drop the gcompat workaround (here and in larakube-builder php/Dockerfile).
@@ -123,6 +126,8 @@ final class BuilderImage
 
         if ($language === 'rust') {
             $arguments[] = '-v '.self::CARGO_CACHE_VOLUME.':/usr/local/cargo/registry';
+            $arguments[] = '-v '.self::CARGO_BUILD_VOLUME.':/usr/local/cargo/build';
+            $arguments[] = '-e CARGO_BUILD_BUILD_DIR=/usr/local/cargo/build/laravel-rust';
         }
 
         return implode(' ', $arguments);

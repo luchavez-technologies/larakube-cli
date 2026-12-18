@@ -17,6 +17,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $resourceName }}
+  annotations:
+    # Restart when the app's Secret or ConfigMap change, e.g. after a dotenv:push.
+    reloader.stakater.com/auto: "true"
 spec:
   replicas: {{ $config->getDatabase() === \App\Enums\DatabaseDriver::SQLITE ? 1 : $config->getReplicas($environment, 'web') }}
   strategy:

@@ -110,6 +110,10 @@ class ShellCommand extends Command
                 $activeOptions[$val] = $label;
             }
 
+            if ($config->framework?->usesDatabaseUrl()) {
+                $activeOptions = ['web' => "Web ({$config->framework->getLabel()})"] + $activeOptions;
+            }
+
             if (empty($activeOptions)) {
                 $this->laraKubeError('No shellable components found in this project.');
 
@@ -132,6 +136,12 @@ class ShellCommand extends Command
             $labels[] = "app=laravel-{$service}";
         }
 
+        // Laravel Go and Rust name their workload and container after the framework.
+        $named = $service === 'web' && $config->framework?->usesDatabaseUrl() ? $config->framework : null;
+        if ($named !== null) {
+            $labels[] = 'app='.$named->workloadName((string) $config->getName());
+        }
+
         // Find the pod name
         $podName = null;
         foreach ($labels as $label) {
@@ -150,7 +160,7 @@ class ShellCommand extends Command
         $this->laraKubeInfo("Opening shell in {$podName}...");
 
         // Determine the correct container name
-        $container = in_array($service, ['web', 'horizon', 'reverb', 'scheduler']) ? 'php' : $service;
+        $container = $named !== null ? $named->value : (in_array($service, ['web', 'horizon', 'reverb', 'scheduler']) ? 'php' : $service);
 
         // Probe for bash before opening the interactive session. Minimal images
         // (e.g. FrankenPHP) ship only /bin/sh, and a doomed `exec ... /bin/bash`

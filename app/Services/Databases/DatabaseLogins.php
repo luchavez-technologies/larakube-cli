@@ -309,7 +309,12 @@ final class DatabaseLogins
 
         $seal = $this->openBaoApi($kubectl, 'GET', '/v1/sys/seal-status');
         if ($seal === null) {
-            return $this->openBaoFailure('openbao', 'Could not reach OpenBao', $login);
+            return LoginResult::failed(
+                LoginOwner::OPENBAO,
+                'openbao',
+                'OpenBao isn\'t answering'.($this->lastSecretsBackendError ? ": {$this->lastSecretsBackendError}" : '.'),
+                'OpenBao may still be starting. Wait a minute, then run the same command again.',
+            );
         }
 
         if (($seal['sealed'] ?? false) === true && ! $this->unsealOpenBao($kubectl, $ns)) {
@@ -391,7 +396,7 @@ final class DatabaseLogins
 
     private function fixCommand(DatabaseLogin $login): string
     {
-        return 'Run the command that set up this login again (larakube plex:join <environment> for a project, or the app\'s :init).';
+        return 'Run the command that set up this login again (larakube plex:join for a project, or the app\'s :init).';
     }
 
     private function rotationPeriod(): string

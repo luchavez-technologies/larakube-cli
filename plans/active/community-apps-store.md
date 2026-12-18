@@ -1,4 +1,6 @@
-# Community apps in the LaraKube Cloud app store (ON HOLD)
+# Community apps in the LaraKube Cloud app store (REPLACED)
+
+> **Replaced by `cloud/plans/active/community-apps.md`** in the larakube-cloud repo. Publishers run no `app:publish` or `app:release`: Cloud generates each release from `.larakube.json` after the publisher's CI builds the image.
 
 > **Superseded in part by [`apps-as-data.md`](apps-as-data.md)** (2026-12-04): the one plan for adding apps without a LaraKube CLI release. Read it first.
 

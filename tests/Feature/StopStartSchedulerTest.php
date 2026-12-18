@@ -33,10 +33,11 @@ function inStopSchedulerProject(callable $run): void
 
 /**
  * @param  list<array<string, mixed>>  $cronJobs
+ * @param  list<array<string, mixed>>  $jobs
  */
-function stopSchedulerFakes(int $deploymentReplicas, array $cronJobs): void
+function stopSchedulerFakes(int $deploymentReplicas, array $cronJobs, array $jobs = [], bool $deletesJobs = true): void
 {
-    Process::fake(function (PendingProcess $process) use ($deploymentReplicas, $cronJobs) {
+    Process::fake(function (PendingProcess $process) use ($deploymentReplicas, $cronJobs, $jobs, $deletesJobs) {
         $cmd = $process->command;
 
         if (str_contains($cmd, 'get deployments') && str_contains($cmd, '-o json')) {
@@ -47,6 +48,14 @@ function stopSchedulerFakes(int $deploymentReplicas, array $cronJobs): void
 
         if (str_contains($cmd, 'get cronjobs') && str_contains($cmd, '-o json')) {
             return Process::result(output: json_encode(['items' => $cronJobs]));
+        }
+
+        if (str_contains($cmd, 'get jobs') && str_contains($cmd, '-o json')) {
+            return Process::result(output: json_encode(['items' => $jobs]));
+        }
+
+        if (str_contains($cmd, 'delete job') && ! $deletesJobs) {
+            return Process::result(errorOutput: 'TLS handshake timeout', exitCode: 1);
         }
 
         if (str_contains($cmd, 'annotations.larakube\.app/paused-replicas')) {
@@ -81,6 +90,42 @@ test('stop suspends the scheduler CronJob, marks it, and removes its running Job
     Process::assertRan(stopSchedulerPatched('scheduler', true));
     Process::assertRan(fn (PendingProcess $p) => str_contains($p->command, 'delete job scheduler-29012345 -n')
         && str_contains($p->command, '--ignore-not-found'));
+});
+
+/** @return array<string, mixed> */
+function schedulerJob(string $name, string $owner = 'scheduler', ?string $finished = null): array
+{
+    return [
+        'metadata' => ['name' => $name, 'ownerReferences' => [['kind' => 'CronJob', 'name' => $owner]]],
+        'status' => $finished === null ? ['active' => 1] : ['conditions' => [['type' => $finished, 'status' => 'True']]],
+    ];
+}
+
+test('stop removes a running Job the CronJob lost track of, also when run again', function (array $cronJob): void {
+    stopSchedulerFakes(0, [$cronJob], [
+        schedulerJob('scheduler-1', finished: 'Complete'),
+        schedulerJob('scheduler-2', finished: 'Failed'),
+        schedulerJob('scheduler-3'),
+        schedulerJob('report-1', owner: 'nightly-report'),
+    ]);
+
+    inStopSchedulerProject(fn () => $this->artisan('stop production')->assertExitCode(0));
+
+    Process::assertRan(fn (PendingProcess $p) => str_contains($p->command, 'delete job scheduler-3 -n'));
+    Process::assertNotRan(fn (PendingProcess $p) => str_contains($p->command, 'delete job scheduler-1')
+        || str_contains($p->command, 'delete job scheduler-2')
+        || str_contains($p->command, 'delete job report-1'));
+})->with([
+    'first stop' => [['metadata' => ['name' => 'scheduler'], 'spec' => ['suspend' => false]]],
+    'stopped before' => [['metadata' => ['name' => 'scheduler', 'annotations' => ['larakube.app/paused-cronjob' => 'true']], 'spec' => ['suspend' => true]]],
+]);
+
+test('stop says so when a running Job could not be removed', function (): void {
+    stopSchedulerFakes(0, [['metadata' => ['name' => 'scheduler'], 'spec' => ['suspend' => false]]], [schedulerJob('scheduler-3')], deletesJobs: false);
+
+    inStopSchedulerProject(fn () => $this->artisan('stop production')
+        ->expectsOutputToContain('Could not fully stop these scheduled jobs: scheduler')
+        ->assertExitCode(1));
 });
 
 test('stop leaves a CronJob that is already suspended alone', function (): void {

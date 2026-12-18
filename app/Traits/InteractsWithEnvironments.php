@@ -79,6 +79,7 @@ trait InteractsWithEnvironments
                 default: 'production',
                 hint: 'No cloud environment exists yet — name the one you want to create.',
                 required: true,
+                validate: ConfigData::reservedEnvironmentName(...),
             );
         }
 

@@ -105,6 +105,24 @@ test('a DATABASE_URL carrying a different password than DB_PASSWORD fails the ch
         ->and($result->reason)->toContain("DATABASE_URL whose password doesn't match");
 });
 
+test('a login that cannot reach OpenBao says to wait, not to set the login up again', function (): void {
+    openBaoRegistered();
+    Process::fake([
+        '*get configmap larakube-database-logins*' => json_encode(['data' => ['postgres.go_high_local' => json_encode(['owner' => 'openbao'])]]),
+        '*get secret openbao-secrets-secrets-example-com*--no-headers*' => 'openbao-secrets-secrets-example-com',
+        '*get secret openbao-secrets-secrets-example-com*root-token*' => base64_encode('s.test-token'),
+        '*port-forward*' => '',
+        '*' => '',
+    ]);
+    Saloon::fake([DynamicNoBodyRequest::class => MockResponse::make([], 502)]);
+
+    $result = (new DatabaseLogins(new PlexService, localCluster: true))->ensure(databaseLoginsGoApp());
+
+    expect($result->ok)->toBeFalse()
+        ->and($result->reason)->toStartWith("OpenBao isn't answering: HTTP 502")
+        ->and($result->fix)->toContain('Wait a minute')->not->toContain('plex:join');
+});
+
 test('an OpenBao-owned login stops when OpenBao is sealed, and never writes a password itself', function (): void {
     openBaoRegistered();
     Process::fake([

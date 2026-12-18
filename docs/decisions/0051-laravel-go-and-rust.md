@@ -11,7 +11,7 @@ The CLI also had separate Gin and Axum scaffolders. Those produced unrelated Go 
 ## Decision
 
 1. Represent the three Laravel targets as distinct frameworks: `laravel`, `laravel-go`, and `laravel-rust`. `larakube new --php`, `larakube new --go`, and `larakube new --rust` select the target; headless invocations must specify one.
-2. Use the Laravel CLI for project creation. Go and Rust builder images provide the Laravel CLI and their toolchains; separate LaraKube runtime images define the production runtime contract. The CLI fallback remains pinned and checksum-verified.
+2. Use the Laravel CLI for project creation. For Go and Rust, use the one on the developer's computer when it, npm and the language's toolchain are installed: `laravel new` compiles the app, and only a compile there is reused by `cargo run` or `go run .`. Otherwise, or with `--container`, use the builder images. Go and Rust builder images provide the Laravel CLI and their toolchains; separate LaraKube runtime images define the production runtime contract. The CLI fallback remains pinned and checksum-verified.
 3. Keep the Go and Rust runtime contract independent from PHP:
    - run `/app/app` from `/app` as a non-root runtime user;
    - listen on port `8000` and probe `/up`;
@@ -26,6 +26,17 @@ The CLI also had separate Gin and Axum scaffolders. Those produced unrelated Go 
 ## Amendment: database is the default
 
 The first version of this ADR made Redis the default cache, session and queue backend for Go and Rust. That differed from both starters and from Laravel PHP, and two writers set `QUEUE_CONNECTION` with different values. Point 5 now makes the database the default, with Redis chosen per use, and a single writer for the backend keys.
+
+## Amendment: local runs from the project folder
+
+`larakube up` used to build and run the production image for Go and Rust, so every edit needed a full image build. Local now works as it does for Laravel PHP:
+
+- The app, queue worker and scheduler run from the mounted project folder in the builder image, using the starter's `dev:server` and `dev:queue` scripts, which rebuild on save. Vite runs beside the app on its own host, with live reload.
+- `node_modules`, downloaded packages and compiled files live on volumes in the cluster, so a restart doesn't compile everything again and the developer's own `node_modules` and `target` are untouched.
+- Rust links with the `lld` that ships in its toolchain, because linking is most of a rebuild. This sets `RUSTFLAGS`, which overrides `rustflags` in a project's Cargo config. Production images keep the default linker.
+- Development pods have no liveness check, because a compile can take minutes.
+- A project whose `package.json` lacks those scripts keeps running the built image.
+- `preview:up` runs the production image locally.
 
 ## Consequences
 

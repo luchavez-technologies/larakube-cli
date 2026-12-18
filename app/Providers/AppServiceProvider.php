@@ -2,10 +2,13 @@
 
 namespace App\Providers;
 
+use App\Listeners\RefusePublishEnvironment;
 use App\Services\CliTools\ToolPaths;
 use App\Services\TemplateStore;
 use App\Support\Templates\TemplateViewFinder;
 use Illuminate\Console\Application as Artisan;
+use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use Phar;
@@ -41,6 +44,8 @@ class AppServiceProvider extends ServiceProvider
                 $view->with('volumeSize', fn (string $claim, string $default, bool $growth = false): string => $default);
             }
         });
+
+        Event::listen(CommandStarting::class, RefusePublishEnvironment::class);
 
         try {
             $this->app->make(TemplateStore::class)->activate();

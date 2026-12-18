@@ -2,6 +2,7 @@
 
 namespace App\Commands;
 
+use App\Data\ConfigData;
 use App\Traits\GathersEnvironmentData;
 use App\Traits\GeneratesProjectInfrastructure;
 use App\Traits\InteractsWithProjectConfig;
@@ -62,6 +63,7 @@ class EnvCommand extends Command
             label: 'What is the name of the new environment?',
             placeholder: 'staging',
             required: true,
+            validate: ConfigData::reservedEnvironmentName(...),
         );
 
         // 2. Keep .env.* out of version control.

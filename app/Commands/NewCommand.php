@@ -18,6 +18,7 @@ use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 use App\Services\Scaffolding\BuilderImage;
+use App\Services\Scaffolding\HostLaravelCli;
 use App\Traits\CheckPrerequisites;
 use App\Traits\GathersInfrastructureConfig;
 use App\Traits\GeneratesProjectInfrastructure;
@@ -100,7 +101,8 @@ class NewCommand extends Command
                             {--no-plex : Skip Plex Commons auto-provisioning and use self-hosted databases}
                             {--php : Scaffold a Laravel PHP application}
                             {--go : Scaffold a Laravel Go application}
-                            {--rust : Scaffold a Laravel Rust application}';
+                            {--rust : Scaffold a Laravel Rust application}
+                            {--container : Create a Go or Rust app in the builder container, even when its tools are on this computer}';
 
     /**
      * The console command description.
@@ -355,43 +357,16 @@ class NewCommand extends Command
         $appName = $config->getName();
         $projectPath = $config->getPath();
 
-        $uid = $this->hostUid();
-        $gid = $this->hostGid();
-
         // Language-specific setup
         $isPhp = $config->framework === AppFramework::LARAVEL;
         $isGo = $config->framework === AppFramework::LARAVEL_GO;
         $isRust = $config->framework === AppFramework::LARAVEL_RUST;
 
-        // Select builder image based on language
         $language = $isGo ? 'go' : ($isRust ? 'rust' : 'php');
-        $builder = $this->selectBuilderImage($config, $language);
-        $prebuilt = false;
-
-        if ($builder !== null) {
-            $this->laraKubeInfo("Pulling builder image: $builder...");
-            $pull = $this->pullImage($builder);
-            $prebuilt = $pull->successful();
-
-            if (! $prebuilt) {
-                $this->laraKubeWarn('Could not pull the prebuilt builder image ('.BuilderImage::pullFailure($pull->errorOutput()).'); setting one up from the base image instead.');
-            }
-        }
-
-        if ($prebuilt) {
-            $image = $builder;
-        } else {
-            $fallbackImage = $isPhp ? $config->getPhpImage(true) : ($isGo ? 'docker.io/library/golang:1.27-bookworm' : 'docker.io/library/rust:1.100-bookworm');
-            $this->laraKubeInfo("Pulling builder image: $fallbackImage...");
-            $this->pullImage($fallbackImage);
-            $image = $fallbackImage;
-        }
-
-        $runtime = $this->containerRuntime();
 
         // Skip LaraKube-specific flags (Dynamic from Enums)
         $larakubeFlags = array_merge(
-            ['fast', 'force', 'no-interaction', 'no-plex', 'email', 'php', 'go', 'rust', 'cache', 'sessions'],
+            ['fast', 'force', 'no-interaction', 'no-plex', 'email', 'php', 'go', 'rust', 'container', 'cache', 'sessions'],
             Blueprint::getCommandOptions(),
             array_column(CacheDriver::getCommandOptionArrays(), 'name'),
             DeploymentStrategy::getCommandOptions(),
@@ -439,6 +414,42 @@ class NewCommand extends Command
 
         $interactive = $this->installerCanPrompt((bool) $this->option('no-interaction'), ! app()->runningUnitTests() && stream_isatty(STDIN));
 
+        if (! $isPhp && ! $this->option('container') && HostLaravelCli::canCreate($language)) {
+            $this->laraKubeInfo('Creating the app with the Laravel CLI on this computer...');
+            $command = HostLaravelCli::command(dirname($projectPath), $appName, $language, array_values($extraArgs));
+            $exitCode = $interactive ? $this->runInteractive($command) : $this->runStreaming($command);
+
+            if ($exitCode !== 0 && is_dir($projectPath)) {
+                $this->laraKubeWarn('The Laravel CLI stopped with an error (shown above), so the app may not compile yet.');
+            }
+
+            return;
+        }
+
+        $builder = $this->selectBuilderImage($config, $language);
+        $prebuilt = false;
+
+        if ($builder !== null) {
+            $this->laraKubeInfo("Pulling builder image: $builder...");
+            $pull = $this->pullImage($builder);
+            $prebuilt = $pull->successful();
+
+            if (! $prebuilt) {
+                $this->laraKubeWarn('Could not pull the prebuilt builder image ('.BuilderImage::pullFailure($pull->errorOutput()).'); setting one up from the base image instead.');
+            }
+        }
+
+        if ($prebuilt) {
+            $image = $builder;
+        } else {
+            $fallbackImage = $isPhp ? $config->getPhpImage(true) : ($isGo ? 'docker.io/library/golang:1.27-bookworm' : 'docker.io/library/rust:1.100-bookworm');
+            $this->laraKubeInfo("Pulling builder image: $fallbackImage...");
+            $this->pullImage($fallbackImage);
+            $image = $fallbackImage;
+        }
+
+        $runtime = $this->containerRuntime();
+
         $extraFlags = implode(' ', $extraArgs);
         $ttyFlag = $interactive ? '-it ' : '';
 
@@ -456,6 +467,8 @@ class NewCommand extends Command
         // could silently no-op (notably on WSL) and leave a root-owned project you'd need
         // sudo to manage. Uses the host user's real uid/gid (see InteractsWithDocker::hostUid).
         if (is_dir($projectPath)) {
+            $uid = $this->hostUid();
+            $gid = $this->hostGid();
             $this->runStreaming("$runtime run --rm -v $baseDir:$workdir --user root -e SHOW_WELCOME_MESSAGE=false $image chown -R {$this->containerChownSpec($uid, $gid)} $workdir/$appName");
         }
     }

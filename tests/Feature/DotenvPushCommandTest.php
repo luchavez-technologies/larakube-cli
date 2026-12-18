@@ -6,6 +6,7 @@ use App\Enums\DatabaseDriver;
 use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
 use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Process\PendingProcess;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
 use Saloon\Http\Faking\MockClient;
@@ -500,4 +501,126 @@ test('dotenv:push moves a key marked as setting via envKeys out of OpenBao and i
         && str_ends_with($request->resolveEndpoint(), '/v1/secret/data/production/push-test/STRIPE_KEY'));
     Process::assertRan(fn ($process) => str_contains((string) $process->input, '"kind":"ConfigMap"')
         && str_contains((string) $process->input, '"STRIPE_KEY":"pk_live_public_publishable"'));
+});
+
+/** @param  array<string, string>  $annotations */
+function pushNextStepDeployment(string $name, array $annotations = [], int $replicas = 1, string $secret = 'laravel-secrets'): array
+{
+    return [
+        'metadata' => ['name' => $name, 'annotations' => $annotations],
+        'spec' => ['replicas' => $replicas, 'template' => ['spec' => ['containers' => [
+            ['name' => 'php', 'envFrom' => [['secretRef' => ['name' => $secret]]]],
+        ]]]],
+    ];
+}
+
+/**
+ * Fakes a cluster without OpenBao. $secrets are the values `laravel-secrets` holds on each read.
+ *
+ * @param  list<array<string, mixed>>|null  $deployments  null: they can't be listed
+ * @param  list<string>  $secrets
+ */
+function fakePushNextStepCluster(?array $deployments, bool $reloader, array $secrets = ['old', 'new']): void
+{
+    $reads = Process::sequence();
+    foreach ($secrets as $value) {
+        $reads->push(Process::result(output: (string) json_encode(['data' => ['APP_KEY' => base64_encode($value)]])));
+    }
+
+    Process::fake([
+        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: '', exitCode: 1),
+        '*get*secret*laravel-secrets*json*' => $reads,
+        '*get*deployments*reloader-reloader*' => Process::result(output: (string) json_encode(['items' => $reloader ? [['status' => ['readyReplicas' => 1]]] : []])),
+        '*get*deployments*' => $deployments === null
+            ? Process::result(errorOutput: 'forbidden', exitCode: 1)
+            : Process::result(output: (string) json_encode(['items' => $deployments])),
+        '*' => Process::result(),
+    ]);
+}
+
+test('dotenv:push says what happens next', function (?array $deployments, bool $reloader, array $secrets, string $action, string $message, ?string $command): void {
+    openBaoRegistered();
+    savePushTestConfig($this->tempDir);
+    writePushEnvFile($this->tempDir, ['APP_KEY' => 'base64:abc']);
+
+    fakePushNextStepCluster($deployments, $reloader, $secrets);
+    Artisan::call('dotenv:push', ['environment' => 'production', '--json' => true]);
+    $lines = array_values(array_filter(explode("\n", trim(Artisan::output()))));
+    $next = json_decode((string) end($lines), true)['next'];
+
+    expect($next['action'])->toBe($action)
+        ->and($next['message'])->toContain($message)
+        ->and($next['command'])->toBe($command);
+})->with(function (): array {
+    $auto = ['reloader.stakater.com/auto' => 'true'];
+
+    return [
+        'Reloader restarts every app pod' => [[pushNextStepDeployment('web', $auto), pushNextStepDeployment('horizon', $auto)], true, ['old', 'new'], 'wait', 'restarting by itself', null],
+        'no Reloader on the cluster' => [[pushNextStepDeployment('web', $auto)], false, ['old', 'new'], 'restart', 'Restart it to use the new ones (web)', 'larakube restart production'],
+        'one workload did not opt in' => [[pushNextStepDeployment('web', $auto), pushNextStepDeployment('worker')], true, ['old', 'new'], 'restart', '(worker)', 'larakube restart production'],
+        'the values are the same' => [[pushNextStepDeployment('web', $auto)], true, ['same', 'same'], 'none', 'Nothing changed, so the app keeps running', null],
+        'same values, no Reloader' => [[pushNextStepDeployment('web', $auto)], false, ['same', 'same'], 'none', "hasn't restarted since your last change", null],
+        'not deployed yet' => [[pushNextStepDeployment('postgres', [], 1, 'db')], true, ['old', 'new'], 'deploy', 'once it is deployed', null],
+        'paused' => [[pushNextStepDeployment('web', $auto, 0)], true, ['old', 'new'], 'none', 'paused', null],
+        'the deployments cannot be listed' => [null, true, ['old', 'new'], 'restart', 'Could not check', 'larakube restart production'],
+    ];
+});
+
+test('dotenv:push prints the restart command, but not for another --context', function (): void {
+    openBaoRegistered();
+    savePushTestConfig($this->tempDir);
+    writePushEnvFile($this->tempDir, ['APP_KEY' => 'base64:abc']);
+
+    fakePushNextStepCluster([pushNextStepDeployment('web')], false);
+    $this->artisan('dotenv:push', ['environment' => 'production'])
+        ->expectsOutputToContain('Restart it to use the new ones')
+        ->expectsOutputToContain('larakube restart production')
+        ->assertExitCode(0);
+
+    fakePushNextStepCluster([pushNextStepDeployment('web')], false);
+    $this->artisan('dotenv:push', ['environment' => 'production', '--context' => 'other'])
+        ->doesntExpectOutputToContain('larakube restart production')
+        ->assertExitCode(0);
+});
+
+test('dotenv:push --json reports a push of settings alone to OpenBao clusters', function (): void {
+    openBaoRegistered();
+    savePushTestConfig($this->tempDir);
+    writePushEnvFile($this->tempDir, ['APP_NAME' => 'Shop']);
+
+    Process::fake([
+        '*get secret openbao-secrets-secrets-example-com*' => Process::result(output: base64_encode('hvs.token')),
+        '*' => Process::result(),
+    ]);
+    Saloon::fake([
+        DynamicRequest::class => MockResponse::make([]),
+        DynamicNoBodyRequest::class => openBaoFake([], default: ['data' => ['keys' => []]]),
+    ]);
+
+    Artisan::call('dotenv:push', ['environment' => 'production', '--json' => true]);
+    $lines = array_values(array_filter(explode("\n", trim(Artisan::output()))));
+    $result = json_decode((string) end($lines), true);
+
+    expect($result['success'])->toBeTrue()
+        ->and($result['backend'])->toBe('configmap')
+        ->and($result['keys'])->toBe(['APP_NAME'])
+        ->and($result['next']['action'])->toBe('restart');
+});
+
+test('every app Deployment template restarts by itself when its settings change', function (): void {
+    $apps = ['base', 'statamic', 'horizon', 'queues', 'reverb', 'ssr', 'server', 'springboot', 'axum', 'dotnet', 'fastapi', 'adonisjs', 'nextjs', 'gin', 'django'];
+
+    $unmarked = [];
+    foreach ($apps as $app) {
+        $templates = glob(resource_path("views/k8s/{$app}/*deployment.blade.php")) ?: [];
+        expect($templates)->not->toBeEmpty();
+
+        foreach ($templates as $template) {
+            if (! str_contains((string) file_get_contents($template), 'reloader.stakater.com/auto: "true"')) {
+                $unmarked[] = "{$app}/".basename($template);
+            }
+        }
+    }
+
+    expect($unmarked)->toBeEmpty();
 });

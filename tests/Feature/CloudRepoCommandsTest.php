@@ -1,0 +1,281 @@
+<?php
+
+use App\Services\Onboarding\PhpConstraint;
+use Illuminate\Support\Facades\Artisan;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * @param  array<string, mixed>  $files
+ * @param  array<string, mixed>|null  $answers  runs cloud:repo:files when given, else cloud:repo:questions
+ * @return array<string, mixed>
+ */
+function runRepoCommand(array $files, ?array $answers = null, string $framework = 'laravel', string $name = 'Acme/Guest-Book', array $paths = ['package-lock.json'], ?array $publish = null): array
+{
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $files = array_map(fn (mixed $contents): string => is_string($contents) ? $contents : json_encode($contents, JSON_THROW_ON_ERROR), $files);
+    file_put_contents($folder->path('repo.json'), json_encode(['name' => $name, 'framework' => $framework, 'files' => $files, 'paths' => $paths, ...($publish === null ? [] : ['publish' => $publish])], JSON_THROW_ON_ERROR));
+    $options = ['--repo-file' => $folder->path('repo.json'), '--json' => true];
+
+    if ($answers !== null) {
+        file_put_contents($folder->path('answers.json'), json_encode((object) $answers, JSON_THROW_ON_ERROR));
+        $options['--answers-file'] = $folder->path('answers.json');
+    }
+
+    $exit = Artisan::call($answers === null ? 'cloud:repo:questions' : 'cloud:repo:files', $options);
+    $lines = array_filter(explode("\n", trim(Artisan::output())));
+    $result = json_decode((string) end($lines), true, flags: JSON_THROW_ON_ERROR);
+    expect($exit)->toBe($result['success'] ? 0 : 1);
+
+    return $result;
+}
+
+/** @return array<string, mixed> */
+function laravelRepo(array $require = [], string $env = "DB_CONNECTION=sqlite\nSESSION_DRIVER=database\nQUEUE_CONNECTION=database\nCACHE_STORE=database\n", array $scripts = ['build' => 'vite build']): array
+{
+    return [
+        'composer.json' => ['require' => ['php' => '^8.3', 'laravel/framework' => '^13.0', ...$require]],
+        'package.json' => ['scripts' => $scripts, 'dependencies' => ['@inertiajs/react' => '^3.0']],
+        '.env.example' => $env,
+    ];
+}
+
+/** @return array<string, array<string, mixed>> */
+function questionsByKey(array $result): array
+{
+    return array_column($result['questions'], null, 'key');
+}
+
+/** @return array<string, string> */
+function generatedFiles(array $result): array
+{
+    expect($result['error'])->toBeNull();
+
+    return array_column($result['files'], 'contents', 'path');
+}
+
+test('a stock Laravel app has its answers filled in from its files', function (): void {
+    $result = runRepoCommand(laravelRepo());
+    $questions = questionsByKey($result);
+
+    expect($result['problems'])->toBeEmpty()
+        ->and($questions['php']['value'])->toBe('8.5')
+        ->and($questions['server']['value'])->toBe('fpm-nginx')
+        ->and($questions['frontend']['value'])->toBe('react')
+        ->and($questions['database']['value'])->toBe('sqlite')
+        ->and($questions['database']['reason'])->toContain('DB_CONNECTION=sqlite')
+        ->and($questions['features']['value'])->toBe(['queues'])
+        ->and($questions['storage']['value'])->toBeNull();
+});
+
+test('packages in composer.json turn their features on, and a missing one says what to add', function (): void {
+    $questions = questionsByKey(runRepoCommand([
+        ...laravelRepo(['laravel/horizon' => '^6.0', 'laravel/octane' => '^3.0'], "DB_CONNECTION=sqlite\nQUEUE_CONNECTION=redis\n"),
+        'routes/console.php' => "<?php\nSchedule::command('digest:send')->daily();\n",
+    ]));
+    $features = array_column($questions['features']['options'], null, 'value');
+
+    expect($questions['features']['value'])->toEqualCanonicalizing(['scheduler', 'horizon'])
+        ->and($questions['server']['value'])->toBe('frankenphp')
+        // FrankenPHP rules SQLite out, so it can't be the filled-in answer.
+        ->and($questions['database']['value'])->toBe('mysql')
+        ->and($features['reverb']['unavailable'])->toContain('laravel/reverb')
+        ->and($features)->not->toHaveKeys(['octane', 'boost', 'mcp', 'ai', 'meet']);
+});
+
+test('a commented-out schedule is not a schedule', function (): void {
+    $questions = questionsByKey(runRepoCommand([
+        ...laravelRepo(),
+        'app/Console/Kernel.php' => "<?php\n        // \$schedule->command('inspire')->hourly();\n",
+    ]));
+
+    expect($questions['features']['value'])->toBe(['queues']);
+});
+
+test('what would break the image build is reported, and stops the files', function (): void {
+    $repo = laravelRepo(scripts: []);
+    $result = runRepoCommand($repo, paths: ['pnpm-lock.yaml']);
+
+    expect($result['problems'])->toHaveCount(2)
+        ->and(implode(' ', $result['problems']))->toContain('package-lock.json')->toContain('build script')
+        ->and(runRepoCommand($repo, [], paths: ['pnpm-lock.yaml'])['success'])->toBeFalse();
+});
+
+test('a Laravel repo gets its blueprint, image and publish workflow', function (): void {
+    $files = generatedFiles(runRepoCommand([
+        ...laravelRepo(['ext-intl' => '*', 'ext-json' => '*', 'laravel/horizon' => '^6.0']),
+        '.gitignore' => "/vendor\n",
+        'bootstrap/app.php' => "<?php\n    ->withMiddleware(function (Middleware \$middleware): void {\n    })\n",
+    ], ['database' => 'postgres', 'features' => ['horizon', 'scheduler'], 'php' => '8.4']));
+    $blueprint = json_decode($files['.larakube.json'], true);
+    $workflow = Yaml::parse($files['.github/workflows/larakube-publish.yml']);
+    $steps = $workflow['jobs']['publish']['steps'];
+
+    expect(array_keys($files))->toEqualCanonicalizing(['.larakube.json', 'Dockerfile.php', '.dockerignore', '.gitignore', 'bootstrap/app.php', '.github/workflows/larakube-publish.yml'])
+        ->and($blueprint)->toMatchArray(['name' => 'guest-book', 'framework' => 'laravel', 'database' => 'postgres', 'phpVersion' => '8.4', 'cacheDriver' => 'redis', 'additionalExtensions' => ['intl']])
+        ->and($blueprint['features'])->toEqualCanonicalizing(['horizon', 'scheduler'])
+        ->and($blueprint)->not->toHaveKey('path')
+        ->and($files['Dockerfile.php'])->toContain('php:8.4-fpm-nginx-alpine')
+        ->and($files['bootstrap/app.php'])->toContain('trustProxies')
+        ->and($workflow['on']['push']['tags'])->toBe(['v*', '[0-9]*'])
+        ->and(array_column($steps, 'run')[0])->toContain('composer install --no-dev')
+        ->and(array_column(array_column($steps, 'with'), 'secret-files'))->toBe(['dotenv=./.env'])
+        ->and($workflow['jobs']['publish']['needs'])->toBe('version')
+        ->and(array_column(array_column($steps, 'with'), 'images'))->toBe(['ghcr.io/acme/guest-book'])
+        ->and($files['.github/workflows/larakube-publish.yml'])->not->toContain('KUBECONFIG')->not->toContain('workflow_dispatch');
+});
+
+test('versions can come from every push to a branch, into an image named by the publisher', function (): void {
+    $files = generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book-app', 'branch' => 'release']));
+    $workflow = Yaml::parse($files['.github/workflows/larakube-publish.yml']);
+    $with = array_column($workflow['jobs']['publish']['steps'], 'with');
+
+    expect(json_decode($files['.larakube.json'], true)['environments']['publish'])
+        ->toMatchArray(['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book-app', 'host' => null], 'release' => ['branch' => 'release']])
+        ->and($workflow['on']['push'])->toBe(['branches' => ['release']])
+        ->and($workflow['on'])->toHaveKeys(['workflow_dispatch', 'repository_dispatch'])
+        ->and($workflow['env'])->toBe(['BRANCH' => 'release'])
+        ->and($workflow['concurrency']['group'])->toBe('publish-image')
+        ->and($workflow['jobs']['version']['steps'][0]['run'])->toContain('https://ghcr.io/v2/acme/guest-book-app/tags/list')
+        ->and($with[0]['ref'])->toContain('env.BRANCH')
+        ->and(array_column($with, 'images'))->toBe(['ghcr.io/acme/guest-book-app'])
+        ->and(array_column($with, 'subject-name'))->toBe(['ghcr.io/acme/guest-book-app'])
+        ->and(collect(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book-app', 'branch' => 'release'])['files'])->firstWhere('path', '.github/workflows/larakube-publish.yml')['about'])->toContain('every push to release');
+});
+
+test('picked settings change a repo that is set up already', function (): void {
+    $first = generatedFiles(runRepoCommand(laravelRepo(), []));
+    $repo = [...laravelRepo(), ...$first];
+    $changed = generatedFiles(runRepoCommand($repo, [], publish: ['image' => 'acme/guest-book-app', 'branch' => 'main']));
+    $back = generatedFiles(runRepoCommand([...$repo, ...$changed], [], publish: ['image' => 'acme/guest-book', 'branch' => null]));
+
+    expect(array_keys($changed))->toEqualCanonicalizing(['.larakube.json', '.github/workflows/larakube-publish.yml'])
+        ->and(json_decode($changed['.larakube.json'], true)['environments']['publish']['release'])->toBe(['branch' => 'main'])
+        ->and(json_decode($back['.larakube.json'], true)['environments']['publish'])->not->toHaveKey('release')
+        ->and(Yaml::parse($back['.github/workflows/larakube-publish.yml'])['on']['push'])->toBe(['tags' => ['v*', '[0-9]*']])
+        ->and(generatedFiles(runRepoCommand([...$repo, ...$changed, ...$back], [], publish: ['image' => 'acme/guest-book', 'branch' => null])))->toBeEmpty();
+});
+
+test('an image outside the repo owner, or a branch git refuses, is refused', function (array $publish, string $message): void {
+    $result = runRepoCommand(laravelRepo(), [], publish: $publish);
+
+    expect($result['success'])->toBeFalse()->and($result['error'])->toContain($message);
+})->with([
+    'another owner' => [['image' => 'someone/app', 'branch' => null], 'under acme'],
+    'uppercase' => [['image' => 'acme/App', 'branch' => null], 'lowercase'],
+    'a bad branch' => [['image' => 'acme/app', 'branch' => '../main'], 'branch'],
+]);
+
+test('extensions come from composer.json and from packages known to need them', function (): void {
+    $questions = questionsByKey(runRepoCommand(laravelRepo(['ext-json' => '*', 'ext-ldap' => '*', 'spatie/laravel-medialibrary' => '^11.0'])));
+
+    expect($questions['extensions']['value'])->toEqualCanonicalizing(['ldap', 'gd', 'exif'])
+        ->and($questions['extensions']['reason'])->toContain('spatie/laravel-medialibrary')
+        ->and(generatedFiles(runRepoCommand(laravelRepo(), ['extensions' => ['gd']]))['Dockerfile.php'])->toContain('install-php-extensions gd');
+});
+
+test('a Debian app builds from the Debian image, SSR included', function (): void {
+    $dockerfile = generatedFiles(runRepoCommand(laravelRepo(scripts: ['build' => 'vite build && vite build --ssr']), ['os' => 'debian', 'features' => ['ssr']]))['Dockerfile.php'];
+
+    expect($dockerfile)->toContain('serversideup/php:8.5-fpm-nginx AS base')->toContain('apt-get install')->not->toContain('apk add');
+});
+
+test('the same answers always give the same files', function (): void {
+    expect(runRepoCommand(laravelRepo(), []))->toBe(runRepoCommand(laravelRepo(), []));
+});
+
+test('answers the app cannot run are refused', function (array $answers, string $message): void {
+    $result = runRepoCommand(laravelRepo(['laravel/octane' => '^3.0', 'laravel/horizon' => '^6.0']), $answers);
+
+    expect($result['success'])->toBeFalse()->and($result['error'])->toContain($message);
+})->with([
+    'a value that is not a choice' => [['database' => 'oracle'], "isn't one of the choices"],
+    'an unknown question' => [['shell' => 'x'], 'Unknown question'],
+    'a missing package' => [['features' => ['reverb']], 'laravel/reverb'],
+    'two queue runners' => [['features' => ['horizon', 'queues']], "can't be picked together"],
+    'SQLite on FrankenPHP' => [['server' => 'frankenphp', 'database' => 'sqlite'], "doesn't work with"],
+]);
+
+test('Laravel Go and Rust repos get their own image, and Rust its crate features', function (string $framework, array $files, array $paths, string $dockerfile): void {
+    $repo = [...$files, 'package.json' => ['scripts' => ['build' => 'vite build']], '.env.example' => "DB_CONNECTION=pgsql\nCACHE_STORE=redis\n"];
+    $generated = generatedFiles(runRepoCommand($repo, [], $framework, paths: ['package-lock.json', ...$paths]));
+    $workflow = $generated['.github/workflows/larakube-publish.yml'];
+
+    expect($generated)->toHaveKeys([$dockerfile, '.larakube.json'])
+        ->and(json_decode($generated['.larakube.json'], true))->toMatchArray(['framework' => $framework, 'database' => 'postgres', 'cacheDriver' => 'redis'])
+        ->and($workflow)->toContain("file: {$dockerfile}")->not->toContain('composer')
+        ->and(Yaml::parse($workflow))->toBeArray();
+
+    if ($framework === 'laravel-rust') {
+        expect($generated['Cargo.toml'])->toContain('"database-postgres", "redis"');
+    }
+})->with([
+    'Go' => ['laravel-go', ['go.mod' => "module acme\n"], ['go.sum'], 'Dockerfile.laravel-go'],
+    'Rust' => ['laravel-rust', ['Cargo.toml' => "[dependencies]\nlaravel-rust = \"0.3\"\n"], ['Cargo.lock', 'src/main.rs'], 'Dockerfile.laravel-rust'],
+]);
+
+test('a new repo gets the publish environment, with nothing about a server in it', function (): void {
+    $environments = json_decode(generatedFiles(runRepoCommand(laravelRepo(), []))['.larakube.json'], true)['environments'];
+
+    expect(array_keys($environments))->toBe(['local', 'publish'])
+        ->and($environments['publish'])->toBe(['excludeFeatures' => [], 'registry' => ['provider' => 'ghcr', 'image' => null, 'host' => null], 'resources' => [], 'replicas' => []]);
+});
+
+test('a repo with a blueprint gets only what publishing still needs', function (): void {
+    $blueprint = json_encode(['name' => 'blog', 'framework' => 'laravel', 'database' => 'postgres', 'phpVersion' => '8.4', 'serverVariation' => 'fpm-nginx', 'fromTheFuture' => ['a' => 1.0], 'environments' => ['local' => ['plex' => ['postgres']], 'production' => ['hosts' => ['web' => 'blog.example.com']]]], JSON_PRETTY_PRINT | JSON_PRESERVE_ZERO_FRACTION)."\n";
+    $result = runRepoCommand([...laravelRepo(), '.larakube.json' => $blueprint, 'Dockerfile.php' => "FROM mine\n"], []);
+    $files = generatedFiles($result);
+    $after = json_decode($files['.larakube.json'], true);
+
+    expect(array_keys($files))->toEqualCanonicalizing(['.larakube.json', '.dockerignore', '.github/workflows/larakube-publish.yml'])
+        ->and(array_keys($after['environments']))->toBe(['local', 'production', 'publish'])
+        ->and(json_decode($blueprint, true))->toBe([...$after, 'environments' => array_diff_key($after['environments'], ['publish' => 1])])
+        ->and($files['.larakube.json'])->toEndWith("}\n")
+        ->and($files['.github/workflows/larakube-publish.yml'])->toContain("php-version: '8.4'")
+        ->and($result['files'][0]['about'])->toContain('publish');
+
+    // Once merged, there is nothing left to add.
+    expect(generatedFiles(runRepoCommand([...laravelRepo(), ...$files, 'Dockerfile.php' => "FROM mine\n"], [])))->toBeEmpty();
+});
+
+test('a blueprint that names no environment keeps its default ones', function (): void {
+    $after = json_decode(generatedFiles(runRepoCommand([...laravelRepo(), '.larakube.json' => '{"name":"blog","phpVersion":"8.4"}', 'Dockerfile.php' => 'FROM mine'], []))['.larakube.json'], true);
+
+    expect(array_keys($after['environments']))->toBe(['local', 'production', 'publish']);
+});
+
+test('a formatter in the repo is told to skip the generated files', function (array $files, array $paths, ?string $expected): void {
+    $generated = generatedFiles(runRepoCommand([...laravelRepo(), ...$files], [], paths: ['package-lock.json', ...$paths]));
+
+    expect($generated['.prettierignore'] ?? null)->toBe($expected);
+})->with(fn (): array => [
+    'no formatter' => [[], [], null],
+    'Vite+' => [['package.json' => ['scripts' => ['build' => 'vp build'], 'devDependencies' => ['vite-plus' => '1.8.0']]], [], ".larakube.json\n.github/workflows/larakube-*.yml\n"],
+    'an ignore file' => [['.prettierignore' => "dist\n.larakube.json"], [], "dist\n.larakube.json\n.github/workflows/larakube-*.yml\n"],
+    'an ignore file Cloud did not read' => [[], ['.prettierignore'], null],
+]);
+
+test('a repo file cannot reach outside its folder, and a broken blueprint is refused', function (): void {
+    expect(runRepoCommand([...laravelRepo(), '../evil.php' => 'x'])['error'])->toContain('not a path inside a repo')
+        ->and(runRepoCommand([...laravelRepo(), '.larakube.json' => '{oops'], [])['error'])->toContain('not valid JSON')
+        ->and(runRepoCommand(laravelRepo(), [], paths: ['package-lock.json', '.larakube.json'])['error'])->toContain('contents')
+        ->and(runRepoCommand(laravelRepo(), framework: 'django')['success'])->toBeFalse();
+});
+
+test('composer PHP constraints', function (string $constraint, array $allowed): void {
+    $versions = ['8.2', '8.3', '8.4', '8.5', '8.6'];
+
+    expect(array_values(array_filter($versions, fn (string $version): bool => PhpConstraint::allows($constraint, $version))))->toBe($allowed);
+})->with([
+    ['^8.3', ['8.3', '8.4', '8.5', '8.6']],
+    ['~8.4.0', ['8.4']],
+    ['~8.4', ['8.4', '8.5', '8.6']],
+    ['8.3.*', ['8.3']],
+    ['8.*', ['8.2', '8.3', '8.4', '8.5', '8.6']],
+    ['>=8.2 <8.5', ['8.2', '8.3', '8.4']],
+    ['>= 8.4', ['8.4', '8.5', '8.6']],
+    ['^7.4 || ^8.5', ['8.5', '8.6']],
+    ['8.2 - 8.3', ['8.2', '8.3']],
+    ['^7.4|~8.3.0', ['8.3']],
+    ['*', ['8.2', '8.3', '8.4', '8.5', '8.6']],
+]);

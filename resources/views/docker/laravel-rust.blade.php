@@ -17,8 +17,12 @@ RUN npm run build
 FROM docker.io/library/rust:1.100-bookworm AS rust-builder
 WORKDIR /src
 
+# The starter's .cargo/config.toml keeps build files outside target, away from the dependencies cached here.
+ENV CARGO_BUILD_BUILD_DIR=/src/target
+
+# Compiles only the dependencies, so code changes don't rebuild them. The starter has a library and a binary.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
     && cargo build --release \
     && rm -rf src
 
@@ -27,11 +31,12 @@ COPY --from=node-builder /src/resources ./resources
 COPY --from=node-builder /src/storage ./storage
 COPY . .
 
-# The stub's timestamp must not make cargo think the real sources are unchanged.
-RUN touch src/main.rs && cargo build --release \
+# The stubs' timestamps must not make cargo think the real sources are unchanged.
+RUN find src -name '*.rs' -exec touch {} + && cargo build --release \
     && mkdir -p /out \
-    && BIN="$(find target/release -maxdepth 1 -type f -executable ! -name '*.so' ! -name '*-*' | head -n1)" \
-    && cp "${BIN:-target/release/{{ $config->getName() }}}" /out/app
+    && BIN="target/release/$(cargo pkgid | sed 's/.*#//; s/@.*//')" \
+    && { [ -f "$BIN" ] || BIN="$(find target/release -maxdepth 1 -type f -executable ! -name '*.so' | head -n1)"; } \
+    && cp "$BIN" /out/app
 
 ############################################
 # Runtime

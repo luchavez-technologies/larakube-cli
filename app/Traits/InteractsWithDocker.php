@@ -59,18 +59,18 @@ trait InteractsWithDocker
      */
     public function previewModeRefusal(?AppFramework $framework): ?array
     {
-        // Static SPAs and Next.js both run their own dev server locally but a
+        // Static SPAs, Next.js and Laravel Go/Rust run their own dev server locally but a
         // built image in production, so both have a serving layer worth
         // rehearsing. The PHP stacks run the same image in both, so preview is
         // meaningless for them.
-        if (($framework?->isStaticSpa() ?? false) || $framework === AppFramework::NEXTJS) {
+        if (($framework?->isStaticSpa() ?? false) || $framework === AppFramework::NEXTJS || $framework?->rebuildScripts()) {
             return null;
         }
 
         $label = $framework?->getLabel() ?? 'This project';
 
         return [
-            'preview is for stacks whose local and production serving differ (Vite, Astro, Docusaurus, Next.js).',
+            'preview is for stacks whose local and production serving differ (Vite, Astro, Docusaurus, Next.js, Laravel Go, Laravel Rust).',
             [
                 "{$label} already serves through the same image locally and in production —",
                 'there is no separate serving layer to rehearse. Use `larakube up` instead.',

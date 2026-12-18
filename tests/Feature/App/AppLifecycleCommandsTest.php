@@ -25,6 +25,7 @@ function makeLifecycleApp(array $opts = []): string
     mkdir("{$base}/manifests", 0755, true);
 
     $version = $opts['version'] ?? '1.0.0';
+    $envInputRequired = ($opts['envInputRequired'] ?? false) ? "    required: true\n" : '';
     $rbac = ($opts['rbac'] ?? false) ? "    rbac_roles:\n      widget-user: Can log in to Widget\n" : '';
     $spa = ($opts['spa'] ?? false)
         ? "    public_client: true\n    extra_redirect_paths: [/silent-renew.html]\n    post_logout_redirect_paths: [/]\n"
@@ -76,6 +77,12 @@ inputs:
     required: true
   - key: api_token
     type: secret
+  - key: stripe_secret
+    type: secret
+{$envInputRequired}    env: STRIPE_SECRET
+  - key: support_email
+    type: text
+    env: SUPPORT_EMAIL
 settings:
   - key: WIDGET_THEME
     label: Theme
@@ -1160,4 +1167,38 @@ test('AppLifecycleManager::remove preserves shared ClusterRole while sibling ins
 
     $manager->remove($cluster, 'plat', 'group-b', 'larakube-shared', 'plat-app-spec-group-b');
     expect($fake->has(new ResourceRef('ClusterRole', 'shared-plat', 'larakube-shared')))->toBeFalse();
+});
+
+test('an input that names an env key becomes the app\'s custom env, never a saved input', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp(['envInputRequired' => true]);
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --input=stripe_secret=sk_live_x --input=support_email=help@example.com --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $meta = $fake->object(new ResourceRef('ConfigMap', 'widget-app-spec-widget-example-com', 'larakube-widget'))['data']['meta.json'];
+    $custom = $fake->object(new ResourceRef('ConfigMap', 'widget-custom-widget-example-com', 'larakube-widget'));
+
+    expect($fake->secretValue('larakube-widget', 'widget-custom-widget-example-com', 'STRIPE_SECRET'))->toBe('sk_live_x')
+        ->and($custom['data']['SUPPORT_EMAIL'])->toBe('help@example.com')
+        ->and($meta)->not->toContain('sk_live_x')
+        ->and($meta)->not->toContain('stripe_secret')
+        ->and($meta)->not->toContain('help@example.com');
+
+    // Reinstalling finds the secret on the cluster, so it isn't asked for again.
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+    expect($fake->secretValue('larakube-widget', 'widget-custom-widget-example-com', 'STRIPE_SECRET'))->toBe('sk_live_x');
+});
+
+test('a required env input missing from the run and the cluster stops the install', function (): void {
+    lifecycleCommonsFake();
+    FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp(['envInputRequired' => true]);
+
+    expect(fn () => $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction"))
+        ->toThrow(MissingFlagException::class, 'stripe_secret');
 });

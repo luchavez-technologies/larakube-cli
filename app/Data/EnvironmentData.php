@@ -270,5 +270,10 @@ class EnvironmentData extends Data
          * accounts exist for the same Forgejo host or a custom login alias is used.
          */
         public ?string $teaLogin = null,
+        /**
+         * Only the publish environment reads this: where new versions come from (ADR 0058).
+         * Null = version tags.
+         */
+        public ?ReleaseData $release = null,
     ) {}
 }
