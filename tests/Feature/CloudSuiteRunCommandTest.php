@@ -267,6 +267,8 @@ test('mail status strips adminPassword and mail create-account masks password fr
     $payloadPath = $directory->path('mail-create.json');
     file_put_contents($payloadPath, json_encode([
         'email' => 'bob@example.com',
+        // A backslash before < or > is what the console formatter rewrites.
+        'password' => 'q{#5vdMD$\\>U5Tq\\<od&-x',
         'quota' => 5,
         'sso' => true,
     ]));
@@ -289,7 +291,7 @@ test('mail status strips adminPassword and mail create-account masks password fr
         ->and($createExit)->toBe(0)
         ->and($createResult['credentials']['kind'])->toBe('mailbox_created')
         ->and($createResult['credentials']['email'])->toBe('bob@example.com')
-        ->and(strlen((string) $createResult['credentials']['password']))->toBeGreaterThanOrEqual(20)
+        ->and($createResult['credentials']['password'])->toBe('q{#5vdMD$\\>U5Tq\\<od&-x')
         ->and($logText)->not->toContain($createResult['credentials']['password']);
 });
 

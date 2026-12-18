@@ -33,8 +33,12 @@ final class MaskedLogOutput extends BufferedOutput
             return;
         }
 
-        if (! in_array($secret, $this->secrets, true)) {
-            $this->secrets[] = $secret;
+        // A sub-command's line() runs through the console formatter, which turns `\<` and `\>`
+        // into `<` and `>`, so a generated password can reach the log in that form too.
+        foreach (array_unique([$secret, str_replace(['\\<', '\\>'], ['<', '>'], $secret)]) as $form) {
+            if (! in_array($form, $this->secrets, true)) {
+                $this->secrets[] = $form;
+            }
         }
     }
 

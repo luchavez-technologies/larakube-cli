@@ -5,6 +5,7 @@ namespace App\Traits;
 use App\Facades\State;
 use Illuminate\Console\OutputStyle;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Machine-readable output mode for commands driven headlessly (LaraKube
@@ -23,7 +24,8 @@ trait EmitsJsonOutput
      */
     protected function jsonOutput(array $data): void
     {
-        (State::stdout() ?? $this->output)->writeln(json_encode($data, JSON_UNESCAPED_SLASHES));
+        // Raw: the console formatter rewrites `\<` and `\>`, which breaks the JSON when a value ends in a backslash before them.
+        (State::stdout() ?? $this->output)->writeln((string) json_encode($data, JSON_UNESCAPED_SLASHES), OutputInterface::OUTPUT_RAW);
     }
 
     /**
