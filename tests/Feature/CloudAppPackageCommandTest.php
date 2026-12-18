@@ -1,0 +1,117 @@
+<?php
+
+use Illuminate\Support\Facades\Artisan;
+use LaraKube\AppSchema\AppSchema;
+use LaraKube\AppSchema\AppSpec;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * @param  array<string, mixed>  $blueprint
+ * @param  array<string, string>  $listing
+ * @return array<string, mixed>
+ */
+function runAppPackage(array $blueprint, array $listing = [], string $framework = 'laravel-rust'): array
+{
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    file_put_contents($folder->path('repo.json'), json_encode([
+        'name' => 'acme/guest-book',
+        'framework' => $framework,
+        'files' => ['.larakube.json' => json_encode($blueprint, JSON_THROW_ON_ERROR)],
+    ], JSON_THROW_ON_ERROR));
+    file_put_contents($folder->path('release.json'), json_encode([
+        'slug' => 'acme-guest-book',
+        'name' => 'Guest Book',
+        'description' => 'Visitors sign a guest book.',
+        'category' => 'tools',
+        'prefix' => 'guests',
+        'repository' => 'ghcr.io/acme/guest-book',
+        'tag' => 'v1.2.0',
+        ...$listing,
+    ], JSON_THROW_ON_ERROR));
+
+    $exit = Artisan::call('cloud:app:package', ['--repo-file' => $folder->path('repo.json'), '--release-file' => $folder->path('release.json'), '--json' => true]);
+    $lines = array_filter(explode("\n", trim(Artisan::output())));
+    $result = json_decode((string) end($lines), true, flags: JSON_THROW_ON_ERROR);
+    expect($exit)->toBe($result['success'] ? 0 : 1);
+
+    return $result;
+}
+
+/** @return array<string, mixed> */
+function appPackageBlueprint(array $overrides = []): array
+{
+    return [
+        'name' => 'guest-book',
+        'framework' => 'laravel-rust',
+        'features' => ['queues', 'scheduler'],
+        'database' => 'postgres',
+        'cacheDriver' => 'redis',
+        'queueDriver' => 'redis',
+        'objectStorage' => 'seaweedfs',
+        'environments' => [
+            'local' => [],
+            'publish' => ['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book'], 'resources' => ['web' => ['limits' => ['memory' => '768Mi']]]],
+        ],
+        ...$overrides,
+    ];
+}
+
+it('packages a Laravel Rust app the community rules accept', function (): void {
+    $result = runAppPackage(appPackageBlueprint());
+
+    expect($result['success'])->toBeTrue()
+        ->and(array_column($result['files'], 'path'))->toBe(['app.yaml', 'manifests/app.yaml']);
+
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    foreach ($result['files'] as $file) {
+        @mkdir(dirname($folder->path($file['path'])), recursive: true);
+        file_put_contents($folder->path($file['path']), $file['contents']);
+    }
+    $app = Yaml::parseFile($folder->path('app.yaml'));
+    $manifests = $result['files'][1]['contents'];
+
+    expect($app['slug'])->toBe('acme-guest-book')
+        ->and($app['version'])->toBe('1.2.0')
+        ->and($app['images']['app'])->toBe(['repository' => 'ghcr.io/acme/guest-book', 'tag' => 'v1.2.0'])
+        ->and($app['requires'])->toBe(['database' => ['engines' => ['postgres']], 'redis' => ['source' => 'commons'], 's3' => ['source' => 'commons']])
+        ->and($app['secrets'])->toBe([['name' => 'app-key', 'kind' => 'random_string', 'length' => 32]])
+        ->and(array_column($app['components'], 'name'))->toBe(['acme-guest-book', 'acme-guest-book-worker', 'acme-guest-book-scheduler'])
+        ->and($app['components'][0]['resources']['limits']['memory'])->toBe('768Mi')
+        ->and($app['hosts'][0]['prefix'])->toBe('guests')
+        ->and($manifests)->toContain('./app migrate --force')
+        ->and($manifests)->toContain('./app queue:work')
+        ->and($manifests)->toContain('./app schedule:work')
+        ->and($manifests)->toContain('${requires.database.credentials_secret}');
+
+    $app['images']['app']['digest'] = 'sha256:'.str_repeat('a', 64);
+    file_put_contents($folder->path('app.yaml'), Yaml::dump($app, 6, 2));
+    expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBe([]);
+});
+
+it('leaves out what the app does not use', function (): void {
+    $result = runAppPackage(appPackageBlueprint(['features' => [], 'cacheDriver' => null, 'queueDriver' => null, 'objectStorage' => null]));
+    $app = Yaml::parse($result['files'][0]['contents']);
+
+    expect($app['requires'])->toBe(['database' => ['engines' => ['postgres']]])
+        ->and(array_column($app['components'], 'name'))->toBe(['acme-guest-book'])
+        ->and($result['files'][1]['contents'])->not->toContain('queue:work');
+});
+
+it('refuses what store apps cannot run yet', function (array $blueprint, string $framework, string $says): void {
+    $result = runAppPackage($blueprint, framework: $framework);
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['error'])->toContain($says);
+})->with([
+    'Laravel PHP' => [appPackageBlueprint(['framework' => 'laravel']), 'laravel', "can't be added to the store yet"],
+    'search' => [appPackageBlueprint(['scoutDriver' => 'meilisearch']), 'laravel-rust', 'Search engines'],
+    'MongoDB' => [appPackageBlueprint(['database' => 'mongodb']), 'laravel-rust', 'MongoDB'],
+]);
+
+it('refuses a listing it cannot use', function (): void {
+    $result = runAppPackage(appPackageBlueprint(), ['slug' => 'Acme/Guest Book']);
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['error'])->toContain('"slug"');
+});
