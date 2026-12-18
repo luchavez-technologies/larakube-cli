@@ -98,7 +98,7 @@ final readonly class AppPackage
     /** @return array<string, string> the package's files by path: app.yaml, then its manifests */
     public function files(): array
     {
-        $problems = $this->problems();
+        $problems = [...$this->problems(), ...$this->env->problems];
         if ($problems !== []) {
             throw new InvalidArgumentException(implode(' ', $problems));
         }

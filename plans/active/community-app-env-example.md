@@ -56,3 +56,7 @@ No new verb. `cloud:app:package` is already on the allow-list.
 ## Done means
 - Full LaraKube CLI suite and full Cloud suite pass.
 - Packaging `luchtech/laravel-rust-test` with one setting marked changeable gives an app whose setting shows in Cloud's app settings after install, on production (the user's test server).
+
+## Keys the app needs to run
+
+The publisher marks each key the app can't start without ("Needed to run"). Packaging refuses a needed key that is left out, or that is fixed or a setting with no value in `.env.example`, so the publisher has to fill `.env.example` in or ask for the value at install. An asked key is a required input only when marked needed; Cloud's install form shows it up front and refuses an install that leaves it empty.

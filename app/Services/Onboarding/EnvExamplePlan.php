@@ -31,15 +31,18 @@ final readonly class EnvExamplePlan
     /** @var list<array{key: string, went_to: string, reason: string}> */
     public array $report;
 
+    /** @var list<string> keys the publisher marked required that installs wouldn't get, in words for the publisher */
+    public array $problems;
+
     /**
      * @param  array<string, string>  $example  the .env.example keys and values
-     * @param  array<string, array{as: string, label?: string, help?: string, length?: int}>  $choices
+     * @param  array<string, array{as: string, label?: string, help?: string, length?: int, required?: bool}>  $choices
      * @param  list<string>  $packageKeys  keys the package already sets itself
      */
     public function __construct(ConfigData $config, array $example, private array $choices, array $packageKeys)
     {
         $classifier = new EnvKeyClassifier($config, ConfigData::PUBLISH_ENVIRONMENT);
-        $settings = $fixed = $generated = $asked = $report = [];
+        $settings = $fixed = $generated = $asked = $report = $problems = [];
 
         foreach ($example as $key => $value) {
             $class = $classifier->classify($key, $value);
@@ -65,6 +68,15 @@ final readonly class EnvExamplePlan
                 default => null,
             };
             $report[] = ['key' => $key, 'went_to' => $as, 'reason' => $reason];
+
+            // The publisher knows what the app can't run without; every install must then get a value.
+            if ((bool) ($choices[$key]['required'] ?? false)) {
+                if ($as === 'skip') {
+                    $problems[] = "{$key} is required, so choose what each install gets for it.";
+                } elseif (in_array($as, ['setting', 'fixed'], true) && trim($value) === '') {
+                    $problems[] = "{$key} is required, but .env.example gives it no value. Give it one there, or ask for it at install.";
+                }
+            }
         }
 
         $this->settings = $settings;
@@ -72,6 +84,7 @@ final readonly class EnvExamplePlan
         $this->generated = $generated;
         $this->asked = $asked;
         $this->report = $report;
+        $this->problems = $problems;
     }
 
     /** @return list<array<string, mixed>> app.yaml `settings` entries */
@@ -105,7 +118,7 @@ final readonly class EnvExamplePlan
                 'label' => $this->label($key),
                 'description' => $this->choices[$key]['help'] ?? null,
                 'type' => $secret ? 'secret' : 'text',
-                'required' => true,
+                'required' => (bool) ($this->choices[$key]['required'] ?? false),
                 'env' => $key,
             ], fn ($value): bool => $value !== null);
         }

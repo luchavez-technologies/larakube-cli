@@ -135,7 +135,8 @@ it('places each .env.example key where the publisher chose, and keeps what LaraK
         'BLOG_TITLE' => ['as' => 'setting', 'label' => 'Blog title', 'help' => 'Shown in the header.'],
         'SHOW_DRAFTS' => ['as' => 'setting'],
         'WEBHOOK_SIGNING_KEY' => ['as' => 'generate', 'length' => 48],
-        'STRIPE_SECRET' => ['as' => 'ask', 'label' => 'Stripe secret key'],
+        'STRIPE_SECRET' => ['as' => 'ask', 'label' => 'Stripe secret key', 'required' => true],
+        'POSTS_PER_PAGE' => ['as' => 'fixed', 'required' => true],
     ]], envExample: $example);
 
     expect($result['success'])->toBeTrue();
@@ -175,4 +176,22 @@ it('refuses a choice it does not know', function (): void {
 
     expect($result['success'])->toBeFalse()
         ->and($result['error'])->toContain('"as" set to one of');
+});
+
+it('refuses a required key that installs would not get a value for', function (array $choice, string $says): void {
+    $result = runAppPackage(appPackageBlueprint(), ['env' => ['SENTRY_DSN' => [...$choice, 'required' => true]]], envExample: "SENTRY_DSN=\n");
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['error'])->toContain($says);
+})->with([
+    'left out' => [['as' => 'skip'], 'SENTRY_DSN is required, so choose'],
+    'fixed with no value' => [['as' => 'fixed'], 'SENTRY_DSN is required, but .env.example gives it no value'],
+    'setting with no value' => [['as' => 'setting'], 'gives it no value'],
+]);
+
+it('asks at install without requiring an answer unless the publisher said so', function (): void {
+    $result = runAppPackage(appPackageBlueprint(), ['env' => ['SUPPORT_EMAIL' => ['as' => 'ask']]], envExample: "SUPPORT_EMAIL=\n");
+    $app = Yaml::parse($result['files'][0]['contents']);
+
+    expect($app['inputs'][0])->toMatchArray(['key' => 'support_email', 'type' => 'text', 'required' => false, 'env' => 'SUPPORT_EMAIL']);
 });

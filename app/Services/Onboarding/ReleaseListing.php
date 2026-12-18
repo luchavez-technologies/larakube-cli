@@ -20,7 +20,7 @@ final readonly class ReleaseListing
         public string $prefix,
         public string $repository,
         public string $tag,
-        /** @var array<string, array{as: string, label?: string, help?: string, length?: int}> where the publisher put each .env.example key */
+        /** @var array<string, array{as: string, label?: string, help?: string, length?: int, required?: bool}> where the publisher put each .env.example key */
         public array $env = [],
     ) {}
 
@@ -65,7 +65,7 @@ final readonly class ReleaseListing
         return ltrim($this->tag, 'v');
     }
 
-    /** @return array<string, array{as: string, label?: string, help?: string, length?: int}> */
+    /** @return array<string, array{as: string, label?: string, help?: string, length?: int, required?: bool}> */
     private static function envChoices(mixed $env): array
     {
         if (! is_array($env)) {
@@ -83,6 +83,9 @@ final readonly class ReleaseListing
                 if (is_string($choice[$field] ?? null) && trim($choice[$field]) !== '') {
                     $entry[$field] = mb_substr(trim($choice[$field]), 0, $max);
                 }
+            }
+            if (($choice['required'] ?? false) === true) {
+                $entry['required'] = true;
             }
             if (isset($choice['length'])) {
                 $length = filter_var($choice['length'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 16, 'max_range' => 128]]);
