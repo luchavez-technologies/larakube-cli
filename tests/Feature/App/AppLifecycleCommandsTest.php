@@ -76,6 +76,12 @@ inputs:
     required: true
   - key: api_token
     type: secret
+  - key: stripe_secret
+    type: secret
+    env: STRIPE_SECRET
+  - key: support_email
+    type: text
+    env: SUPPORT_EMAIL
 settings:
   - key: WIDGET_THEME
     label: Theme
@@ -1160,4 +1166,23 @@ test('AppLifecycleManager::remove preserves shared ClusterRole while sibling ins
 
     $manager->remove($cluster, 'plat', 'group-b', 'larakube-shared', 'plat-app-spec-group-b');
     expect($fake->has(new ResourceRef('ClusterRole', 'shared-plat', 'larakube-shared')))->toBeFalse();
+});
+
+test('an input that names an env key becomes the app\'s custom env, never a saved input', function (): void {
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp();
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --input=stripe_secret=sk_live_x --input=support_email=help@example.com --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $meta = $fake->object(new ResourceRef('ConfigMap', 'widget-app-spec-widget-example-com', 'larakube-widget'))['data']['meta.json'];
+    $custom = $fake->object(new ResourceRef('ConfigMap', 'widget-custom-widget-example-com', 'larakube-widget'));
+
+    expect($fake->secretValue('larakube-widget', 'widget-custom-widget-example-com', 'STRIPE_SECRET'))->toBe('sk_live_x')
+        ->and($custom['data']['SUPPORT_EMAIL'])->toBe('help@example.com')
+        ->and($meta)->not->toContain('sk_live_x')
+        ->and($meta)->not->toContain('stripe_secret')
+        ->and($meta)->not->toContain('help@example.com');
 });

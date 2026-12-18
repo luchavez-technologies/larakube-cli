@@ -8,16 +8,16 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * @param  array<string, mixed>  $blueprint
- * @param  array<string, string>  $listing
+ * @param  array<string, mixed>  $listing
  * @return array<string, mixed>
  */
-function runAppPackage(array $blueprint, array $listing = [], string $framework = 'laravel-rust'): array
+function runAppPackage(array $blueprint, array $listing = [], string $framework = 'laravel-rust', ?string $envExample = null): array
 {
     $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
     file_put_contents($folder->path('repo.json'), json_encode([
         'name' => 'acme/guest-book',
         'framework' => $framework,
-        'files' => ['.larakube.json' => json_encode($blueprint, JSON_THROW_ON_ERROR)],
+        'files' => ['.larakube.json' => json_encode($blueprint, JSON_THROW_ON_ERROR)] + ($envExample === null ? [] : ['.env.example' => $envExample]),
     ], JSON_THROW_ON_ERROR));
     file_put_contents($folder->path('release.json'), json_encode([
         'slug' => 'acme-guest-book',
@@ -114,4 +114,65 @@ it('refuses a listing it cannot use', function (): void {
 
     expect($result['success'])->toBeFalse()
         ->and($result['error'])->toContain('"slug"');
+});
+
+it('places each .env.example key where the publisher chose, and keeps what LaraKube Cloud sets', function (): void {
+    $example = implode("\n", [
+        'APP_NAME=Laravel',
+        'APP_KEY=',
+        'DATABASE_URL=postgres://root:secret@127.0.0.1/blog',
+        'REDIS_URL=redis://127.0.0.1:6379',
+        'MAIL_HOST=mailpit',
+        'BLOG_TITLE="My blog"',
+        'POSTS_PER_PAGE=10',
+        'SHOW_DRAFTS=false',
+        'SENTRY_DSN=',
+        'WEBHOOK_SIGNING_KEY=change-me',
+        'STRIPE_SECRET=sk_test_placeholder',
+        'ANALYTICS_TOKEN=placeholder',
+    ]);
+    $result = runAppPackage(appPackageBlueprint(), ['env' => [
+        'BLOG_TITLE' => ['as' => 'setting', 'label' => 'Blog title', 'help' => 'Shown in the header.'],
+        'SHOW_DRAFTS' => ['as' => 'setting'],
+        'WEBHOOK_SIGNING_KEY' => ['as' => 'generate', 'length' => 48],
+        'STRIPE_SECRET' => ['as' => 'ask', 'label' => 'Stripe secret key'],
+    ]], envExample: $example);
+
+    expect($result['success'])->toBeTrue();
+    $app = Yaml::parse($result['files'][0]['contents']);
+    $manifests = $result['files'][1]['contents'];
+    $wentTo = array_column($result['env_report'], 'went_to', 'key');
+
+    expect($wentTo)->toMatchArray([
+        'APP_NAME' => 'managed', 'APP_KEY' => 'managed', 'DATABASE_URL' => 'managed', 'REDIS_URL' => 'managed', 'MAIL_HOST' => 'managed',
+        'BLOG_TITLE' => 'setting', 'SHOW_DRAFTS' => 'setting', 'POSTS_PER_PAGE' => 'fixed', 'SENTRY_DSN' => 'skip',
+        'WEBHOOK_SIGNING_KEY' => 'generate', 'STRIPE_SECRET' => 'ask', 'ANALYTICS_TOKEN' => 'skip',
+    ])
+        ->and($app['settings'])->toBe([
+            ['key' => 'BLOG_TITLE', 'label' => 'Blog title', 'help' => 'Shown in the header.', 'type' => 'string', 'default' => 'My blog'],
+            ['key' => 'SHOW_DRAFTS', 'label' => 'Show Drafts', 'type' => 'boolean', 'default' => 'false'],
+        ])
+        ->and($app['env']['POSTS_PER_PAGE'])->toBe('10')
+        ->and($app['env']['APP_NAME'])->toBe('Guest Book')
+        ->and($app['env'])->not->toHaveKey('DATABASE_URL')
+        ->and($app['secrets'][1])->toBe(['name' => 'webhook-signing-key', 'kind' => 'random_string', 'length' => 48])
+        ->and($manifests)->toContain('name: WEBHOOK_SIGNING_KEY')
+        ->and($app['inputs'])->toBe([['key' => 'stripe_secret', 'label' => 'Stripe secret key', 'type' => 'secret', 'required' => true, 'env' => 'STRIPE_SECRET']])
+        ->and($result['files'][0]['contents'].$manifests)->not->toContain('sk_test_placeholder')->not->toContain('change-me')->not->toContain('root:secret');
+
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    foreach ($result['files'] as $file) {
+        @mkdir(dirname($folder->path($file['path'])), recursive: true);
+        file_put_contents($folder->path($file['path']), $file['contents']);
+    }
+    $app['images']['app']['digest'] = 'sha256:'.str_repeat('a', 64);
+    file_put_contents($folder->path('app.yaml'), Yaml::dump($app, 6, 2));
+    expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBeEmpty();
+});
+
+it('refuses a choice it does not know', function (): void {
+    $result = runAppPackage(appPackageBlueprint(), ['env' => ['BLOG_TITLE' => ['as' => 'publish']]], envExample: 'BLOG_TITLE=x');
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['error'])->toContain('"as" set to one of');
 });

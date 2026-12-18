@@ -1,6 +1,6 @@
 # Community apps: settings from `.env.example`
 
-**Status:** planned, not started. Follows [ADR 0042](../../docs/decisions/0042-one-classifier-for-environment-keys.md): every key is sorted by `EnvKeyClassifier`; this plan adds no rule list of its own.
+**Status:** steps 1 and 3 built in the LaraKube CLI; step 2 (Cloud) in progress. Follows [ADR 0042](../../docs/decisions/0042-one-classifier-for-environment-keys.md): every key is sorted by `EnvKeyClassifier`; this plan adds no rule list of its own.
 
 ## Why
 `cloud:app:package` gives a community app only fixed defaults (`APP_ENV=production`, the drivers). The app's own keys in `.env.example`, such as `BLOG_TITLE` or `STRIPE_SECRET`, never reach an install. The app starts without them, and people can't see or change them.
@@ -43,7 +43,7 @@ An example value is never copied for a secret: `.env.example` values are placeho
 
 ### 3. Asked-at-install secrets
 - Today a `secret` input is rendered as `${input:key}` text into the manifests, which is wrong for a secret. Add `inputs[].env: KEY` to the format: the installer stores the answer in the app's custom env Secret (Layer 2, mirrored to OpenBao), the same path as `--env-secret`, and never renders it into a manifest.
-- `AppSchema` refuses a `secret` input that has no `env` and is used as `${input:…}` in a manifest.
+- Left for later: `AppSchema` (the `larakube/app-schema` package) refusing an `env` input used as `${input:…}`. The packager never writes one.
 - The Cloud install sheet and the LaraKube Desktop install prompt already render `secret` inputs; they send the answer as a custom env secret.
 
 ### 4. Runner

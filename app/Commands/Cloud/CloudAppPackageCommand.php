@@ -8,6 +8,7 @@ use App\Services\Onboarding\ReleaseListing;
 use App\Services\Onboarding\RepoSnapshot;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
+use Dotenv\Dotenv;
 use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -35,7 +36,7 @@ class CloudAppPackageCommand extends Command
             $this->enableJsonMode();
         }
 
-        $result = ['success' => false, 'files' => [], 'error' => null];
+        $result = ['success' => false, 'files' => [], 'env_report' => [], 'error' => null];
         $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
 
         try {
@@ -48,10 +49,12 @@ class CloudAppPackageCommand extends Command
             $config = ConfigData::loadFromFile($folder->path());
             $config->framework ??= $snapshot->framework;
 
-            $package = new AppPackage($config, ReleaseListing::fromFile((string) $this->option('release-file')));
+            $example = Dotenv::parse($snapshot->files['.env.example'] ?? '');
+            $package = new AppPackage($config, ReleaseListing::fromFile((string) $this->option('release-file')), array_map(fn (?string $value): string => (string) $value, $example));
             foreach ($package->files() as $path => $contents) {
                 $result['files'][] = ['path' => $path, 'contents' => $contents];
             }
+            $result['env_report'] = $package->envReport();
             $result['success'] = true;
         } catch (Throwable $e) {
             $result['error'] = $e->getMessage();

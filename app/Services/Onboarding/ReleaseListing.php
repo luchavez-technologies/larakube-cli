@@ -20,6 +20,8 @@ final readonly class ReleaseListing
         public string $prefix,
         public string $repository,
         public string $tag,
+        /** @var array<string, array{as: string, label?: string, help?: string, length?: int}> where the publisher put each .env.example key */
+        public array $env = [],
     ) {}
 
     public static function fromFile(string $path): self
@@ -53,6 +55,7 @@ final readonly class ReleaseListing
             prefix: $text('prefix', '/^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/', 'a host "prefix"'),
             repository: $text('repository', '#^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+$#', 'an image "repository" such as ghcr.io/owner/app'),
             tag: $text('tag', '/^v?\d+\.\d+\.\d+$/', 'a version "tag" such as v1.2.0'),
+            env: self::envChoices($data['env'] ?? []),
         );
     }
 
@@ -60,5 +63,37 @@ final readonly class ReleaseListing
     public function version(): string
     {
         return ltrim($this->tag, 'v');
+    }
+
+    /** @return array<string, array{as: string, label?: string, help?: string, length?: int}> */
+    private static function envChoices(mixed $env): array
+    {
+        if (! is_array($env)) {
+            throw new InvalidArgumentException('The release file\'s "env" must map keys to choices.');
+        }
+
+        $choices = [];
+        foreach ($env as $key => $choice) {
+            if (! is_string($key) || preg_match('/^[A-Z][A-Z0-9_]{0,99}$/', $key) !== 1 || ! is_array($choice) || ! in_array($choice['as'] ?? null, EnvExamplePlan::CHOICES, true)) {
+                throw new InvalidArgumentException('Each "env" entry needs a key like APP_TITLE and "as" set to one of: '.implode(', ', EnvExamplePlan::CHOICES).'.');
+            }
+
+            $entry = ['as' => (string) $choice['as']];
+            foreach (['label' => 80, 'help' => 300] as $field => $max) {
+                if (is_string($choice[$field] ?? null) && trim($choice[$field]) !== '') {
+                    $entry[$field] = mb_substr(trim($choice[$field]), 0, $max);
+                }
+            }
+            if (isset($choice['length'])) {
+                $length = filter_var($choice['length'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 16, 'max_range' => 128]]);
+                if ($length === false) {
+                    throw new InvalidArgumentException("The length for {$key} must be from 16 to 128.");
+                }
+                $entry['length'] = $length;
+            }
+            $choices[$key] = $entry;
+        }
+
+        return $choices;
     }
 }

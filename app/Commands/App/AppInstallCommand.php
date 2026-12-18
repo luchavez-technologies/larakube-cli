@@ -91,6 +91,7 @@ class AppInstallCommand extends Command
             : array_diff_key($filePayload, ['bindings' => true, 'oidc' => true]);
         $inputs = array_merge($spec->defaultInputs(), $fileInputs, $cliInputs);
         $inputs = $this->resolveRequiredInputs($spec, $inputs);
+        [$inputs, $customEnv, $customEnvSecrets] = $this->moveEnvInputs($spec, $inputs, $customEnv, $customEnvSecrets);
         // The flags are saved as inputs, so app:update and vpn:wire see what the install chose.
         if ((bool) $this->option('vpn-only')) {
             $inputs['vpn_only'] = true;
@@ -166,6 +167,42 @@ class AppInstallCommand extends Command
         $this->laraKubeInfo("Installed {$spec->name} v{$spec->version} {$where}.");
 
         return 0;
+    }
+
+    /**
+     * An input that names an `env` key is the app's own setting, not an install option: its answer goes
+     * into the app's custom env (a Secret for a `secret` input, mirrored to OpenBao) and is never kept
+     * with the saved inputs or written into a manifest.
+     *
+     * @param  array<string, mixed>  $inputs
+     * @param  array<string, string>  $customEnv
+     * @param  array<string, string>  $customEnvSecrets
+     * @return array{0: array<string, mixed>, 1: array<string, string>, 2: array<string, string>}
+     */
+    private function moveEnvInputs(AppSpec $spec, array $inputs, array $customEnv, array $customEnvSecrets): array
+    {
+        foreach ($spec->inputs as $def) {
+            $key = (string) ($def['key'] ?? '');
+            $env = (string) ($def['env'] ?? '');
+            if ($key === '' || $env === '' || ! array_key_exists($key, $inputs)) {
+                continue;
+            }
+
+            $value = $inputs[$key];
+            unset($inputs[$key]);
+            if ($value === null || $value === '') {
+                continue;
+            }
+
+            $value = is_bool($value) ? ($value ? 'true' : 'false') : (string) (is_scalar($value) ? $value : '');
+            if (($def['type'] ?? 'text') === 'secret') {
+                $customEnvSecrets[$env] ??= $value;
+            } else {
+                $customEnv[$env] ??= $value;
+            }
+        }
+
+        return [$inputs, $customEnv, $customEnvSecrets];
     }
 
     /**

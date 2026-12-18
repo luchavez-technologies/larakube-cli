@@ -29,10 +29,30 @@ final readonly class AppPackage
         'mariadb' => 'mariadb',
     ];
 
+    private const array SMTP_VARS = [
+        'host' => 'MAIL_HOST',
+        'port' => 'MAIL_PORT',
+        'user' => 'MAIL_USERNAME',
+        'password' => 'MAIL_PASSWORD',
+        'from' => 'MAIL_FROM_ADDRESS',
+    ];
+
+    private EnvExamplePlan $env;
+
+    /** @param  array<string, string>  $envExample  the repo's .env.example at this version */
     public function __construct(
         private ConfigData $config,
         private ReleaseListing $listing,
-    ) {}
+        array $envExample = [],
+    ) {
+        $this->env = new EnvExamplePlan($config, $envExample, $listing->env, $this->packageKeys());
+    }
+
+    /** @return list<array{key: string, went_to: string, reason: string}> what happened to each .env.example key */
+    public function envReport(): array
+    {
+        return $this->env->report;
+    }
 
     /**
      * Whatever keeps this app out of the store for now, in words for the publisher.
@@ -117,8 +137,14 @@ final readonly class AppPackage
             $app['requires'] = $requires;
         }
 
-        $app['secrets'] = [['name' => 'app-key', 'kind' => 'random_string', 'length' => 32]];
-        $app['env'] = $this->defaults();
+        if (($inputs = $this->env->inputEntries()) !== []) {
+            $app['inputs'] = $inputs;
+        }
+        if (($settings = $this->env->settingEntries()) !== []) {
+            $app['settings'] = $settings;
+        }
+        $app['secrets'] = [['name' => 'app-key', 'kind' => 'random_string', 'length' => 32], ...$this->env->secretEntries()];
+        $app['env'] = $this->defaults() + $this->env->fixed;
         $app['components'] = array_map(fn (string $component): array => [
             'name' => $this->componentName($component),
             'resources' => $this->resources($component),
@@ -127,14 +153,7 @@ final readonly class AppPackage
         $app['wiring'] = [
             'smtp' => [
                 'mode' => 'env',
-                'vars' => [
-                    'host' => 'MAIL_HOST',
-                    'port' => 'MAIL_PORT',
-                    'user' => 'MAIL_USERNAME',
-                    'password' => 'MAIL_PASSWORD',
-                    'from' => 'MAIL_FROM_ADDRESS',
-                    'static' => ['MAIL_MAILER' => 'smtp'],
-                ],
+                'vars' => [...self::SMTP_VARS, 'static' => ['MAIL_MAILER' => 'smtp']],
             ],
         ];
         $app['health'] = ['workloads' => array_map(fn (string $component): string => $this->deploymentName($component), $this->components())];
@@ -241,6 +260,17 @@ final readonly class AppPackage
         $from[] = ['configMapRef' => ['name' => '${custom_env_configmap}']];
         $from[] = ['secretRef' => ['name' => '${custom_env_secret}']];
 
+        $env = $this->inlineEnv($port);
+        foreach (array_keys($this->env->generated) as $key) {
+            $env[] = ['name' => $key, 'valueFrom' => ['secretKeyRef' => ['name' => '${credentials_secret}', 'key' => EnvExamplePlan::secretName($key)]]];
+        }
+
+        return $this->indent(Yaml::dump(['envFrom' => $from, 'env' => $env], 5, 2, self::YAML), 10);
+    }
+
+    /** @return list<array<string, mixed>> what LaraKube Cloud sets on the container itself; people can't change these */
+    private function inlineEnv(?int $port): array
+    {
         $env = [
             ['name' => 'APP_URL', 'value' => 'https://${host}'],
             ['name' => 'APP_KEY', 'valueFrom' => ['secretKeyRef' => ['name' => '${credentials_secret}', 'key' => 'app-key']]],
@@ -255,7 +285,25 @@ final readonly class AppPackage
             $env[] = ['name' => 'AWS_URL', 'value' => '${requires.s3.public_url}'];
         }
 
-        return $this->indent(Yaml::dump(['envFrom' => $from, 'env' => $env], 5, 2, self::YAML), 10);
+        return $env;
+    }
+
+    /**
+     * Every key the package sets itself, so a value from .env.example never replaces it.
+     *
+     * @return list<string>
+     */
+    private function packageKeys(): array
+    {
+        $framework = $this->config->framework ?? AppFramework::LARAVEL_RUST;
+
+        return array_values(array_unique([
+            ...array_keys($this->defaults()),
+            ...array_column($this->inlineEnv($framework->containerPort()), 'name'),
+            ...array_values(self::SMTP_VARS),
+            'MAIL_MAILER',
+            'SERVER_HOST',
+        ]));
     }
 
     private function webProbes(string $path, int $port): string

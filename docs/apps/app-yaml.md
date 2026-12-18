@@ -61,6 +61,7 @@ User-supplied install options rendered dynamically in Cloud (ADR 0045) and Deskt
 - `options`: `{ value: label }` map when `type: select`.
 - `saves_memory_mb`: optional integer MB reclaimed when a memory-saving choice (such as `db: sqlite` or disabling an optional sidecar) is selected (used by `AppFootprintResolver`).
 - `hidden`: boolean (default `false`).
+- `env`: optional env key such as `STRIPE_SECRET`. The answer is the app's own setting, not an install option: the installer stores it in the app's custom env (the custom Secret for a `secret` input, mirrored to OpenBao; the custom ConfigMap otherwise), never in the saved inputs, and it can't be used as `${input:<key>}`. Community packages made from `.env.example` use this for secrets asked at install.
 
 ### `settings`
 Runtime configuration keys stored in a ConfigMap (`${name}-defaults`) that operators can inspect/adjust post-install (`tool:env`):
