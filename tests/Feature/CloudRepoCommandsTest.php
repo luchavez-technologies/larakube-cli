@@ -10,11 +10,11 @@ use Symfony\Component\Yaml\Yaml;
  * @param  array<string, mixed>|null  $answers  runs cloud:repo:files when given, else cloud:repo:questions
  * @return array<string, mixed>
  */
-function runRepoCommand(array $files, ?array $answers = null, string $framework = 'laravel', string $name = 'Acme/Guest-Book', array $paths = ['package-lock.json']): array
+function runRepoCommand(array $files, ?array $answers = null, string $framework = 'laravel', string $name = 'Acme/Guest-Book', array $paths = ['package-lock.json'], ?array $publish = null): array
 {
     $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
     $files = array_map(fn (mixed $contents): string => is_string($contents) ? $contents : json_encode($contents, JSON_THROW_ON_ERROR), $files);
-    file_put_contents($folder->path('repo.json'), json_encode(['name' => $name, 'framework' => $framework, 'files' => $files, 'paths' => $paths], JSON_THROW_ON_ERROR));
+    file_put_contents($folder->path('repo.json'), json_encode(['name' => $name, 'framework' => $framework, 'files' => $files, 'paths' => $paths, ...($publish === null ? [] : ['publish' => $publish])], JSON_THROW_ON_ERROR));
     $options = ['--repo-file' => $folder->path('repo.json'), '--json' => true];
 
     if ($answers !== null) {
@@ -120,8 +120,51 @@ test('a Laravel repo gets its blueprint, image and publish workflow', function (
         ->and($workflow['on']['push']['tags'])->toBe(['v*', '[0-9]*'])
         ->and(array_column($steps, 'run')[0])->toContain('composer install --no-dev')
         ->and(array_column(array_column($steps, 'with'), 'secret-files'))->toBe(['dotenv=./.env'])
-        ->and($files['.github/workflows/larakube-publish.yml'])->toContain('ghcr.io/${{ github.repository }}')->not->toContain('KUBECONFIG');
+        ->and($workflow['jobs']['publish']['needs'])->toBe('version')
+        ->and(array_column(array_column($steps, 'with'), 'images'))->toBe(['ghcr.io/acme/guest-book'])
+        ->and($files['.github/workflows/larakube-publish.yml'])->not->toContain('KUBECONFIG')->not->toContain('workflow_dispatch');
 });
+
+test('versions can come from every push to a branch, into an image named by the publisher', function (): void {
+    $files = generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book-app', 'branch' => 'release']));
+    $workflow = Yaml::parse($files['.github/workflows/larakube-publish.yml']);
+    $with = array_column($workflow['jobs']['publish']['steps'], 'with');
+
+    expect(json_decode($files['.larakube.json'], true)['environments']['publish'])
+        ->toMatchArray(['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book-app', 'host' => null], 'release' => ['branch' => 'release']])
+        ->and($workflow['on']['push'])->toBe(['branches' => ['release']])
+        ->and($workflow['on'])->toHaveKeys(['workflow_dispatch', 'repository_dispatch'])
+        ->and($workflow['env'])->toBe(['BRANCH' => 'release'])
+        ->and($workflow['concurrency']['group'])->toBe('publish-image')
+        ->and($workflow['jobs']['version']['steps'][0]['run'])->toContain('https://ghcr.io/v2/acme/guest-book-app/tags/list')
+        ->and($with[0]['ref'])->toContain('env.BRANCH')
+        ->and(array_column($with, 'images'))->toBe(['ghcr.io/acme/guest-book-app'])
+        ->and(array_column($with, 'subject-name'))->toBe(['ghcr.io/acme/guest-book-app'])
+        ->and(collect(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book-app', 'branch' => 'release'])['files'])->firstWhere('path', '.github/workflows/larakube-publish.yml')['about'])->toContain('every push to release');
+});
+
+test('picked settings change a repo that is set up already', function (): void {
+    $first = generatedFiles(runRepoCommand(laravelRepo(), []));
+    $repo = [...laravelRepo(), ...$first];
+    $changed = generatedFiles(runRepoCommand($repo, [], publish: ['image' => 'acme/guest-book-app', 'branch' => 'main']));
+    $back = generatedFiles(runRepoCommand([...$repo, ...$changed], [], publish: ['image' => 'acme/guest-book', 'branch' => null]));
+
+    expect(array_keys($changed))->toEqualCanonicalizing(['.larakube.json', '.github/workflows/larakube-publish.yml'])
+        ->and(json_decode($changed['.larakube.json'], true)['environments']['publish']['release'])->toBe(['branch' => 'main'])
+        ->and(json_decode($back['.larakube.json'], true)['environments']['publish'])->not->toHaveKey('release')
+        ->and(Yaml::parse($back['.github/workflows/larakube-publish.yml'])['on']['push'])->toBe(['tags' => ['v*', '[0-9]*']])
+        ->and(generatedFiles(runRepoCommand([...$repo, ...$changed, ...$back], [], publish: ['image' => 'acme/guest-book', 'branch' => null])))->toBeEmpty();
+});
+
+test('an image outside the repo owner, or a branch git refuses, is refused', function (array $publish, string $message): void {
+    $result = runRepoCommand(laravelRepo(), [], publish: $publish);
+
+    expect($result['success'])->toBeFalse()->and($result['error'])->toContain($message);
+})->with([
+    'another owner' => [['image' => 'someone/app', 'branch' => null], 'under acme'],
+    'uppercase' => [['image' => 'acme/App', 'branch' => null], 'lowercase'],
+    'a bad branch' => [['image' => 'acme/app', 'branch' => '../main'], 'branch'],
+]);
 
 test('extensions come from composer.json and from packages known to need them', function (): void {
     $questions = questionsByKey(runRepoCommand(laravelRepo(['ext-json' => '*', 'ext-ldap' => '*', 'spatie/laravel-medialibrary' => '^11.0'])));

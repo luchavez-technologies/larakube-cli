@@ -8,7 +8,8 @@ use InvalidArgumentException;
 /**
  * The few files of a repo that LaraKube Cloud read through its GitHub App, handed over as one JSON file:
  * `{"name": "owner/repo", "framework": "laravel", "paths": ["go.sum"], "files": {"composer.json": "…"}}`. `paths` lists files that
- * exist but whose contents aren't needed, such as lockfiles.
+ * exist but whose contents aren't needed, such as lockfiles. An optional `"publish": {"image": "owner/repo-app", "branch": "main"}`
+ * says what the publisher picked: the image's name, and the branch whose pushes make versions (null for version tags).
  *
  * It's written to an empty folder, so the code that reads a project on disk reads this one the same way.
  * Nothing in it is ever run.
@@ -26,6 +27,7 @@ final readonly class RepoSnapshot
         public AppFramework $framework,
         public array $files,
         public array $paths,
+        public ?PublishSettings $publish = null,
     ) {}
 
     public static function fromFile(string $path): self
@@ -59,7 +61,15 @@ final readonly class RepoSnapshot
             $paths[] = self::safePath(is_string($file) ? $file : '');
         }
 
-        return new self($name, $framework, $files, $paths);
+        $publish = isset($data['publish']) ? PublishSettings::fromArray($name, (array) $data['publish']) : null;
+
+        return new self($name, $framework, $files, $paths, $publish);
+    }
+
+    /** The image's name when the publisher picked none: the repo's, which is all GitHub allows in lowercase. */
+    public function image(): string
+    {
+        return $this->publish->image ?? strtolower($this->repository);
     }
 
     /** Whether the repo has the file, even when its contents weren't handed over. */

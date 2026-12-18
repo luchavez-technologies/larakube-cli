@@ -108,7 +108,7 @@ class CloudRepoFilesCommand extends Command
             throw new InvalidArgumentException("The contents of {$snapshot->repository}'s ".ConfigData::CONFIG_FILE.' are missing.');
         }
 
-        file_put_contents($path.'/'.ConfigData::CONFIG_FILE, PublishEnvironment::addTo($snapshot->files[ConfigData::CONFIG_FILE]));
+        file_put_contents($path.'/'.ConfigData::CONFIG_FILE, PublishEnvironment::addTo($snapshot->files[ConfigData::CONFIG_FILE], $snapshot->publish));
         $config = ConfigData::loadFromFile($path);
         $config->path = $path;
         $config->framework ??= $snapshot->framework;
@@ -123,7 +123,8 @@ class CloudRepoFilesCommand extends Command
             file_put_contents("{$path}/.dockerignore", $snapshot->files['.dockerignore']);
         }
 
-        if (! $snapshot->has(self::WORKFLOW)) {
+        // Picked settings change the workflow too. It's generated, so writing it again is safe.
+        if (! $snapshot->has(self::WORKFLOW) || $snapshot->publish !== null) {
             $this->writeWorkflow($config, $snapshot);
         }
 
@@ -143,8 +144,14 @@ class CloudRepoFilesCommand extends Command
         if (! is_dir(dirname($workflow))) {
             mkdir(dirname($workflow), 0700, true);
         }
+        $publish = $config->getEnvironment(ConfigData::PUBLISH_ENVIRONMENT);
+        $image = $publish?->registry?->image ?? $snapshot->image();
+
         file_put_contents($workflow, view('k8s.ci.publish-image', [
             'config' => $config,
+            'image' => 'ghcr.io/'.strtolower($image),
+            'imagePath' => strtolower($image),
+            'branch' => $publish?->release?->branch,
             'dockerfile' => $config->framework?->dockerfile(),
             'devPackages' => $this->needsDevPackages($config, $snapshot),
         ])->render());
@@ -172,7 +179,7 @@ class CloudRepoFilesCommand extends Command
                 : 'How the app runs: its framework, database, cache and background services.',
             (string) $config->framework?->dockerfile() => 'Builds the production image.',
             '.dockerignore' => 'Keeps secrets and local files out of the image.',
-            self::WORKFLOW => 'Builds the image when you push a version tag, and publishes it to your GitHub packages.',
+            self::WORKFLOW => $this->workflowAbout($config),
             FormatterIgnores::FILE => 'Keeps your code formatter from checking the files above, which are generated.',
         ];
 
@@ -183,6 +190,15 @@ class CloudRepoFilesCommand extends Command
             'app/Providers/AppServiceProvider.php' => 'Makes links use https:// when the app runs on HTTPS.',
             'Cargo.toml' => 'Turns on the laravel-rust features your answers need.',
         ];
+    }
+
+    private function workflowAbout(ConfigData $config): string
+    {
+        $branch = $config->getEnvironment(ConfigData::PUBLISH_ENVIRONMENT)?->release?->branch;
+
+        return $branch === null
+            ? 'Builds the image when you push a version tag, and publishes it to your GitHub packages.'
+            : "Builds a new version of the image on every push to {$branch}, and publishes it to your GitHub packages.";
     }
 
     /** @return array<string, mixed> */

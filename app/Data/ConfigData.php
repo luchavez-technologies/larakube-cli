@@ -49,7 +49,7 @@ class ConfigData extends Data
     const string PUBLISH_ENVIRONMENT = 'publish';
 
     /** All that the publish environment may hold: nothing about a server, a host or a secret. */
-    const array PUBLISH_FIELDS = ['excludeFeatures', 'registry', 'resources', 'replicas'];
+    const array PUBLISH_FIELDS = ['excludeFeatures', 'registry', 'release', 'resources', 'replicas'];
 
     // The RWX StorageClass that `cloud:init:nfs` installs (in-cluster NFS),
     // used by envs that opt into shared cross-node storage (sharedStorage).
@@ -2332,6 +2332,9 @@ class ConfigData extends Data
                 $data['environments'][self::PUBLISH_ENVIRONMENT],
                 array_flip(self::PUBLISH_FIELDS),
             );
+            if (($data['environments'][self::PUBLISH_ENVIRONMENT]['release'] ?? null) === null) {
+                unset($data['environments'][self::PUBLISH_ENVIRONMENT]['release']);
+            }
         }
 
         // Split the per-env cloud CONNECTIONS into the gitignored local file —
