@@ -38,6 +38,7 @@ it('leaves the keys the package sets itself out of the publisher\'s choices', fu
         'GUESTBOOK_TITLE="Sign here"',
         'GUESTBOOK_API_TOKEN=changeme',
         'GUESTBOOK_FOOTER=',
+        'LOG_CHANNEL=stack',
     ]));
 
     expect($result['success'])->toBeTrue();
@@ -49,7 +50,8 @@ it('leaves the keys the package sets itself out of the publisher\'s choices', fu
     }
     expect($keys['GUESTBOOK_TITLE'])->toMatchArray(['set_by_larakube' => false, 'by_default' => 'fixed', 'secret' => false])
         ->and($keys['GUESTBOOK_API_TOKEN'])->toMatchArray(['set_by_larakube' => false, 'by_default' => 'skip', 'secret' => true])
-        ->and($keys['GUESTBOOK_FOOTER'])->toMatchArray(['set_by_larakube' => false, 'by_default' => 'skip', 'secret' => false]);
+        ->and($keys['GUESTBOOK_FOOTER'])->toMatchArray(['set_by_larakube' => false, 'by_default' => 'skip', 'secret' => false, 'suggested' => null])
+        ->and($keys['LOG_CHANNEL'])->toMatchArray(['set_by_larakube' => false, 'by_default' => 'fixed', 'suggested' => 'stderr']);
 });
 
 it('answers with no keys when the version has no .env.example', function (): void {

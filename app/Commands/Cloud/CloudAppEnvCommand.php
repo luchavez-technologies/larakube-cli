@@ -58,6 +58,8 @@ class CloudAppEnvCommand extends Command
                     'set_by_larakube' => $row['went_to'] === 'managed',
                     'by_default' => $row['went_to'] === 'managed' ? null : $row['went_to'],
                     'secret' => $row['reason'] === 'secret-needs-a-choice',
+                    // The framework's value for a key left alone, in place of the .env.example one.
+                    'suggested' => $row['value'] ?? null,
                 ];
             }
             $result['success'] = true;
@@ -75,6 +77,7 @@ class CloudAppEnvCommand extends Command
                     $key['set_by_larakube'] ? 'LaraKube Cloud' : 'Publisher',
                     match (true) {
                         $key['set_by_larakube'] => '-',
+                        $key['suggested'] !== null => "{$key['suggested']}, fixed",
                         $key['by_default'] === 'fixed' => 'Its .env.example value, fixed',
                         $key['secret'] => 'Left out: a secret',
                         default => 'Left out: no value',

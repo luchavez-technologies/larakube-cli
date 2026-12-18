@@ -126,6 +126,27 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC], true);
     }
 
+    /**
+     * What an app store package sets for this framework's own keys. `forced` keys get the value in every
+     * install, whatever the publisher picks: production values that keep an installed app safe.
+     * `suggested` keys get the value when the publisher leaves them alone in the store form, and stay
+     * the publisher's to choose. Keys the store wires itself (database, cache, storage, mail, address)
+     * are not here: the package sets them from what the app uses.
+     *
+     * @return array{forced: array<string, string>, suggested: array<string, string>}
+     */
+    public function storeEnv(): array
+    {
+        return match (true) {
+            $this->isLaravelApp() => [
+                'forced' => ['APP_ENV' => 'production', 'APP_DEBUG' => 'false'],
+                // A container's logs reach the server only through stdout and stderr.
+                'suggested' => ['LOG_CHANNEL' => 'stderr', 'LOG_LEVEL' => 'info'],
+            ],
+            default => ['forced' => [], 'suggested' => []],
+        };
+    }
+
     public function isLaravelCliFramework(): bool
     {
         return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST], true);

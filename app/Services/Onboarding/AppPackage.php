@@ -45,7 +45,7 @@ final readonly class AppPackage
         private ReleaseListing $listing,
         array $envExample = [],
     ) {
-        $this->env = new EnvExamplePlan($config, $envExample, $listing->env, $this->packageKeys());
+        $this->env = new EnvExamplePlan($config, $envExample, $listing->env, $this->packageKeys(), $this->framework()->storeEnv()['suggested']);
     }
 
     /**
@@ -159,7 +159,7 @@ final readonly class AppPackage
             $app['settings'] = $settings;
         }
         $app['secrets'] = [['name' => 'app-key', 'kind' => 'random_string', 'length' => 32], ...$this->env->secretEntries()];
-        $app['env'] = $this->defaults() + $this->env->fixed;
+        $app['env'] = $this->defaults() + $this->env->fixed + $this->env->unlistedSuggestions;
         $app['components'] = array_map(fn (string $component): array => [
             'name' => $this->componentName($component),
             'resources' => $this->resources($component),
@@ -180,7 +180,7 @@ final readonly class AppPackage
 
     private function manifests(): string
     {
-        $framework = $this->config->framework ?? AppFramework::LARAVEL_RUST;
+        $framework = $this->framework();
         $port = $framework->containerPort();
         $probe = $framework->healthProbePath();
         $documents = [$this->deployment('web', null, $this->webProbes($probe, $port), $port, $framework->migrateCommand(false))];
@@ -310,11 +310,9 @@ final readonly class AppPackage
      */
     private function packageKeys(): array
     {
-        $framework = $this->config->framework ?? AppFramework::LARAVEL_RUST;
-
         return array_values(array_unique([
             ...array_keys($this->defaults()),
-            ...array_column($this->inlineEnv($framework->containerPort()), 'name'),
+            ...array_column($this->inlineEnv($this->framework()->containerPort()), 'name'),
             ...array_values(self::SMTP_VARS),
             'MAIL_MAILER',
             'SERVER_HOST',
@@ -338,16 +336,15 @@ final readonly class AppPackage
         ], 4, 2, self::YAML), 10);
     }
 
-    /** @return array<string, string> fixed settings each install starts with; people can change them */
+    private function framework(): AppFramework
+    {
+        return $this->config->framework ?? AppFramework::LARAVEL_RUST;
+    }
+
+    /** @return array<string, string> what every install gets for the keys the package sets itself */
     private function defaults(): array
     {
-        $defaults = [
-            'APP_NAME' => $this->listing->name,
-            'APP_ENV' => 'production',
-            'APP_DEBUG' => 'false',
-            'LOG_CHANNEL' => 'stderr',
-            'LOG_LEVEL' => 'info',
-        ];
+        $defaults = ['APP_NAME' => $this->listing->name, ...$this->framework()->storeEnv()['forced']];
         if ($this->usesRedis()) {
             $defaults += ['CACHE_STORE' => 'redis', 'QUEUE_CONNECTION' => 'redis', 'SESSION_DRIVER' => 'redis'];
         }

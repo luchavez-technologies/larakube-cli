@@ -28,7 +28,10 @@ final readonly class EnvExamplePlan
     /** @var array<string, bool> keys asked at install: key => whether it is secret */
     public array $asked;
 
-    /** @var list<array{key: string, went_to: string, reason: string}> */
+    /** @var array<string, string> the framework's suggested values for keys .env.example doesn't have */
+    public array $unlistedSuggestions;
+
+    /** @var list<array{key: string, went_to: string, reason: string, value?: string}> `value` is the framework's suggestion a key got */
     public array $report;
 
     /** @var list<string> keys the publisher marked required that installs wouldn't get, in words for the publisher */
@@ -38,8 +41,9 @@ final readonly class EnvExamplePlan
      * @param  array<string, string>  $example  the .env.example keys and values
      * @param  array<string, array{as: string, label?: string, help?: string, length?: int, required?: bool}>  $choices
      * @param  list<string>  $packageKeys  keys the package already sets itself
+     * @param  array<string, string>  $suggested  the framework's value for a key the publisher leaves alone
      */
-    public function __construct(ConfigData $config, array $example, private array $choices, array $packageKeys)
+    public function __construct(ConfigData $config, array $example, private array $choices, array $packageKeys, array $suggested = [])
     {
         $classifier = new EnvKeyClassifier($config, ConfigData::PUBLISH_ENVIRONMENT);
         $settings = $fixed = $generated = $asked = $report = $problems = [];
@@ -53,6 +57,12 @@ final readonly class EnvExamplePlan
             }
 
             $choice = $choices[$key]['as'] ?? null;
+            if ($choice === null && array_key_exists($key, $suggested)) {
+                $fixed[$key] = $suggested[$key];
+                $report[] = ['key' => $key, 'went_to' => 'fixed', 'reason' => 'framework-suggestion', 'value' => $suggested[$key]];
+
+                continue;
+            }
             $as = $choice ?? match (true) {
                 $class->secret => 'skip',
                 $value === '' => 'skip',
@@ -84,6 +94,7 @@ final readonly class EnvExamplePlan
         $this->generated = $generated;
         $this->asked = $asked;
         $this->report = $report;
+        $this->unlistedSuggestions = array_diff_key($suggested, $example);
         $this->problems = $problems;
     }
 
