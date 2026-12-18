@@ -48,6 +48,21 @@ final readonly class AppPackage
         $this->env = new EnvExamplePlan($config, $envExample, $listing->env, $this->packageKeys());
     }
 
+    /**
+     * What each .env.example key gets before the publisher chooses anything: the keys the package sets
+     * itself go to `managed`, and the rest to what an untouched key becomes. Only the keys matter here,
+     * so the listing is a stand-in.
+     *
+     * @param  array<string, string>  $envExample
+     * @return list<array{key: string, went_to: string, reason: string}>
+     */
+    public static function envDefaults(ConfigData $config, array $envExample): array
+    {
+        $listing = new ReleaseListing('app', 'App', 'App', 'other', 'app', 'ghcr.io/example/app', 'v0.0.0');
+
+        return (new self($config, $listing, $envExample))->envReport();
+    }
+
     /** @return list<array{key: string, went_to: string, reason: string}> what happened to each .env.example key */
     public function envReport(): array
     {
