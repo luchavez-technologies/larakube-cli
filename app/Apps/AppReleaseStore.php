@@ -67,6 +67,56 @@ final class AppReleaseStore
             throw new RuntimeException('Invalid release payload from LaraKube Cloud.');
         }
 
+        [$manifestVersion, $files] = $this->verified($payload, $cleanSlug, TrustedKeys::withoutRevoked($this->fetchRevokedKeyIds($connector)), null);
+
+        if ($trimmedVersion !== null && $trimmedVersion !== 'latest' && $manifestVersion !== $trimmedVersion) {
+            throw new RuntimeException("Requested version '{$trimmedVersion}' does not match signed version '{$manifestVersion}'.");
+        }
+
+        return $this->writeVerifiedRelease($cleanSlug, $manifestVersion, $files, $trimmedVersion === null || $trimmedVersion === 'latest');
+    }
+
+    /**
+     * Verifies a team release LaraKube Cloud handed over for one install, and caches it like a downloaded
+     * release. Only a team key verifies it, and only for the team its signed manifest names: a team
+     * release is never served for download, and installs for no other team.
+     *
+     * @return array{0: string, 1: string} the version, then its local directory
+     */
+    public function teamRelease(string $slug, string $payloadFile, string $team): array
+    {
+        $cleanSlug = strtolower(trim($slug));
+        if ($cleanSlug === '' || preg_match('/^[a-z0-9][a-z0-9-]*$/', $cleanSlug) !== 1) {
+            throw new RuntimeException("Invalid app slug '{$slug}'.");
+        }
+        if (trim($team) === '') {
+            throw new RuntimeException('A team release needs the team installing it.');
+        }
+        if (! is_file($payloadFile)) {
+            throw new RuntimeException("Release file '{$payloadFile}' does not exist.");
+        }
+
+        $payload = json_decode((string) file_get_contents($payloadFile), true);
+        if (! is_array($payload)) {
+            throw new RuntimeException('The release file is not a release.');
+        }
+
+        $connector = $this->connector ?? new LaraKubeCloudConnector;
+        [$version, $files] = $this->verified($payload, $cleanSlug, TrustedKeys::withoutRevoked($this->fetchRevokedKeyIds($connector), team: true), trim($team));
+
+        return [$version, $this->writeVerifiedRelease($cleanSlug, $version, $files, false)];
+    }
+
+    /**
+     * Checks a release's signature against the keys given, then its app, version, team and files.
+     *
+     * @param  array<mixed>  $payload
+     * @param  array<string, string>  $trustedKeys
+     * @param  string|null  $team  The installing team for a team release; null for a store release
+     * @return array{0: string, 1: array<string, string>}
+     */
+    private function verified(array $payload, string $slug, array $trustedKeys, ?string $team): array
+    {
         $manifest = $payload['manifest'] ?? null;
         $signature = $payload['signature'] ?? null;
         $keyId = $payload['key_id'] ?? null;
@@ -75,7 +125,6 @@ final class AppReleaseStore
             throw new RuntimeException('Release response is missing manifest, signature, or key_id.');
         }
 
-        $trustedKeys = TrustedKeys::withoutRevoked($this->fetchRevokedKeyIds($connector));
         $publicKey = $trustedKeys[$keyId] ?? null;
         if ($publicKey === null) {
             throw new RuntimeException("Untrusted or revoked signing key '{$keyId}'.");
@@ -85,8 +134,17 @@ final class AppReleaseStore
             throw new RuntimeException('Release signature verification failed.');
         }
 
-        if (($manifest['app'] ?? null) !== $cleanSlug) {
-            throw new RuntimeException("Manifest app mismatch for '{$cleanSlug}'.");
+        if (($manifest['app'] ?? null) !== $slug) {
+            throw new RuntimeException("Manifest app mismatch for '{$slug}'.");
+        }
+
+        // A store release names no team. A team release must name the one installing it.
+        $signedTeam = $manifest['team'] ?? null;
+        if ($team === null && $signedTeam !== null) {
+            throw new RuntimeException("Release '{$slug}' belongs to one team and can't be installed from the store.");
+        }
+        if ($team !== null && (! is_string($signedTeam) || ! hash_equals($signedTeam, $team))) {
+            throw new RuntimeException("Release '{$slug}' was made for another team.");
         }
 
         $manifestVersion = (string) ($manifest['version'] ?? '');
@@ -94,19 +152,15 @@ final class AppReleaseStore
             throw new RuntimeException('Manifest version is missing or invalid.');
         }
 
-        if ($trimmedVersion !== null && $trimmedVersion !== 'latest' && $manifestVersion !== $trimmedVersion) {
-            throw new RuntimeException("Requested version '{$trimmedVersion}' does not match signed version '{$manifestVersion}'.");
-        }
-
         $manifestFiles = $manifest['files'] ?? null;
         if (! is_array($manifestFiles) || ! array_key_exists('app.yaml', $manifestFiles)) {
-            throw new RuntimeException("Release '{$cleanSlug}' v{$manifestVersion} is not an app.yaml package.");
+            throw new RuntimeException("Release '{$slug}' v{$manifestVersion} is not an app.yaml package.");
         }
 
         $files = $this->normalizeFiles($payload['files'] ?? null);
         $this->verifyFilesMatchManifest($manifestFiles, $files);
 
-        return $this->writeVerifiedRelease($cleanSlug, $manifestVersion, $files, $trimmedVersion === null || $trimmedVersion === 'latest');
+        return [$manifestVersion, $files];
     }
 
     /**
