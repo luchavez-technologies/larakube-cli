@@ -21,6 +21,9 @@ final readonly class AppPackage
     /** Frameworks the store can run from a repo today. */
     public const array FRAMEWORKS = [AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST];
 
+    /** How long a stopping scheduler may finish the tasks it is running before it is killed. */
+    private const int SCHEDULER_GRACE_SECONDS = 120;
+
     private const int YAML = Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK | Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_COMPACT_NESTED_MAPPING;
 
     private const array ENGINES = [
@@ -219,7 +222,8 @@ final readonly class AppPackage
         $name = $this->deploymentName($component);
         $replicas = $component === 'scheduler' ? 1 : $this->config->getReplicas(ConfigData::PUBLISH_ENVIRONMENT, $component);
         $resources = $this->indent(Yaml::dump($this->resources($component), 4, 2, self::YAML), 12);
-        $commandLines = $command === null ? '' : "\n          command: [\"sh\", \"-c\", ".json_encode($command, JSON_UNESCAPED_SLASHES).']';
+        // exec hands the process over to the app, so a stop signal reaches it rather than the shell.
+        $commandLines = $command === null ? '' : "\n          command: [\"sh\", \"-c\", ".json_encode('exec '.$command, JSON_UNESCAPED_SLASHES).']';
         $portLines = $port === null ? '' : "\n          ports:\n            - containerPort: {$port}\n              name: http";
         $environment = $this->environment($port);
         $init = '';
@@ -227,6 +231,11 @@ final readonly class AppPackage
             $init = "\n      initContainers:\n        - name: migrate\n          image: \${image:app}\n          command: [\"sh\", \"-c\", ".json_encode($migrate, JSON_UNESCAPED_SLASHES).']'
                 ."\n".$environment;
         }
+
+        // Two schedulers at once run a task twice, so the old one stops first. On a stop signal it
+        // starts nothing new and lets the running tasks finish, for up to two minutes.
+        $strategy = $component === 'scheduler' ? "\n  strategy:\n    type: Recreate" : '';
+        $grace = $component === 'scheduler' ? "\n      terminationGracePeriodSeconds: ".self::SCHEDULER_GRACE_SECONDS : '';
 
         return <<<YAML
             apiVersion: apps/v1
@@ -238,7 +247,7 @@ final readonly class AppPackage
                 app: {$name}
                 \${labels_yaml}
             spec:
-              replicas: {$replicas}
+              replicas: {$replicas}{$strategy}
               selector:
                 matchLabels:
                   app: {$name}
@@ -247,7 +256,7 @@ final readonly class AppPackage
                   labels:
                     app: {$name}
                     \${labels_yaml}
-                spec:{$init}
+                spec:{$grace}{$init}
                   containers:
                     - name: {$component}
                       image: \${image:app}{$commandLines}{$portLines}
