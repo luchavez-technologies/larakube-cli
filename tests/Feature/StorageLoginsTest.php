@@ -178,7 +178,7 @@ test('the Commons SeaweedFS builds a bucket-scoped identity for each app key', f
 
     expect($yaml)->toContain('secretName: '.StorageLogins::OWNER_SECRET)
         ->toContain('mountPath: /keys')
-        ->toContain('\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"List:${BUCKET}\"');
+        ->toContain('\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"WriteAcp:${BUCKET}\", \"List:${BUCKET}\"');
 });
 
 /** A key for an app with several buckets: the first is the key's own, the rest are extra. */
