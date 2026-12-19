@@ -82,8 +82,16 @@ test('a revoked team key is refused', function (): void {
 
 test('templates:keys lists team keys beside store keys', function (): void {
     config(['templates.trusted_keys' => ['production-x' => 'a'], 'templates.team_keys' => ['team-x' => 'b'], 'templates.dev_key' => null, 'templates.team_dev_key' => null]);
+    // A stable packaged build, so no staging or dev key joins the list whatever this checkout's version is.
+    TrustedKeys::resolveRunningInPharUsing(static fn (): bool => true);
+    TrustedKeys::resolveStableReleaseUsing(static fn (): bool => true);
 
-    $this->artisan('templates:keys', ['--json' => true])->expectsOutputToContain('"keys":["production-x","team-x"]')->assertSuccessful();
+    try {
+        $this->artisan('templates:keys', ['--json' => true])->expectsOutputToContain('"keys":["production-x","team-x"]')->assertSuccessful();
+    } finally {
+        TrustedKeys::resolveRunningInPharUsing(null);
+        TrustedKeys::resolveStableReleaseUsing(null);
+    }
 });
 
 test('cloud:apps:install refuses a team release for another team before touching the cluster', function (): void {
