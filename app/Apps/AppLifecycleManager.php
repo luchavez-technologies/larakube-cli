@@ -2,6 +2,7 @@
 
 namespace App\Apps;
 
+use App\Apps\Commons\CommonsClaims;
 use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
@@ -244,7 +245,7 @@ final class AppLifecycleManager
      * Removes a data app safely: drops stateless resources unconditionally, preserves
      * PVCs and Secrets when $keepData is true, and never drops external DBs/Redis/S3.
      *
-     * @return array{deleted: list<string>, keptData: bool, commonsTenantsToDrop: list<string>, skippedExternalServices: list<string>, ports: list<array{ports: string, protocol: string}>}
+     * @return array{deleted: list<string>, keptData: bool, commonsTenants: list<string>, skippedExternalServices: list<string>, ports: list<array{ports: string, protocol: string}>}
      */
     public function remove(
         Kubectl $kubectl,
@@ -306,14 +307,11 @@ final class AppLifecycleManager
             $kubectl->delete(...$toDelete);
         }
 
-        $commonsTenantsToDrop = [];
         $skippedExternalServices = [];
 
         foreach ($bindings as $service => $binding) {
             if (($binding['source'] ?? 'commons') === 'external') {
                 $skippedExternalServices[] = $service;
-            } else {
-                $commonsTenantsToDrop[] = $service;
             }
         }
 
@@ -322,7 +320,7 @@ final class AppLifecycleManager
         return [
             'deleted' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $toDelete),
             'keptData' => $keepData,
-            'commonsTenantsToDrop' => $commonsTenantsToDrop,
+            'commonsTenants' => CommonsClaims::fromBindings($bindings),
             'skippedExternalServices' => $skippedExternalServices,
             'ports' => $loaded !== null ? $loaded['spec']->firewallPortSpecs() : [],
         ];

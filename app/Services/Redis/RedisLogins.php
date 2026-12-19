@@ -2,6 +2,7 @@
 
 namespace App\Services\Redis;
 
+use App\Apps\Commons\CommonsClaims;
 use App\Data\KubectlResult;
 use App\Services\Databases\LoginOwner;
 use App\Services\Databases\LoginResult;
@@ -177,20 +178,41 @@ final class RedisLogins
     }
 
     /**
-     * Commons tenants other than $username with a Valkey index: the apps a Valkey restart would affect.
+     * Commons tenants other than $username with a Valkey index that something still uses: the
+     * apps a Valkey restart would affect. An entry no installed app or tool claims, and whose
+     * recorded namespace runs nothing, was left by a removed app and affects no one.
      *
      * @return list<string>
      */
     private function otherValkeyTenants(string $username): array
     {
         $others = [];
+        $claimed = null;
         foreach ($this->plex->registry()['tenants'] ?? [] as $tenant => $allocation) {
-            if ((string) $tenant !== $username && is_int($allocation['redis_index'] ?? null)) {
+            if ((string) $tenant === $username || ! is_int($allocation['redis_index'] ?? null)) {
+                continue;
+            }
+
+            $claimed ??= CommonsClaims::claimed($this->kube());
+            if (in_array((string) $tenant, $claimed, true) || $this->namespaceRuns($allocation['namespace'] ?? null)) {
                 $others[] = (string) $tenant;
             }
         }
 
         return $others;
+    }
+
+    /** Whether a tenant's recorded namespace still runs a Deployment. No namespace recorded runs nothing. */
+    private function namespaceRuns(mixed $namespace): bool
+    {
+        if (! is_string($namespace) || $namespace === '') {
+            return false;
+        }
+
+        $result = $this->kube()->raw(['get', 'deploy', '-n', $namespace, '-o', 'name', '--ignore-not-found']);
+
+        // Unreadable is not proof that nothing runs there.
+        return ! $result->ok || trim($result->output) !== '';
     }
 
     /**

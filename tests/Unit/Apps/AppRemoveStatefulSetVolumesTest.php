@@ -29,6 +29,10 @@ YAML);
     (new AppSpecStore)->save(Kubectl::forContext('kiri'), $ns, $spec, 'x', ['appliedResources' => [
         ['kind' => 'StatefulSet', 'name' => 'db-x', 'namespace' => $ns],
         ['kind' => 'PersistentVolumeClaim', 'name' => 'files-x', 'namespace' => $ns],
+    ], 'bindings' => [
+        'postgres' => ['source' => 'commons', 'database' => 'dbapp_x'],
+        'redis' => ['source' => 'commons', 'user' => 'dbapp_x', 'db_index' => 2],
+        'mysql' => ['source' => 'external', 'database' => 'elsewhere'],
     ]]);
 
     $pvc = fn (string $name): array => ['apiVersion' => 'v1', 'kind' => 'PersistentVolumeClaim', 'metadata' => ['name' => $name, 'namespace' => $ns]];
@@ -49,7 +53,10 @@ test('a plain remove deletes the volumes a StatefulSet made, and only those', fu
 
     expect($summary['deleted'])->toContain('persistentvolumeclaim/data-db-x-0', 'persistentvolumeclaim/data-db-x-1', 'persistentvolumeclaim/files-x')
         ->not->toContain('persistentvolumeclaim/data-db-xyz-0')
-        ->not->toContain('persistentvolumeclaim/unrelated');
+        ->not->toContain('persistentvolumeclaim/unrelated')
+        // Its Commons tenants, for app:remove to release; the external database isn't one.
+        ->and($summary['commonsTenants'])->toBe(['dbapp_x'])
+        ->and($summary['skippedExternalServices'])->toBe(['mysql']);
 });
 
 test('remove with keep-data keeps every volume', function (): void {
