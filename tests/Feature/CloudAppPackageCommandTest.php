@@ -80,9 +80,24 @@ it('packages a Laravel Rust app the community rules accept', function (): void {
         ->and($app['components'][0]['resources']['limits']['memory'])->toBe('768Mi')
         ->and($app['hosts'][0]['prefix'])->toBe('guests')
         ->and($manifests)->toContain('./app migrate --force')
-        ->and($manifests)->toContain('./app queue:work')
-        ->and($manifests)->toContain('./app schedule:work')
+        ->and($manifests)->toContain('exec ./app queue:work')
+        ->and($manifests)->toContain('exec ./app schedule:work')
         ->and($manifests)->toContain('${requires.database.credentials_secret}');
+
+    $byPart = [];
+    foreach (explode("\n---\n", $manifests) as $document) {
+        $doc = Yaml::parse(str_replace('${labels_yaml}', '', $document));
+        if (is_array($doc) && ($doc['kind'] ?? null) === 'Deployment') {
+            $byPart[$doc['spec']['template']['spec']['containers'][0]['name']] = $doc;
+        }
+    }
+    $scheduler = $byPart['scheduler'];
+    $worker = $byPart['worker'];
+
+    expect($scheduler['spec']['strategy'] ?? null)->toBe(['type' => 'Recreate'])
+        ->and($scheduler['spec']['template']['spec']['terminationGracePeriodSeconds'] ?? null)->toBe(120)
+        ->and($worker['spec']['strategy'] ?? null)->toBeNull()
+        ->and($worker['spec']['template']['spec']['terminationGracePeriodSeconds'] ?? null)->toBeNull();
 
     $app['images']['app']['digest'] = 'sha256:'.str_repeat('a', 64);
     file_put_contents($folder->path('app.yaml'), Yaml::dump($app, 6, 2));
