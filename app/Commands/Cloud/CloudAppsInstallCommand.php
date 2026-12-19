@@ -3,6 +3,7 @@
 namespace App\Commands\Cloud;
 
 use App\Apps\AppLifecycleManager;
+use App\Apps\AppReleaseStore;
 use App\Apps\AppSpecStore;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
@@ -36,6 +37,8 @@ class CloudAppsInstallCommand extends Command
         {--guest-storage= : Guest namespace storage request limit (e.g. 5Gi)}
         {--guest-pods= : Guest namespace pod limit (e.g. 20)}
         {--release= : Data-app release version when installing a declarative release}
+        {--release-file= : A team release LaraKube Cloud handed over: verified with team keys, for --team only}
+        {--team= : The LaraKube Cloud team installing a team release}
         {--path= : Local app.yaml directory when installing a declarative release}
         {--inputs-file= : Path to JSON or YAML inputs/bindings/oidc file for data-app releases}
         {--cluster-type= : Cluster kind ("vps" or "managed")}
@@ -66,6 +69,13 @@ class CloudAppsInstallCommand extends Command
 
             if ($app === 'external-dns' || preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/', $app) !== 1) {
                 throw new InvalidArgumentException("LaraKube Cloud cannot install {$app}.");
+            }
+
+            $releaseFile = trim((string) ($this->option('release-file') ?? ''));
+            if ($releaseFile !== '') {
+                // Verified and cached here, then installed like any cached release of that version.
+                [$version] = app(AppReleaseStore::class)->teamRelease($app, $releaseFile, (string) ($this->option('team') ?? ''));
+                $this->input->setOption('release', $version);
             }
 
             if (! $this->hasDataAppSource($app)) {

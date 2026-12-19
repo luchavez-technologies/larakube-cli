@@ -99,30 +99,50 @@ class TrustedKeys
      */
     public static function all(): array
     {
-        $configured = config('templates.trusted_keys', []);
-        $keys = [];
+        return self::collect('templates.trusted_keys', 'templates.staging_keys', 'templates.dev_key');
+    }
 
-        if (is_array($configured)) {
-            foreach ($configured as $keyId => $publicKey) {
-                if (is_string($keyId) && $keyId !== '' && is_string($publicKey) && $publicKey !== '') {
-                    $keys[$keyId] = $publicKey;
-                }
-            }
+    /**
+     * The keys that sign team releases: versions a team built from its own repo, which no one at
+     * LaraKube Cloud reviewed and which only that team may install. They are kept apart from all()
+     * so a team key can never pass a store release, nor a store key a team release. The same
+     * channel rules apply: staging keys only off stable builds, the dev key only from a checkout.
+     *
+     * @return array<string, string>
+     */
+    public static function teamKeys(): array
+    {
+        return self::collect('templates.team_keys', 'templates.team_staging_keys', 'templates.team_dev_key');
+    }
+
+    /**
+     * Return all trusted signing keys minus any revoked key IDs: the store's, or with $team the team keys.
+     *
+     * @param  list<string>  $revokedKeyIds
+     * @return array<string, string>
+     */
+    public static function withoutRevoked(array $revokedKeyIds, bool $team = false): array
+    {
+        $keys = $team ? self::teamKeys() : self::all();
+
+        foreach ($revokedKeyIds as $revokedKeyId) {
+            unset($keys[$revokedKeyId]);
         }
 
+        return $keys;
+    }
+
+    /** @return array<string, string> */
+    private static function collect(string $production, string $staging, string $dev): array
+    {
+        $keys = self::fromConfig($production);
+
         if (! self::isStableRelease()) {
-            $staging = config('templates.staging_keys', []);
-            if (is_array($staging)) {
-                foreach ($staging as $keyId => $publicKey) {
-                    if (is_string($keyId) && $keyId !== '' && is_string($publicKey) && $publicKey !== '') {
-                        $keys[$keyId] = $publicKey;
-                    }
-                }
-            }
+            $keys = [...$keys, ...self::fromConfig($staging)];
         }
 
         if (! self::isRunningInPhar()) {
-            $devKey = config('templates.dev_key');
+            $devKey = config($dev);
             if (is_string($devKey) && str_contains($devKey, ':')) {
                 [$keyId, $publicKey] = explode(':', $devKey, 2);
                 $keyId = trim($keyId);
@@ -137,18 +157,18 @@ class TrustedKeys
         return $keys;
     }
 
-    /**
-     * Return all trusted signing keys minus any revoked key IDs.
-     *
-     * @param  list<string>  $revokedKeyIds
-     * @return array<string, string>
-     */
-    public static function withoutRevoked(array $revokedKeyIds): array
+    /** @return array<string, string> */
+    private static function fromConfig(string $key): array
     {
-        $keys = self::all();
+        $configured = config($key, []);
+        $keys = [];
 
-        foreach ($revokedKeyIds as $revokedKeyId) {
-            unset($keys[$revokedKeyId]);
+        if (is_array($configured)) {
+            foreach ($configured as $keyId => $publicKey) {
+                if (is_string($keyId) && $keyId !== '' && is_string($publicKey) && $publicKey !== '') {
+                    $keys[$keyId] = $publicKey;
+                }
+            }
         }
 
         return $keys;

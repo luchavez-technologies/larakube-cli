@@ -24,7 +24,8 @@ class TemplatesKeysCommand extends Command
 
     public function handle(): int
     {
-        $keys = array_keys(TrustedKeys::all());
+        // Team-release keys too: Cloud sends a team release to a runner only when its label lists the key.
+        $keys = [...array_keys(TrustedKeys::all()), ...array_keys(TrustedKeys::teamKeys())];
 
         if ($this->flag('json')) {
             $this->enableJsonMode();

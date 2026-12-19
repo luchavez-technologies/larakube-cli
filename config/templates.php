@@ -18,6 +18,17 @@ return [
 
     'dev_key' => env('LARAKUBE_TEMPLATE_DEV_KEY'),
 
+    // Team releases: versions a team built from its own repo, installable only by that team and not
+    // reviewed by LaraKube Cloud staff. Their keys never verify a store release.
+    'team_keys' => [
+        'production-team-2026-12-20' => 'wkaC+OCrvDphOZ0aIY4yxh2JY+HrnElbQGs7Dk+t8Q0=',
+    ],
+
+    'team_staging_keys' => [
+    ],
+
+    'team_dev_key' => env('LARAKUBE_TEAM_RELEASE_DEV_KEY'),
+
     // Apps whose templates come from LaraKube Cloud instead of this binary. Only these may be
     // downloaded when a template is missing; every other app stays fully offline.
     'downloadable' => [
