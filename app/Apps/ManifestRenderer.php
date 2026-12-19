@@ -22,6 +22,9 @@ final class ManifestRenderer
     /** On pod templates that mount the defaults ConfigMap: a checksum of its data. */
     public const string DEFAULTS_CHECKSUM_ANNOTATION = 'larakube.app/defaults-checksum';
 
+    /** On pod templates that read a Commons login Secret: a checksum of the logins they read. */
+    public const string SECRETS_CHECKSUM_ANNOTATION = 'larakube.app/logins-checksum';
+
     /** Tiny static Go runner for idempotent in-cluster `setup:` HTTP requests. */
     public const string HTTP_STEP_IMAGE = 'ghcr.io/luchavez-technologies/larakube-http-step:v0.1.0@sha256:b40b3520f57b1d47ee5a91bd1b1a468d12b07bb3419b80de4c63ebb4b4ccff0b';
 
@@ -87,6 +90,7 @@ final class ManifestRenderer
 
         $documents = $this->ensureDefaultsConfigMap($documents, $spec, $context->instance, $namespace, $labels);
         $documents = $this->stampDefaultsChecksum($documents, $spec->tokenName('defaults', $context->instance));
+        $documents = $this->stampSecretChecksums($documents, $context->secretChecksums);
         $documents = $this->ensureIngresses($documents, $spec, $context, $stem, $namespace, $labels, $annotations, $effectiveInputs, $cluster, $requires, $placeholders);
         $documents = $this->ensureVpnMiddleware($documents, $spec, $context, $namespace, $labels);
         $documents = $this->ensureDeclaredPorts($documents, $spec, $context, $namespace, $labels);
@@ -781,6 +785,45 @@ final class ManifestRenderer
 
             if ($mounts) {
                 $documents[$i]['spec']['template']['metadata']['annotations'][self::DEFAULTS_CHECKSUM_ANNOTATION] = $checksum;
+            }
+        }
+
+        return $documents;
+    }
+
+    /**
+     * Stamp a hash of the Commons login Secrets each workload reads on its pod template, so a
+     * changed login rolls the pods that read it. Pods that read none are left alone.
+     *
+     * @param  list<array<string, mixed>>  $documents
+     * @param  array<string, string>  $checksums
+     * @return list<array<string, mixed>>
+     */
+    private function stampSecretChecksums(array $documents, array $checksums): array
+    {
+        if ($checksums === []) {
+            return $documents;
+        }
+
+        foreach ($documents as $i => $doc) {
+            if (! in_array($doc['kind'] ?? '', ['Deployment', 'StatefulSet', 'DaemonSet'], true)) {
+                continue;
+            }
+
+            $read = [];
+            foreach ([...(array) ($doc['spec']['template']['spec']['containers'] ?? []), ...(array) ($doc['spec']['template']['spec']['initContainers'] ?? [])] as $container) {
+                foreach ((array) ($container['envFrom'] ?? []) as $source) {
+                    $read[] = $source['secretRef']['name'] ?? null;
+                }
+                foreach ((array) ($container['env'] ?? []) as $env) {
+                    $read[] = $env['valueFrom']['secretKeyRef']['name'] ?? null;
+                }
+            }
+
+            $hashes = array_intersect_key($checksums, array_flip(array_filter($read, 'is_string')));
+            if ($hashes !== []) {
+                ksort($hashes);
+                $documents[$i]['spec']['template']['metadata']['annotations'][self::SECRETS_CHECKSUM_ANNOTATION] = hash('sha256', implode(',', $hashes));
             }
         }
 

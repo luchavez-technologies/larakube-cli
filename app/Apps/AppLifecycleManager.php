@@ -156,6 +156,7 @@ final class AppLifecycleManager
             includeDigests: $context->includeDigests,
             clusterType: $context->clusterType,
             cloudProvider: $context->cloudProvider,
+            secretChecksums: $this->loginSecretChecksums($kubectl, $namespace, $cleanBindings),
         );
 
         $setupSteps = $spec->setupSteps();
@@ -850,6 +851,31 @@ final class AppLifecycleManager
                 throw new RuntimeException("Critical platform package '{$spec->slug}' failed health check for {$kind}/{$ref['name']}: {$status->error}");
             }
         }
+    }
+
+    /**
+     * A hash of each Commons login Secret's current contents. Pods read a Secret only when they
+     * start, so the renderer stamps these on the pods that read them: a login that changed, such
+     * as one remade on a re-install, then rolls those pods instead of leaving them on the old one.
+     *
+     * @param  array<string, array<string, mixed>>  $bindings
+     * @return array<string, string>
+     */
+    private function loginSecretChecksums(Kubectl $kubectl, string $namespace, array $bindings): array
+    {
+        $checksums = [];
+        foreach ($bindings as $binding) {
+            $name = $binding['credentials_secret'] ?? null;
+            if (($binding['source'] ?? 'commons') !== 'commons' || ! is_string($name) || $name === '' || isset($checksums[$name])) {
+                continue;
+            }
+
+            $data = (array) ($kubectl->get(new ResourceRef('Secret', $name, $namespace))['data'] ?? []);
+            ksort($data);
+            $checksums[$name] = hash('sha256', (string) json_encode($data));
+        }
+
+        return $checksums;
     }
 
     /** Restart every component of the app, so a worker picks up new wiring as well as the web pod. */

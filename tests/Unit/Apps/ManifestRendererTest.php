@@ -818,3 +818,69 @@ YAML]);
         ->and($service['spec']['selector']['app'])->toBe($short)
         ->and(ManifestRenderer::fitLabelValue('short-enough'))->toBe('short-enough');
 });
+
+test('a pod that reads a Commons login Secret rolls when that login changes, and other pods do not', function (): void {
+    $spec = makeRendererTestApp(<<<'YAML'
+schema: 1
+name: Shop
+slug: shop
+version: 1.0.0
+category: devops
+description: Logins
+images:
+  app:
+    repository: example/shop
+    tag: 1.0.0
+components:
+  - name: shop
+manifests:
+  - file: manifests/app.yaml
+YAML, ['manifests/app.yaml' => <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-web
+spec:
+  selector:
+    matchLabels:
+      app: shop-web
+  template:
+    metadata:
+      labels:
+        app: shop-web
+    spec:
+      containers:
+        - name: web
+          image: example/shop:1.0.0
+          envFrom:
+            - secretRef:
+                name: shop-redis
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-static
+spec:
+  selector:
+    matchLabels:
+      app: shop-static
+  template:
+    metadata:
+      labels:
+        app: shop-static
+    spec:
+      containers:
+        - name: static
+          image: example/shop:1.0.0
+YAML]);
+
+    $render = fn (string $checksum): array => (new ManifestRenderer)->render($spec, new RenderContext(host: 'shop.example.com', instance: 'shop-example-com', secretChecksums: ['shop-redis' => $checksum, 'other-secret' => 'x']))->documents;
+    $annotation = fn (array $doc): ?string => $doc['spec']['template']['metadata']['annotations'][ManifestRenderer::SECRETS_CHECKSUM_ANNOTATION] ?? null;
+
+    [$web, $static] = $render('first');
+    [$webAfter] = $render('second');
+
+    expect($annotation($web))->not->toBeNull()
+        ->and($annotation($webAfter))->not->toBe($annotation($web))
+        ->and($annotation($static))->toBeNull();
+});

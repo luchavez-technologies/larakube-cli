@@ -16,6 +16,7 @@ final readonly class RenderContext
      * @param  array<string, string>  $volumeSizes
      * @param  array<string, string>  $hosts
      * @param  list<string>  $aliasHosts
+     * @param  array<string, string>  $secretChecksums  a hash of each Commons login Secret's contents, by name
      */
     public function __construct(
         public string $host,
@@ -36,6 +37,7 @@ final readonly class RenderContext
         public bool $includeDigests = true,
         public string $clusterType = 'vps',
         public ?string $cloudProvider = null,
+        public array $secretChecksums = [],
     ) {}
 
     public function isLocal(): bool
