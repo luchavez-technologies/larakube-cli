@@ -3,7 +3,9 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
+use App\Apps\Commons\CommonsRelease;
 use App\Services\Kubectl;
+use App\Services\PlexService;
 use App\Services\ToolRegistry;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\DeploysClusterTool;
@@ -14,7 +16,7 @@ use LaravelZero\Framework\Commands\Command;
 
 /**
  * Removes an installed declarative data app, preserving external backing services
- * and (when `--keep-data` is passed) cluster PVCs/Secrets.
+ * and (when `--keep-data` is passed) cluster PVCs/Secrets and its Plex Commons resources.
  */
 class AppRemoveCommand extends Command
 {
@@ -24,7 +26,7 @@ class AppRemoveCommand extends Command
         {environment=local : Environment whose cluster hosts the app}
         {--app= : Installed data app slug to remove}
         {--domain= : Host or instance identifying which install to remove}
-        {--keep-data : Keep PersistentVolumeClaims and Secrets on the cluster}
+        {--keep-data : Keep PersistentVolumeClaims, Secrets and the app\'s Plex Commons database, Valkey index and buckets}
         {--skip-firewall : Skip closing VPS firewall ports over provider API / SSH}
         {--context= : Target a specific kube-context}
         {--force : Skip destructive confirmation prompt}
@@ -80,24 +82,37 @@ class AppRemoveCommand extends Command
         $keepData = (bool) $this->option('keep-data');
 
         if (! (bool) $this->option('force') && ! $this->confirmDestructive([
-            "Remove {$slug} ({$host}) from {$namespace}".($keepData ? ' (keeping PVCs/Secrets)' : ' (deleting PVCs and Secrets)').'.',
+            "Remove {$slug} ({$host}) from {$namespace}".($keepData ? ' (keeping PVCs, Secrets and its Plex Commons data)' : ' (deleting PVCs, Secrets and its Plex Commons data)').'.',
         ])) {
             return 0;
         }
 
         $summary = $manager->remove($cluster, $slug, $instance, $namespace, $specConfigMap, $keepData);
 
+        // Its database, Valkey index and buckets on the Commons go with it, unless the data is kept.
+        $commons = ['released' => [], 'failed' => []];
+        if (! $keepData && $summary['commonsTenants'] !== []) {
+            $commons = (new CommonsRelease(new PlexService($contextName)))->release($summary['commonsTenants']);
+        }
+
         if (! (bool) $this->option('skip-firewall') && $summary['ports'] !== [] && ToolRegistry::on($cluster)->entriesBySlug($slug) === []) {
             $this->closeCustomToolPorts($slug, $summary['ports'], $env);
         }
 
         if ($json) {
-            $this->jsonOutput(['success' => true, 'slug' => $slug, 'instance' => $instance] + $summary);
+            $this->jsonOutput(['success' => true, 'slug' => $slug, 'instance' => $instance, 'commonsReleased' => $commons['released'], 'commonsNotReleased' => $commons['failed']] + $summary);
 
             return 0;
         }
 
         $this->laraKubeInfo("Removed {$slug} ({$host}).");
+        if ($commons['released'] !== []) {
+            $this->line('  <fg=gray>Released from the Plex Commons:</> '.implode(', ', $commons['released']));
+        }
+        foreach ($commons['failed'] as $tenant => $reason) {
+            $this->laraKubeWarn("{$tenant} is still on the Plex Commons: {$reason}");
+            $this->line("  <fg=gray>Free it with</> <fg=cyan>larakube plex:evict --tenant={$tenant}</>");
+        }
         if ($summary['skippedExternalServices'] !== []) {
             $this->line('  <fg=gray>External service(s) untouched:</> '.implode(', ', $summary['skippedExternalServices']));
         }

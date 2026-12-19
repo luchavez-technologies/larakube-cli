@@ -75,3 +75,15 @@ test('a credential label after a login error is still masked', function (): void
 
     expect($log)->not->toContain('Leak-123456')->toContain("isn't working (check)");
 });
+
+test('a registered secret is masked even after the console formatter rewrites its backslashes', function (): void {
+    $log = new BufferedOutput;
+    $output = new MaskedLogOutput($log);
+    $secret = 'q{#5vdMD$\>U5Tq\<od&';
+    $output->redact($secret);
+
+    $output->writeln('Provisioned mailbox with '.$secret);
+
+    expect($log->fetch())->toContain('••••••')->not->toContain('U5Tq')
+        ->and($output->fetch())->not->toContain('U5Tq');
+});

@@ -78,11 +78,17 @@ test('a login Valkey refuses on the index is reported, not passed', function ():
 });
 
 /** @return array<string, mixed> a Commons Valkey from before per-app logins, with $tenants holding an index */
-function redisLoginsOldValkeyFakes(array $tenants, bool $rolloutOk = true): array
+function redisLoginsOldValkeyFakes(array $tenants, bool $rolloutOk = true, array $running = []): array
 {
     $registry = ['tenants' => array_map(fn (int $index): array => ['redis_index' => $index], $tenants)];
+    $deploys = [];
+    foreach ($running as $tenant => $namespace) {
+        $registry['tenants'][$tenant]['namespace'] = $namespace;
+        $deploys["*get deploy -n {$namespace}*"] = Process::result(output: "deployment.apps/{$namespace}\n");
+    }
 
     return [
+        ...$deploys,
         '*secret.secretName*' => Process::result(output: ''),
         '*plex-commons*commons*' => Process::result(output: (string) json_encode(['services' => ['postgres' => ['enabled' => true], 'redis' => ['enabled' => true, 'image' => 'valkey/valkey:8.0-alpine']]])),
         '*plex-registry*' => Process::result(output: (string) json_encode($registry)),
@@ -107,7 +113,7 @@ test('an older Commons Valkey no other app uses is updated in place, then the lo
 });
 
 test('an older Commons Valkey other apps use is left alone, and the apps a restart would affect are named', function (): void {
-    Process::fake(redisLoginsOldValkeyFakes(['shop_local' => 3, 'blog_local' => 1]));
+    Process::fake(redisLoginsOldValkeyFakes(['shop_local' => 3, 'blog_local' => 1], running: ['blog_local' => 'blog-local']));
 
     $result = redisLoginsService()->ensure(new RedisLogin('shop_local', 3, 'shop-local'));
 
@@ -116,6 +122,30 @@ test('an older Commons Valkey other apps use is left alone, and the apps a resta
         ->and($result->fix)->toContain('plex:update --service=redis');
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, ' apply'));
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'redis-login'));
+});
+
+test('a Valkey entry left by a removed app does not hold back the update', function (): void {
+    // chatwoot_local: no installed app or tool claims it, and no namespace runs it.
+    Process::fake(redisLoginsOldValkeyFakes(['shop_local' => 3, 'chatwoot_local' => 0]));
+
+    expect(redisLoginsService()->ensure(new RedisLogin('shop_local', 3, 'shop-local'))->ok)->toBeTrue();
+
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'rollout status deployment/redis'));
+});
+
+test('an app that still claims its Valkey entry holds back the update, even with no namespace recorded', function (): void {
+    Tests\Support\FakeToolRegistry::install([
+        ['tool' => 'blog', 'instance' => 'blog-example-com', 'host' => 'blog.example.com', 'namespace' => 'larakube-blog', 'spec_configmap' => 'blog-spec'],
+    ]);
+    Process::fake([
+        '*get configmap/blog-spec -n larakube-blog*' => Process::result(output: (string) json_encode(['data' => ['meta.json' => json_encode(['bindings' => ['redis' => ['source' => 'commons', 'user' => 'blog_local', 'db_index' => 1]]])]])),
+        ...redisLoginsOldValkeyFakes(['shop_local' => 3, 'blog_local' => 1]),
+    ]);
+
+    $result = redisLoginsService()->ensure(new RedisLogin('shop_local', 3, 'shop-local'));
+
+    expect($result->ok)->toBeFalse()->and($result->reason)->toContain('(blog_local)');
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'rollout status deployment/redis'));
 });
 
 test('a Valkey that does not come back after its update is reported, with no login handed out', function (): void {
