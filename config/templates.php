@@ -21,6 +21,7 @@ return [
     // Team releases: versions a team built from its own repo, installable only by that team and not
     // reviewed by LaraKube Cloud staff. Their keys never verify a store release.
     'team_keys' => [
+        'production-team-2026-12-20' => 'wkaC+OCrvDphOZ0aIY4yxh2JY+HrnElbQGs7Dk+t8Q0=',
     ],
 
     'team_staging_keys' => [
