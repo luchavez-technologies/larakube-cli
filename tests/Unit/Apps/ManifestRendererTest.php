@@ -756,3 +756,65 @@ test('a host\'s own middlewares are the only ones when the app is neither VPN-on
         ->toBe('larakube-hostmw-hostmw-app-example-com-headers@kubernetescrd')
         ->and($ingresses[1]['metadata']['annotations'])->not->toHaveKey('traefik.ingress.kubernetes.io/router.middlewares');
 });
+
+test('a label or selector value over 63 characters is shortened the same way everywhere, and names are kept', function (): void {
+    $spec = makeRendererTestApp(<<<'YAML'
+schema: 1
+name: Long Named App
+slug: luchtech-laravel-rust-test
+version: 1.0.0
+category: devops
+description: Long names
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+components:
+  - name: luchtech-laravel-rust-test
+manifests:
+  - file: manifests/worker.yaml
+YAML, ['manifests/worker.yaml' => <<<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: luchtech-laravel-rust-test-worker-${instance}
+  labels:
+    app: luchtech-laravel-rust-test-worker-${instance}
+spec:
+  selector:
+    matchLabels:
+      app: luchtech-laravel-rust-test-worker-${instance}
+  template:
+    metadata:
+      labels:
+        app: luchtech-laravel-rust-test-worker-${instance}
+    spec:
+      containers:
+        - name: worker
+          image: example/app:1.0.0
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: luchtech-laravel-rust-test-worker-${instance}
+spec:
+  selector:
+    app: luchtech-laravel-rust-test-worker-${instance}
+  ports:
+    - port: 80
+YAML]);
+
+    $rendered = (new ManifestRenderer)->render($spec, new RenderContext(instance: 'laravel-rust-test-luchtech-dev', host: 'laravel-rust-test.luchtech.dev'));
+    [$deployment, $service] = $rendered->documents;
+    $long = 'luchtech-laravel-rust-test-worker-laravel-rust-test-luchtech-dev';
+    $short = ManifestRenderer::fitLabelValue($long);
+
+    expect(strlen($short))->toBeLessThanOrEqual(63)
+        ->and($short)->not->toBe(ManifestRenderer::fitLabelValue($long.'x'))
+        ->and($deployment['metadata']['name'])->toBe($long)
+        ->and($deployment['metadata']['labels']['app'])->toBe($short)
+        ->and($deployment['spec']['selector']['matchLabels']['app'])->toBe($short)
+        ->and($deployment['spec']['template']['metadata']['labels']['app'])->toBe($short)
+        ->and($service['spec']['selector']['app'])->toBe($short)
+        ->and(ManifestRenderer::fitLabelValue('short-enough'))->toBe('short-enough');
+});

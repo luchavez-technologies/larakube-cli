@@ -92,12 +92,24 @@ final class ManifestRenderer
         $documents = $this->ensureDeclaredPorts($documents, $spec, $context, $namespace, $labels);
         $documents = $this->ensureSetupJob($documents, $spec, $context, $namespace, $labels, $placeholders);
 
+        $documents = array_map(fn (array $doc): array => $this->fitLabelValues($doc), $documents);
+
         $yamlParts = array_map(
             fn (array $doc): string => trim(Yaml::dump($this->keepEmptyMaps($doc), 10, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP)),
             $documents,
         );
 
         return new RenderedManifests($documents, implode("\n---\n", $yamlParts).($yamlParts !== [] ? "\n" : ''));
+    }
+
+    /** A label value cut to 63 characters, ending in a short hash of the whole, so two long values stay apart. */
+    public static function fitLabelValue(string $value): string
+    {
+        if (strlen($value) <= 63) {
+            return $value;
+        }
+
+        return rtrim(substr($value, 0, 56), '-_.').'-'.substr(hash('sha256', $value), 0, 6);
     }
 
     /**
@@ -108,6 +120,31 @@ final class ManifestRenderer
      *
      * @return array{0: array<string, array{enabled: bool, engine: string, source: string}>, 1: array<string, mixed>}
      */
+    /**
+     * Kubernetes caps a label value at 63 characters, and a package's names (`<slug>-worker-<instance>`)
+     * can pass that on a long host while still being valid resource names. Every label and selector
+     * value over the cap gets the same short form, so selectors still match their pods. Resource
+     * names are left alone: they may be longer, and other code finds them by name.
+     *
+     * @param  array<mixed>  $node
+     * @return array<mixed>
+     */
+    private function fitLabelValues(array $node, bool $labelMap = false): array
+    {
+        foreach ($node as $key => $value) {
+            if ($labelMap && is_string($value)) {
+                $node[$key] = self::fitLabelValue($value);
+            } elseif (is_array($value)) {
+                // A Service's spec.selector is a label map without the matchLabels wrapper.
+                $isMap = in_array($key, ['labels', 'matchLabels'], true)
+                    || ($key === 'selector' && $value !== [] && array_filter($value, 'is_string') === $value);
+                $node[$key] = $this->fitLabelValues($value, $isMap);
+            }
+        }
+
+        return $node;
+    }
+
     /**
      * YAML parses `{}` and `[]` into the same empty PHP array, and the dump writes every empty array
      * as `[]`. Kubernetes rejects `[]` where it wants an object: `emptyDir: {}` is the common case,
