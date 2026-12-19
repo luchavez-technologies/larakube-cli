@@ -77,6 +77,14 @@ test('SeaweedFS gives an anonymous read-only identity to the buckets listed as p
         ->not->toContain('"Write:&"');
 });
 
+test('an app\'s SeaweedFS key may set ACLs on its own buckets, as Laravel\'s S3 driver does on every upload', function (): void {
+    $yaml = plexManifest(plexHelper()->normalizeCommonsSpec(['services' => ['seaweedfs' => ['enabled' => true]]]));
+
+    expect($yaml)
+        ->toContain('\\"WriteAcp:${BUCKET}\\"')
+        ->toContain('\\"WriteAcp:${EXTRA}\\"');
+});
+
 test('SeaweedFS exposes its master port and gets a separate admin Ingress when admin_host is set', function (): void {
     // The S3 Ingress only ever routed the S3 gateway port —
     // the master's own admin UI (always running, since `weed server` binds it

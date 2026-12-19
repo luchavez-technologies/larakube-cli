@@ -678,7 +678,9 @@ spec:
         # identity that may only read objects in those buckets: no listing, no
         # writes, and every other tenant's bucket stays private.
         # Each app's own key, from the {{ \App\Services\Storage\StorageLogins::OWNER_SECRET }} Secret,
-        # may read, write and list only its own buckets.
+        # may read, write and list only its own buckets. It may also set an object's ACL there
+        # (WriteAcp): Laravel's S3 driver sends one with every upload, and SeaweedFS refuses the
+        # upload without it.
         - name: s3-identities
           image: {{ $spec['services']['seaweedfs']['image'] }}
           command: ["sh", "-c"]
@@ -698,12 +700,12 @@ spec:
                 BUCKET=$(basename "$ACCESS_FILE" .access)
                 echo "$BUCKET" | grep -qE '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || continue
                 [ -f "/keys/${BUCKET}.secret" ] || continue
-                ALLOWED="\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"List:${BUCKET}\", \"Tagging:${BUCKET}\""
+                ALLOWED="\"Read:${BUCKET}\", \"Write:${BUCKET}\", \"WriteAcp:${BUCKET}\", \"List:${BUCKET}\", \"Tagging:${BUCKET}\""
                 # An app with several buckets lists the others in <bucket>.buckets, one per line.
                 if [ -f "/keys/${BUCKET}.buckets" ]; then
                   for EXTRA in $(cat "/keys/${BUCKET}.buckets"); do
                     echo "$EXTRA" | grep -qE '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || continue
-                    ALLOWED="${ALLOWED}, \"Read:${EXTRA}\", \"Write:${EXTRA}\", \"List:${EXTRA}\", \"Tagging:${EXTRA}\""
+                    ALLOWED="${ALLOWED}, \"Read:${EXTRA}\", \"Write:${EXTRA}\", \"WriteAcp:${EXTRA}\", \"List:${EXTRA}\", \"Tagging:${EXTRA}\""
                   done
                 fi
                 APPS="${APPS}, { \"name\": \"app-${BUCKET}\", \"credentials\": [ { \"accessKey\": \"$(cat "$ACCESS_FILE")\", \"secretKey\": \"$(cat "/keys/${BUCKET}.secret")\" } ], \"actions\": [${ALLOWED}] }"
