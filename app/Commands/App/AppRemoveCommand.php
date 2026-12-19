@@ -12,6 +12,7 @@ use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ManagesToolFirewallPorts;
+use LaraKube\AppSchema\AppSpec;
 use LaravelZero\Framework\Commands\Command;
 
 /**
@@ -53,11 +54,12 @@ class AppRemoveCommand extends Command
         $cluster = Kubectl::forContext($contextName);
         $entries = ToolRegistry::on($cluster)->entriesBySlug($slug);
 
+        $domain = trim((string) ($this->option('domain') ?? ''));
+
         if ($entries === []) {
-            return $this->failOut($json, "App '{$slug}' is not installed on this cluster.");
+            return $this->removeUnrecorded($json, $slug, $domain, $contextName);
         }
 
-        $domain = trim((string) ($this->option('domain') ?? ''));
         $row = null;
         if ($domain !== '') {
             foreach ($entries as $candidate) {
@@ -115,6 +117,43 @@ class AppRemoveCommand extends Command
         }
         if ($summary['skippedExternalServices'] !== []) {
             $this->line('  <fg=gray>External service(s) untouched:</> '.implode(', ', $summary['skippedExternalServices']));
+        }
+
+        return 0;
+    }
+
+    /**
+     * An app the cluster has no record of: an install that failed before it was recorded, or one
+     * already removed. There is nothing to delete, so removing it succeeds, as a re-run should.
+     * Its Commons database and Valkey index may still exist from the failed install: unless the
+     * data is kept, they are released by the tenant name the install gives them.
+     */
+    private function removeUnrecorded(bool $json, string $slug, string $domain, ?string $contextName): int
+    {
+        $commons = ['released' => [], 'failed' => []];
+
+        if (! (bool) $this->option('keep-data') && $domain !== '') {
+            // AppSpec::commonsTenant(): `<slug>_<instance>`, dashes as underscores.
+            $tenant = str_replace('-', '_', $slug).'_'.str_replace('-', '_', AppSpec::instanceSlugFromHost($domain));
+
+            if ((bool) $this->option('force') || $this->confirmDestructive(["Release {$tenant}'s Plex Commons database and Valkey index, left by an install of {$slug} that never finished."])) {
+                $commons = (new CommonsRelease(new PlexService($contextName)))->release([$tenant]);
+            }
+        }
+
+        if ($json) {
+            $this->jsonOutput(['success' => true, 'slug' => $slug, 'installed' => false, 'commonsReleased' => $commons['released'], 'commonsNotReleased' => $commons['failed']]);
+
+            return 0;
+        }
+
+        $this->laraKubeInfo("{$slug} isn't installed on this cluster, so there is nothing to remove.");
+        if ($commons['released'] !== []) {
+            $this->line('  <fg=gray>Released from the Plex Commons:</> '.implode(', ', $commons['released']));
+        }
+        foreach ($commons['failed'] as $tenant => $reason) {
+            $this->laraKubeWarn("{$tenant} is still on the Plex Commons: {$reason}");
+            $this->line("  <fg=gray>Free it with</> <fg=cyan>larakube plex:evict --tenant={$tenant}</>");
         }
 
         return 0;

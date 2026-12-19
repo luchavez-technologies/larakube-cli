@@ -64,3 +64,26 @@ test('a database that can\'t be dropped keeps its entry, so the release can run 
         ->and($result['failed']['shop_local'])->toContain('being accessed by other users');
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'plex-registry') && str_contains((string) $p->command, 'apply'));
 });
+
+test('removing an app whose install never finished succeeds and frees what it left on the Commons', function (): void {
+    Tests\Support\FakeToolRegistry::install();
+    commonsReleaseFakes(['chatwoot_support_example_com' => ['db' => 'chatwoot_support_example_com', 'db_service' => 'postgres', 'redis_index' => 4]]);
+
+    $this->artisan('app:remove', ['environment' => 'production', '--app' => 'chatwoot', '--domain' => 'support.example.com', '--context' => 'kiri', '--force' => true])
+        ->expectsOutputToContain("chatwoot isn't installed on this cluster")
+        ->expectsOutputToContain('Released from the Plex Commons: chatwoot_support_example_com')
+        ->assertExitCode(0);
+
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'deploy/postgres') && str_contains((string) $p->input, 'chatwoot_support_example_com'));
+    Process::assertRan(fn ($p): bool => str_contains((string) $p->input, "SELECT 4\nFLUSHDB"));
+});
+
+test('removing an unrecorded app with its data kept touches nothing on the Commons', function (): void {
+    Tests\Support\FakeToolRegistry::install();
+    commonsReleaseFakes(['chatwoot_support_example_com' => ['db' => 'chatwoot_support_example_com']]);
+
+    $this->artisan('app:remove', ['environment' => 'production', '--app' => 'chatwoot', '--domain' => 'support.example.com', '--context' => 'kiri', '--keep-data' => true, '--force' => true])
+        ->assertExitCode(0);
+
+    Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'deploy/postgres'));
+});
