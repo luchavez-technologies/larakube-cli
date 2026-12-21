@@ -263,6 +263,13 @@ Write the "Deploy without LaraKube Cloud" docs page from what actually ran.
      ```
      (Alternatively, download directly from `https://github.com/luchavez-technologies/larakube-cli/releases/download/vX.Y.Z/larakube-linux-x64` + `sha256sum -c` if the workflow should avoid depending on `docs.larakube.app`.)
 
+### Owner decisions on Phase 0 (approved by James)
+
+1. **Registry:** the deployer never reads or writes `larakube-tools-registry` or anything else in `larakube-shared`. `app:update --path --domain=<host>` loads `{component}-app-spec-{instance}` from the app's own namespace when the registry can't be read, and skips `ToolRegistry::registerSlug()` then. `tool:list` / `tool:show` read the version from `spec_configmap` for entries with `deploys_from: ci`.
+2. **Role:** `--deployer` uses the dedicated namespaced Role listed in finding 6 (no `pods/exec`, no ServiceAccounts, no RBAC, no Secrets outside the namespace), not `ClusterRole/edit`.
+3. **Packaging:** add a non-cloud `app:package` command that reads the checkout, and an optional `digest` on `ReleaseListing` written to `images.app.digest`. The workflow uses it.
+4. **CLI in CI:** releases publish `SHA256SUMS`; `install.sh` (and `docs/static/install.sh`) gains `--version` and `--sha256` and skips `sudo` when already root. The workflow writes the kubeconfig to `~/.kube/config` with mode 600.
+
 - [ ] Phase A
 - [ ] Phase B
 - [ ] Phase B2
