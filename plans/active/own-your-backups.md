@@ -63,6 +63,17 @@ When a renter turns on their own backups, **both** the renter and the host are t
 2. **Images.** Confirm a maintained official image for the chosen public-key encryption.
 3. **Quota.** Measure the backup Job's memory and disk on n8n with 1 GB of data, and check it fits a guest's ResourceQuota and LimitRange. If it doesn't, propose the headroom to add to slot sizes.
 
+**Answers so far:**
+1. **Connect with Cloudflare: partly answered.**
+   - **Public client: yes.** A client starts private (only the creating account can use it). Made public, any Cloudflare user can authorize it. Going public needs a name, logo, client URL, scopes and a verified domain (DNS TXT `cloudflare_oauth_client_publisher=`). There is no Cloudflare review. **Public is permanent**, so test with a private client first.
+   - **Grant type:** Authorization Code only (with or without PKCE).
+   - **Consent screen:** lists the requested scopes. Verified domains get a badge. Optional scopes can be declined, so Cloud must handle a missing one.
+   - **Scope names:** these match API token permission names, but the docs list them only through `GET /client/v4/oauth/scopes`, which needs an API token. **Still open:** whether an OAuth grant may create buckets and mint a bucket-scoped token. One third-party project asks for `workers-r2.write` and an optional `account-api-tokens.write`; that's unconfirmed. Settle it by calling the scopes endpoint and trying a private test client.
+   - **Token lifetime and refresh:** not documented. Find out with the test client.
+   - **Note:** R2's "Object Read & Write" works through the S3-compatible API only, which is what the backup Job uses.
+2. **Images: answered.** No official `age` image exists (community builds only), so use OpenSSL public-key encryption in the image the CronJob already runs, `alpine/openssl`. Envelope encryption: a random key per backup encrypts the archive (`openssl enc`), and the public key encrypts that random key (`openssl pkeyutl -encrypt -pubin`). Check that image's latest tag when building.
+3. **Quota: not measured yet.** Needs the kiri run in Phase 1.
+
 ### Phase 1: back up what app packages declare (CLI) — built, not yet run on kiri
 
 What was built (differs from the first draft in two places, marked):
