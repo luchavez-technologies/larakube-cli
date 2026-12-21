@@ -74,7 +74,10 @@ class BackupUnscheduleCommand extends Command
                 Process::run("{$kubectl} delete rolebinding/larakube-backup -n {$namespace} --ignore-not-found");
             }
 
-            Process::run("{$kubectl} delete clusterrole/larakube-backup --ignore-not-found");
+            // By label too: a namespace whose app was removed since the last
+            // schedule still holds a binding the target list no longer names.
+            Process::run("{$kubectl} delete rolebinding -A -l larakube.app/backup-access=true --ignore-not-found");
+            Process::run("{$kubectl} delete clusterrole/larakube-backup clusterrole/larakube-backup-secrets --ignore-not-found");
 
             return $result->successful();
         });

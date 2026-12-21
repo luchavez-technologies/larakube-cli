@@ -264,9 +264,10 @@ class CloudSuiteRunCommand extends Command
             $backupId = $this->requireBackupId($payload['backup_id'] ?? null);
             $database = trim((string) ($payload['database'] ?? ''));
             $volume = trim((string) ($payload['volume'] ?? ''));
+            $secret = trim((string) ($payload['secret'] ?? ''));
 
-            if ($database === '' && $volume === '') {
-                throw new InvalidArgumentException('Choose at least one database or volume target to restore.');
+            if ($database === '' && $volume === '' && $secret === '') {
+                throw new InvalidArgumentException('Choose at least one database, volume or app keys target to restore.');
             }
 
             $args = [
@@ -281,6 +282,9 @@ class CloudSuiteRunCommand extends Command
             }
             if ($volume !== '') {
                 $args['--volume'] = $this->requireTargetName($volume, 'volume');
+            }
+            if ($secret !== '') {
+                $args['--secret'] = $this->requireTargetName($secret, 'app keys');
             }
 
             $exit = $this->runSubcommand('backup:restore', $args, $output);

@@ -63,13 +63,18 @@ When a renter turns on their own backups, **both** the renter and the host are t
 2. **Images.** Confirm a maintained official image for the chosen public-key encryption.
 3. **Quota.** Measure the backup Job's memory and disk on n8n with 1 GB of data, and check it fits a guest's ResourceQuota and LimitRange. If it doesn't, propose the headroom to add to slot sizes.
 
-### Phase 1: back up what app packages declare (CLI)
+### Phase 1: back up what app packages declare (CLI) — built, not yet run on kiri
 
-- `backupVolumeTargets()` also returns every installed app's `backup: volumes:` (via `InstalledApp::backupDeclaration()`, unused today), with its namespace, so guest namespaces are included.
-- `backup:run`, `backup:schedule`, `backup:restore`, `backup:unschedule` all use it.
-- Back up the app's own Secrets that it needs to read its data. Add `backup: secrets:` to the app schema (`app-schema` `AppSpec`) and declare n8n's `encryption-key` there. Without it, n8n's saved credentials can't be read after a restore.
-- Keep SecretTool's `backupVolume: true` path working until nothing else uses it.
-- **Done when:** on kiri, n8n installed from the package (Postgres and SQLite), `backup:run` then `backup:restore` brings back workflows **and** a saved credential that still works.
+What was built (differs from the first draft in two places, marked):
+- `backupVolumeTargets()` also returns every installed package's `backup: volumes:` entries, guest spaces included (`InstalledDataApps::all()`). Each claim is found on the live workload (`findClaimMount()`), so the archive comes from the container that really mounts it; StatefulSets work too.
+- **Changed:** `backup: volumes:` also sets each volume's size, so a volume marked `rebuildable: true` is sized but not backed up. Grafana's Prometheus, Loki and Tempo are marked.
+- **Changed:** no `backup: secrets:` in the schema. Every package with `secrets:` has its credentials Secret (values generated at install time, such as n8n's encryption key) backed up as a third item type, `secret` ("app keys"). Publishers can't forget to declare it.
+- Paused apps (0 replicas) are skipped and named (`paused` in the manifest) instead of failing the whole backup.
+- The nightly CronJob is refreshed after every app install and removal (`BackupSchedule::refreshIfScheduled()`), keeping its schedule, timezone and pruning, so apps installed from Cloud are covered from the next night.
+- The CronJob reads app keys through a ClusterRole limited to those Secret names, bound only in their namespaces; `backup:unschedule` removes every backup binding by label.
+- `backup:restore --secret=<name>` puts the keys back; `cloud:migrate` and Cloud's suite runner pass app keys through.
+- SecretTool's `backupVolume: true` path still works.
+- **Still to do:** run it on kiri — n8n installed from the package (Postgres and SQLite), `backup:run`, then `backup:restore` of the database, the volume and the keys, and a saved credential still works. Also a later follow-up: archive paused apps' volumes through a helper pod so long pauses stay covered after old backups are pruned.
 
 ### Phase 2: one space only (CLI)
 

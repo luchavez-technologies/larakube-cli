@@ -2,6 +2,8 @@
 
 namespace App\Traits;
 
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
 use App\Http\Integrations\Cloudflare\CloudflareConnector;
@@ -55,7 +57,7 @@ trait InteractsWithBackup
      *     59-byte signing key matters (CHAT's synapse component's
      *     backupPath is scoped to that one file, not the whole /data mount)
      *
-     * @return array<int, array{name: string, namespace: string, deployment: string, container: string, paths: list<string>}>
+     * @return array<int, array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind?: string}>
      */
     protected function backupVolumeTargets(string $kubectl): array
     {
@@ -96,7 +98,183 @@ trait InteractsWithBackup
             }
         }
 
+        foreach ($this->dataAppVolumeTargets($kubectl) as $target) {
+            $duplicate = collect($targets)->contains(fn (array $t): bool => $t['namespace'] === $target['namespace']
+                && $t['deployment'] === $target['deployment']
+                && $t['container'] === $target['container']
+                && $t['paths'] === $target['paths']);
+
+            if (! $duplicate) {
+                $targets[] = $target;
+            }
+        }
+
         return $targets;
+    }
+
+    /**
+     * The volumes installed app packages list under `backup: volumes:`, guest spaces included.
+     *
+     * Each entry names a claim; the claim is found on the live workload, so the archive is taken
+     * from whichever container really mounts it, at the paths the package lists (or the whole
+     * mount when it lists none). `backup: volumes:` also sets each volume's size, so an entry
+     * marked `rebuildable: true` (metrics, logs, caches) is sized but not backed up.
+     *
+     * @return list<array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind: string}>
+     */
+    protected function dataAppVolumeTargets(string $kubectl): array
+    {
+        $targets = [];
+
+        foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
+            $spec = $app->appSpec();
+            if ($spec === null) {
+                continue;
+            }
+
+            foreach ((array) ($spec->backup['volumes'] ?? []) as $volume) {
+                if (! is_array($volume) || ($volume['rebuildable'] ?? false) === true) {
+                    continue;
+                }
+
+                $claimKey = (string) ($volume['claim'] ?? '');
+                if ($claimKey === '') {
+                    continue;
+                }
+
+                $component = (string) ($volume['component'] ?? '');
+                $pvc = $spec->tokenName($claimKey, $app->instance());
+                $workload = $spec->resourceStem($app->instance(), $component !== '' ? $component : null);
+                $declared = array_values(array_filter(
+                    array_map('strval', (array) ($volume['paths'] ?? [])),
+                    fn (string $path): bool => str_starts_with($path, '/'),
+                ));
+
+                $mount = $this->findClaimMount($kubectl, $app->namespace(), $workload, $pvc);
+
+                if ($mount === null) {
+                    // Not running as expected. Still listed, so the run names it as missing
+                    // instead of quietly leaving it out of every backup.
+                    $targets[] = [
+                        'name' => $pvc,
+                        'namespace' => $app->namespace(),
+                        'deployment' => $workload,
+                        'container' => $component !== '' ? $component : $spec->primaryComponentName(),
+                        'paths' => $declared !== [] ? $declared : ['/data'],
+                        'kind' => 'deploy',
+                    ];
+
+                    continue;
+                }
+
+                $root = rtrim($mount['mountPath'], '/');
+                $paths = array_values(array_filter(
+                    $declared,
+                    fn (string $path): bool => $path === $root || str_starts_with($path, $root.'/'),
+                ));
+
+                // One `tar -C dirname` covers every path, so they must share a directory.
+                if ($paths === [] || count(array_unique(array_map('dirname', $paths))) > 1) {
+                    $paths = [$mount['mountPath']];
+                }
+
+                $targets[] = [
+                    'name' => $pvc,
+                    'namespace' => $app->namespace(),
+                    'deployment' => $workload,
+                    'container' => $mount['container'],
+                    'paths' => $paths,
+                    'kind' => $mount['kind'],
+                ];
+            }
+        }
+
+        return $targets;
+    }
+
+    /**
+     * The Secrets of installed app packages that hold values generated at install time.
+     *
+     * A package's `secrets:` are random values made once (n8n's encryption key, signing keys).
+     * Data written with them can't be read with new ones, so they are backed up with the data.
+     *
+     * @return list<array{name: string, namespace: string}>
+     */
+    protected function backupSecretTargets(string $kubectl): array
+    {
+        $targets = [];
+
+        foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
+            $spec = $app->appSpec();
+            if ($spec === null || $spec->secrets === []) {
+                continue;
+            }
+
+            $targets[] = [
+                'name' => $spec->tokenName('credentials', $app->instance()),
+                'namespace' => $app->namespace(),
+            ];
+        }
+
+        return $targets;
+    }
+
+    /** @return list<InstalledApp> */
+    protected function installedDataAppsForBackup(string $kubectl): array
+    {
+        return app(InstalledDataApps::class)->all($kubectl);
+    }
+
+    /**
+     * Where a workload mounts a claim: the container, the mount path, and whether the workload
+     * is a Deployment or a StatefulSet (claim templates included).
+     *
+     * @return array{container: string, mountPath: string, kind: string}|null
+     */
+    protected function findClaimMount(string $kubectl, string $namespace, string $workload, string $pvc): ?array
+    {
+        $spec = $this->fetchWorkloadSpec($kubectl, $namespace, $workload);
+        if ($spec === null) {
+            return null;
+        }
+
+        $kind = ($spec['kind'] ?? '') === 'StatefulSet' ? 'statefulset' : 'deploy';
+        $claims = $this->extractWorkloadClaims($spec, $workload);
+        $volumeName = null;
+        foreach ($claims as $name => $claim) {
+            if ($claim === $pvc || $name === $pvc) {
+                $volumeName = $name;
+                break;
+            }
+        }
+
+        if ($volumeName === null) {
+            return null;
+        }
+
+        $pod = is_array($spec['spec']['template']['spec'] ?? null) ? $spec['spec']['template']['spec'] : [];
+        foreach ($pod['containers'] ?? [] as $container) {
+            foreach ($container['volumeMounts'] ?? [] as $mount) {
+                if (($mount['name'] ?? null) === $volumeName && (string) ($mount['mountPath'] ?? '') !== '') {
+                    return ['container' => (string) $container['name'], 'mountPath' => (string) $mount['mountPath'], 'kind' => $kind];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a workload is scaled to zero (paused). A paused app has no pod to archive from, so
+     * a run skips it and says so rather than failing the whole backup.
+     */
+    protected function workloadPaused(string $kubectl, string $namespace, string $workload, string $kind = 'deploy'): bool
+    {
+        $replicas = trim(Process::timeout(60)->run(
+            "{$kubectl} get {$kind} {$workload} -n {$namespace} -o jsonpath=".escapeshellarg('{.spec.replicas}'),
+        )->output());
+
+        return $replicas === '0';
     }
 
     /** Every namespace this CLI manages, the live scope backupVolumeTargets() enumerates Deployments within.

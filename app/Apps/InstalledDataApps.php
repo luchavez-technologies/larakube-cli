@@ -57,6 +57,29 @@ final class InstalledDataApps
     }
 
     /**
+     * Every installed data app whose spec ConfigMap can be read, guest spaces included.
+     *
+     * @return list<InstalledApp>
+     */
+    public function all(string $kubectl): array
+    {
+        $apps = [];
+        foreach (ToolRegistry::on($kubectl)->rows() as $row) {
+            $slug = (string) ($row['tool'] ?? '');
+            if ($slug === '' || ClusterTool::tryFrom($slug) !== null || (string) ($row['spec_configmap'] ?? '') === '') {
+                continue;
+            }
+
+            $app = $this->load($kubectl, $slug, $row);
+            if ($app !== null) {
+                $apps[] = $app;
+            }
+        }
+
+        return $apps;
+    }
+
+    /**
      * Every installed data app whose package declares $capability under `wiring:` (smtp, oidc, vpn).
      *
      * @return list<InstalledApp>

@@ -5,6 +5,7 @@ namespace App\Apps;
 use App\Apps\Commons\CommonsClaims;
 use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
+use App\Services\BackupSchedule;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
@@ -14,6 +15,7 @@ use LaraKube\AppSchema\AppSchema;
 use LaraKube\AppSchema\AppSpec;
 use LaraKube\AppSchema\Vocabulary;
 use RuntimeException;
+use Throwable;
 
 /**
  * Orchestrates declarative data-app installation, zero-drift live updates,
@@ -230,6 +232,8 @@ final class AppLifecycleManager
             $this->plexCommons->finalize($kubectl, $plexState['spec'], $plexState['enabled'], $progress);
         }
 
+        $this->refreshBackupSchedule($kubectl);
+
         return [
             'namespace' => $namespace,
             'instance' => $instance,
@@ -317,6 +321,7 @@ final class AppLifecycleManager
         }
 
         ToolRegistry::on($kubectl)->unregisterSlug($slug, $instance);
+        $this->refreshBackupSchedule($kubectl);
 
         return [
             'deleted' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $toDelete),
@@ -568,6 +573,19 @@ final class AppLifecycleManager
     {
         $kubectl->delete(new ResourceRef('Secret', $spec->tokenName($capability, $instance), $namespace));
         $this->restartComponents($kubectl, $spec, $instance, $namespace);
+    }
+
+    /**
+     * Keep the nightly backup's list of what to back up in step with what is installed. Never
+     * fails the install or removal: a stale list is reported by the next backup run.
+     */
+    private function refreshBackupSchedule(Kubectl $kubectl): void
+    {
+        try {
+            app(BackupSchedule::class)->refreshIfScheduled($kubectl->prefix());
+        } catch (Throwable) {
+            // The install itself succeeded; the backup names anything it can't reach.
+        }
     }
 
     /**

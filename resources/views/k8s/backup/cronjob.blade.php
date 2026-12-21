@@ -6,7 +6,9 @@
 
     // Rendered from InteractsWithBackup::backupVolumeTargets() so the schedule
     // and `backup:run` can never disagree about what is worth keeping.
+    $secrets = $secrets ?? [];
     $namespaces = collect($volumes)->pluck('namespace')->push('larakube-plex')->unique()->sort()->values();
+    $secretNamespaces = collect($secrets)->pluck('namespace')->unique()->sort()->values();
 
     $pruneAfterDays = $pruneAfterDays ?? 0;
 @endphp
@@ -26,6 +28,8 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
+  labels:
+    larakube.app/backup-access: "true"
   name: larakube-backup
 rules:
   - apiGroups: [""]
@@ -35,13 +39,15 @@ rules:
     resources: ["pods/exec"]
     verbs: ["create"]
   - apiGroups: ["apps"]
-    resources: ["deployments"]
+    resources: ["deployments", "statefulsets"]
     verbs: ["get", "list"]
 @foreach($namespaces as $ns)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
+  labels:
+    larakube.app/backup-access: "true"
   name: larakube-backup
   namespace: {{ $ns }}
 roleRef:
@@ -53,6 +59,40 @@ subjects:
     name: larakube-backup
     namespace: larakube-shared
 @endforeach
+@if($secrets !== [])
+---
+# Read access to exactly the app Secrets that hold install-time keys (n8n's
+# encryption key and the like), by name, in the namespaces that hold them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-secrets
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{!! collect($secrets)->pluck('name')->unique()->sort()->map(fn ($n) => '"'.$n.'"')->implode(', ') !!}]
+    verbs: ["get"]
+@foreach($secretNamespaces as $ns)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-secrets
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: larakube-backup-secrets
+subjects:
+  - kind: ServiceAccount
+    name: larakube-backup
+    namespace: larakube-shared
+@endforeach
+@endif
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -61,6 +101,10 @@ metadata:
   namespace: larakube-shared
   labels:
     app: larakube-backup
+  annotations:
+    # Read back when an app install refreshes this CronJob, so the refresh
+    # keeps the operator's choice.
+    larakube.app/prune-after-days: "{{ $pruneAfterDays }}"
 spec:
   schedule: "{{ $schedule }}"
   # Without this, Kubernetes interprets the schedule in the
@@ -79,7 +123,7 @@ spec:
       template:
         metadata:
           annotations:
-            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).$pruneAfterDays), 0, 16) }}"
+            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).json_encode($secrets).$pruneAfterDays), 0, 16) }}"
         spec:
           restartPolicy: OnFailure
           serviceAccountName: larakube-backup
@@ -144,9 +188,15 @@ spec:
                   # the Job still fails so the alarm is real.
                   echo "› volumes"
                   : > MISSING
+                  : > PAUSED
 @foreach($volumes as $v)
                   echo "  {{ $v['name'] }}"
-                  if kubectl exec deploy/{{ $v['deployment'] }} -n {{ $v['namespace'] }} -c {{ $v['container'] }} -- \
+                  # A paused app has no pod to archive from; its data is in the
+                  # backups taken before it was paused. Named, not failed.
+                  if [ "$(kubectl get {{ $v['kind'] ?? 'deploy' }} {{ $v['deployment'] }} -n {{ $v['namespace'] }} -o jsonpath='{.spec.replicas}' 2>/dev/null || true)" = "0" ]; then
+                    echo "    paused, skipped"
+                    echo "{{ $v['name'] }}" >> PAUSED
+                  elif kubectl exec {{ $v['kind'] ?? 'deploy' }}/{{ $v['deployment'] }} -n {{ $v['namespace'] }} -c {{ $v['container'] }} -- \
                        tar czf - -C {{ dirname($v['paths'][0]) }} {{ implode(' ', array_map('basename', $v['paths'])) }} > "vol-{{ $v['name'] }}.tar.gz" 2> "err-{{ $v['name'] }}"; then
                     [ "$(stat -c%s "vol-{{ $v['name'] }}.tar.gz")" -ge 50 ] && ARCHIVED=yes || ARCHIVED=no
                   else
@@ -160,13 +210,26 @@ spec:
                   rm -f "err-{{ $v['name'] }}"
 @endforeach
 
+                  echo "› keys"
+@foreach($secrets as $sec)
+                  echo "  {{ $sec['name'] }}"
+                  if kubectl get secret {{ $sec['name'] }} -n {{ $sec['namespace'] }} -o json > "sec-{{ $sec['name'] }}.json" 2>/dev/null \
+                       && [ "$(stat -c%s "sec-{{ $sec['name'] }}.json")" -ge 20 ]; then
+                    chmod 600 "sec-{{ $sec['name'] }}.json"
+                  else
+                    echo "    ✗ {{ $sec['name'] }}: could not read" >&2
+                    rm -f "sec-{{ $sec['name'] }}.json"
+                    echo "{{ $sec['name'] }}" >> MISSING
+                  fi
+@endforeach
+
                   if [ -s MISSING ]; then
                     echo "⚠ incomplete — could not archive: $(tr '\n' ' ' < MISSING)" >&2
                   else
                     rm -f MISSING
                   fi
 
-                  ls -lh db-*.sql.gz vol-*.tar.gz
+                  ls -lh db-*.sql.gz vol-*.tar.gz sec-*.json 2>/dev/null || true
               volumeMounts:
                 - name: work
                   mountPath: /work
@@ -193,7 +256,7 @@ spec:
                 - |
                   set -eu
                   cd /work
-                  for f in db-*.sql.gz vol-*.tar.gz; do
+                  for f in db-*.sql.gz vol-*.tar.gz sec-*.json; do
                     [ -e "$f" ] || continue
                     openssl enc -aes-256-cbc -pbkdf2 -salt -pass "env:PASSPHRASE" \
                       -in "$f" -out "$f.enc"
@@ -229,6 +292,7 @@ spec:
                     case "$base" in
                       db-*)  KIND=database; NAME="${base#db-}";  NAME="${NAME%.sql.gz}" ;;
                       vol-*) KIND=volume;   NAME="${base#vol-}"; NAME="${NAME%.tar.gz}" ;;
+                      sec-*) KIND=secret;   NAME="${base#sec-}"; NAME="${NAME%.json}" ;;
                       *) continue ;;
                     esac
                     aws --endpoint-url "$ENDPOINT" --no-progress s3 cp "$f" "s3://$BUCKET/$PREFIX/$f"
@@ -249,8 +313,16 @@ spec:
                   # the commit marker. Without it this prefix is invisible to
                   # backup:list and refused by backup:restore, which is exactly
                   # what a half-uploaded backup should be.
-                  printf '{"version":1,"taken_at":"%s","engine":"%s","items":[%s],"missing":[%s]}' \
-                    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "{{ $dbDriver }}" "${ITEMS%,}" "${MISSED%,}" > manifest.json
+                  # Paused apps: skipped on purpose, named so a restore knows.
+                  PAUSE=""
+                  if [ -f PAUSED ]; then
+                    while IFS= read -r p; do
+                      [ -n "$p" ] && PAUSE="$PAUSE\"$p\","
+                    done < PAUSED
+                  fi
+
+                  printf '{"version":1,"taken_at":"%s","engine":"%s","items":[%s],"missing":[%s],"paused":[%s]}' \
+                    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "{{ $dbDriver }}" "${ITEMS%,}" "${MISSED%,}" "${PAUSE%,}" > manifest.json
                   aws --endpoint-url "$ENDPOINT" --no-progress s3 cp manifest.json "s3://$BUCKET/$PREFIX/manifest.json"
                   echo "stored s3://$BUCKET/$PREFIX/ ($(echo "$ITEMS" | tr -cd ',' | wc -c) objects)"
 
