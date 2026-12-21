@@ -3,6 +3,7 @@
 namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
+use App\Apps\AppNamespace;
 use App\Apps\AppSpecStore;
 use App\Apps\AppVersionLabel;
 use App\Apps\InputsParser;
@@ -79,9 +80,17 @@ class AppUpdateCommand extends Command
         $cluster = Kubectl::forContext($contextName);
         $registry = ToolRegistry::on($cluster);
         $entries = $registry->entriesBySlug($spec->slug);
+        $fromOwnRecord = false;
 
         if ($entries === []) {
-            return $this->failOut($json, "App '{$spec->slug}' is not registered on this cluster.");
+            // A deploy-only credential (cluster:grant --deployer) can't read the shared registry,
+            // by design. The install's own record in its namespace says everything an update needs.
+            $own = $this->installRecordInOwnNamespace($cluster, $specStore, $spec, trim((string) ($this->option('domain') ?? '')));
+            if ($own === null) {
+                return $this->failOut($json, "App '{$spec->slug}' is not registered on this cluster.");
+            }
+            $entries = [$own];
+            $fromOwnRecord = true;
         }
 
         $domainFilter = trim((string) ($this->option('domain') ?? ''));
@@ -191,6 +200,7 @@ class AppUpdateCommand extends Command
                 context: $renderContext,
                 requireDigests: ! (bool) $this->option('allow-undigested'),
                 progress: $json ? null : fn (string $step) => $this->line("  {$step}"),
+                register: ! $fromOwnRecord,
             );
         } catch (InvalidArgumentException|RuntimeException $e) {
             return $this->failOut($json, $e->getMessage());
@@ -206,6 +216,35 @@ class AppUpdateCommand extends Command
         $this->laraKubeInfo("Updated {$spec->name} to ".AppVersionLabel::for($spec)." ({$targetLabel}).");
 
         return 0;
+    }
+
+    /**
+     * The registry row for an install, rebuilt from its spec ConfigMap in its own namespace.
+     * Only with --domain=<host>: the host names the instance, and the instance names the record.
+     *
+     * @return array<string, string>|null
+     */
+    private function installRecordInOwnNamespace(Kubectl $cluster, AppSpecStore $specStore, AppSpec $spec, string $domain): ?array
+    {
+        if ($domain === '' || ! str_contains($domain, '.')) {
+            return null;
+        }
+
+        $host = Vocabulary::normalizeHost($domain);
+        $instance = AppSpec::instanceSlugFromHost($host);
+        $namespace = AppNamespace::for($spec);
+        $configMap = $specStore->configMapName($spec, $instance);
+
+        if ($specStore->load($cluster, $namespace, $configMap) === null) {
+            return null;
+        }
+
+        return [
+            'host' => $host,
+            'instance' => $instance,
+            'namespace' => $namespace,
+            'spec_configmap' => $configMap,
+        ];
     }
 
     private function failOut(bool $json, string $message): int

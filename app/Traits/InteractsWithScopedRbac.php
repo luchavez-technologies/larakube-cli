@@ -112,6 +112,89 @@ roleRef:
 YAML;
     }
 
+    /** The ServiceAccount (and Role, binding, token) name of an install's deploy-only credential. Pure. */
+    public function appDeployerName(string $name): string
+    {
+        $slug = trim((string) preg_replace('/[^a-z0-9-]+/', '-', strtolower($name)), '-');
+
+        return $slug === '' ? '' : rtrim(substr('larakube-deployer-'.$slug, 0, 63), '-');
+    }
+
+    /**
+     * Deploy-only access to one installed app, for its own CI (`cluster:grant --deployer`).
+     *
+     * Exactly what `app:update --path` needs, measured on a real cluster, and nothing else: no
+     * `pods/exec`, no ServiceAccounts or RBAC, no deleting Secrets or volumes, and nothing outside
+     * this namespace. Everything lives in the install's namespace, so deleting the app removes it.
+     * Pure.
+     */
+    public function appDeployerManifest(string $namespace, string $sa): string
+    {
+        $labels = "    app.kubernetes.io/managed-by: larakube\n"
+            .'    '.\App\Support\Labels::APP_DEPLOYER.": {$sa}";
+
+        return <<<YAML
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {$sa}
+  namespace: {$namespace}
+  labels:
+{$labels}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {$sa}
+  namespace: {$namespace}
+  labels:
+{$labels}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/status", "statefulsets/status", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["traefik.io"]
+    resources: ["middlewares"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {$sa}
+  namespace: {$namespace}
+  labels:
+{$labels}
+subjects:
+  - kind: ServiceAccount
+    name: {$sa}
+    namespace: {$namespace}
+roleRef:
+  kind: Role
+  name: {$sa}
+  apiGroup: rbac.authorization.k8s.io
+---
+{$this->tokenSecretManifest($namespace, $sa)}
+YAML;
+    }
+
     /**
      * Short-lived token for the local dogfooded apply — used immediately, then
      * discarded. Optional duration (seconds); default is the cluster default (1h).

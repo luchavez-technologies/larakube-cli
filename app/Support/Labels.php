@@ -64,6 +64,9 @@ final class Labels
 
     public const string PERSON = self::PREFIX.'/person';
 
+    // An install's deploy-only credential (cluster:grant --deployer).
+    public const string APP_DEPLOYER = self::PREFIX.'/app-deployer';
+
     // ExternalDNS zone groups.
     public const string DNS_ZONE = self::PREFIX.'/dns-zone';
 

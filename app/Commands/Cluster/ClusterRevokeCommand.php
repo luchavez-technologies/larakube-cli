@@ -5,6 +5,7 @@ namespace App\Commands\Cluster;
 use App\Services\Kubectl;
 use App\Traits\InteractsWithGlobalConfig;
 use App\Traits\InteractsWithProjectConfig;
+use App\Traits\InteractsWithScopedRbac;
 use App\Traits\InteractsWithTeammateRbac;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesEnvironmentContext;
@@ -16,11 +17,12 @@ use LaravelZero\Framework\Commands\Command;
 
 class ClusterRevokeCommand extends Command
 {
-    use InteractsWithGlobalConfig, InteractsWithProjectConfig, InteractsWithTeammateRbac, LaraKubeOutput, ResolvesEnvironmentContext;
+    use InteractsWithGlobalConfig, InteractsWithProjectConfig, InteractsWithScopedRbac, InteractsWithTeammateRbac, LaraKubeOutput, ResolvesEnvironmentContext;
 
     protected $signature = 'cluster:revoke
         {environment? : An environment (in-project) or namespace — a deploy credential, or one app to drop a teammate from}
-        {--name= : Revoke a TEAMMATE (omit the environment to off-board them entirely)}
+        {--name= : Revoke a TEAMMATE (omit the environment to off-board them entirely), or with --deployer the install whose deploy credential to revoke}
+        {--deployer : Revoke the deploy-only credential of an install (from cluster:grant --deployer) in the namespace given}
         {--cluster : Teammate only: revoke just their cluster-wide grant, keep any per-namespace access}
         {--context= : Standalone: target a kube-context directly (when not in a project)}
         {--with-secret : Also delete the GitHub <ENV>_KUBECONFIG secret (deploy revoke only; best-effort)}
@@ -35,6 +37,10 @@ class ClusterRevokeCommand extends Command
         $this->renderHeader();
 
         $arg = (string) ($this->argument('environment') ?? '');
+
+        if ($this->option('deployer')) {
+            return $this->revokeAppDeployer((string) ($this->option('name') ?? ''), $arg);
+        }
 
         // Teammate path (--name) vs deploy-credential path (the default).
         if ($this->option('name')) {
@@ -151,6 +157,42 @@ class ClusterRevokeCommand extends Command
         Process::run("{$kubectl} -n {$accessNs} delete serviceaccount ".escapeshellarg($sa).' secret '.escapeshellarg($sa.'-token').' --ignore-not-found');
 
         $this->laraKubeInfo("✅ Off-boarded '{$name}'.");
+
+        return 0;
+    }
+
+    /**
+     * Revoke an install's deploy-only credential: its ServiceAccount, Role, RoleBinding and
+     * token, all in the install's namespace. Idempotent. CI holding the kubeconfig stops working.
+     */
+    protected function revokeAppDeployer(string $name, string $arg): int
+    {
+        $sa = $this->appDeployerName($name);
+        if ($sa === '' || $arg === '') {
+            $this->laraKubeError('Pass the install\'s namespace and --name= (the name it was granted with).');
+
+            return 1;
+        }
+
+        [$namespace, $context] = $this->resolveClusterTarget($arg, $this->option('context'));
+        if ($namespace === null || $context === null) {
+            return 1;
+        }
+        $kubectl = Kubectl::forContext($context)->prefix();
+
+        $this->laraKubeWarn("This removes the deploy credential '{$sa}' from '{$namespace}' on '{$context}'. CI using it can no longer deploy.");
+        if (! $this->option('force') && ! confirm("Revoke the deploy credential '{$sa}'?", false)) {
+            $this->laraKubeInfo('Cancelled.');
+
+            return 0;
+        }
+
+        $ns = escapeshellarg($namespace);
+        foreach (["rolebinding/{$sa}", "role/{$sa}", "secret/{$sa}-token", "serviceaccount/{$sa}"] as $resource) {
+            Process::run("{$kubectl} -n {$ns} delete ".escapeshellarg($resource).' --ignore-not-found');
+        }
+
+        $this->laraKubeInfo("✅ Revoked the deploy credential '{$sa}' in '{$namespace}'.");
 
         return 0;
     }

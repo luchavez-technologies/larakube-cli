@@ -62,3 +62,21 @@ test('--cluster revokes only the cluster-wide grant, leaving per-namespace RoleB
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'delete rolebinding')
         || str_contains($process->command, 'delete serviceaccount'));
 });
+
+test('--deployer removes the install\'s deploy credential and nothing else', function (): void {
+    Process::fake(['*' => Process::result(output: '')]);
+
+    $this->artisan('cluster:revoke', [
+        'environment' => 'larakube-widget',
+        '--deployer' => true,
+        '--name' => 'widget.example.com',
+        '--context' => 'kiri',
+        '--force' => true,
+    ])->assertExitCode(0);
+
+    foreach (['rolebinding', 'role', 'secret', 'serviceaccount'] as $kind) {
+        $name = $kind === 'secret' ? 'larakube-deployer-widget-example-com-token' : 'larakube-deployer-widget-example-com';
+        Process::assertRan(fn ($job) => str_contains($job->command, "-n 'larakube-widget' delete '{$kind}/{$name}'"));
+    }
+    Process::assertNotRan(fn ($job) => str_contains($job->command, 'clusterrolebinding') || str_contains($job->command, 'larakube-access'));
+});

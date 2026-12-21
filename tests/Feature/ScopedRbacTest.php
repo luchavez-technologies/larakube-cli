@@ -197,3 +197,53 @@ test('kubectlSupportsTokens parses the client minor version from JSON or plain o
     ]);
     expect(scopedRbac()->kubectlSupportsTokens())->toBeTrue(); // can't determine → don't block
 });
+
+test('the deploy-only role can update an app but never exec, touch RBAC or reach outside', function (): void {
+    $rbac = new class
+    {
+        use InteractsWithScopedRbac;
+    };
+
+    $docs = array_map(
+        fn (string $d) => Symfony\Component\Yaml\Yaml::parse($d),
+        array_values(array_filter(array_map('trim', preg_split('/^---$/m', $rbac->appDeployerManifest('larakube-widget', 'larakube-deployer-widget'))))),
+    );
+    $kinds = array_column($docs, 'kind');
+    $role = collect($docs)->firstWhere('kind', 'Role');
+    $resources = collect($role['rules'])->flatMap(fn (array $r) => $r['resources'])->all();
+    $secretRule = collect($role['rules'])->first(fn (array $r) => in_array('secrets', $r['resources'], true));
+
+    $all = ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'];
+    $read = ['get', 'list', 'watch'];
+    expect($role['rules'])->toBe([
+        ['apiGroups' => ['apps'], 'resources' => ['deployments', 'statefulsets'], 'verbs' => $all],
+        ['apiGroups' => ['apps'], 'resources' => ['deployments/status', 'statefulsets/status', 'replicasets'], 'verbs' => $read],
+        ['apiGroups' => [''], 'resources' => ['services', 'configmaps'], 'verbs' => $all],
+        ['apiGroups' => [''], 'resources' => ['secrets', 'persistentvolumeclaims'], 'verbs' => ['get', 'list', 'watch', 'create', 'update', 'patch']],
+        ['apiGroups' => [''], 'resources' => ['pods', 'pods/log', 'events'], 'verbs' => $read],
+        ['apiGroups' => ['batch'], 'resources' => ['jobs'], 'verbs' => $all],
+        ['apiGroups' => ['networking.k8s.io'], 'resources' => ['ingresses'], 'verbs' => $all],
+        ['apiGroups' => ['traefik.io'], 'resources' => ['middlewares'], 'verbs' => $all],
+    ])
+        ->and($kinds)->toBe(['ServiceAccount', 'Role', 'RoleBinding', 'Secret'])
+        ->and(collect($docs)->pluck('metadata.namespace')->unique()->all())->toBe(['larakube-widget'])
+        ->and($resources)->not->toContain('pods/exec')
+        ->and($resources)->not->toContain('serviceaccounts')
+        ->and($resources)->not->toContain('roles')
+        ->and($resources)->not->toContain('rolebindings')
+        ->and($secretRule['verbs'])->not->toContain('delete')
+        ->and(collect($docs)->firstWhere('kind', 'RoleBinding')['roleRef'])->toBe([
+            'kind' => 'Role', 'name' => 'larakube-deployer-widget', 'apiGroup' => 'rbac.authorization.k8s.io',
+        ]);
+});
+
+test('a deploy credential name is safe for Kubernetes and never empty by accident', function (): void {
+    $rbac = new class
+    {
+        use InteractsWithScopedRbac;
+    };
+
+    expect($rbac->appDeployerName('Widget.Example.com'))->toBe('larakube-deployer-widget-example-com')
+        ->and($rbac->appDeployerName('!!!'))->toBeEmpty()
+        ->and(strlen($rbac->appDeployerName(str_repeat('a', 100))))->toBeLessThanOrEqual(63);
+});
