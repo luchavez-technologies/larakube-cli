@@ -5,8 +5,6 @@ use App\Http\Integrations\Netbird\Requests\CreateIdentityProviderRequest;
 use App\Http\Integrations\Netbird\Requests\ListAccountsRequest;
 use App\Http\Integrations\Netbird\Requests\ListIdentityProvidersRequest;
 use App\Http\Integrations\Netbird\Requests\UpdateIdentityProviderRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use App\Http\Integrations\Zitadel\Requests\CreateActionRequest;
 use App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest;
 use App\Http\Integrations\Zitadel\Requests\CreateProjectRequest;
@@ -24,6 +22,8 @@ use App\Http\Integrations\Zitadel\Requests\UpdateActionRequest;
 use App\Http\Integrations\Zitadel\Requests\UpdateProjectRequest;
 use App\Traits\InteractsWithZitadelApi;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -162,8 +162,8 @@ test('sso:wire resolves a cloud tool host from the cluster registry when .laraku
             SearchProjectsRequest::class => MockResponse::make(['result' => []]),
             CreateProjectRequest::class => MockResponse::make(['id' => 'proj-1']),
             CreateOidcAppRequest::class => MockResponse::make(['appId' => 'app-1', 'clientId' => 'cid-1', 'clientSecret' => 'csecret-1']),
-            DynamicNoBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
-            DynamicRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
+            RawRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+            RawBodyRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
             GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'openbao', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
             SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),
             CreateProjectRoleRequest::class => MockResponse::make([]),
@@ -436,8 +436,8 @@ test('sso:wire writes three bound_claims-gated roles to OpenBao, not one uncondi
         // Unmocked it reaches a REAL localhost port, which under --parallel
         // intermittently picked up an unrelated service and failed only sometimes
         // — ADR 0019's exact warning, on the Saloon side.
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
-        DynamicRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
+        RawRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+        RawBodyRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
         GetProjectRequest::class => MockResponse::make(['project' => ['id' => 'proj-1', 'name' => 'LaraKube RBAC', 'projectRoleAssertion' => true, 'projectRoleCheck' => true]]),
         UpdateProjectRequest::class => MockResponse::make(['details' => []]),
         SearchProjectRolesRequest::class => MockResponse::make(['result' => []]),

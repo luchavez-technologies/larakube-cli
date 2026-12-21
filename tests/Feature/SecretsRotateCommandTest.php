@@ -74,7 +74,7 @@ test('secrets:rotate rotates an OpenBao-wired tool immediately', function (): vo
     $this->artisan('secrets:rotate local --tool=zitadel --force')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel'));
+    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/database/rotate-role/zitadel'));
 });
 
 test('secrets:rotate --tool=X with no --domain never resolves the instance against an unrelated SECRETS registry entry', function (): void {
@@ -103,7 +103,7 @@ test('secrets:rotate --tool=X with no --domain never resolves the instance again
     $this->artisan('secrets:rotate local --tool=zitadel --force')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel')
+    Saloon::assertSent(fn ($request) => str_contains($request->resolveEndpoint(), '/database/static-roles/zitadel')
         && ! str_contains($request->resolveEndpoint(), 'secrets-own-instance'));
 });
 

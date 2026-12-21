@@ -1,8 +1,6 @@
 <?php
 
 use App\Enums\DatabaseDriver;
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use App\Services\Databases\DatabaseLogin;
 use App\Services\Databases\DatabaseLogins;
 use App\Services\Databases\LoginDelivery;
@@ -10,6 +8,8 @@ use App\Services\Databases\LoginOwner;
 use App\Services\PlexService;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -114,7 +114,7 @@ test('a login that cannot reach OpenBao says to wait, not to set the login up ag
         '*port-forward*' => '',
         '*' => '',
     ]);
-    Saloon::fake([DynamicNoBodyRequest::class => MockResponse::make([], 502)]);
+    Saloon::fake([RawRequest::class => MockResponse::make([], 502)]);
 
     $result = (new DatabaseLogins(new PlexService, localCluster: true))->ensure(databaseLoginsGoApp());
 
@@ -134,8 +134,8 @@ test('an OpenBao-owned login stops when OpenBao is sealed, and never writes a pa
         '*' => '',
     ]);
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake(['*/v1/sys/seal-status' => ['sealed' => true]]),
-        DynamicRequest::class => MockResponse::make([], 500),
+        RawRequest::class => openBaoFake(['*/v1/sys/seal-status' => ['sealed' => true]]),
+        RawBodyRequest::class => MockResponse::make([], 500),
     ]);
 
     $result = (new DatabaseLogins(new PlexService, localCluster: true))->ensure(databaseLoginsGoApp());
@@ -168,22 +168,22 @@ test('with OpenBao, a new login is handed to a static role and delivered through
         '*' => '',
     ]);
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*/v1/sys/seal-status' => ['sealed' => false],
             '*/v1/sys/mounts' => ['data' => ['database/' => ['type' => 'database']]],
             '*/v1/database/config/plex-postgres' => ['data' => ['plugin_name' => 'postgresql-database-plugin']],
             '*/v1/sys/auth' => ['data' => ['kubernetes/' => ['type' => 'kubernetes']]],
             '*/v1/database/static-roles/*' => MockResponse::make([], 404),
         ]),
-        DynamicRequest::class => MockResponse::make([], 204),
+        RawBodyRequest::class => MockResponse::make([], 204),
     ]);
 
     $result = (new DatabaseLogins(new PlexService, localCluster: true))->ensure(databaseLoginsGoApp());
 
     expect($result->reason)->toBeNull()->and($result->ok)->toBeTrue()->and($result->owner)->toBe(LoginOwner::OPENBAO);
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && $request->resolveEndpoint() === '/v1/database/static-roles/tenant-go_high_local'
+    Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
+        && $request->resolveEndpoint() === '/database/static-roles/tenant-go_high_local'
         && $request->body()->get('username') === 'go_high_local'
         && $request->body()->get('rotation_period') === DatabaseLogins::LOCAL_ROTATION);
     Process::assertRan(fn (PendingProcess $p) => str_contains((string) $p->command, 'apply')

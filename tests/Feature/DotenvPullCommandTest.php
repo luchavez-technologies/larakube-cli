@@ -2,9 +2,9 @@
 
 use App\Data\ConfigData;
 use App\Enums\DatabaseDriver;
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
 use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Laravel\Facades\Saloon;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -77,7 +77,7 @@ test('dotenv:pull reads OpenBao, scoped by app, when it is present', function ()
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*/v1/secret/metadata/production/pull-test*' => ['data' => ['keys' => ['APP_KEY']]],
         ], default: ['data' => ['data' => ['value' => 'base64:from-openbao']]]),
     ]);

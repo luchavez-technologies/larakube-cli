@@ -1,7 +1,7 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -38,7 +38,7 @@ test('secrets:seal seals OpenBao with --force, no prompt', function (): void {
 
     $sealCalled = false;
     Saloon::fake([
-        DynamicNoBodyRequest::class => function ($pendingRequest) use (&$sealCalled) {
+        RawRequest::class => function ($pendingRequest) use (&$sealCalled) {
             $request = $pendingRequest->getRequest();
 
             if ($request->getMethod()->value === 'PUT' && str_contains($request->resolveEndpoint(), '/sys/seal')) {

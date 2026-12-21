@@ -1,8 +1,8 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -62,7 +62,7 @@ test('plex:show surfaces an OpenBao-wired tenant\'s rotation schedule, never the
     ]));
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*/database/static-roles/tenant-demo_production' => ['data' => ['db_name' => 'plex-postgres']],
             '*/database/static-creds/tenant-demo_production' => ['data' => [
                 'password' => 'super-secret-should-never-print',
@@ -93,7 +93,7 @@ test('plex:show marks a tenant with no OpenBao static role as manual (.env)', fu
     ]));
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*/database/static-roles/tenant-demo_production' => MockResponse::make(['errors' => ['no role found']], 404),
         ]),
     ]);
@@ -132,7 +132,7 @@ test('plex:show explains a missing DB password instead of leaving a silent gap, 
         ]));
 
         Saloon::fake([
-            DynamicNoBodyRequest::class => openBaoFake([
+            RawRequest::class => openBaoFake([
                 '*/database/static-roles/tenant-demo_local' => ['data' => ['db_name' => 'plex-postgres']],
                 '*/database/static-creds/tenant-demo_local' => ['data' => [
                     'password' => 'live-password-should-never-print',

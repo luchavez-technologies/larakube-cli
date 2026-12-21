@@ -2,10 +2,10 @@
 
 use App\Commands\Secrets\SecretsWireCommand;
 use App\Exceptions\MissingFlagException;
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -112,13 +112,13 @@ test('secrets:wire --tool=zitadel registers a static role, wires the ExternalSec
         ->assertExitCode(0)
         ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel_sso_kube')
+    Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
+        && str_contains($request->resolveEndpoint(), '/database/static-roles/zitadel_sso_kube')
         && ($request->body()->get('username') ?? null) === 'zitadel_sso_kube'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel_sso_kube'));
+    Saloon::assertSent(fn ($request) => $request instanceof RawRequest
+        && str_contains($request->resolveEndpoint(), '/database/rotate-role/zitadel_sso_kube'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
     Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret zitadel-secrets-sso-kube-db'));
@@ -237,7 +237,7 @@ test('secrets:wire rejects Drive (oCIS has no Commons database password to rotat
         ->assertExitCode(1)
         ->expectsOutputToContain("'bulwark' does not have a Commons database password OpenBao can rotate.");
 
-    Saloon::assertNotSent(fn ($request) => str_contains($request->resolveEndpoint(), '/v1/database/static-roles/drive'));
+    Saloon::assertNotSent(fn ($request) => str_contains($request->resolveEndpoint(), '/database/static-roles/drive'));
 });
 
 test('secrets:wire requires --tool or --all when it cannot prompt', function (): void {
@@ -283,13 +283,13 @@ test('secrets:wire --tool=zitadel registers a static role for zitadel and restar
         ->assertExitCode(0)
         ->expectsOutputToContain("Zitadel (Identity Provider & SSO)'s DB password is now rotated by OpenBao every 168h");
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/static-roles/zitadel')
+    Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
+        && str_contains($request->resolveEndpoint(), '/database/static-roles/zitadel')
         && ($request->body()->get('username') ?? null) === 'zitadel'
         && ($request->body()->get('db_name') ?? null) === 'plex-postgres');
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
-        && str_contains($request->resolveEndpoint(), '/v1/database/rotate-role/zitadel'));
+    Saloon::assertSent(fn ($request) => $request instanceof RawRequest
+        && str_contains($request->resolveEndpoint(), '/database/rotate-role/zitadel'));
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'apply -f'));
     Process::assertRan(fn ($process) => str_contains($process->command, 'externalsecret sso-secrets-db'));

@@ -3,12 +3,12 @@
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
 use App\Enums\DatabaseDriver;
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -128,8 +128,8 @@ test('dotenv:push writes each secret key into OpenBao, scoped by app, when OpenB
     ]);
 
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([]),
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => openBaoFake([
             '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => ['APP_KEY']]],
         ], default: ['data' => ['data' => ['value' => 'base64:abc']]]),
     ]);
@@ -138,8 +138,8 @@ test('dotenv:push writes each secret key into OpenBao, scoped by app, when OpenB
         ->assertExitCode(0)
         ->expectsOutputToContain("synced 'laravel-secrets'");
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_contains($request->resolveEndpoint(), '/v1/secret/data/production/push-test/APP_KEY')
+    Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
+        && str_contains($request->resolveEndpoint(), '/secret/data/production/push-test/APP_KEY')
         && $request->body()->get('data')['value'] === 'base64:abc');
 });
 
@@ -167,8 +167,8 @@ test('dotenv:push never sends S3 keys: not the Commons admin key, and not the .e
     ]);
 
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([]),
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => openBaoFake([
             '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => ['APP_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']]],
         ], default: ['data' => ['data' => ['value' => 'x']]]),
     ]);
@@ -177,7 +177,7 @@ test('dotenv:push never sends S3 keys: not the Commons admin key, and not the .e
         ->assertExitCode(0)
         ->doesntExpectOutputToContain('read from the Plex Commons');
 
-    $sentKey = fn (string $key) => fn ($request): bool => $request instanceof DynamicRequest
+    $sentKey = fn (string $key) => fn ($request): bool => $request instanceof RawBodyRequest
         && str_ends_with($request->resolveEndpoint(), "/production/push-test/{$key}");
 
     Saloon::assertNotSent($sentKey('AWS_ACCESS_KEY_ID'));
@@ -345,8 +345,8 @@ test('dotenv:push sends secrets to OpenBao and every other setting to the app Co
         '*' => Process::result(),
     ]);
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([]),
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => openBaoFake([
             '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => ['APP_KEY']]],
         ], default: ['data' => ['data' => ['value' => 'x']]]),
     ]);
@@ -355,9 +355,9 @@ test('dotenv:push sends secrets to OpenBao and every other setting to the app Co
         ->expectsOutputToContain('Wrote 2 setting(s) to ConfigMap')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-        && str_ends_with($request->resolveEndpoint(), '/v1/secret/data/production/push-test/APP_KEY'));
-    Saloon::assertNotSent(fn ($request) => $request instanceof DynamicRequest
+    Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
+        && str_ends_with($request->resolveEndpoint(), '/secret/data/production/push-test/APP_KEY'));
+    Saloon::assertNotSent(fn ($request) => $request instanceof RawBodyRequest
         && str_contains($request->resolveEndpoint(), 'ZITADEL_BASE_URL'));
     Process::assertRan(fn ($process) => str_contains((string) $process->input, '"kind":"ConfigMap"')
         && str_contains((string) $process->input, '"ZITADEL_BASE_URL":"https:\\/\\/sso.example.com"')
@@ -379,7 +379,7 @@ test('dotenv:push retries a key whose OpenBao write failed once, and names any t
     ]);
     $attempts = [];
     Saloon::fake([
-        DynamicRequest::class => function ($pending) use (&$attempts) {
+        RawBodyRequest::class => function ($pending) use (&$attempts) {
             $key = basename($pending->getRequest()->resolveEndpoint());
             $attempts[$key] = ($attempts[$key] ?? 0) + 1;
 
@@ -388,7 +388,7 @@ test('dotenv:push retries a key whose OpenBao write failed once, and names any t
                 ? MockResponse::make(['errors' => ['backend unavailable']], 500)
                 : MockResponse::make([]);
         },
-        DynamicNoBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => MockResponse::make([]),
     ]);
 
     $this->artisan('dotenv:push', ['environment' => 'production'])
@@ -412,8 +412,8 @@ test('dotenv:push moves a setting an earlier push stored in OpenBao out of it, s
         '*' => Process::result(),
     ]);
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([]),
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => openBaoFake([
             '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => ['APP_KEY', 'APP_LOCALE']]],
         ], default: ['data' => ['data' => ['value' => 'x']]]),
     ]);
@@ -422,9 +422,9 @@ test('dotenv:push moves a setting an earlier push stored in OpenBao out of it, s
         ->expectsOutputToContain('Moved 1 setting(s)')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
+    Saloon::assertSent(fn ($request) => $request instanceof RawRequest
         && $request->getMethod()->value === 'DELETE'
-        && str_ends_with($request->resolveEndpoint(), '/v1/secret/metadata/production/push-test/APP_LOCALE'));
+        && str_ends_with($request->resolveEndpoint(), '/secret/metadata/production/push-test/APP_LOCALE'));
     Saloon::assertNotSent(fn ($request) => $request->getMethod()->value === 'DELETE'
         && str_ends_with($request->resolveEndpoint(), '/APP_KEY'));
 });
@@ -446,8 +446,8 @@ test('dotenv:push keeps credential files out of the ConfigMap, by name or by wha
         '*' => Process::result(),
     ]);
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([]),
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => openBaoFake([
             '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => []]],
         ], default: ['data' => ['data' => ['value' => 'x']]]),
     ]);
@@ -457,8 +457,8 @@ test('dotenv:push keeps credential files out of the ConfigMap, by name or by wha
         ->assertExitCode(0);
 
     foreach (['GOOGLE_PLATFORM_CREDENTIALS', 'SIGNER'] as $key) {
-        Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
-            && str_ends_with($request->resolveEndpoint(), "/v1/secret/data/production/push-test/{$key}"));
+        Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
+            && str_ends_with($request->resolveEndpoint(), "/secret/data/production/push-test/{$key}"));
     }
     Process::assertNotRan(fn ($process) => str_contains((string) $process->input, '"kind":"ConfigMap"')
         && (str_contains((string) $process->input, 'GOOGLE_PLATFORM_CREDENTIALS') || str_contains((string) $process->input, 'SIGNER')));
@@ -484,8 +484,8 @@ test('dotenv:push moves a key marked as setting via envKeys out of OpenBao and i
         '*' => Process::result(),
     ]);
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([]),
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => openBaoFake([
             '*/v1/secret/metadata/production/push-test*' => ['data' => ['keys' => ['APP_KEY', 'STRIPE_KEY']]],
         ], default: ['data' => ['data' => ['value' => 'x']]]),
     ]);
@@ -494,11 +494,11 @@ test('dotenv:push moves a key marked as setting via envKeys out of OpenBao and i
         ->expectsOutputToContain('Moved 1 setting(s)')
         ->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicNoBodyRequest
+    Saloon::assertSent(fn ($request) => $request instanceof RawRequest
         && $request->getMethod()->value === 'DELETE'
-        && str_ends_with($request->resolveEndpoint(), '/v1/secret/metadata/production/push-test/STRIPE_KEY'));
-    Saloon::assertNotSent(fn ($request) => $request instanceof DynamicRequest
-        && str_ends_with($request->resolveEndpoint(), '/v1/secret/data/production/push-test/STRIPE_KEY'));
+        && str_ends_with($request->resolveEndpoint(), '/secret/metadata/production/push-test/STRIPE_KEY'));
+    Saloon::assertNotSent(fn ($request) => $request instanceof RawBodyRequest
+        && str_ends_with($request->resolveEndpoint(), '/secret/data/production/push-test/STRIPE_KEY'));
     Process::assertRan(fn ($process) => str_contains((string) $process->input, '"kind":"ConfigMap"')
         && str_contains((string) $process->input, '"STRIPE_KEY":"pk_live_public_publishable"'));
 });
@@ -593,8 +593,8 @@ test('dotenv:push --json reports a push of settings alone to OpenBao clusters', 
         '*' => Process::result(),
     ]);
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([]),
-        DynamicNoBodyRequest::class => openBaoFake([], default: ['data' => ['keys' => []]]),
+        RawBodyRequest::class => MockResponse::make([]),
+        RawRequest::class => openBaoFake([], default: ['data' => ['keys' => []]]),
     ]);
 
     Artisan::call('dotenv:push', ['environment' => 'production', '--json' => true]);
