@@ -188,7 +188,81 @@ Write the "Deploy without LaraKube Cloud" docs page from what actually ran.
 
 ## Progress
 
-- [ ] Phase 0
+- [x] **Phase 0** — completed (no feature code written; ready for owner sign-off on the open choices below).
+
+### Phase 0 findings
+
+#### 1. Where CI gets the listing
+
+- **Verified source (`AppSpecStore::load()`):** The saved spec ConfigMap (`{component}-app-spec-{instance}`, loaded at `cli/app/Apps/AppSpecStore.php:83-120`) stores `spec.yaml`, `meta.json`, and `manifests.json`. Comparing every field `ReleaseListing` (`cli/app/Services/Onboarding/ReleaseListing.php:15-60`) needs against `AppPackage::appYaml()` (`cli/app/Services/Onboarding/AppPackage.php:130-182`) and `EnvExamplePlan` (`cli/app/Services/Onboarding/EnvExamplePlan.php:51-155`):
+  - `slug` ← `$spec->slug` (`AppPackage.php:135`) — exact.
+  - `name` ← `$spec->name` (`AppPackage.php:134`) — exact.
+  - `description` ← `$spec->description` (`AppPackage.php:138`) — exact.
+  - `category` ← `$spec->category` (`AppPackage.php:137`) — exact.
+  - `prefix` ← `$spec->hosts[0]['prefix']` (`AppPackage.php:170`; fallback `$spec->slug`) — exact.
+  - `env` choices:
+    - `setting` ← `$spec->settings[]` (`key`, `label`, `help`; `EnvExamplePlan.php:102-120`) — exact.
+    - `ask` ← `$spec->inputs[]` with `env` (`env`, `label`, `description` → `help`, `required`; `EnvExamplePlan.php:123-138`) — exact.
+    - `generate` ← `$spec->secrets[]` (excluding `app-key`, `AppPackage.php:164`) with `length`; exact uppercase key comes from `manifests/app.yaml` (`manifests.json`, matching `env[].valueFrom.secretKeyRef.key === $secret['name']`, `AppPackage.php:288-290`) or `strtoupper(str_replace('-', '_', $secret['name']))` — exact.
+    - `skip` (recovered with `.env.example` at takeover time): `app.yaml` does not list skipped keys, so a non-secret, non-empty `.env.example` key that the publisher explicitly set to `skip` would otherwise default back to `fixed` (`EnvExamplePlan.php:59-70`). Because `app:takeover` runs inside the repo checkout, comparing `.env.example` (after filtering out `managed` / `packageKeys`) against `$spec->settings`, `$spec->inputs`, `$spec->secrets`, and `$spec->env` recovers explicit `skip` entries cleanly.
+    - `fixed` ← keys in `$spec->env` (minus `AppPackage::defaults()` and `unlistedSuggestions`), plus default for remaining non-secret non-empty `.env.example` keys.
+    - Non-impacting omission: `required: true` on `setting`/`fixed`/`generate` is only a publish-time validation check (`EnvExamplePlan.php:83-89`) and is not emitted into `app.yaml`.
+- **Two packaging gaps found (no Cloud dependency needed, small CLI additions in Phase B/B2):**
+  1. **Digest support:** `AppUpdateCommand` enforces `requireDigests: true` (`cli/app/Commands/App/AppUpdateCommand.php:175, 185`; `AppSchema.php:922-938` requires `images.app.digest` matching `/^sha256:[a-f0-9]{64}$/`). Today `AppPackage::appYaml()` (`AppPackage.php:139-141`) emits only `repository` and `tag`, while LaraKube Cloud injects `digest` later (`cloud/app/Services/Catalog/DataAppReleaseBuilder.php:34, 101`). Adding an optional `digest` field to `ReleaseListing` and writing `images.app.digest` in `AppPackage` lets CI pass `steps.build.outputs.digest` (`publish-image.blade.php:144`).
+  2. **Packaging directly from checkout (`app:package`):** `cloud:app:package` (`cli/app/Commands/Cloud/CloudAppPackageCommand.php:25-56`) expects synthetic `--repo-file=` (`RepoSnapshot`) and `--release-file=` JSON files. Adding a non-cloud `app:package` command (reading `.larakube.json`, `.env.example`, and `.larakube/release.json` directly from the checkout, plus `--repository=`, `--tag=`, `--digest=`, `--output=`) avoids building JSON snapshots in shell across GitHub, Forgejo, and GitLab workflows.
+
+#### 2. Exactly which permissions `app:update --path` needs (measured on `kiri` + code trace)
+
+- **Live test on `kiri`:**
+  1. Generated a realistic `laravel-go` package (`p0-probe` v0.0.1 and v0.0.2) via `cloud:app:package` with `database: postgres`, `cacheDriver: redis`, `objectStorage: seaweedfs`, `settings`, `secrets`, and `env`.
+  2. Installed v0.0.1 onto `kiri` via `larakube app:install local --path=... --domain=p0-probe.dev.test --context=kiri --allow-undigested --no-interaction --json` → created namespace `larakube-p0-probe`, allocated Plex Commons Postgres/Redis/SeaweedFS bindings and saved them in `ConfigMap/p0-probe-app-spec-p0-probe-dev-test` (`meta.json`), and registered the install in `Secret/larakube-tools-registry` (`larakube-shared`).
+  3. Minted an `edit`-scoped kubeconfig via `larakube cluster:grant --edit --namespaces=larakube-p0-probe --name=p0-probe --context=kiri`.
+  4. Ran `app:update local --path=.../v2 --domain=p0-probe.dev.test --context=larakube-larakube-p0-probe --allow-undigested --no-interaction --json` with that kubeconfig → **failed immediately** with `App 'p0-probe' is not registered on this cluster.`
+  5. Probed each Kubernetes API call with the scoped kubeconfig, then cleaned up completely using `app:remove` and `cluster:revoke`.
+- **Forbidden errors & code findings:**
+  1. **Hard blocker — `ToolRegistry` is a `Secret`, not a `ConfigMap` (`cli/app/Services/ToolRegistry.php:24-26, 332, 348, 375`):**
+     - Verbatim `kiri` error: `Error from server (Forbidden): secrets "larakube-tools-registry" is forbidden: User "system:serviceaccount:larakube-access:p0-probe" cannot get resource "secrets" in API group "" in the namespace "larakube-shared"`.
+     - `AppUpdateCommand.php:78-79` reads `Secret/larakube-tools-registry` in `larakube-shared` (fatal if forbidden). `AppLifecycleManager.php:219` writes back to it (return value ignored, but registry `version` goes stale). While `larakube-tools-registry` contains only metadata (no credentials), `larakube-shared` also holds other apps' `*-database-*`/`*-redis-*`/`*-storage-*` Secrets, and the Phase 0 rule forbids **any Secrets outside the app's namespace**.
+     - **Recommended design (decision needed before Phase A):** Allow `app:update --path --domain=<host>` to fall back to loading `{component}-app-spec-{instance}` directly inside the app's own namespace when `ToolRegistry` cannot be read, and skip `ToolRegistry::registerSlug()` when registry access is absent. That keeps the deployer credential **100% confined to the app's own namespace** (zero Secrets outside the namespace, zero ClusterRoles, and a compromised CI cannot alter other apps' registry rows or clear its own `deploys_from: ci` guard). Trade-off: `larakube-tools-registry`'s cached `version` field is not updated by CI (live version lives in `spec_configmap`'s `meta.json.version` and the Deployment image; `tool:list`/`tool:show` can prefer `spec_configmap` when `deploys_from: ci`).
+     - **Alternative:** Grant a namespaced `Role` in `larakube-shared` pinned to `resourceNames: ["larakube-tools-registry"]` (`get`, `patch`, `update`), or migrate `ToolRegistry` from `Secret` to `ConfigMap` first.
+  2. **`HostClaims::assertFree` (`cli/app/Apps/HostClaims.php:32`):**
+     - Verbatim `kiri` error: `Error from server (Forbidden): ingresses.networking.k8s.io is forbidden: ... cannot list resource "ingresses" in API group "networking.k8s.io" at the cluster scope`.
+     - Non-fatal: `HostClaims.php:33-36` ignores `! $result->ok` and continues. No cluster-wide rule needed.
+  3. **`assertTraefikMiddlewaresSupported` (`cli/app/Apps/AppLifecycleManager.php:910`):**
+     - Verbatim `kiri` error: `Error from server (Forbidden): customresourcedefinitions.apiextensions.k8s.io "middlewares.traefik.io" is forbidden: ... cannot get resource "customresourcedefinitions" in API group "apiextensions.k8s.io" at the cluster scope`.
+     - Never triggered for `AppPackage` apps (they emit no `Middleware`, and `AppLifecycleManager.php:904` skips the `vpn-only` `Middleware`). No cluster-wide rule needed.
+  4. **`Namespace` apply (`cli/app/Apps/AppLifecycleManager.php:87`):**
+     - `can-i patch namespaces` is `no`; `apply --dry-run=server` returned `unchanged`, and line 87 ignores the return value. No cluster-wide rule needed.
+  5. **Plex Commons & StorageClasses:**
+     - **Plex Commons:** Confirmed on `kiri` — `meta.json` stores `database`, `db_index`, and `bucket`; `CommonsAllocator::wanted()` (`cli/app/Apps/CommonsAllocator.php:138-140`) skips all already-allocated bindings, so `PlexService` is never called and **no `larakube-plex` or `exec` permissions are needed**. (Adding a brand-new backing service later still requires an operator run with admin context.)
+     - **StorageClasses:** Never read anywhere in `AppUpdateCommand`, `AppLifecycleManager`, or `ManifestRenderer`.
+  6. **Built-in `ClusterRole/edit` is too broad:** Verified on `kiri` that `kubectl auth can-i create pods/exec -n larakube-p0-probe` is `yes` under `--edit`, violating the no-`exec` rule. `--deployer` must therefore use a dedicated namespaced `Role` (in the install's namespace) with **no `pods/exec`**, **no `serviceaccounts`**, and **no RBAC**:
+     - `apps`: `deployments`, `statefulsets` → `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`
+     - `apps`: `deployments/status`, `statefulsets/status`, `replicasets` → `get`, `list`, `watch` (needed for rollout wait `CloudAppsUpdateCommand::started()` and `kubectl rollout undo`)
+     - `""` (core): `services`, `configmaps` → `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`
+     - `""` (core): `secrets`, `persistentvolumeclaims` → `get`, `list`, `watch`, `create`, `update`, `patch` (in-namespace only; no `delete` since `AppSpecStore::PROTECTED_KINDS` never deletes them)
+     - `""` (core): `pods`, `pods/log`, `events` → `get`, `list`, `watch` (no `pods/exec`)
+     - `batch`: `jobs` → `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`
+     - `networking.k8s.io`: `ingresses` → `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`
+     - `traefik.io`: `middlewares` → `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` (for `--vpn-only` installs, `ManifestRenderer.php:273`)
+  7. **Operational catch for CI kubeconfig path (`cli/app/Services/Kubectl.php:153, 174`):** `Kubectl::forContext()` hardcodes `KUBECONFIG=~/.kube/config` and ignores ambient `$KUBECONFIG`. In CI, either write the decoded kubeconfig to `~/.kube/config` (`chmod 600`), or add `--kubeconfig=` / ambient `$KUBECONFIG` support.
+
+#### 3. How CI runs the LaraKube CLI
+
+- **Current state of `cli/install.sh` (`cli/install.sh:15-97`, mirrored at `docs/static/install.sh`):**
+  - Only supports `--stable` and `--canary` (no `--version <vX.Y.Z>`).
+  - Performs **no checksum verification**; `cli/.github/workflows/ci.yml:217-257` does not upload a `SHA256SUMS` asset yet (though GitHub's Releases API exposes per-asset SHA-256 digests on `.assets[].digest`, e.g. `v0.48.0` `larakube-linux-x64` = `60,954,089` bytes, `sha256:e385df7a1f2a8c88b085d69e60da559731459c0a096018fbe9e51638bfe9e0ef`).
+  - Uses unconditional `sudo install` (lines 96-97), which fails in root-only minimal CI containers lacking `sudo`.
+- **Measured download time:** Downloading `v0.48.0/larakube-linux-x64` (58.1 MiB) from GitHub Releases took **4.83s**, and `sha256sum` matched GitHub's API digest (`e385df7a1f2a8c88b085d69e60da559731459c0a096018fbe9e51638bfe9e0ef`).
+- **Proposed CI install mechanism:**
+  1. Add `sha256sum artifacts/* > artifacts/SHA256SUMS` to `cli/.github/workflows/ci.yml:226` so every release publishes a checksums manifest.
+  2. Extend `cli/install.sh` (and `docs/static/install.sh`) with `--version <vX.Y.Z>`, `--sha256 <hex>` (or automatic `SHA256SUMS` verification), and `sudo`-free execution when already root (or `--install-dir`).
+  3. Resulting CI install line (~5s):
+     ```bash
+     curl -fsSL https://docs.larakube.app/install.sh | bash -s -- --version vX.Y.Z --sha256 <sha256>
+     ```
+     (Alternatively, download directly from `https://github.com/luchavez-technologies/larakube-cli/releases/download/vX.Y.Z/larakube-linux-x64` + `sha256sum -c` if the workflow should avoid depending on `docs.larakube.app`.)
+
 - [ ] Phase A
 - [ ] Phase B
 - [ ] Phase B2
