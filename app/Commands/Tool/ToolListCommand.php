@@ -256,6 +256,7 @@ class ToolListCommand extends Command
                 'verified' => ! $registryOnly,
                 'source' => 'data',
                 'version' => $entry['version'] ?? ($loaded['spec']->version ?? null),
+                'appVersion' => $entry['app_version'] ?? ($loaded['spec']->appVersion ?? null),
                 'commons' => ['databases' => [], 'redis' => [], 'buckets' => []],
                 'vendor' => null,
                 'spec' => $loaded['spec'] ?? null,

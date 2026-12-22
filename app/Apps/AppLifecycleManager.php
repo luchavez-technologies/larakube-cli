@@ -206,7 +206,12 @@ final class AppLifecycleManager
             'clusterType' => $context->clusterType,
             'cloudProvider' => $context->cloudProvider,
             'appliedResources' => $appliedRefs,
-        ], $labels);
+        ] + array_filter([
+            // Set by app:takeover: the install's own CI updates it from its package (ADR 0060).
+            AppSpecStore::DEPLOYS_FROM => is_string($previous['meta'][AppSpecStore::DEPLOYS_FROM] ?? null)
+                ? $previous['meta'][AppSpecStore::DEPLOYS_FROM]
+                : null,
+        ]), $labels);
 
         $registryMeta = [
             'host' => $context->host,
@@ -215,6 +220,9 @@ final class AppLifecycleManager
             'version' => $spec->version,
             'spec_configmap' => $specCmName,
         ];
+        if ($spec->appVersion !== null) {
+            $registryMeta['app_version'] = $spec->appVersion;
+        }
         if ($context->guestToken !== null && $context->guestToken !== '') {
             $registryMeta['guest'] = $context->guestToken;
         }

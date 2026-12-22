@@ -105,6 +105,14 @@ final readonly class InstalledApp
         return is_string($version) && $version !== '' ? $version : null;
     }
 
+    /** The version of the app it runs, when its package names one; version() is the package's. */
+    public function appVersion(): ?string
+    {
+        $version = $this->registryRow['app_version'] ?? $this->spec?->appVersion;
+
+        return is_string($version) && $version !== '' ? $version : null;
+    }
+
     public function namespace(): string
     {
         $recorded = $this->registryRow['namespace'] ?? null;

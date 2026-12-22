@@ -196,13 +196,13 @@ test('cloud:apps:install delegates declarative releases to app:install while kee
         '*' => Process::result(output: 'configured'),
     ]);
 
-    $appDir = makePhase1cDataApp(withDigest: true);
+    // As LaraKube Cloud's runner does: the release is fetched by version, never read from a folder.
+    File::copyDirectory(makePhase1cDataApp(withDigest: true), home_path('.larakube/apps/widget/1.2.3'));
     $outerOutput = new BufferedOutput;
 
     $exit = Artisan::call('cloud:apps:install', [
         'app' => 'widget',
         '--kubeconfig' => $kubeconfig,
-        '--path' => $appDir,
         '--release' => '1.2.3',
         '--domain' => 'widget.cloud.example.com',
         '--json' => true,
@@ -222,4 +222,30 @@ test('cloud:apps:install delegates declarative releases to app:install while kee
         is_array($process->command) ? implode(' ', $process->command) : (string) $process->command,
         'apply',
     ) && str_contains((string) $process->input, 'widget-widget-cloud-example-com'));
+});
+
+test('cloud:apps:install refuses an unreleased package from a folder on a cluster that is not local', function (): void {
+    $dir = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $kubeconfig = $dir->path('installer.kubeconfig');
+    file_put_contents($kubeconfig, "apiVersion: v1\nkind: Config\ncurrent-context: larakube-cloud-installer\n");
+
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+        '* get *' => Process::result(exitCode: 1, errorOutput: 'not found'),
+        '*' => Process::result(output: 'configured'),
+    ]);
+
+    $outerOutput = new BufferedOutput;
+    $exit = Artisan::call('cloud:apps:install', [
+        'app' => 'widget',
+        '--kubeconfig' => $kubeconfig,
+        '--path' => makePhase1cDataApp(withDigest: true),
+        '--domain' => 'widget.cloud.example.com',
+        '--json' => true,
+    ], $outerOutput);
+
+    expect($exit)->not->toBe(0)
+        ->and($outerOutput->fetch())->toContain('never released');
+    Process::assertNotRan(fn ($process): bool => str_contains((string) $process->input, 'widget-widget-cloud-example-com'));
 });

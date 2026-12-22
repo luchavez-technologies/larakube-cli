@@ -99,13 +99,13 @@ Answer each in "Progress" with evidence: file and line, or a test run on `kiri`.
   4. stores it as the CI secret `LARAKUBE_DEPLOY_KUBECONFIG` (base64) with the existing helpers, on whichever host `detectCiPlatform()` finds (GitHub, Forgejo or GitLab);
   5. records the takeover in `.larakube.json`, under the publish environment's `release` (for example `deploy: { host, branch }`), so that **regenerating the workflow keeps the deploy job**, including when Cloud's `cloud:repo:files` rewrites it;
   6. writes the deploy job into the workflow (see "The workflow"), and for GitLab a `.gitlab-ci.yml` equivalent;
-  7. marks the install as deploying from CI on the cluster: a `deploys_from: ci` field on its registry entry, written with the existing `ToolRegistry` API;
+  7. marks the install as deploying from CI on the cluster: `deploys_from: ci` in its own spec ConfigMap's meta (`AppSpecStore::DEPLOYS_FROM`), which the deploy-only credential can read, and on its registry entry with the existing `ToolRegistry` API. `app:update --path` on a cluster that isn't local accepts only an install with this mark (ADR 0060), and the install lifecycle already carries it forward on every update;
   8. prints a summary table (Laravel Prompts `table()`) and the next step: commit and push the changed files. **Don't push for the user.**
 - **New command: `app:handback {host}`.** It:
   - removes the deployer credential;
   - deletes the CI secret where the helper can;
   - removes the deploy job and the `deploy` setting;
-  - clears `deploys_from` on the registry entry.
+  - clears `deploys_from` on the registry entry and in the spec ConfigMap's meta.
 
   LaraKube Cloud can then update the install again.
 - **Both are idempotent.** Running either twice is safe, and a partly finished run is completed.

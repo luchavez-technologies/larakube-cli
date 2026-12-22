@@ -192,6 +192,7 @@ class ToolShowCommand extends Command
             'url' => $host !== '' ? "https://{$host}" : null,
             'aliases' => $aliases,
             'version' => $app?->version() ?? ($row['version'] ?? null),
+            'appVersion' => $app?->appVersion() ?? ($row['app_version'] ?? null),
             'source' => 'data',
             'deployment' => $app?->deploymentName() ?? ($instance !== '' ? "{$slug}-{$instance}" : $slug),
         ];
