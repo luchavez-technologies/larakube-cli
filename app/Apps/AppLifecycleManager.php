@@ -117,8 +117,9 @@ final class AppLifecycleManager
             );
         }
 
-        if ($spec->requires !== []) {
-            $progress('Creating its logins on Plex Commons (database, Valkey, storage)...');
+        $needs = $this->commonsAllocator->needs($spec, $context->bindings, $effectiveInputs);
+        if ($needs !== []) {
+            $progress('Creating its logins on Plex Commons ('.implode(', ', $needs).')...');
         }
         // Create the Commons database login and Redis index the app requires, after its credentials Secret exists.
         $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $context->bindings, $context->environment === 'local', $effectiveInputs);

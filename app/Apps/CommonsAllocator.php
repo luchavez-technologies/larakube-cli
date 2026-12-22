@@ -118,6 +118,36 @@ final class CommonsAllocator
     }
 
     /**
+     * What the allocator will create on the Plex Commons for this install, in words, such as
+     * ['database', 'Valkey']. Empty when the app needs nothing there.
+     *
+     * @param  array<string, array<string, mixed>>  $bindings
+     * @param  array<string, mixed>  $inputs
+     * @return list<string>
+     */
+    public function needs(AppSpec $spec, array $bindings, array $inputs = []): array
+    {
+        $words = [];
+
+        foreach ($this->wanted($spec, $bindings, $inputs) as [$kind, $candidates]) {
+            if ($candidates === ['sqlite']) {
+                continue;
+            }
+
+            $words[] = match ($kind) {
+                'database' => 'database',
+                'redis' => 'Valkey',
+                's3' => 'storage',
+                'search' => 'search',
+                'browser' => 'headless browser',
+                default => $kind,
+            };
+        }
+
+        return array_values(array_unique($words));
+    }
+
+    /**
      * The requirements to allocate, as key => [kind, Commons services in order of preference, optional].
      *
      * @param  array<string, array<string, mixed>>  $bindings

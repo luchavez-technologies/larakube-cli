@@ -389,3 +389,13 @@ test('a requirement whose when the inputs turn on still gets its Commons login',
     expect($logins)->toHaveCount(1)
         ->and($bindings['postgres']['database'])->toBe('photon_flow_example_com');
 });
+
+test('needs names what an install will create on the Plex Commons, and nothing for SQLite', function (): void {
+    $logins = [];
+    $allocator = commonsAllocatorWith($logins);
+    $spec = commonsAllocatorSpec("  postgres:\n    source: commons\n    when: \"inputs.db == 'postgres'\"\n    sqlite_alternative: true\n  redis:\n    source: commons");
+
+    expect($allocator->needs($spec, [], ['db' => 'postgres']))->toBe(['database', 'Valkey'])
+        ->and($allocator->needs($spec, [], ['db' => 'sqlite']))->toBe(['Valkey'])
+        ->and($allocator->needs(commonsAllocatorSpec("  postgres:\n    source: commons\n    when: \"inputs.db == 'postgres'\""), [], ['db' => 'sqlite']))->toBeEmpty();
+});
