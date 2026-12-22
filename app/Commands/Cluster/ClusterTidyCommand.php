@@ -4,6 +4,7 @@ namespace App\Commands\Cluster;
 
 use App\Services\K8s\ClusterTidyInspector;
 use App\Services\Kubectl;
+use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\LaraKubeOutput;
 
@@ -18,7 +19,7 @@ use Throwable;
  */
 class ClusterTidyCommand extends Command
 {
-    use InteractsWithClusterContext, LaraKubeOutput;
+    use EmitsJsonOutput, InteractsWithClusterContext, LaraKubeOutput;
 
     protected $signature = 'cluster:tidy
         {--context= : Kubeconfig context}
@@ -45,7 +46,7 @@ class ClusterTidyCommand extends Command
         }
 
         if ($json) {
-            $this->line((string) json_encode(['success' => true, 'context' => $context, ...$report], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            $this->jsonOutput(['success' => true, 'context' => $context, ...$report]);
 
             return self::SUCCESS;
         }
@@ -101,7 +102,7 @@ class ClusterTidyCommand extends Command
     private function failOut(string $message, bool $json): int
     {
         if ($json) {
-            $this->line((string) json_encode(['success' => false, 'error' => $message]));
+            $this->jsonOutput(['success' => false, 'error' => $message]);
         } else {
             $this->laraKubeError($message);
         }

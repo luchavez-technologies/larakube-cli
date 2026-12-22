@@ -111,7 +111,8 @@ test('the Cloud verbs need a kubeconfig and run the tidy commands against it as 
 
     $output = new Symfony\Component\Console\Output\BufferedOutput;
     expect(Artisan::call('cloud:cluster:tidy:apply', ['--kubeconfig' => $path], $output))->toBe(0)
-        ->and(json_decode($output->fetch(), true)['removed_namespaces'] ?? null)->toBe(['gone-production']);
+        ->and(substr_count(trim($fetched = $output->fetch()), "\n"))->toBe(0)
+        ->and(json_decode($fetched, true)['removed_namespaces'] ?? null)->toBe(['gone-production']);
 
     Process::assertRan(fn ($process) => str_contains(implode(' ', (array) $process->command), 'delete namespace gone-production'));
 });

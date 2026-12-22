@@ -25,6 +25,10 @@ class CloudClusterTidyApplyCommand extends Command
 
     public function handle(): int
     {
+        if ($this->option('json')) {
+            $this->enableJsonMode();
+        }
+
         try {
             $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
         } catch (Throwable $e) {
@@ -35,7 +39,10 @@ class CloudClusterTidyApplyCommand extends Command
 
         $output = new BufferedOutput;
         $exit = Artisan::call('cluster:tidy:apply', ['--force' => true, '--context' => $context, '--json' => true], $output);
-        $this->line(trim($output->fetch()));
+        // The runner reads only the last line of stdout, so the result goes out as one line.
+        $lines = preg_split('/\R/', trim($output->fetch())) ?: [];
+        $result = json_decode((string) end($lines), true);
+        $this->jsonOutput(is_array($result) ? $result : ['success' => false, 'error' => 'The tidy command produced no result.']);
 
         return $exit === 0 ? self::SUCCESS : self::FAILURE;
     }
