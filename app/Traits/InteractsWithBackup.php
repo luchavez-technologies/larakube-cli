@@ -230,7 +230,7 @@ trait InteractsWithBackup
             }
 
             $targets[] = [
-                'name' => $spec->tokenName('credentials', $app->instance()),
+                'name' => $spec->credentialsSecretName($app->instance()),
                 'namespace' => $app->namespace(),
             ];
         }

@@ -38,7 +38,7 @@ trait InteractsWithMeet
      */
     protected function sfuCredentials(string $kubectl, InstalledApp $sfu): ?array
     {
-        $secretName = $sfu->appSpec()?->tokenName('credentials', $sfu->instance())
+        $secretName = $sfu->appSpec()?->credentialsSecretName($sfu->instance())
             ?? "{$sfu->slug()}-credentials-{$sfu->instance()}";
 
         $key = $this->readClusterSecretKey($kubectl, $sfu->namespace(), $secretName, 'api-key');

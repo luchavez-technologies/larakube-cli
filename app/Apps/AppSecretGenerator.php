@@ -43,7 +43,7 @@ final class AppSecretGenerator
         array $inputs = [],
         array $cluster = [],
     ): array {
-        $secretName = $spec->tokenName('credentials', $instance);
+        $secretName = $spec->credentialsSecretName($instance);
         $existingResource = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
         $existing = [];
 

@@ -33,7 +33,10 @@ test('Cloud openbao data package renders cleanly with ManifestRenderer', functio
         ->toContain('system:auth-delegator')
         ->toContain('kind: PersistentVolumeClaim')
         ->toContain('bao.hcl')
-        ->toContain('bao operator unseal');
+        ->toContain('bao operator unseal')
+        // The unseal key comes from the Secret OpenBao installed before the package already has.
+        ->toContain('secretName: openbao-secrets-secrets')
+        ->not->toContain('openbao-credentials-secrets');
 });
 
 test('AppLifecycleManager applies platform packages with --server-side', function (): void {
@@ -46,7 +49,7 @@ test('AppLifecycleManager applies platform packages with --server-side', functio
         '*get secret/openbao-custom-secrets*' => Process::result(exitCode: 1),
         '*get ingress --all-namespaces*' => Process::result(output: json_encode(['items' => []])),
         '*patch configmap*' => Process::result(),
-        '*get secret/openbao-credentials-secrets*' => Process::result(output: json_encode([
+        '*get secret/openbao-secrets-secrets*' => Process::result(output: json_encode([
             'apiVersion' => 'v1',
             'kind' => 'Secret',
             'data' => [

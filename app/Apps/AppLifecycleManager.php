@@ -312,7 +312,7 @@ final class AppLifecycleManager
             $spec = $loaded['spec'];
             $toDelete[] = new ResourceRef('ConfigMap', $spec->tokenName('custom', $instance), $namespace);
             $toDelete[] = new ResourceRef('Secret', $spec->tokenName('custom', $instance), $namespace);
-            $toDelete[] = new ResourceRef('Secret', $spec->tokenName('credentials', $instance), $namespace);
+            $toDelete[] = new ResourceRef('Secret', $spec->credentialsSecretName($instance), $namespace);
             $toDelete[] = new ResourceRef('Secret', $spec->tokenName('oidc', $instance), $namespace);
             $toDelete[] = new ResourceRef('Secret', $spec->tokenName('smtp', $instance), $namespace);
         }
@@ -517,11 +517,11 @@ final class AppLifecycleManager
 
         $readSecretKey = function (string $secretName, string $key) use ($kubectl, $namespace, $spec, $instance, &$secretCache): ?string {
             $resolvedSecret = strtr($secretName, [
-                '${credentials_secret}' => $spec->tokenName('credentials', $instance),
+                '${credentials_secret}' => $spec->credentialsSecretName($instance),
                 '${name}' => $spec->resourceStem($instance),
             ]);
             if (preg_match('/^\$\{secret:([A-Za-z0-9_.-]+)\.name\}$/', $resolvedSecret) === 1) {
-                $resolvedSecret = $spec->tokenName('credentials', $instance);
+                $resolvedSecret = $spec->credentialsSecretName($instance);
             }
 
             if (! array_key_exists($resolvedSecret, $secretCache)) {
@@ -603,7 +603,7 @@ final class AppLifecycleManager
      */
     private function captureZitadelMachinePat(Kubectl $kubectl, string $namespace, AppSpec $spec, string $instance, string $host): void
     {
-        $secretName = $spec->tokenName('credentials', $instance);
+        $secretName = $spec->credentialsSecretName($instance);
         $secret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
         $encoded = $secret['data']['machine-pat'] ?? null;
         if (is_string($encoded) && $encoded !== '' && base64_decode($encoded, true) !== '') {
@@ -639,7 +639,7 @@ final class AppLifecycleManager
      */
     private function bootstrapOpenBao(Kubectl $kubectl, string $namespace, AppSpec $spec, string $instance): void
     {
-        $secretName = $spec->tokenName('credentials', $instance);
+        $secretName = $spec->credentialsSecretName($instance);
         $secret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
         $data = is_array($secret['data'] ?? null) ? $secret['data'] : [];
 
