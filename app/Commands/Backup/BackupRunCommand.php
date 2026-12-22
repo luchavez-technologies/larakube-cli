@@ -3,6 +3,7 @@
 namespace App\Commands\Backup;
 
 use App\Services\Kubectl;
+use App\Support\SqliteSnapshot;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithBackup;
@@ -138,13 +139,19 @@ class BackupRunCommand extends Command
                     $target['paths'],
                 ));
 
-                $result = Process::timeout(900)->run(
-                    "{$kubectl} exec {$kind}/{$target['deployment']} -n {$target['namespace']} -c {$target['container']} -- "
-                    .'tar czf - -C '.escapeshellarg($dir).' '.$bases
-                    .' > '.escapeshellarg("{$work}/vol-{$target['name']}.tar.gz"),
-                );
+                $archive = "{$work}/vol-{$target['name']}.tar.gz";
 
-                if (! $result->successful() || $this->sizeOf("{$work}/vol-{$target['name']}.tar.gz") < 50) {
+                if (isset($target['sqlite'], $target['claim'], $target['mountPath'], $target['selector'])) {
+                    $ok = $this->archiveThroughSqliteHelper($kubectl, $target, $archive);
+                } else {
+                    $ok = Process::timeout(900)->run(
+                        "{$kubectl} exec {$kind}/{$target['deployment']} -n {$target['namespace']} -c {$target['container']} -- "
+                        .'tar czf - -C '.escapeshellarg($dir).' '.$bases
+                        .' > '.escapeshellarg($archive),
+                    )->successful();
+                }
+
+                if (! $ok || $this->sizeOf($archive) < 50) {
                     $failures[] = "volume {$target['name']}";
                 }
             });
@@ -305,5 +312,45 @@ class BackupRunCommand extends Command
         }
 
         return $items;
+    }
+
+    /**
+     * Archives a volume holding live SQLite databases through a helper pod on the app's node,
+     * so each database is copied with SQLite's online backup (see SqliteSnapshot). The pod is
+     * deleted afterwards, whether or not the archive succeeded.
+     *
+     * @param  array{namespace: string, paths: list<string>, sqlite: list<string>, claim: string, mountPath: string, subPath?: string, selector: string}  $target
+     */
+    private function archiveThroughSqliteHelper(string $kubectl, array $target, string $archive): bool
+    {
+        $ns = $target['namespace'];
+        $node = trim(Process::timeout(60)->run(
+            "{$kubectl} get pods -n {$ns} -l ".escapeshellarg($target['selector'])
+            .' --field-selector=status.phase=Running -o jsonpath='.escapeshellarg('{.items[0].spec.nodeName}'),
+        )->output());
+        if ($node === '') {
+            return false;
+        }
+
+        $pod = SqliteSnapshot::podName($target['claim']);
+        Process::timeout(120)->run("{$kubectl} delete pod {$pod} -n {$ns} --ignore-not-found --wait=true");
+
+        try {
+            $applied = Process::timeout(60)
+                ->input((string) json_encode(SqliteSnapshot::helperPod($target, $node)))
+                ->run("{$kubectl} apply -f -");
+            if (! $applied->successful()
+                || ! Process::timeout(240)->run("{$kubectl} wait --for=condition=Ready pod/{$pod} -n {$ns} --timeout=180s")->successful()) {
+                return false;
+            }
+
+            return Process::timeout(900)->run(
+                "{$kubectl} exec pod/{$pod} -n {$ns} -- bash -c "
+                .escapeshellarg(SqliteSnapshot::archiveScript($target['paths'], $target['sqlite']))
+                .' > '.escapeshellarg($archive),
+            )->successful();
+        } finally {
+            Process::timeout(60)->run("{$kubectl} delete pod {$pod} -n {$ns} --ignore-not-found --wait=false");
+        }
     }
 }

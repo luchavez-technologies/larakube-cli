@@ -57,7 +57,7 @@ trait InteractsWithBackup
      *     59-byte signing key matters (CHAT's synapse component's
      *     backupPath is scoped to that one file, not the whole /data mount)
      *
-     * @return array<int, array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind?: string}>
+     * @return array<int, array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind?: strin, sqlite?: list<string>, claim?: string, mountPath?: string, subPath?: string, selector?: string}>
      */
     protected function backupVolumeTargets(string $kubectl): array
     {
@@ -120,7 +120,7 @@ trait InteractsWithBackup
      * mount when it lists none). `backup: volumes:` also sets each volume's size, so an entry
      * marked `rebuildable: true` (metrics, logs, caches) is sized but not backed up.
      *
-     * @return list<array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind: string}>
+     * @return list<array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind: strin, sqlite?: list<string>, claim?: string, mountPath?: string, subPath?: string, selector?: string}>
      */
     protected function dataAppVolumeTargets(string $kubectl): array
     {
@@ -178,7 +178,7 @@ trait InteractsWithBackup
                     $paths = [$mount['mountPath']];
                 }
 
-                $targets[] = [
+                $target = [
                     'name' => $pvc,
                     'namespace' => $app->namespace(),
                     'deployment' => $workload,
@@ -186,6 +186,25 @@ trait InteractsWithBackup
                     'paths' => $paths,
                     'kind' => $mount['kind'],
                 ];
+
+                // Live SQLite databases are copied with SQLite's online backup in a helper pod
+                // (SqliteSnapshot). A StatefulSet names its claim per pod, so it keeps plain tar.
+                $databases = array_values(array_filter(
+                    array_map('strval', (array) ($volume['sqlite'] ?? [])),
+                    fn (string $db): bool => ! str_contains($db, '..')
+                        && array_filter($paths, fn (string $p): bool => str_starts_with($db, rtrim($p, '/').'/')) !== [],
+                ));
+                if ($databases !== [] && $mount['kind'] === 'deploy' && $mount['selector'] !== '') {
+                    $target += [
+                        'sqlite' => $databases,
+                        'claim' => $pvc,
+                        'mountPath' => $root,
+                        'subPath' => $mount['subPath'],
+                        'selector' => $mount['selector'],
+                    ];
+                }
+
+                $targets[] = $target;
             }
         }
 
@@ -229,7 +248,7 @@ trait InteractsWithBackup
      * Where a workload mounts a claim: the container, the mount path, and whether the workload
      * is a Deployment or a StatefulSet (claim templates included).
      *
-     * @return array{container: string, mountPath: string, kind: string}|null
+     * @return array{container: string, mountPath: string, subPath: string, kind: string, selector: string}|null
      */
     protected function findClaimMount(string $kubectl, string $namespace, string $workload, string $pvc): ?array
     {
@@ -256,7 +275,16 @@ trait InteractsWithBackup
         foreach ($pod['containers'] ?? [] as $container) {
             foreach ($container['volumeMounts'] ?? [] as $mount) {
                 if (($mount['name'] ?? null) === $volumeName && (string) ($mount['mountPath'] ?? '') !== '') {
-                    return ['container' => (string) $container['name'], 'mountPath' => (string) $mount['mountPath'], 'kind' => $kind];
+                    $labels = (array) ($spec['spec']['selector']['matchLabels'] ?? []);
+                    $selector = implode(',', array_map(fn ($k, $v): string => "{$k}={$v}", array_keys($labels), $labels));
+
+                    return [
+                        'container' => (string) $container['name'],
+                        'mountPath' => (string) $mount['mountPath'],
+                        'subPath' => (string) ($mount['subPath'] ?? ''),
+                        'kind' => $kind,
+                        'selector' => $selector,
+                    ];
                 }
             }
         }

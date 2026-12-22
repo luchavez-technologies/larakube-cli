@@ -9,6 +9,8 @@
     $secrets = $secrets ?? [];
     $namespaces = collect($volumes)->pluck('namespace')->push('larakube-plex')->unique()->sort()->values();
     $secretNamespaces = collect($secrets)->pluck('namespace')->unique()->sort()->values();
+    $isSqlite = fn (array $v): bool => isset($v['sqlite'], $v['claim'], $v['mountPath'], $v['selector']);
+    $sqliteNamespaces = collect($volumes)->filter($isSqlite)->pluck('namespace')->unique()->sort()->values();
 
     $pruneAfterDays = $pruneAfterDays ?? 0;
 @endphp
@@ -59,6 +61,40 @@ subjects:
     name: larakube-backup
     namespace: larakube-shared
 @endforeach
+@if($sqliteNamespaces->isNotEmpty())
+---
+# A volume holding live SQLite databases is archived from a short-lived helper
+# pod on the app's node (SqliteSnapshot), so the job may create and delete
+# pods, only in the namespaces that hold such a volume.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-helper
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete", "patch"]
+@foreach($sqliteNamespaces as $ns)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-helper
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: larakube-backup-helper
+subjects:
+  - kind: ServiceAccount
+    name: larakube-backup
+    namespace: larakube-shared
+@endforeach
+@endif
 @if($secrets !== [])
 ---
 # Read access to exactly the app Secrets that hold install-time keys (n8n's
@@ -186,6 +222,23 @@ spec:
                   echo "› volumes"
                   : > MISSING
                   : > PAUSED
+                  # Archive through a helper pod on the app's node that copies each
+                  # live SQLite database with SQLite's online backup. Arguments:
+                  # namespace, pod, app selector, pod manifest and script (base64).
+                  sqlite_helper_archive() {
+                    local ns=$1 pod=$2 sel=$3 node rc=0
+                    node=$(kubectl get pods -n "$ns" -l "$sel" --field-selector=status.phase=Running -o jsonpath='{.items[0].spec.nodeName}')
+                    [ -n "$node" ] || { echo "no running pod for $sel" >&2; return 1; }
+                    kubectl delete pod "$pod" -n "$ns" --ignore-not-found --wait=true >&2 || true
+                    echo "$4" | base64 -d | sed "s/__NODE__/$node/" | kubectl apply -f - >&2 || return 1
+                    if kubectl wait --for=condition=Ready "pod/$pod" -n "$ns" --timeout=180s >&2; then
+                      kubectl exec "pod/$pod" -n "$ns" -- bash -c "$(echo "$5" | base64 -d)" || rc=1
+                    else
+                      rc=1
+                    fi
+                    kubectl delete pod "$pod" -n "$ns" --ignore-not-found --wait=false >&2 || true
+                    return $rc
+                  }
 @foreach($volumes as $v)
                   echo "  {{ $v['name'] }}"
                   # A paused app has no pod to archive from; its data is in the
@@ -193,8 +246,14 @@ spec:
                   if [ "$(kubectl get {{ $v['kind'] ?? 'deploy' }} {{ $v['deployment'] }} -n {{ $v['namespace'] }} -o jsonpath='{.spec.replicas}' 2>/dev/null || true)" = "0" ]; then
                     echo "    paused, skipped"
                     echo "{{ $v['name'] }}" >> PAUSED
+@if($isSqlite($v))
+                  elif sqlite_helper_archive {{ $v['namespace'] }} {{ \App\Support\SqliteSnapshot::podName($v['claim']) }} {!! escapeshellarg($v['selector']) !!} \
+                       {{ base64_encode((string) json_encode(\App\Support\SqliteSnapshot::helperPod($v, '__NODE__'))) }} \
+                       {{ base64_encode(\App\Support\SqliteSnapshot::archiveScript($v['paths'], $v['sqlite'])) }} > "vol-{{ $v['name'] }}.tar.gz" 2> "err-{{ $v['name'] }}"; then
+@else
                   elif kubectl exec {{ $v['kind'] ?? 'deploy' }}/{{ $v['deployment'] }} -n {{ $v['namespace'] }} -c {{ $v['container'] }} -- \
                        tar czf - -C {{ dirname($v['paths'][0]) }} {{ implode(' ', array_map('basename', $v['paths'])) }} > "vol-{{ $v['name'] }}.tar.gz" 2> "err-{{ $v['name'] }}"; then
+@endif
                     [ "$(stat -c%s "vol-{{ $v['name'] }}.tar.gz")" -ge 50 ] && ARCHIVED=yes || ARCHIVED=no
                   else
                     ARCHIVED=no
