@@ -87,6 +87,20 @@ What was built (differs from the first draft in two places, marked):
 - SecretTool's `backupVolume: true` path still works.
 - **Still to do:** run it on kiri — n8n installed from the package (Postgres and SQLite), `backup:run`, then `backup:restore` of the database, the volume and the keys, and a saved credential still works. Also a later follow-up: archive paused apps' volumes through a helper pod so long pauses stay covered after old backups are pruned.
 
+**Run on kiri:** n8n on Postgres and on SQLite both restored, from R2, with a saved credential still opening (database, volume and app keys). Bugs found and fixed on the way: the catalog download never asked for the `app.yaml` format; an install on SQLite still created a Commons database and login; `tool:pause` took each `app.yaml` component for its own Deployment.
+
+### Phase 1b: consistent SQLite copies (CLI, app-schema, Cloud catalog)
+
+A volume is archived with `tar` inside the running app. A SQLite database is two files that must match (`x.db` and `x.db-wal`); a write or checkpoint during `tar` leaves a pair that may not open or loses recent changes. The kiri test passed only because n8n was idle.
+
+- **Package:** `backup.volumes[].sqlite: [<absolute paths>]`, each under one of that volume's `paths`. Additive: older LaraKube CLIs ignore it and keep using `tar`. A listed file that doesn't exist (the app runs on Postgres) is skipped. app-schema validates the key (absolute, under the volume's paths, no `..`).
+- **Copy:** for a volume that lists SQLite files, the archive comes from a helper pod instead of the app's container. The pod runs on the app's node (`nodeName` from the app's pod; RWO allows pods on one node), mounts the same claim at the same path, runs `sqlite3 <db> ".backup '/tmp/snap/<name>'"` (SQLite's online backup: consistent while the app keeps writing, no downtime), then streams `tar` of the volume leaving out each listed file and its `-wal`, `-shm` and `-journal`, with the snapshots added under the original names (GNU tar `--transform`). The archive layout is the same as today, so `backup:restore` is unchanged. The pod is deleted afterwards, also on failure.
+- **Permissions:** the CronJob's Role gains `pods` create/get/delete, only in namespaces holding such a volume, and only pods it labels `larakube.app/backup-helper`.
+- **Image:** `ghcr.io/luchavez-technologies/larakube-backup-tools`, built from `cli/docker/backup-tools/` on the latest stable Alpine with its `sqlite` package, multi-arch, pinned by version tag. Published by a workflow in the CLI repo. Used by `backup:run` and the nightly CronJob.
+- **Paused apps:** the same helper pod archives a paused app's volume, closing the follow-up above.
+- **Packages first:** n8n. Then Grafana, Metabase, NetBird, PocketBase, Vaultwarden and WordPress, each checked for its real database path.
+- **Done when:** on kiri, n8n on SQLite is backed up while a workflow writes every few seconds, and a restore opens with the last writes present; a paused app's volume is archived.
+
 ### Phase 2: one space only (CLI)
 
 - `backup:run --guest=<token>` and `backup:restore --guest=<token>`: only that guest's namespace, its Commons tenant database (dumped with the **guest's own** database login), its bucket, and its declared volumes and secrets.
