@@ -1,8 +1,8 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -53,7 +53,7 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             // One listing answers every row; no per-role lookup.
             '*/database/static-roles?list=true' => ['data' => ['keys' => ['zitadel']]],
         ]),
@@ -91,7 +91,7 @@ test('tool:list tells no static roles at all apart from OpenBao being unreachabl
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*/database/static-roles?list=true' => MockResponse::make(['errors' => []], $status),
         ]),
     ]);
@@ -141,7 +141,7 @@ test('tool:list reports N/A for OpenBao KV secret sync on tools without HasOpenb
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*static-roles*' => ['data' => ['keys' => []]],
         ]),
     ]);

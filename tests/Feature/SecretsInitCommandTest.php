@@ -1,8 +1,8 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -198,7 +198,7 @@ test('tool:init --tool=openbao reuses an existing userpass admin instead of rota
     // point is a STABLE credential across repeated runs, not a rotating one.
     Process::assertNotRan(fn ($process) => str_contains($process->command, 'patch secret openbao-secrets-secrets-'));
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
+    Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
         && str_contains($request->resolveEndpoint(), '/auth/userpass/users/admin')
         && $request->body()->get('password') === 'do-not-rotate-me');
 });

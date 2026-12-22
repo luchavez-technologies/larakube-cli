@@ -1,9 +1,9 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Support\Facades\Process;
 use Laravel\Prompts\Prompt;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Http\PendingRequest;
@@ -31,31 +31,31 @@ test('secrets:export recursively exports nested multi-key payloads and custom AC
         $endpoint = $request->getRequest()->resolveEndpoint();
 
         return match ($endpoint) {
-            '/v1/secret/metadata?list=true' => MockResponse::make([
+            '/secret/metadata?list=true' => MockResponse::make([
                 'data' => ['keys' => ['production/', 'global_key']],
             ]),
-            '/v1/secret/metadata/production?list=true' => MockResponse::make([
+            '/secret/metadata/production?list=true' => MockResponse::make([
                 'data' => ['keys' => ['APP_KEY', 'my-app/']],
             ]),
-            '/v1/secret/metadata/production/my-app?list=true' => MockResponse::make([
+            '/secret/metadata/production/my-app?list=true' => MockResponse::make([
                 'data' => ['keys' => ['DB_PASSWORD', 'oauth_bundle']],
             ]),
-            '/v1/secret/data/global_key' => MockResponse::make([
+            '/secret/data/global_key' => MockResponse::make([
                 'data' => ['data' => ['value' => 'global-secret']],
             ]),
-            '/v1/secret/data/production/APP_KEY' => MockResponse::make([
+            '/secret/data/production/APP_KEY' => MockResponse::make([
                 'data' => ['data' => ['value' => 'base64:app-key']],
             ]),
-            '/v1/secret/data/production/my-app/DB_PASSWORD' => MockResponse::make([
+            '/secret/data/production/my-app/DB_PASSWORD' => MockResponse::make([
                 'data' => ['data' => ['value' => 'nested-db-pass', 'username' => 'tenant_a']],
             ]),
-            '/v1/secret/data/production/my-app/oauth_bundle' => MockResponse::make([
+            '/secret/data/production/my-app/oauth_bundle' => MockResponse::make([
                 'data' => ['data' => ['client_id' => 'cid-1', 'client_secret' => 'csec-1']],
             ]),
-            '/v1/sys/policies/acl?list=true' => MockResponse::make([
+            '/sys/policies/acl?list=true' => MockResponse::make([
                 'data' => ['keys' => ['root', 'default', 'admin-policy', 'operator-policy', 'custom-tenant-policy']],
             ]),
-            '/v1/sys/policies/acl/custom-tenant-policy' => MockResponse::make([
+            '/sys/policies/acl/custom-tenant-policy' => MockResponse::make([
                 'data' => ['policy' => 'path "secret/data/production/my-app/*" { capabilities = ["read"] }'],
             ]),
             default => MockResponse::make(['error' => "unexpected endpoint {$endpoint}"], 500),
@@ -63,8 +63,8 @@ test('secrets:export recursively exports nested multi-key payloads and custom AC
     };
 
     Saloon::fake([
-        DynamicRequest::class => $exportHandler,
-        DynamicNoBodyRequest::class => $exportHandler,
+        RawBodyRequest::class => $exportHandler,
+        RawRequest::class => $exportHandler,
     ]);
 
     $this->artisan("secrets:export local --engine=openbao --output={$exportFile} --include-policies --no-interaction")
@@ -91,27 +91,27 @@ test('secrets:export recursively exports nested multi-key payloads and custom AC
         $endpoint = $request->getRequest()->resolveEndpoint();
         $body = $request->body()?->all() ?? [];
 
-        if ($endpoint === '/v1/sys/init') {
+        if ($endpoint === '/sys/init') {
             return MockResponse::make(['initialized' => true]);
         }
 
-        if ($endpoint === '/v1/sys/seal-status') {
+        if ($endpoint === '/sys/seal-status') {
             return MockResponse::make(['sealed' => false]);
         }
 
-        if ($endpoint === '/v1/sys/mounts/secret') {
+        if ($endpoint === '/sys/mounts/secret') {
             return MockResponse::make([]);
         }
 
-        if (str_starts_with($endpoint, '/v1/secret/data/')) {
-            $path = substr($endpoint, strlen('/v1/secret/data/'));
+        if (str_starts_with($endpoint, '/secret/data/')) {
+            $path = substr($endpoint, strlen('/secret/data/'));
             $writtenSecrets[$path] = $body['data'] ?? [];
 
             return MockResponse::make(['data' => []]);
         }
 
-        if (str_starts_with($endpoint, '/v1/sys/policies/acl/')) {
-            $policy = substr($endpoint, strlen('/v1/sys/policies/acl/'));
+        if (str_starts_with($endpoint, '/sys/policies/acl/')) {
+            $policy = substr($endpoint, strlen('/sys/policies/acl/'));
             $writtenPolicies[$policy] = $body['policy'] ?? '';
 
             return MockResponse::make([]);
@@ -121,8 +121,8 @@ test('secrets:export recursively exports nested multi-key payloads and custom AC
     };
 
     Saloon::fake([
-        DynamicRequest::class => $importHandler,
-        DynamicNoBodyRequest::class => $importHandler,
+        RawBodyRequest::class => $importHandler,
+        RawRequest::class => $importHandler,
     ]);
 
     $this->artisan("secrets:import local --engine=openbao --input={$exportFile} --force --no-interaction")
@@ -148,20 +148,20 @@ test('secrets:export fails non-zero when an OpenBao secret path cannot be read',
         $endpoint = $request->getRequest()->resolveEndpoint();
 
         return match ($endpoint) {
-            '/v1/secret/metadata?list=true' => MockResponse::make([
+            '/secret/metadata?list=true' => MockResponse::make([
                 'data' => ['keys' => ['production/']],
             ]),
-            '/v1/secret/metadata/production?list=true' => MockResponse::make([
+            '/secret/metadata/production?list=true' => MockResponse::make([
                 'data' => ['keys' => ['DB_PASSWORD']],
             ]),
-            '/v1/secret/data/production/DB_PASSWORD' => MockResponse::make(['errors' => ['permission denied']], 403),
+            '/secret/data/production/DB_PASSWORD' => MockResponse::make(['errors' => ['permission denied']], 403),
             default => MockResponse::make([], 500),
         };
     };
 
     Saloon::fake([
-        DynamicRequest::class => $errHandler,
-        DynamicNoBodyRequest::class => $errHandler,
+        RawBodyRequest::class => $errHandler,
+        RawRequest::class => $errHandler,
     ]);
 
     $this->artisan("secrets:export local --engine=openbao --output={$exportFile} --no-interaction")
@@ -187,17 +187,17 @@ test('secrets:import fails non-zero when writing a secret fails', function (): v
 
     $failHandler = function (PendingRequest $request): MockResponse {
         return match ($request->getRequest()->resolveEndpoint()) {
-            '/v1/sys/init' => MockResponse::make(['initialized' => true]),
-            '/v1/sys/seal-status' => MockResponse::make(['sealed' => false]),
-            '/v1/sys/mounts/secret' => MockResponse::make([]),
-            '/v1/secret/data/production/my-app/DB_PASSWORD' => MockResponse::make(['errors' => ['permission denied']], 403),
+            '/sys/init' => MockResponse::make(['initialized' => true]),
+            '/sys/seal-status' => MockResponse::make(['sealed' => false]),
+            '/sys/mounts/secret' => MockResponse::make([]),
+            '/secret/data/production/my-app/DB_PASSWORD' => MockResponse::make(['errors' => ['permission denied']], 403),
             default => MockResponse::make([], 500),
         };
     };
 
     Saloon::fake([
-        DynamicRequest::class => $failHandler,
-        DynamicNoBodyRequest::class => $failHandler,
+        RawBodyRequest::class => $failHandler,
+        RawRequest::class => $failHandler,
     ]);
 
     $this->artisan("secrets:import local --engine=openbao --input={$exportFile} --force --no-interaction")

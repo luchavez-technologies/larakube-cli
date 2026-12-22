@@ -1,10 +1,10 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use App\Traits\LaraKubeOutput;
 use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -14,7 +14,7 @@ afterEach(function (): void {
 });
 
 /**
- * Shared by both DynamicRequest and DynamicNoBodyRequest fakes in the tests
+ * Shared by both RawBodyRequest and RawRequest fakes in the tests
  * below that need to observe every OpenBao call made (method + endpoint, and
  * for body-bearing calls the body itself) rather than just canning one fixed
  * response — mirrors the old closure-based Http::fake(function ($request) {...}).
@@ -27,7 +27,7 @@ function syncsClusterSecretsResponder(array &$calls, callable $router): callable
         $endpoint = $request->resolveEndpoint();
         $calls[] = "{$method} {$endpoint}";
 
-        return $router($method, $endpoint, $request instanceof DynamicRequest ? $request->body()->all() : null);
+        return $router($method, $endpoint, $request instanceof RawBodyRequest ? $request->body()->all() : null);
     };
 }
 
@@ -122,7 +122,7 @@ test('databaseEngineMounted returns true when the database mount exists', functi
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make([
+        RawRequest::class => MockResponse::make([
             'data' => [
                 'database/' => [
                     'type' => 'database',
@@ -143,7 +143,7 @@ test('databaseEngineMounted returns false when the database mount is absent', fu
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make([
+        RawRequest::class => MockResponse::make([
             'data' => [
                 'secret/' => ['type' => 'kv'],
             ],
@@ -170,8 +170,8 @@ test('mountDatabaseEngine mounts the database engine and returns true', function
     ]);
 
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([], 204),
-        DynamicNoBodyRequest::class => MockResponse::make([], 204),
+        RawBodyRequest::class => MockResponse::make([], 204),
+        RawRequest::class => MockResponse::make([], 204),
     ]);
 
     expect(syncsClusterSecrets()->mountEngine($this->kubectl))->toBeTrue();
@@ -186,10 +186,10 @@ test('mountDatabaseEngine skips mounting when already mounted', function (): voi
 
     $mounted = false;
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make([
+        RawRequest::class => MockResponse::make([
             'data' => ['database/' => ['type' => 'database']],
         ]),
-        DynamicRequest::class => function () use (&$mounted) {
+        RawBodyRequest::class => function () use (&$mounted) {
             $mounted = true;
 
             return MockResponse::make([], 204);
@@ -207,7 +207,7 @@ test('writeDatabaseEngineConfig writes postgres config and returns true', functi
         '*port-forward*' => Process::result(output: ''),
     ]);
 
-    Saloon::fake([DynamicRequest::class => MockResponse::make([], 204)]);
+    Saloon::fake([RawBodyRequest::class => MockResponse::make([], 204)]);
 
     expect(syncsClusterSecrets()->writeConfig($this->kubectl, 'postgres', 'root-pw'))->toBeTrue();
 });
@@ -224,7 +224,7 @@ test('registerStaticRole registers a static role and returns true', function ():
         '*port-forward*' => Process::result(output: ''),
     ]);
 
-    Saloon::fake([DynamicRequest::class => MockResponse::make([], 204)]);
+    Saloon::fake([RawBodyRequest::class => MockResponse::make([], 204)]);
 
     expect(syncsClusterSecrets()->registerRole($this->kubectl, 'forgejo', 'plex-postgres', 'forgejo'))->toBeTrue();
 });
@@ -238,7 +238,7 @@ test('registerStaticRole returns false for a non-existent database user', functi
 
     $called = false;
     Saloon::fake([
-        DynamicRequest::class => function ($pendingRequest) use (&$called) {
+        RawBodyRequest::class => function ($pendingRequest) use (&$called) {
             $endpoint = $pendingRequest->getRequest()->resolveEndpoint();
 
             if (str_contains($endpoint, 'static-roles')) {
@@ -280,7 +280,7 @@ test('rotateStaticRole calls the dedicated rotate-role endpoint and returns true
     $calledEndpoint = null;
     $calledMethod = null;
     Saloon::fake([
-        DynamicNoBodyRequest::class => function ($pendingRequest) use (&$calledEndpoint, &$calledMethod) {
+        RawRequest::class => function ($pendingRequest) use (&$calledEndpoint, &$calledMethod) {
             $request = $pendingRequest->getRequest();
             $calledEndpoint = $request->resolveEndpoint();
             $calledMethod = $request->getMethod()->value;
@@ -310,7 +310,7 @@ test('staticRoleExists returns true when OpenBao has the role registered', funct
         '*port-forward*' => Process::result(output: ''),
     ]);
 
-    Saloon::fake([DynamicNoBodyRequest::class => MockResponse::make(['data' => ['db_name' => 'plex-postgres']], 200)]);
+    Saloon::fake([RawRequest::class => MockResponse::make(['data' => ['db_name' => 'plex-postgres']], 200)]);
 
     expect(syncsClusterSecrets()->roleExists($this->kubectl, 'tenant-luchtech_local'))->toBeTrue();
 });
@@ -326,7 +326,7 @@ test('staticRoleExists returns false when OpenBao has no such role', function ()
         '*port-forward*' => Process::result(output: ''),
     ]);
 
-    Saloon::fake([DynamicNoBodyRequest::class => MockResponse::make(['errors' => ['no role found at ...']], 404)]);
+    Saloon::fake([RawRequest::class => MockResponse::make(['errors' => ['no role found at ...']], 404)]);
 
     expect(syncsClusterSecrets()->roleExists($this->kubectl, 'tenant-luchtech_local'))->toBeFalse();
 });
@@ -347,7 +347,7 @@ test('staticRoleExists returns null (unknown), not false, when OpenBao is sealed
         '*port-forward*' => Process::result(output: ''),
     ]);
 
-    Saloon::fake([DynamicNoBodyRequest::class => MockResponse::make(['errors' => ['Vault is sealed']], 503)]);
+    Saloon::fake([RawRequest::class => MockResponse::make(['errors' => ['Vault is sealed']], 503)]);
 
     expect(syncsClusterSecrets()->roleExists($this->kubectl, 'tenant-luchtech_local'))->toBeNull();
 });
@@ -397,8 +397,8 @@ test('wireDatabaseEngineToOpenBao orchestrates mount + config + kubernetes auth 
         return MockResponse::make([], 204);
     });
     Saloon::fake([
-        DynamicRequest::class => $responder,
-        DynamicNoBodyRequest::class => $responder,
+        RawBodyRequest::class => $responder,
+        RawRequest::class => $responder,
     ]);
 
     expect(syncsClusterSecrets()->fullWire($this->kubectl, ['postgres', 'redis']))->toBeTrue();
@@ -430,8 +430,8 @@ test('wireDatabaseEngineToOpenBao skips config for already-configured engines bu
         return MockResponse::make([], 204);
     });
     Saloon::fake([
-        DynamicRequest::class => $responder,
-        DynamicNoBodyRequest::class => $responder,
+        RawBodyRequest::class => $responder,
+        RawRequest::class => $responder,
     ]);
 
     expect(syncsClusterSecrets()->fullWire($this->kubectl, ['postgres']))->toBeTrue();
@@ -462,8 +462,8 @@ test('wireDatabaseEngineToOpenBao warns but does not fail when kubernetes auth s
         return MockResponse::make([], 204);
     });
     Saloon::fake([
-        DynamicRequest::class => $responder,
-        DynamicNoBodyRequest::class => $responder,
+        RawBodyRequest::class => $responder,
+        RawRequest::class => $responder,
     ]);
 
     expect(syncsClusterSecrets()->fullWire($this->kubectl, ['postgres']))->toBeTrue();
@@ -477,7 +477,7 @@ test('kubernetesAuthEnabled returns true when the kubernetes/ mount exists', fun
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
+        RawRequest::class => MockResponse::make(['data' => ['kubernetes/' => ['type' => 'kubernetes']]]),
     ]);
 
     expect(syncsClusterSecrets()->k8sAuthEnabled($this->kubectl))->toBeTrue();
@@ -491,7 +491,7 @@ test('kubernetesAuthEnabled returns false when absent', function (): void {
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => ['token/' => ['type' => 'token']]]),
+        RawRequest::class => MockResponse::make(['data' => ['token/' => ['type' => 'token']]]),
     ]);
 
     expect(syncsClusterSecrets()->k8sAuthEnabled($this->kubectl))->toBeFalse();
@@ -507,8 +507,8 @@ test('ensureKubernetesAuthEnabled enables + configures auth using OpenBao pod\'s
 
     $bodies = [];
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => []]),
-        DynamicRequest::class => function ($pendingRequest) use (&$bodies) {
+        RawRequest::class => MockResponse::make(['data' => []]),
+        RawBodyRequest::class => function ($pendingRequest) use (&$bodies) {
             $request = $pendingRequest->getRequest();
             $bodies[$request->resolveEndpoint()] = $request->body()->all();
 
@@ -532,8 +532,8 @@ test('ensureKubernetesAuthEnabled fails when the CA cert cannot be read', functi
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => []]),
-        DynamicRequest::class => MockResponse::make(['data' => []]),
+        RawRequest::class => MockResponse::make(['data' => []]),
+        RawBodyRequest::class => MockResponse::make(['data' => []]),
     ]);
 
     expect(syncsClusterSecrets()->ensureK8sAuth($this->kubectl))->toBeFalse();
@@ -548,7 +548,7 @@ test('ensureDbStaticCredsReaderRole writes the narrow policy and binds it to eso
 
     $bodies = [];
     Saloon::fake([
-        DynamicRequest::class => function ($pendingRequest) use (&$bodies) {
+        RawBodyRequest::class => function ($pendingRequest) use (&$bodies) {
             $request = $pendingRequest->getRequest();
             $bodies[$request->resolveEndpoint()] = $request->body()->all();
 
@@ -604,7 +604,7 @@ test('resolveManagedDbPassword falls back to the local password when the databas
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+        RawRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
     ]);
 
     expect(syncsClusterSecrets()->managedDbPassword($this->kubectl, 'vaultwarden', 'fresh-random-local'))
@@ -619,7 +619,7 @@ test('resolveManagedDbPassword falls back to the local password when OpenBao has
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*sys/mounts*' => ['data' => ['database/' => ['type' => 'database']]],
         ], default: MockResponse::make(['errors' => ['no static role found at database/static-creds/brand-new-role']], 400)),
     ]);
@@ -636,7 +636,7 @@ test('resolveManagedDbPassword defers to OpenBao\'s current static-role password
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*sys/mounts*' => ['data' => ['database/' => ['type' => 'database']]],
             '*database/static-creds/vaultwarden*' => ['data' => ['password' => 'openbao-managed-password']],
         ], default: MockResponse::make([], 404)),

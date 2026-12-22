@@ -8,16 +8,15 @@ use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\SecretsBackend;
 use App\Enums\SharedClusterService;
-use App\Http\Integrations\OpenBao\OpenBaoConnector;
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use App\Services\Kubectl;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 
 use function Laravel\Prompts\select;
 
-use Saloon\Exceptions\Request\FatalRequestException;
+use LuchTech\OpenBao\Exceptions\ConnectionException;
+use LuchTech\OpenBao\Exceptions\OpenBaoException;
+use LuchTech\OpenBao\OpenBao;
 
 trait InteractsWithSecrets
 {
@@ -196,29 +195,17 @@ trait InteractsWithSecrets
         }
 
         try {
-            $connector = new OpenBaoConnector($port, $token);
-            $request = $data !== null
-                ? new DynamicRequest($method, $path, $data)
-                : new DynamicNoBodyRequest($method, $path);
-
-            $response = $connector->send($request);
-
-            if ($response->failed()) {
-                $this->lastSecretsBackendError = trim(sprintf(
-                    'HTTP %d %s — %s',
-                    $response->status(),
-                    $method,
-                    Str::limit(trim($response->body()), 300) ?: '(empty body)',
-                ));
-
-                return null;
-            }
+            $response = OpenBao::make("http://localhost:{$port}", $token)->request($method, $path, $data);
 
             $this->lastSecretsBackendError = null;
 
-            return $response->json() ?? [];
-        } catch (FatalRequestException $e) {
+            return $response;
+        } catch (ConnectionException $e) {
             $this->lastSecretsBackendError = "could not reach {$service} — ".Str::limit($e->getMessage(), 200);
+
+            return null;
+        } catch (OpenBaoException $e) {
+            $this->lastSecretsBackendError = sprintf('HTTP %d %s — %s', $e->status, $method, Str::limit($e->getMessage(), 300));
 
             return null;
         } finally {

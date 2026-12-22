@@ -1,9 +1,9 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -96,8 +96,8 @@ test('zitadel:remove aborts when the namespace delete fails', function (): void 
 
 test('tool:init --tool=zitadel registers zitadel as a static role when the OpenBao DB engine is mounted', function (): void {
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make([], 204),
-        DynamicNoBodyRequest::class => MockResponse::make([], 204),
+        RawBodyRequest::class => MockResponse::make([], 204),
+        RawRequest::class => MockResponse::make([], 204),
     ]);
 
     Process::fake([
@@ -142,8 +142,8 @@ test('tool:init --tool=zitadel falls back to KV push when the OpenBao DB engine 
     ]);
 
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+        RawBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+        RawRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
     ]);
 
     $this->artisan('tool:init --tool=zitadel local --admin-email=admin@example.com')
