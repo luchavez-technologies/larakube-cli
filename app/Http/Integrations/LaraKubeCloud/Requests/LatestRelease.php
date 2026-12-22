@@ -23,6 +23,7 @@ class LatestRelease extends Request
         public readonly string $app,
         public readonly string $engine = 'default',
         public readonly array $contracts = [1],
+        public readonly ?string $format = null,
     ) {}
 
     public function resolveEndpoint(): string
@@ -38,6 +39,8 @@ class LatestRelease extends Request
         return [
             'engine' => $this->engine,
             'contracts' => array_values($this->contracts),
+            // Cloud assumes the template format when none is given, and then skips app.yaml releases.
+            ...($this->format !== null ? ['format' => $this->format] : []),
         ];
     }
 }

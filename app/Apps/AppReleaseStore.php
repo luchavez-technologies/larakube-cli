@@ -46,7 +46,7 @@ final class AppReleaseStore
         $connector = $this->connector ?? new LaraKubeCloudConnector;
         $request = ($trimmedVersion !== null && $trimmedVersion !== 'latest')
             ? new ShowRelease($cleanSlug, $trimmedVersion, $engine, [1])
-            : new LatestRelease($cleanSlug, $engine, [1]);
+            : new LatestRelease($cleanSlug, $engine, [1], 'app-yaml');
 
         try {
             $response = $connector->send($request);
