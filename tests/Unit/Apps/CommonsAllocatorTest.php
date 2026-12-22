@@ -353,3 +353,39 @@ test('a data install names its Commons tenant exactly as the built-in command do
 })->with([
     ['zitadel', 'sso.example.com'],
 ]);
+
+test('a requirement whose when the inputs turn off gets no Commons login, as for an app installed on SQLite', function (): void {
+    commonsAllocatorFakeCommons(['postgres']);
+    $logins = [];
+
+    $bindings = commonsAllocatorWith($logins)->allocate(
+        Kubectl::forContext('larakube-test'),
+        commonsAllocatorSpec("  postgres:\n    source: commons\n    when: \"inputs.db == 'postgres'\"\n    sqlite_alternative: true"),
+        'larakube-shared',
+        'flow-example-com',
+        [],
+        localCluster: false,
+        inputs: ['db' => 'sqlite'],
+    );
+
+    expect($logins)->toBeEmpty()
+        ->and($bindings)->not->toHaveKey('postgres');
+});
+
+test('a requirement whose when the inputs turn on still gets its Commons login', function (): void {
+    commonsAllocatorFakeCommons(['postgres']);
+    $logins = [];
+
+    $bindings = commonsAllocatorWith($logins)->allocate(
+        Kubectl::forContext('larakube-test'),
+        commonsAllocatorSpec("  postgres:\n    source: commons\n    when: \"inputs.db == 'postgres'\"\n    sqlite_alternative: true"),
+        'larakube-shared',
+        'flow-example-com',
+        [],
+        localCluster: false,
+        inputs: ['db' => 'postgres'],
+    );
+
+    expect($logins)->toHaveCount(1)
+        ->and($bindings['postgres']['database'])->toBe('photon_flow_example_com');
+});
