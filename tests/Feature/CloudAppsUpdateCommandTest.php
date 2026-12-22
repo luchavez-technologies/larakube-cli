@@ -33,7 +33,7 @@ function cloudAppsUpdateFakeAppUpdate(array &$calls, int $exit = 0): void
 {
     app(Kernel::class)->registerCommand(new class($calls, $exit) extends Command
     {
-        protected $signature = 'app:update {environment=local} {--app=} {--release=} {--domain=} {--context=} {--force} {--json}';
+        protected $signature = 'app:update {environment=local} {--app=} {--release=} {--domain=} {--context=} {--force} {--approve-critical} {--json}';
 
         /** @param  list<array<string, mixed>>  $calls */
         public function __construct(private array &$calls, private readonly int $exit)
@@ -43,7 +43,7 @@ function cloudAppsUpdateFakeAppUpdate(array &$calls, int $exit = 0): void
 
         public function handle(): int
         {
-            $this->calls[] = ['app' => $this->option('app'), 'release' => $this->option('release'), 'domain' => $this->option('domain'), 'force' => (bool) $this->option('force')];
+            $this->calls[] = ['app' => $this->option('app'), 'release' => $this->option('release'), 'domain' => $this->option('domain'), 'force' => (bool) $this->option('force'), 'approve_critical' => (bool) $this->option('approve-critical')];
             if ($this->exit !== 0) {
                 $this->error('Blog v2.0.0 is marked breaking; take a backup before upgrading. Pass --force after backing up.');
             }
@@ -101,9 +101,21 @@ test('updates the install at that host, keeps its answers, and waits for the new
 
     expect($exit)->toBe(0)
         ->and(cloudAppsUpdateResult($output->fetch()))->toMatchArray(['success' => true, 'host' => 'blog.example.com', 'from' => '1.0.0', 'release' => '1.1.0', 'applied' => true, 'error' => null])
-        ->and($calls)->toBe([['app' => 'blog', 'release' => '1.1.0', 'domain' => 'blog.example.com', 'force' => false]]);
+        ->and($calls)->toBe([['app' => 'blog', 'release' => '1.1.0', 'domain' => 'blog.example.com', 'force' => false, 'approve_critical' => false]]);
     // A part scaled to zero (paused) isn't waited on.
     Process::assertDidntRun(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, 'paused-worker --timeout'));
+});
+
+test('passes on the approval to update a critical platform package', function (): void {
+    $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    cloudAppsUpdateCluster(starts: true);
+    $calls = [];
+    cloudAppsUpdateFakeAppUpdate($calls);
+
+    $exit = Artisan::call('cloud:apps:update', ['app' => 'blog', '--domain' => 'blog.example.com', '--release' => '1.1.0', '--approve-critical' => true, '--kubeconfig' => cloudAppsUpdateKubeconfig($directory), '--json' => true], new BufferedOutput);
+
+    expect($exit)->toBe(0)
+        ->and($calls[0]['approve_critical'])->toBeTrue();
 });
 
 test('a new version that never starts fails the update, saying it was applied', function (): void {
