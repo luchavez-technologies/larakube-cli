@@ -1,5 +1,7 @@
 # Backup by declaration — each tool says what of it is worth keeping
 
+> **Replaced by `own-your-backups.md`** (Phase 1). Kept for history; do not build from this plan.
+
 ## Context
 
 `backup:run` protects a tool's data through two unrelated mechanisms, and

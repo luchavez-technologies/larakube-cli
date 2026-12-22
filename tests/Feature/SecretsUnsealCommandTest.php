@@ -1,8 +1,8 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -37,7 +37,7 @@ test('secrets:unseal fails when OpenBao was never initialized', function (): voi
         '*' => Process::result(output: ''),
     ]);
 
-    Saloon::fake([DynamicNoBodyRequest::class => MockResponse::make(['initialized' => false])]);
+    Saloon::fake([RawRequest::class => MockResponse::make(['initialized' => false])]);
 
     $this->artisan('secrets:unseal local')
         ->assertExitCode(1)
@@ -53,8 +53,8 @@ test('secrets:unseal unseals a sealed OpenBao', function (): void {
     ]);
 
     Saloon::fake([
-        DynamicRequest::class => MockResponse::make(['sealed' => false]),
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawBodyRequest::class => MockResponse::make(['sealed' => false]),
+        RawRequest::class => openBaoFake([
             '*seal-status' => ['sealed' => true],
         ], default: ['initialized' => true]),
     ]);
@@ -73,7 +73,7 @@ test('secrets:unseal is a no-op when already unsealed', function (): void {
     ]);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => openBaoFake([
+        RawRequest::class => openBaoFake([
             '*seal-status' => ['sealed' => false],
         ], default: ['initialized' => true]),
     ]);

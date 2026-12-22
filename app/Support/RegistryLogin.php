@@ -37,7 +37,7 @@ final class RegistryLogin
 
                 $username = trim((string) ($declaration['username'] ?? ''));
                 $key = (string) ($declaration['password_secret']['key'] ?? '');
-                $token = trim((string) $readKey($kubectl, $app->namespace(), $spec->tokenName('credentials', $app->instance()), $key));
+                $token = trim((string) $readKey($kubectl, $app->namespace(), $spec->credentialsSecretName($app->instance()), $key));
 
                 if ($username !== '' && $token !== '') {
                     return ['username' => $username, 'token' => $token, 'context' => $context];

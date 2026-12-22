@@ -13,8 +13,9 @@ use Throwable;
 final class InputsParser
 {
     /**
-     * Resolves an AppSpec from `--path=`, local cache (`~/.larakube/apps/{slug}/{release}`),
-     * or by downloading and verifying the signed release from LaraKube Cloud.
+     * Resolves an AppSpec from `--path=`, a release already cached (`~/.larakube/apps/{slug}/{release}`),
+     * or by downloading and verifying the signed release from LaraKube Cloud. Without a release named,
+     * Cloud's latest is fetched first, and the cached `latest` is the fallback when Cloud can't be reached.
      */
     public static function resolveSpec(?string $path, string $slug, ?string $release = null, ?AppReleaseStore $store = null): AppSpec
     {
@@ -33,15 +34,17 @@ final class InputsParser
             return AppSpec::fromDirectory("{$base}/{$trimmedRelease}");
         }
 
-        if ($trimmedRelease === null && is_file("{$base}/latest/app.yaml")) {
-            return AppSpec::fromDirectory("{$base}/latest");
-        }
-
         try {
             $downloadedDir = ($store ?? app(AppReleaseStore::class))->download($slug, $trimmedRelease);
 
             return AppSpec::fromDirectory($downloadedDir);
         } catch (Throwable $e) {
+            // Without a version named, LaraKube Cloud's latest wins, so a new release reaches every
+            // install (ADR 0060); the last one fetched is used only when Cloud can't be reached.
+            if ($trimmedRelease === null && is_file("{$base}/latest/app.yaml")) {
+                return AppSpec::fromDirectory("{$base}/latest");
+            }
+
             throw new InvalidArgumentException(
                 "No cached release found for '{$slug}' and remote download failed ({$e->getMessage()}).",
                 0,

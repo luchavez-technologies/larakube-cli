@@ -105,6 +105,14 @@ final readonly class InstalledApp
         return is_string($version) && $version !== '' ? $version : null;
     }
 
+    /** The version of the app it runs, when its package names one; version() is the package's. */
+    public function appVersion(): ?string
+    {
+        $version = $this->registryRow['app_version'] ?? $this->spec?->appVersion;
+
+        return is_string($version) && $version !== '' ? $version : null;
+    }
+
     public function namespace(): string
     {
         $recorded = $this->registryRow['namespace'] ?? null;
@@ -142,6 +150,18 @@ final readonly class InstalledApp
         $instance = $this->instance();
 
         if ($this->spec !== null) {
+            // The Deployments the install applied. A component can be a container in another
+            // component's pod (n8n's runners), so components alone don't name Deployments.
+            $applied = [];
+            foreach ((array) ($this->meta['appliedResources'] ?? []) as $ref) {
+                if (is_array($ref) && ($ref['kind'] ?? null) === 'Deployment' && is_string($ref['name'] ?? null) && $ref['name'] !== '') {
+                    $applied[] = $ref['name'];
+                }
+            }
+            if ($applied !== []) {
+                return array_values(array_unique($applied));
+            }
+
             $names = [];
             foreach ($this->spec->components as $component) {
                 $compName = (string) ($component['name'] ?? '');

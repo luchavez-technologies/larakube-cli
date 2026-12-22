@@ -336,7 +336,11 @@ class CloudMigrateCommand extends Command
         @chmod($recoveryFile, 0600);
 
         foreach ($manifest['items'] as $item) {
-            $flag = $item['kind'] === 'database' ? '--database' : '--volume';
+            $flag = match ($item['kind']) {
+                'database' => '--database',
+                'secret' => '--secret',
+                default => '--volume',
+            };
 
             $this->line("  Restoring {$item['kind']} '{$item['name']}'...");
 

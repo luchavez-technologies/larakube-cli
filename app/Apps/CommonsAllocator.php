@@ -14,6 +14,7 @@ use App\Services\Kubectl;
 use App\Services\PlexService;
 use Closure;
 use LaraKube\AppSchema\AppSpec;
+use LaraKube\AppSchema\ExpressionEvaluator;
 use LaraKube\AppSchema\Vocabulary;
 use RuntimeException;
 
@@ -66,11 +67,12 @@ final class CommonsAllocator
      * external provider, and bindings the caller already supplied, are left as they are.
      *
      * @param  array<string, array<string, mixed>>  $bindings
+     * @param  array<string, mixed>  $inputs  The install's inputs, defaults included, for each requirement's `when`.
      * @return array<string, array<string, mixed>>
      */
-    public function allocate(Kubectl $kubectl, AppSpec $spec, string $namespace, string $instance, array $bindings, bool $localCluster): array
+    public function allocate(Kubectl $kubectl, AppSpec $spec, string $namespace, string $instance, array $bindings, bool $localCluster, array $inputs = []): array
     {
-        $wanted = $this->wanted($spec, $bindings);
+        $wanted = $this->wanted($spec, $bindings, $inputs);
         if ($wanted === []) {
             return $bindings;
         }
@@ -116,16 +118,54 @@ final class CommonsAllocator
     }
 
     /**
+     * What the allocator will create on the Plex Commons for this install, in words, such as
+     * ['database', 'Valkey']. Empty when the app needs nothing there.
+     *
+     * @param  array<string, array<string, mixed>>  $bindings
+     * @param  array<string, mixed>  $inputs
+     * @return list<string>
+     */
+    public function needs(AppSpec $spec, array $bindings, array $inputs = []): array
+    {
+        $words = [];
+
+        foreach ($this->wanted($spec, $bindings, $inputs) as [$kind, $candidates]) {
+            if ($candidates === ['sqlite']) {
+                continue;
+            }
+
+            $words[] = match ($kind) {
+                'database' => 'database',
+                'redis' => 'Valkey',
+                's3' => 'storage',
+                'search' => 'search',
+                'browser' => 'headless browser',
+                default => $kind,
+            };
+        }
+
+        return array_values(array_unique($words));
+    }
+
+    /**
      * The requirements to allocate, as key => [kind, Commons services in order of preference, optional].
      *
      * @param  array<string, array<string, mixed>>  $bindings
+     * @param  array<string, mixed>  $inputs
      * @return array<string, array{0: string, 1: list<string>, 2: bool}>
      */
-    private function wanted(AppSpec $spec, array $bindings): array
+    private function wanted(AppSpec $spec, array $bindings, array $inputs): array
     {
         $wanted = [];
+        $evaluator = new ExpressionEvaluator;
 
         foreach ($spec->requires as $key => $requirement) {
+            // A requirement the inputs turn off, such as Postgres for an app installed on SQLite.
+            $when = $requirement['when'] ?? null;
+            if (is_string($when) && $when !== '' && ! $evaluator->evaluate($when, $inputs)) {
+                continue;
+            }
+
             $kind = self::KINDS[$key] ?? null;
             $binding = $bindings[$key] ?? [];
             $source = (string) ($binding['source'] ?? $requirement['source'] ?? 'commons');

@@ -4,6 +4,7 @@ namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
 use App\Apps\AppSpecStore;
+use App\Apps\AppVersionLabel;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
 use App\Services\Kubectl;
@@ -12,6 +13,7 @@ use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\LaraKubeOutput;
+use App\Traits\RefusesUnreleasedPackages;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use InvalidArgumentException;
 use LaraKube\AppSchema\AppSpec;
@@ -26,7 +28,7 @@ use RuntimeException;
  */
 class AppUpdateCommand extends Command
 {
-    use ConfirmsDestructiveAction, DeploysClusterTool, EmitsJsonOutput, LaraKubeOutput, RequiresFlagsWhenNonInteractive;
+    use ConfirmsDestructiveAction, DeploysClusterTool, EmitsJsonOutput, LaraKubeOutput, RefusesUnreleasedPackages, RequiresFlagsWhenNonInteractive;
 
     protected $signature = 'app:update
         {environment=local : Target environment ("local" or cloud environment)}
@@ -100,8 +102,18 @@ class AppUpdateCommand extends Command
             return $this->failOut($json, "Multiple instances of '{$spec->slug}' exist; pass --domain=<host>.");
         }
 
+        $namespace = (string) ($row['namespace'] ?? $spec->defaultNamespace());
+        $prior = is_string($row['spec_configmap'] ?? null) && $row['spec_configmap'] !== ''
+            ? $specStore->load($cluster, $namespace, (string) $row['spec_configmap'])
+            : null;
+
+        $refusal = $this->unreleasedPackageRefusal($env, $contextName, is_array($prior['meta'] ?? null) ? $prior['meta'] : null);
+        if ($refusal !== null) {
+            return $this->failOut($json, $refusal);
+        }
+
         if ($spec->breaking && ! (bool) $this->option('force')) {
-            $note = $spec->upgradeNotes ?: "{$spec->name} v{$spec->version} is marked breaking; take a backup before upgrading.";
+            $note = $spec->upgradeNotes ?: "{$spec->name} ".AppVersionLabel::for($spec).' is marked breaking; take a backup before upgrading.';
             if ($this->cannotPrompt()) {
                 return $this->failOut($json, "{$note} Pass --force after backing up.");
             }
@@ -119,7 +131,7 @@ class AppUpdateCommand extends Command
                 static fn (mixed $_, string $cap): bool => in_array($cap, Vocabulary::PLATFORM_CAPABILITIES, true),
                 ARRAY_FILTER_USE_BOTH,
             )));
-            $notice = "{$spec->name} v{$spec->version} is a critical platform package ({$caps}); updates require explicit per-cluster approval.";
+            $notice = "{$spec->name} ".AppVersionLabel::for($spec)." is a critical platform package ({$caps}); updates require explicit per-cluster approval.";
             if ($this->cannotPrompt()) {
                 return $this->failOut($json, "{$notice} Pass --approve-critical after checking cluster health.");
             }
@@ -127,11 +139,6 @@ class AppUpdateCommand extends Command
                 return 0;
             }
         }
-        $namespace = (string) ($row['namespace'] ?? $spec->defaultNamespace());
-        $prior = is_string($row['spec_configmap'] ?? null) && $row['spec_configmap'] !== ''
-            ? $specStore->load($cluster, $namespace, (string) $row['spec_configmap'])
-            : null;
-
         $savedInputs = is_array($prior['meta']['inputs'] ?? null) ? $prior['meta']['inputs'] : [];
         $savedBindings = is_array($prior['meta']['bindings'] ?? null) ? $prior['meta']['bindings'] : [];
 
@@ -196,7 +203,7 @@ class AppUpdateCommand extends Command
         }
 
         $targetLabel = $host !== '' ? $host : $instance;
-        $this->laraKubeInfo("Updated {$spec->name} to v{$spec->version} ({$targetLabel}).");
+        $this->laraKubeInfo("Updated {$spec->name} to ".AppVersionLabel::for($spec)." ({$targetLabel}).");
 
         return 0;
     }

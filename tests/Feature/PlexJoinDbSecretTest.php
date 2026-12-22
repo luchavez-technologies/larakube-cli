@@ -2,9 +2,9 @@
 
 use App\Commands\Plex\PlexJoinCommand;
 use App\Data\ConfigData;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Console\OutputStyle;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -181,7 +181,7 @@ test('handle() wires registerStaticRole and wireTenantDbSecret to the SAME OpenB
 
     $registrationUrl = null;
     Saloon::fake([
-        DynamicRequest::class => function ($pendingRequest) use (&$registrationUrl) {
+        RawBodyRequest::class => function ($pendingRequest) use (&$registrationUrl) {
             $endpoint = $pendingRequest->getRequest()->resolveEndpoint();
 
             if (str_contains($endpoint, '/database/static-roles/')) {

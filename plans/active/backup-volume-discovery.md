@@ -1,5 +1,7 @@
 # Plan: discover backup volumes instead of listing them
 
+> **Replaced by `own-your-backups.md`** (Phase 1). Kept for history; do not build from this plan.
+
 **Status:** ⛔ proposed, not started. Written 2026-08-09, out of the question "how does this fare
 with multi-instance cluster tools?" Answer: databases cope, volumes do not.
 

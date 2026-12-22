@@ -297,7 +297,7 @@ final class ManifestRenderer
             'defaults_configmap' => $spec->tokenName('defaults', $context->instance),
             'custom_env_configmap' => $spec->tokenName('custom', $context->instance),
             'custom_env_secret' => $spec->tokenName('custom', $context->instance),
-            'credentials_secret' => $spec->tokenName('credentials', $context->instance),
+            'credentials_secret' => $spec->credentialsSecretName($context->instance),
             'smtp_secret' => $spec->tokenName('smtp', $context->instance),
             'oidc_secret' => $spec->tokenName('oidc', $context->instance),
             'wiring.vpn.middleware' => $context->vpnMiddleware ?? $this->defaultVpnMiddleware($spec, $context->instance, $namespace),
@@ -335,7 +335,7 @@ final class ManifestRenderer
         foreach ($spec->secrets as $secret) {
             $secName = (string) ($secret['name'] ?? $secret['key'] ?? '');
             if ($secName !== '') {
-                $map["secret:{$secName}.name"] = $spec->tokenName('credentials', $context->instance);
+                $map["secret:{$secName}.name"] = $spec->credentialsSecretName($context->instance);
             }
         }
 
@@ -476,8 +476,8 @@ final class ManifestRenderer
         $port = (string) ($binding['port'] ?? $commonsPort);
         $database = (string) ($binding['database'] ?? $safeDb);
         $user = (string) ($binding['user'] ?? $database);
-        $credentialsSecret = (string) ($binding['credentials_secret'] ?? $spec->tokenName($ownSecret, $context->instance));
-        $secretName = (string) ($binding['password_secret_name'] ?? ($service === 'database' ? $credentialsSecret : $spec->tokenName('credentials', $context->instance)));
+        $credentialsSecret = (string) ($binding['credentials_secret'] ?? ($ownSecret === 'credentials' ? $spec->credentialsSecretName($context->instance) : $spec->tokenName($ownSecret, $context->instance)));
+        $secretName = (string) ($binding['password_secret_name'] ?? ($service === 'database' ? $credentialsSecret : $spec->credentialsSecretName($context->instance)));
         $secretKey = (string) ($binding['password_secret_key'] ?? ($service === 'database' ? 'DB_PASSWORD' : 'db-password'));
         $sslMode = (string) ($binding['ssl_mode'] ?? 'disable');
         $sslEnabled = array_key_exists('ssl_enabled', $binding) ? ((bool) $binding['ssl_enabled'] ? 'true' : 'false') : 'false';
@@ -1243,7 +1243,7 @@ final class ManifestRenderer
         $primaryStem = $spec->resourceStem($context->instance);
         $defaultPort = (int) ($spec->hosts[0]['port'] ?? 80);
         $defaultBaseUrl = "http://{$primaryStem}.{$namespace}.svc.cluster.local:{$defaultPort}";
-        $credentialsSecret = $spec->tokenName('credentials', $context->instance);
+        $credentialsSecret = $spec->credentialsSecretName($context->instance);
 
         $renderedSteps = [];
         $secretEnvByName = [];

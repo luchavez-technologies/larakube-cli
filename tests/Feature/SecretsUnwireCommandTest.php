@@ -1,8 +1,8 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
 use App\Traits\InteractsWithToolRegistry;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -26,7 +26,7 @@ afterEach(function (): void {
 function fakeOpenBaoUnwireHttp(): void
 {
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => ['rotation_period' => '86400s']]),
+        RawRequest::class => MockResponse::make(['data' => ['rotation_period' => '86400s']]),
     ]);
 }
 

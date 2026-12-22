@@ -2,9 +2,9 @@
 
 use App\Commands\Plex\PlexRotateCommand;
 use App\Enums\CommonsSecret;
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -137,8 +137,8 @@ test('plex:rotate routes an OpenBao-wired tenant through rotateStaticRole, never
         ['/database/static-roles/tenant-demo-production', ['data' => ['db_name' => 'plex-postgres']], 200],
     ]);
     Saloon::fake([
-        DynamicRequest::class => $responder,
-        DynamicNoBodyRequest::class => $responder,
+        RawBodyRequest::class => $responder,
+        RawRequest::class => $responder,
     ]);
 
     $this->artisan('plex:rotate local --only=db --tenant=demo-production --force')
@@ -184,8 +184,8 @@ test('plex:rotate falls back to ALTER ROLE for a tenant with no OpenBao static r
         ['/database/static-roles/demo-production', ['errors' => ['no role found']], 404],
     ]);
     Saloon::fake([
-        DynamicRequest::class => $responder,
-        DynamicNoBodyRequest::class => $responder,
+        RawBodyRequest::class => $responder,
+        RawRequest::class => $responder,
     ]);
 
     $this->artisan('plex:rotate local --only=db --tenant=demo-production --force')
@@ -238,8 +238,8 @@ test('plex:rotate finds a cluster-tool tenant under the BARE role name, never th
         ['/database/static-roles/zitadel_sso_example_com', ['data' => ['db_name' => 'plex-postgres']], 200],
     ]);
     Saloon::fake([
-        DynamicRequest::class => $responder,
-        DynamicNoBodyRequest::class => $responder,
+        RawBodyRequest::class => $responder,
+        RawRequest::class => $responder,
     ]);
 
     $this->artisan('plex:rotate local --only=db --tenant=zitadel_sso_example_com --force')

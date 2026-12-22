@@ -3,6 +3,7 @@
 namespace App\Commands\Backup;
 
 use App\Services\Kubectl;
+use App\Support\SqliteSnapshot;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithBackup;
@@ -113,9 +114,20 @@ class BackupRunCommand extends Command
 
         // 2. Volumes whose contents cannot be rebuilt from anything else.
         $volumeTargets = $this->backupVolumeTargets($kubectl);
+        $paused = [];
 
         foreach ($volumeTargets as $target) {
-            $this->withSpin("Archiving {$target['name']}...", function () use ($kubectl, $target, $work, &$failures): void {
+            $kind = (string) ($target['kind'] ?? 'deploy');
+
+            // A paused app has no pod to archive from. Its data hasn't changed since it was
+            // paused, so the run goes on and names it, instead of failing every backup.
+            if ($this->workloadPaused($kubectl, $target['namespace'], $target['deployment'], $kind)) {
+                $paused[] = $target['name'];
+
+                continue;
+            }
+
+            $this->withSpin("Archiving {$target['name']}...", function () use ($kubectl, $target, $kind, $work, &$failures): void {
                 // All paths share a directory (enforced by
                 // ClusterToolComponentData), so one -C covers them and members
                 // are stored as bare basenames — byte-identical to the layout
@@ -127,16 +139,52 @@ class BackupRunCommand extends Command
                     $target['paths'],
                 ));
 
-                $result = Process::timeout(900)->run(
-                    "{$kubectl} exec deploy/{$target['deployment']} -n {$target['namespace']} -c {$target['container']} -- "
-                    .'tar czf - -C '.escapeshellarg($dir).' '.$bases
-                    .' > '.escapeshellarg("{$work}/vol-{$target['name']}.tar.gz"),
-                );
+                $archive = "{$work}/vol-{$target['name']}.tar.gz";
 
-                if (! $result->successful() || $this->sizeOf("{$work}/vol-{$target['name']}.tar.gz") < 50) {
+                if (isset($target['sqlite'], $target['claim'], $target['mountPath'], $target['selector'])) {
+                    $ok = $this->archiveThroughSqliteHelper($kubectl, $target, $archive);
+                } else {
+                    $ok = Process::timeout(900)->run(
+                        "{$kubectl} exec {$kind}/{$target['deployment']} -n {$target['namespace']} -c {$target['container']} -- "
+                        .'tar czf - -C '.escapeshellarg($dir).' '.$bases
+                        .' > '.escapeshellarg($archive),
+                    )->successful();
+                }
+
+                if (! $ok || $this->sizeOf($archive) < 50) {
                     $failures[] = "volume {$target['name']}";
                 }
             });
+        }
+
+        // 3. Values generated at install time that data depends on (encryption keys). Only the
+        //    Secret's own data is kept, never printed.
+        foreach ($this->backupSecretTargets($kubectl) as $secret) {
+            $this->withSpin("Saving keys {$secret['name']}...", function () use ($kubectl, $secret, $work, &$failures): void {
+                $result = Process::timeout(120)->run(
+                    "{$kubectl} get secret ".escapeshellarg($secret['name']).' -n '.escapeshellarg($secret['namespace']).' -o json',
+                );
+                $decoded = $result->successful() ? json_decode($result->output(), true) : null;
+
+                if (! is_array($decoded) || ! is_array($decoded['data'] ?? null) || $decoded['data'] === []) {
+                    $failures[] = "keys {$secret['name']}";
+
+                    return;
+                }
+
+                $path = "{$work}/sec-{$secret['name']}.json";
+                file_put_contents($path, json_encode([
+                    'name' => $secret['name'],
+                    'namespace' => $secret['namespace'],
+                    'type' => (string) ($decoded['type'] ?? 'Opaque'),
+                    'data' => $decoded['data'],
+                ], JSON_THROW_ON_ERROR));
+                chmod($path, 0600);
+            });
+        }
+
+        if ($paused !== []) {
+            $this->laraKubeWarn('Paused, so not archived this time: '.implode(', ', $paused).'. Their data is in the backups taken before they were paused.');
         }
 
         if ($failures !== []) {
@@ -148,7 +196,7 @@ class BackupRunCommand extends Command
             return 1;
         }
 
-        // 3. One encrypted object per item, then the manifest LAST.
+        // 4. One encrypted object per item, then the manifest LAST.
         //
         //    Per item rather than one archive because restores are per item:
         //    recovering a 39KB database used to mean downloading the whole
@@ -195,6 +243,7 @@ class BackupRunCommand extends Command
             'taken_at' => gmdate('c'),
             'engine' => $driver->value,
             'items' => $items,
+            'paused' => $paused,
         ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
 
         $committed = $this->withSpin('Committing the manifest...', fn () => Process::timeout(300)
@@ -251,7 +300,7 @@ class BackupRunCommand extends Command
     {
         $items = [];
 
-        foreach ([['db-', '.sql.gz', 'database'], ['vol-', '.tar.gz', 'volume']] as [$prefix, $suffix, $kind]) {
+        foreach ([['db-', '.sql.gz', 'database'], ['vol-', '.tar.gz', 'volume'], ['sec-', '.json', 'secret']] as [$prefix, $suffix, $kind]) {
             foreach (glob("{$work}/{$prefix}*{$suffix}") ?: [] as $path) {
                 $items[] = [
                     'kind' => $kind,
@@ -263,5 +312,45 @@ class BackupRunCommand extends Command
         }
 
         return $items;
+    }
+
+    /**
+     * Archives a volume holding live SQLite databases through a helper pod on the app's node,
+     * so each database is copied with SQLite's online backup (see SqliteSnapshot). The pod is
+     * deleted afterwards, whether or not the archive succeeded.
+     *
+     * @param  array{namespace: string, paths: list<string>, sqlite: list<string>, claim: string, mountPath: string, subPath?: string, selector: string}  $target
+     */
+    private function archiveThroughSqliteHelper(string $kubectl, array $target, string $archive): bool
+    {
+        $ns = $target['namespace'];
+        $node = trim(Process::timeout(60)->run(
+            "{$kubectl} get pods -n {$ns} -l ".escapeshellarg($target['selector'])
+            .' --field-selector=status.phase=Running -o jsonpath='.escapeshellarg('{.items[0].spec.nodeName}'),
+        )->output());
+        if ($node === '') {
+            return false;
+        }
+
+        $pod = SqliteSnapshot::podName($target['claim']);
+        Process::timeout(120)->run("{$kubectl} delete pod {$pod} -n {$ns} --ignore-not-found --wait=true");
+
+        try {
+            $applied = Process::timeout(60)
+                ->input((string) json_encode(SqliteSnapshot::helperPod($target, $node)))
+                ->run("{$kubectl} apply -f -");
+            if (! $applied->successful()
+                || ! Process::timeout(240)->run("{$kubectl} wait --for=condition=Ready pod/{$pod} -n {$ns} --timeout=180s")->successful()) {
+                return false;
+            }
+
+            return Process::timeout(900)->run(
+                "{$kubectl} exec pod/{$pod} -n {$ns} -- bash -c "
+                .escapeshellarg(SqliteSnapshot::archiveScript($target['paths'], $target['sqlite']))
+                .' > '.escapeshellarg($archive),
+            )->successful();
+        } finally {
+            Process::timeout(60)->run("{$kubectl} delete pod {$pod} -n {$ns} --ignore-not-found --wait=false");
+        }
     }
 }

@@ -5,6 +5,7 @@ namespace App\Apps;
 use App\Apps\Commons\CommonsClaims;
 use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
+use App\Services\BackupSchedule;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
@@ -14,6 +15,7 @@ use LaraKube\AppSchema\AppSchema;
 use LaraKube\AppSchema\AppSpec;
 use LaraKube\AppSchema\Vocabulary;
 use RuntimeException;
+use Throwable;
 
 /**
  * Orchestrates declarative data-app installation, zero-drift live updates,
@@ -115,11 +117,12 @@ final class AppLifecycleManager
             );
         }
 
-        if ($spec->requires !== []) {
-            $progress('Creating its logins on Plex Commons (database, Valkey, storage)...');
+        $needs = $this->commonsAllocator->needs($spec, $context->bindings, $effectiveInputs);
+        if ($needs !== []) {
+            $progress('Creating its logins on Plex Commons ('.implode(', ', $needs).')...');
         }
         // Create the Commons database login and Redis index the app requires, after its credentials Secret exists.
-        $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $context->bindings, $context->environment === 'local');
+        $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $context->bindings, $context->environment === 'local', $effectiveInputs);
 
         // Write external backing service password Secrets without storing plaintext passwords in the ConfigMap.
         $cleanBindings = $this->syncExternalServiceSecrets($kubectl, $namespace, $spec, $instance, $bindings, $labels);
@@ -203,7 +206,12 @@ final class AppLifecycleManager
             'clusterType' => $context->clusterType,
             'cloudProvider' => $context->cloudProvider,
             'appliedResources' => $appliedRefs,
-        ], $labels);
+        ] + array_filter([
+            // Set by app:takeover: the install's own CI updates it from its package (ADR 0060).
+            AppSpecStore::DEPLOYS_FROM => is_string($previous['meta'][AppSpecStore::DEPLOYS_FROM] ?? null)
+                ? $previous['meta'][AppSpecStore::DEPLOYS_FROM]
+                : null,
+        ]), $labels);
 
         $registryMeta = [
             'host' => $context->host,
@@ -212,6 +220,9 @@ final class AppLifecycleManager
             'version' => $spec->version,
             'spec_configmap' => $specCmName,
         ];
+        if ($spec->appVersion !== null) {
+            $registryMeta['app_version'] = $spec->appVersion;
+        }
         if ($context->guestToken !== null && $context->guestToken !== '') {
             $registryMeta['guest'] = $context->guestToken;
         }
@@ -229,6 +240,8 @@ final class AppLifecycleManager
         if ($plexState !== null) {
             $this->plexCommons->finalize($kubectl, $plexState['spec'], $plexState['enabled'], $progress);
         }
+
+        $this->refreshBackupSchedule($kubectl);
 
         return [
             'namespace' => $namespace,
@@ -299,7 +312,7 @@ final class AppLifecycleManager
             $spec = $loaded['spec'];
             $toDelete[] = new ResourceRef('ConfigMap', $spec->tokenName('custom', $instance), $namespace);
             $toDelete[] = new ResourceRef('Secret', $spec->tokenName('custom', $instance), $namespace);
-            $toDelete[] = new ResourceRef('Secret', $spec->tokenName('credentials', $instance), $namespace);
+            $toDelete[] = new ResourceRef('Secret', $spec->credentialsSecretName($instance), $namespace);
             $toDelete[] = new ResourceRef('Secret', $spec->tokenName('oidc', $instance), $namespace);
             $toDelete[] = new ResourceRef('Secret', $spec->tokenName('smtp', $instance), $namespace);
         }
@@ -317,6 +330,7 @@ final class AppLifecycleManager
         }
 
         ToolRegistry::on($kubectl)->unregisterSlug($slug, $instance);
+        $this->refreshBackupSchedule($kubectl);
 
         return [
             'deleted' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $toDelete),
@@ -503,11 +517,11 @@ final class AppLifecycleManager
 
         $readSecretKey = function (string $secretName, string $key) use ($kubectl, $namespace, $spec, $instance, &$secretCache): ?string {
             $resolvedSecret = strtr($secretName, [
-                '${credentials_secret}' => $spec->tokenName('credentials', $instance),
+                '${credentials_secret}' => $spec->credentialsSecretName($instance),
                 '${name}' => $spec->resourceStem($instance),
             ]);
             if (preg_match('/^\$\{secret:([A-Za-z0-9_.-]+)\.name\}$/', $resolvedSecret) === 1) {
-                $resolvedSecret = $spec->tokenName('credentials', $instance);
+                $resolvedSecret = $spec->credentialsSecretName($instance);
             }
 
             if (! array_key_exists($resolvedSecret, $secretCache)) {
@@ -571,12 +585,25 @@ final class AppLifecycleManager
     }
 
     /**
+     * Keep the nightly backup's list of what to back up in step with what is installed. Never
+     * fails the install or removal: a stale list is reported by the next backup run.
+     */
+    private function refreshBackupSchedule(Kubectl $kubectl): void
+    {
+        try {
+            app(BackupSchedule::class)->refreshIfScheduled($kubectl->prefix());
+        } catch (Throwable) {
+            // The install itself succeeded; the backup names anything it can't reach.
+        }
+    }
+
+    /**
      * Best-effort capture of Zitadel's first-instance machine PAT from its pat-reader sidecar
      * into `{credentials_secret}[machine-pat]` so operational `sso:*` commands can manage Zitadel.
      */
     private function captureZitadelMachinePat(Kubectl $kubectl, string $namespace, AppSpec $spec, string $instance, string $host): void
     {
-        $secretName = $spec->tokenName('credentials', $instance);
+        $secretName = $spec->credentialsSecretName($instance);
         $secret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
         $encoded = $secret['data']['machine-pat'] ?? null;
         if (is_string($encoded) && $encoded !== '' && base64_decode($encoded, true) !== '') {
@@ -612,7 +639,7 @@ final class AppLifecycleManager
      */
     private function bootstrapOpenBao(Kubectl $kubectl, string $namespace, AppSpec $spec, string $instance): void
     {
-        $secretName = $spec->tokenName('credentials', $instance);
+        $secretName = $spec->credentialsSecretName($instance);
         $secret = $kubectl->get(new ResourceRef('Secret', $secretName, $namespace));
         $data = is_array($secret['data'] ?? null) ? $secret['data'] : [];
 

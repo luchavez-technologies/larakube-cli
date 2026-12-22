@@ -15,6 +15,9 @@ use RuntimeException;
  */
 final class AppSpecStore
 {
+    /** The key in an install's saved meta that app:takeover sets to `ci` (ADR 0060). */
+    public const string DEPLOYS_FROM = 'deploys_from';
+
     /** @var list<string> */
     public const array PRUNABLE_KINDS = [
         'Deployment',

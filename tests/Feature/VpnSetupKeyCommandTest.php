@@ -8,9 +8,9 @@
  * does nothing, because the daemon keeps the identity already on its PVC.
  */
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
-use App\Http\Integrations\OpenBao\Requests\DynamicRequest;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawBodyRequest;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
@@ -134,13 +134,13 @@ test('vpn:setup-key writes the PAT through to OpenBao, not just the Secret', fun
     Process::fake($fakes);
 
     Saloon::fake([
-        DynamicNoBodyRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
-        DynamicRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
+        RawRequest::class => MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+        RawBodyRequest::class => MockResponse::make(['data' => ['value' => 'ok']]),
     ]);
 
     $this->artisan('vpn:setup-key local --force --pat=nbp_rotated')->assertExitCode(0);
 
-    Saloon::assertSent(fn ($request) => $request instanceof DynamicRequest
+    Saloon::assertSent(fn ($request) => $request instanceof RawBodyRequest
         && str_contains($request->resolveEndpoint(), '_PAT'));
 
     // The Secret still gets it too, for immediate effect and for clusters with

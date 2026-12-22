@@ -1,7 +1,7 @@
 <?php
 
-use App\Http\Integrations\OpenBao\Requests\DynamicNoBodyRequest;
 use Illuminate\Support\Facades\Process;
+use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -28,7 +28,7 @@ function staticRole(string $username, string $dbName = 'plex-postgres'): MockRes
 
 function deleteSent(string $role): Closure
 {
-    return fn ($request): bool => $request instanceof DynamicNoBodyRequest
+    return fn ($request): bool => $request instanceof RawRequest
         && $request->getMethod()->value === 'DELETE'
         && str_ends_with($request->resolveEndpoint(), "/static-roles/{$role}");
 }

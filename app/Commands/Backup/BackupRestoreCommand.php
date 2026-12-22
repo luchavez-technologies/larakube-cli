@@ -44,12 +44,13 @@ class BackupRestoreCommand extends Command
         {--recovery-file= : Path to recovery card file (default: ~/.larakube/backup-recovery.txt).}
         {--database=  : Restore just this database, live. Destructive.}
         {--volume=    : Restore just this volume, live. Destructive — scales its service down first.}
+        {--secret=    : Restore just these saved app keys (e.g. the n8n encryption key), live. Destructive.}
         {--dry-run    : Verify only, and never offer to restore. Default when nothing is named.}
         {--keep       : Leave the unpacked archive on disk instead of deleting it.}
         {--force      : Skip the confirmation prompt}
         {--context=   : Target a specific kube-context}';
 
-    protected $description = 'Verify a backup, or restore databases and volumes from it';
+    protected $description = 'Verify a backup, or restore databases, volumes and app keys from it';
 
     public function handle(): int
     {
@@ -104,16 +105,22 @@ class BackupRestoreCommand extends Command
         $items = $manifest['items'];
         $dbs = array_values(array_filter($items, fn (array $i) => $i['kind'] === 'database'));
         $vols = array_values(array_filter($items, fn (array $i) => $i['kind'] === 'volume'));
+        $secs = array_values(array_filter($items, fn (array $i) => $i['kind'] === 'secret'));
 
         $this->laraKubeNewLine();
         $this->laraKubeInfo("Backup {$stamp}");
         $this->newLine();
         $this->line('  <fg=gray>Taken:</>     <fg=blue>'.($manifest['taken_at'] ?? 'unknown').'</>');
-        $this->line('  <fg=gray>Contains:</>  <fg=blue>'.count($dbs).'</> <fg=gray>databases,</> <fg=blue>'.count($vols).'</> <fg=gray>volumes</>');
+        $this->line('  <fg=gray>Contains:</>  <fg=blue>'.count($dbs).'</> <fg=gray>databases,</> <fg=blue>'.count($vols).'</> <fg=gray>volumes,</> <fg=blue>'.count($secs).'</> <fg=gray>app keys</>');
+        $paused = array_values(array_filter((array) ($manifest['paused'] ?? []), 'is_string'));
+        if ($paused !== []) {
+            $this->line('  <fg=gray>Paused then, not in this backup:</> <fg=blue>'.implode(', ', $paused).'</>');
+        }
         $this->newLine();
 
         $database = (string) ($this->option('database') ?? '');
         $volume = (string) ($this->option('volume') ?? '');
+        $secret = (string) ($this->option('secret') ?? '');
 
         // --deep is the drill. Per-item restore means the default path no
         // longer proves the archive is readable end to end, so verification has
@@ -127,7 +134,7 @@ class BackupRestoreCommand extends Command
         // and combined with --force it would otherwise skip the one confirmation
         // prompt and overwrite live data — the opposite of what was asked.
         if ($this->option('dry-run')) {
-            if ($database !== '' || $volume !== '') {
+            if ($database !== '' || $volume !== '' || $secret !== '') {
                 $this->laraKubeWarn('--dry-run given, so nothing was restored. Drop it to restore.');
             }
 
@@ -138,8 +145,8 @@ class BackupRestoreCommand extends Command
             return 0;
         }
 
-        if ($database === '' && $volume === '') {
-            $picked = $this->offerRestoreTargets($dbs, $vols);
+        if ($database === '' && $volume === '' && $secret === '') {
+            $picked = $this->offerRestoreTargets($dbs, $vols, $secs);
 
             if ($picked === []) {
                 $this->line('  <fg=gray>Nothing restored.</> <fg=gray>Name a target with</> <fg=blue>--database=</> <fg=gray>or</> <fg=blue>--volume=</><fg=gray>, or verify everything with</> <fg=blue>--deep</><fg=gray>.</>');
@@ -154,6 +161,9 @@ class BackupRestoreCommand extends Command
             }
             if ($volume !== '') {
                 $picked[] = ['kind' => 'volume', 'name' => $volume];
+            }
+            if ($secret !== '') {
+                $picked[] = ['kind' => 'secret', 'name' => $secret];
             }
         }
 
@@ -286,13 +296,15 @@ class BackupRestoreCommand extends Command
      *
      * @param  array<int, array{kind: string, name: string, object: string, bytes: int}>  $dbs
      * @param  array<int, array{kind: string, name: string, object: string, bytes: int}>  $vols
+     * @param  array<int, array{kind: string, name: string, object: string, bytes: int}>  $secs
      * @return array<int, array{kind: string, name: string}>
      */
-    protected function offerRestoreTargets(array $dbs, array $vols): array
+    protected function offerRestoreTargets(array $dbs, array $vols, array $secs = []): array
     {
         if ($this->cannotPrompt()) {
             $this->line('  <fg=gray>Restore one database:</> <fg=blue>larakube backup:restore --database=<database></>');
             $this->line('  <fg=gray>Restore one volume:</>   <fg=blue>larakube backup:restore --volume=forgejo</>');
+            $this->line('  <fg=gray>Restore app keys:</>     <fg=blue>larakube backup:restore --secret=<name></>');
             $this->newLine();
 
             return [];
@@ -308,6 +320,9 @@ class BackupRestoreCommand extends Command
         }
         foreach ($vols as $item) {
             $options["volume:{$item['name']}"] = sprintf('volume    %-22s %s', $item['name'], $this->humanBytes($item['bytes']));
+        }
+        foreach ($secs as $item) {
+            $options["secret:{$item['name']}"] = sprintf('app keys  %-22s %s', $item['name'], $this->humanBytes($item['bytes']));
         }
 
         if ($options === []) {
@@ -351,9 +366,11 @@ class BackupRestoreCommand extends Command
         $failed = [];
 
         foreach ($picked as $item) {
-            $ok = $item['kind'] === 'database'
-                ? $this->restoreDatabase($kubectl, $work, $item['name'])
-                : $this->restoreVolume($kubectl, $work, $item['name']);
+            $ok = match ($item['kind']) {
+                'database' => $this->restoreDatabase($kubectl, $work, $item['name']),
+                'secret' => $this->restoreSecret($kubectl, $work, $item['name']),
+                default => $this->restoreVolume($kubectl, $work, $item['name']),
+            };
 
             if (! $ok) {
                 $failed[] = "{$item['kind']} {$item['name']}";
@@ -470,6 +487,54 @@ class BackupRestoreCommand extends Command
                 'extractDir' => dirname($target['paths'][0]),
             ],
         ));
+    }
+
+    /**
+     * Put an app's saved keys back into its Secret.
+     *
+     * Only the Secret's data and type come from the backup; the name and namespace are the
+     * app's on this cluster today, so a reinstalled app gets its old keys back. Values are
+     * written to a private file for `kubectl apply` and never printed.
+     */
+    protected function restoreSecret(string $kubectl, string $work, string $name): bool
+    {
+        $path = "{$work}/sec-{$name}.json";
+        $saved = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+
+        // The nightly job stores `kubectl get -o json` as is; backup:run stores just the parts.
+        $data = is_array($saved) ? ($saved['data'] ?? null) : null;
+        if (! is_array($data) || $data === []) {
+            $this->laraKubeError("This backup contains no keys for '{$name}'.");
+
+            return false;
+        }
+
+        $target = collect($this->backupSecretTargets($kubectl))->firstWhere('name', $name);
+        $namespace = (string) ($target['namespace'] ?? $saved['namespace'] ?? $saved['metadata']['namespace'] ?? '');
+
+        if ($namespace === '') {
+            $this->laraKubeError("'{$name}' belongs to no app installed on this cluster. Install the app first, then restore its keys.");
+
+            return false;
+        }
+
+        $manifest = "{$work}/apply-sec-{$name}.json";
+        file_put_contents($manifest, json_encode([
+            'apiVersion' => 'v1',
+            'kind' => 'Secret',
+            'metadata' => ['name' => $name, 'namespace' => $namespace],
+            'type' => (string) ($saved['type'] ?? 'Opaque'),
+            'data' => $data,
+        ], JSON_THROW_ON_ERROR));
+        chmod($manifest, 0600);
+
+        try {
+            return $this->withSpin("Restoring app keys {$name}...", fn () => Process::timeout(120)->run(
+                "{$kubectl} apply -f ".escapeshellarg($manifest),
+            )->successful());
+        } finally {
+            @unlink($manifest);
+        }
     }
 
     /** Replica count to restore afterwards; preserves paused state (0), defaults to 1 if unreadable. */

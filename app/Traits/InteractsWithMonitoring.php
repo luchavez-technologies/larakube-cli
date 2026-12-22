@@ -34,7 +34,7 @@ trait InteractsWithMonitoring
 
         $ns = $app->namespace();
         $instance = $app->instance();
-        $secretName = $app->appSpec()?->tokenName('credentials', $instance)
+        $secretName = $app->appSpec()?->credentialsSecretName($instance)
             ?? "{$app->slug()}-credentials-{$instance}";
         $prom = $app->appSpec()?->resourceStem($instance, 'prometheus') ?? "prometheus-{$instance}";
         $loki = $app->appSpec()?->resourceStem($instance, 'loki') ?? "loki-{$instance}";

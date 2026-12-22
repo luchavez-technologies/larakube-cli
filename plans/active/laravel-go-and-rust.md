@@ -280,3 +280,7 @@ Live container verification is still pending. The builder image publication and 
 - [x] Phase 1: the Laravel CLI replaces `laravel/installer` — local CLI commit `ba788544`; not pushed.
 - [ ] Phase 2: Laravel Go and Laravel Rust (ADR 0051) — CLI wiring, manifests, tests, and docs are implemented locally; format, static analysis, and the full CLI suite pass. Live verification remains blocked on published images and owner-run container checks.
 - [x] Phase 3: remove Gin and Axum (same release as Phase 2) — CLI commands/templates/tests and docs/catalog entries are removed; the full CLI suite passes.
+
+**Cloud end-to-end check:** proving Laravel Go and Laravel PHP through LaraKube Cloud Projects is planned in `cloud/plans/active/projects-go-and-php.md`.
+
+**Cloud auto-update and the takeover:** Cloud updates on every push only for paid plans; this CLI gets a takeover command so a team's own CI deploys instead. Plan: `cloud/plans/active/auto-update-paid-and-takeover.md`.

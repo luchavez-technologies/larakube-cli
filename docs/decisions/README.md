@@ -73,3 +73,4 @@ Consequences**. Statuses: `Accepted`, `Superseded by NNNN`, `Proposed`.
 | [0057](0057-node-modules-belongs-to-the-computer.md) | A project's `node_modules` is installed for the developer's computer when its package manager is there; containers use their own copy | Accepted |
 | [0058](0058-the-publish-environment.md) | `publish` is a reserved environment that describes an app's store version; it never runs, and only `resources` and `replicas` accept it | Accepted |
 | [0059](0059-team-releases.md) | Team releases are signed with a separate team-release key, name their team in the signed manifest, reach the runner as a file and install only for that team | Accepted |
+| [0060](0060-live-apps-change-only-through-releases.md) | Live apps change only through a new signed release: `version` is the package's, `app_version` the app's; `--path` is local-only except for an install handed to its own CI | Accepted |

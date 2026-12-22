@@ -2,6 +2,7 @@
 
 use App\Commands\Backup\BackupScheduleCommand;
 use App\Enums\DatabaseDriver;
+use App\Support\BackupTools;
 use App\Traits\InteractsWithBackup;
 use App\Traits\SchedulesCronJobs;
 use Illuminate\Support\Facades\Process;
@@ -266,36 +267,22 @@ test('the projected storage is shown, since it still matters with pruning off', 
         ->and($method->invoke($cmd, 'nonsense', 55))->toBeNull();
 });
 
-test('every image the backup job uses is one that still exists', function (): void {
-    // bitnami/kubectl:1.31 passed a server-side dry-run and then 404'd at pull
-    // time — Bitnami withdrew their Docker Hub images in 2025. Schema
-    // validation says nothing about whether an image can be fetched.
+test('every step of the backup job runs the pinned backup-tools image', function (): void {
     $manifest = view('k8s.backup.cronjob', [
         'schedule' => '17 3 * * *', 'timezone' => 'UTC', 'volumes' => [],
         'dbDriver' => 'postgres', 'dbService' => 'postgres',
         'dbListCommand' => 'psql -l', 'dbDumpTemplate' => 'pg_dump __DB__',
     ])->render();
 
-    // Parsed, not grepped: the template explains in a comment why bitnami is
-    // not used, and a raw string match would trip over its own rationale.
     $cron = backupCronJobDoc($manifest)['spec']['jobTemplate']['spec']['template']['spec'];
+    $images = collect($cron['initContainers'])->merge($cron['containers'])->pluck('image')->unique()->values();
 
-    $images = collect($cron['initContainers'])->merge($cron['containers'])->pluck('image');
+    expect($images->all())->toBe([BackupTools::IMAGE]);
+});
 
-    expect($images)->toContain('alpine/k8s:1.34.1')
-        // Not the Commons database image: that is only "already on the node"
-        // for whichever engine this cluster happens to run.
-        ->toContain('alpine/openssl:3.5.4')
-        ->toContain('amazon/aws-cli:2.27.22');
-
-    foreach ($images as $image) {
-        // Withdrawn from Docker Hub in 2025; and registry.k8s.io/kubectl is
-        // distroless, so a `sh -c` script cannot run in it.
-        expect($image)->not->toStartWith('bitnami/')
-            ->and($image)->not->toBe('registry.k8s.io/kubectl')
-            // An unpinned tag turns a working backup into a moving target.
-            ->and($image)->toContain(':');
-    }
+test('the backup-tools image is pinned to an exact release', function (): void {
+    expect(BackupTools::VERSION)->toMatch('/^v\\d+\\.\\d+\\.\\d+$/')
+        ->and(BackupTools::IMAGE)->toBe('ghcr.io/luchavez-technologies/larakube-backup-tools:'.BackupTools::VERSION);
 });
 
 test('the backup works on MySQL and MariaDB, not just PostgreSQL', function (): void {
@@ -339,7 +326,7 @@ test('the encrypt stage does not assume the Commons engine', function (): void {
 
     expect($encrypt['image'])->not->toContain('postgres')
         ->and($encrypt['image'])->not->toContain('mysql')
-        ->and($encrypt['image'])->toBe('alpine/openssl:3.5.4');
+        ->and($encrypt['image'])->toBe(BackupTools::IMAGE);
 });
 
 test('an unsupported Commons engine is refused rather than scheduled', function (): void {

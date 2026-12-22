@@ -4,6 +4,7 @@ namespace App\Commands\App;
 
 use App\Apps\AppLifecycleManager;
 use App\Apps\AppNamespace;
+use App\Apps\AppVersionLabel;
 use App\Apps\InputsParser;
 use App\Apps\RenderContext;
 use App\Data\ConfigData;
@@ -15,6 +16,7 @@ use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ManagesToolFirewallPorts;
+use App\Traits\RefusesUnreleasedPackages;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\SyncsClusterSecrets;
 use InvalidArgumentException;
@@ -33,7 +35,7 @@ use RuntimeException;
  */
 class AppInstallCommand extends Command
 {
-    use DeploysClusterTool, EmitsJsonOutput, InteractsWithClusterContext, LaraKubeOutput, ManagesToolFirewallPorts, RequiresFlagsWhenNonInteractive, SyncsClusterSecrets;
+    use DeploysClusterTool, EmitsJsonOutput, InteractsWithClusterContext, LaraKubeOutput, ManagesToolFirewallPorts, RefusesUnreleasedPackages, RequiresFlagsWhenNonInteractive, SyncsClusterSecrets;
 
     protected $signature = 'app:install
         {environment=local : Target environment ("local" or cloud environment)}
@@ -71,6 +73,11 @@ class AppInstallCommand extends Command
         $contextName = $this->resolveToolContext($env, (string) ($this->option('context') ?: '') ?: null);
         $cluster = Kubectl::forContext($contextName);
         $kubectlPrefix = $cluster->prefix();
+
+        $refusal = $this->unreleasedPackageRefusal($env, $contextName);
+        if ($refusal !== null) {
+            return $this->failOut($json, $refusal);
+        }
 
         try {
             $spec = InputsParser::resolveSpec(
@@ -169,7 +176,7 @@ class AppInstallCommand extends Command
         }
 
         $where = $host !== '' ? "at https://{$host} ({$summary['namespace']})" : "({$summary['namespace']})";
-        $this->laraKubeInfo("Installed {$spec->name} v{$spec->version} {$where}.");
+        $this->laraKubeInfo("Installed {$spec->name} ".AppVersionLabel::for($spec)." {$where}.");
 
         return 0;
     }

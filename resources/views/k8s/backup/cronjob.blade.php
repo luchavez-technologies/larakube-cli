@@ -6,7 +6,11 @@
 
     // Rendered from InteractsWithBackup::backupVolumeTargets() so the schedule
     // and `backup:run` can never disagree about what is worth keeping.
+    $secrets = $secrets ?? [];
     $namespaces = collect($volumes)->pluck('namespace')->push('larakube-plex')->unique()->sort()->values();
+    $secretNamespaces = collect($secrets)->pluck('namespace')->unique()->sort()->values();
+    $isSqlite = fn (array $v): bool => isset($v['sqlite'], $v['claim'], $v['mountPath'], $v['selector']);
+    $sqliteNamespaces = collect($volumes)->filter($isSqlite)->pluck('namespace')->unique()->sort()->values();
 
     $pruneAfterDays = $pruneAfterDays ?? 0;
 @endphp
@@ -26,6 +30,8 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
+  labels:
+    larakube.app/backup-access: "true"
   name: larakube-backup
 rules:
   - apiGroups: [""]
@@ -35,13 +41,15 @@ rules:
     resources: ["pods/exec"]
     verbs: ["create"]
   - apiGroups: ["apps"]
-    resources: ["deployments"]
+    resources: ["deployments", "statefulsets"]
     verbs: ["get", "list"]
 @foreach($namespaces as $ns)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
+  labels:
+    larakube.app/backup-access: "true"
   name: larakube-backup
   namespace: {{ $ns }}
 roleRef:
@@ -53,6 +61,74 @@ subjects:
     name: larakube-backup
     namespace: larakube-shared
 @endforeach
+@if($sqliteNamespaces->isNotEmpty())
+---
+# A volume holding live SQLite databases is archived from a short-lived helper
+# pod on the app's node (SqliteSnapshot), so the job may create and delete
+# pods, only in the namespaces that hold such a volume.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-helper
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete", "patch"]
+@foreach($sqliteNamespaces as $ns)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-helper
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: larakube-backup-helper
+subjects:
+  - kind: ServiceAccount
+    name: larakube-backup
+    namespace: larakube-shared
+@endforeach
+@endif
+@if($secrets !== [])
+---
+# Read access to exactly the app Secrets that hold install-time keys (n8n's
+# encryption key and the like), by name, in the namespaces that hold them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-secrets
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{!! collect($secrets)->pluck('name')->unique()->sort()->map(fn ($n) => '"'.$n.'"')->implode(', ') !!}]
+    verbs: ["get"]
+@foreach($secretNamespaces as $ns)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    larakube.app/backup-access: "true"
+  name: larakube-backup-secrets
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: larakube-backup-secrets
+subjects:
+  - kind: ServiceAccount
+    name: larakube-backup
+    namespace: larakube-shared
+@endforeach
+@endif
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -61,6 +137,10 @@ metadata:
   namespace: larakube-shared
   labels:
     app: larakube-backup
+  annotations:
+    # Read back when an app install refreshes this CronJob, so the refresh
+    # keeps the operator's choice.
+    larakube.app/prune-after-days: "{{ $pruneAfterDays }}"
 spec:
   schedule: "{{ $schedule }}"
   # Without this, Kubernetes interprets the schedule in the
@@ -79,7 +159,7 @@ spec:
       template:
         metadata:
           annotations:
-            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).$pruneAfterDays), 0, 16) }}"
+            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).json_encode($secrets).$pruneAfterDays), 0, 16) }}"
         spec:
           restartPolicy: OnFailure
           serviceAccountName: larakube-backup
@@ -87,15 +167,12 @@ spec:
             - name: work
               emptyDir: {}
           initContainers:
-            # Dump. kubectl reaches each tool's own pod, so pg_dump and tar run
-            # where the data already is — this image needs neither.
+            # Every step runs LaraKube's backup-tools image (docker/backup-tools/).
             #
-            # Not bitnami/kubectl: Bitnami withdrew their Docker Hub images in
-            # 2025 and the tag now 404s. alpine/k8s is maintained and carries a
-            # shell, which the official registry.k8s.io/kubectl (distroless)
-            # does not.
+            # Dump. kubectl reaches each tool's own pod, so pg_dump and tar run
+            # where the data already is.
             - name: dump
-              image: alpine/k8s:1.34.1
+              image: {{ \App\Support\BackupTools::IMAGE }}
               command:
                 - /bin/bash
                 - -c
@@ -144,10 +221,39 @@ spec:
                   # the Job still fails so the alarm is real.
                   echo "› volumes"
                   : > MISSING
+                  : > PAUSED
+                  # Archive through a helper pod on the app's node that copies each
+                  # live SQLite database with SQLite's online backup. Arguments:
+                  # namespace, pod, app selector, pod manifest and script (base64).
+                  sqlite_helper_archive() {
+                    local ns=$1 pod=$2 sel=$3 node rc=0
+                    node=$(kubectl get pods -n "$ns" -l "$sel" --field-selector=status.phase=Running -o jsonpath='{.items[0].spec.nodeName}')
+                    [ -n "$node" ] || { echo "no running pod for $sel" >&2; return 1; }
+                    kubectl delete pod "$pod" -n "$ns" --ignore-not-found --wait=true >&2 || true
+                    echo "$4" | base64 -d | sed "s/__NODE__/$node/" | kubectl apply -f - >&2 || return 1
+                    if kubectl wait --for=condition=Ready "pod/$pod" -n "$ns" --timeout=180s >&2; then
+                      kubectl exec "pod/$pod" -n "$ns" -- bash -c "$(echo "$5" | base64 -d)" || rc=1
+                    else
+                      rc=1
+                    fi
+                    kubectl delete pod "$pod" -n "$ns" --ignore-not-found --wait=false >&2 || true
+                    return $rc
+                  }
 @foreach($volumes as $v)
                   echo "  {{ $v['name'] }}"
-                  if kubectl exec deploy/{{ $v['deployment'] }} -n {{ $v['namespace'] }} -c {{ $v['container'] }} -- \
+                  # A paused app has no pod to archive from; its data is in the
+                  # backups taken before it was paused. Named, not failed.
+                  if [ "$(kubectl get {{ $v['kind'] ?? 'deploy' }} {{ $v['deployment'] }} -n {{ $v['namespace'] }} -o jsonpath='{.spec.replicas}' 2>/dev/null || true)" = "0" ]; then
+                    echo "    paused, skipped"
+                    echo "{{ $v['name'] }}" >> PAUSED
+@if($isSqlite($v))
+                  elif sqlite_helper_archive {{ $v['namespace'] }} {{ \App\Support\SqliteSnapshot::podName($v['claim']) }} {!! escapeshellarg($v['selector']) !!} \
+                       {{ base64_encode((string) json_encode(\App\Support\SqliteSnapshot::helperPod($v, '__NODE__'))) }} \
+                       {{ base64_encode(\App\Support\SqliteSnapshot::archiveScript($v['paths'], $v['sqlite'])) }} > "vol-{{ $v['name'] }}.tar.gz" 2> "err-{{ $v['name'] }}"; then
+@else
+                  elif kubectl exec {{ $v['kind'] ?? 'deploy' }}/{{ $v['deployment'] }} -n {{ $v['namespace'] }} -c {{ $v['container'] }} -- \
                        tar czf - -C {{ dirname($v['paths'][0]) }} {{ implode(' ', array_map('basename', $v['paths'])) }} > "vol-{{ $v['name'] }}.tar.gz" 2> "err-{{ $v['name'] }}"; then
+@endif
                     [ "$(stat -c%s "vol-{{ $v['name'] }}.tar.gz")" -ge 50 ] && ARCHIVED=yes || ARCHIVED=no
                   else
                     ARCHIVED=no
@@ -160,40 +266,47 @@ spec:
                   rm -f "err-{{ $v['name'] }}"
 @endforeach
 
+                  echo "› keys"
+@foreach($secrets as $sec)
+                  echo "  {{ $sec['name'] }}"
+                  if kubectl get secret {{ $sec['name'] }} -n {{ $sec['namespace'] }} -o json > "sec-{{ $sec['name'] }}.json" 2>/dev/null \
+                       && [ "$(stat -c%s "sec-{{ $sec['name'] }}.json")" -ge 20 ]; then
+                    chmod 600 "sec-{{ $sec['name'] }}.json"
+                  else
+                    echo "    ✗ {{ $sec['name'] }}: could not read" >&2
+                    rm -f "sec-{{ $sec['name'] }}.json"
+                    echo "{{ $sec['name'] }}" >> MISSING
+                  fi
+@endforeach
+
                   if [ -s MISSING ]; then
                     echo "⚠ incomplete — could not archive: $(tr '\n' ' ' < MISSING)" >&2
                   else
                     rm -f MISSING
                   fi
 
-                  ls -lh db-*.sql.gz vol-*.tar.gz
+                  ls -lh db-*.sql.gz vol-*.tar.gz sec-*.json 2>/dev/null || true
               volumeMounts:
                 - name: work
                   mountPath: /work
               resources:
                 requests: { memory: 128Mi, cpu: 100m }
                 limits: { memory: 1Gi, cpu: 1000m }
-            # Encrypt. A separate stage only because no maintained image ships
-            # both kubectl and the openssl CLI — alpine/k8s has no openssl and
-            # amazon/aws-cli has neither.
-            #
-            # Deliberately NOT the Commons database image: that would only be
-            # "already on the node" for whichever engine this cluster happens to
-            # run, and would need re-checking for openssl per driver.
+            # Encrypt. Its own step so the passphrase is only in this container.
             #
             # This is not an isolation boundary: every container here shares the
             # same emptyDir, so the plaintext dumps are visible to all of them
             # until this step replaces them. The boundary that matters is that
             # nothing unencrypted is ever uploaded.
             - name: encrypt
-              image: alpine/openssl:3.5.4
+              image: {{ \App\Support\BackupTools::IMAGE }}
               command:
                 - /bin/sh
                 - -c
                 - |
                   set -eu
                   cd /work
-                  for f in db-*.sql.gz vol-*.tar.gz; do
+                  for f in db-*.sql.gz vol-*.tar.gz sec-*.json; do
                     [ -e "$f" ] || continue
                     openssl enc -aes-256-cbc -pbkdf2 -salt -pass "env:PASSPHRASE" \
                       -in "$f" -out "$f.enc"
@@ -213,7 +326,7 @@ spec:
           containers:
             # Upload only. No plaintext dump exists by this point.
             - name: upload
-              image: amazon/aws-cli:2.27.22
+              image: {{ \App\Support\BackupTools::IMAGE }}
               command:
                 - /bin/sh
                 - -c
@@ -229,6 +342,7 @@ spec:
                     case "$base" in
                       db-*)  KIND=database; NAME="${base#db-}";  NAME="${NAME%.sql.gz}" ;;
                       vol-*) KIND=volume;   NAME="${base#vol-}"; NAME="${NAME%.tar.gz}" ;;
+                      sec-*) KIND=secret;   NAME="${base#sec-}"; NAME="${NAME%.json}" ;;
                       *) continue ;;
                     esac
                     aws --endpoint-url "$ENDPOINT" --no-progress s3 cp "$f" "s3://$BUCKET/$PREFIX/$f"
@@ -249,8 +363,16 @@ spec:
                   # the commit marker. Without it this prefix is invisible to
                   # backup:list and refused by backup:restore, which is exactly
                   # what a half-uploaded backup should be.
-                  printf '{"version":1,"taken_at":"%s","engine":"%s","items":[%s],"missing":[%s]}' \
-                    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "{{ $dbDriver }}" "${ITEMS%,}" "${MISSED%,}" > manifest.json
+                  # Paused apps: skipped on purpose, named so a restore knows.
+                  PAUSE=""
+                  if [ -f PAUSED ]; then
+                    while IFS= read -r p; do
+                      [ -n "$p" ] && PAUSE="$PAUSE\"$p\","
+                    done < PAUSED
+                  fi
+
+                  printf '{"version":1,"taken_at":"%s","engine":"%s","items":[%s],"missing":[%s],"paused":[%s]}' \
+                    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "{{ $dbDriver }}" "${ITEMS%,}" "${MISSED%,}" "${PAUSE%,}" > manifest.json
                   aws --endpoint-url "$ENDPOINT" --no-progress s3 cp manifest.json "s3://$BUCKET/$PREFIX/manifest.json"
                   echo "stored s3://$BUCKET/$PREFIX/ ($(echo "$ITEMS" | tr -cd ',' | wc -c) objects)"
 

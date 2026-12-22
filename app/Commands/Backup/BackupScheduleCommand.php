@@ -2,6 +2,7 @@
 
 namespace App\Commands\Backup;
 
+use App\Services\BackupSchedule;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithBackup;
@@ -10,13 +11,11 @@ use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\SchedulesCronJobs;
 use App\Traits\StreamsProcessOutput;
-use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
-use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 /**
  * Deploy the nightly backup CronJob.
@@ -87,8 +86,6 @@ class BackupScheduleCommand extends Command
             return 1;
         }
 
-        $volumes = $this->backupVolumeTargets($kubectl);
-
         $pruneAfterDays = (int) $this->option('prune-after-days');
 
         if ($pruneAfterDays < 0) {
@@ -97,29 +94,16 @@ class BackupScheduleCommand extends Command
             return 1;
         }
 
-        $manifest = view('k8s.backup.cronjob', [
-            'schedule' => $schedule,
-            'timezone' => $timezone,
-            'volumes' => $volumes,
-            'dbDriver' => $driver->value,
-            'dbService' => $driver->commonsServiceName(),
-            'dbListCommand' => $driver->commonsListDatabasesCommand(),
-            // A placeholder, not "$db": the rendered command is single-quoted
-            // in the job script (MySQL's own -p"$VAR" makes another layer of
-            // double quotes impossible), so the name is substituted by sed.
-            'dbDumpTemplate' => $driver->commonsBackupCommand('__DB__'),
-            'pruneAfterDays' => $pruneAfterDays,
-        ])->render();
+        $backupSchedule = app(BackupSchedule::class);
+        $rendered = $backupSchedule->render($kubectl, $schedule, $timezone, $pruneAfterDays);
 
-        $temporaryDirectory = TemporaryDirectory::make();
-        $tmp = $temporaryDirectory->path('larakube-backup-cron.yaml');
-        file_put_contents($tmp, $manifest);
+        if ($rendered === null) {
+            $this->laraKubeError('No backup-capable Commons database found on this cluster.');
 
-        $ok = $this->withSpin('Deploying the backup CronJob...', fn () => Process::timeout(300)->run(
-            "{$kubectl} apply -f {$tmp}",
-        )->successful());
+            return 1;
+        }
 
-        $temporaryDirectory->delete();
+        $ok = $this->withSpin('Deploying the backup CronJob...', fn () => $backupSchedule->apply($kubectl, $rendered['manifest']));
 
         if (! $ok) {
             $this->laraKubeError('Failed to deploy the CronJob.');
@@ -132,7 +116,7 @@ class BackupScheduleCommand extends Command
         $this->newLine();
         $this->line('  <fg=gray>Runs at:</>   <fg=blue>'.$this->describeSchedule($schedule, $timezone).'</>');
         $this->line("  <fg=gray>Cron:</>      <fg=blue>{$schedule}</>");
-        $this->line('  <fg=gray>Covers:</>    <fg=blue>'.count($volumes)." volumes + every {$driver->value} database</>");
+        $this->line('  <fg=gray>Covers:</>    <fg=blue>'.$rendered['volumes']." volumes + {$rendered['secrets']} app keys + every {$driver->value} database</>");
         $this->newLine();
         if (($growth = $this->describeGrowth($schedule)) !== null) {
             $pruneNote = $pruneAfterDays > 0
@@ -145,7 +129,7 @@ class BackupScheduleCommand extends Command
         // Named explicitly rather than left in a manifest nobody reads: this is
         // the one permission that makes the in-cluster design possible, and it
         // is close to root inside those pods.
-        $this->laraKubeWarn('This grants pods/exec in: '.$this->namespaceList($volumes));
+        $this->laraKubeWarn('This grants pods/exec in: '.implode(', ', $rendered['namespaces']));
         $this->line('  <fg=gray>The job reads each tool\'s data by exec-ing into its pod, which avoids');
         $this->line('  mounting six volumes but is effectively root inside them. It is bound to');
         $this->line('  those namespaces only.</>');
@@ -236,11 +220,5 @@ class BackupScheduleCommand extends Command
         $gb = round(($perMonth * $archiveMb) / 1024, 1);
 
         return sprintf('~%s archives/month, ~%sGB stored', round($perMonth), $gb);
-    }
-
-    /** @param array<int, array<string, string>> $volumes */
-    protected function namespaceList(array $volumes): string
-    {
-        return collect($volumes)->pluck('namespace')->push('larakube-plex')->unique()->sort()->implode(', ');
     }
 }
