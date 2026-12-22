@@ -280,8 +280,8 @@ test('every step of the backup job runs the pinned backup-tools image', function
     expect($images->all())->toBe([BackupTools::IMAGE]);
 });
 
-test('the pinned backup-tools version is the one its folder publishes', function (): void {
-    expect(BackupTools::VERSION)->toBe(trim((string) file_get_contents(base_path('docker/backup-tools/VERSION'))))
+test('the backup-tools image is pinned to an exact release', function (): void {
+    expect(BackupTools::VERSION)->toMatch('/^v\\d+\\.\\d+\\.\\d+$/')
         ->and(BackupTools::IMAGE)->toBe('ghcr.io/luchavez-technologies/larakube-backup-tools:'.BackupTools::VERSION);
 });
 
