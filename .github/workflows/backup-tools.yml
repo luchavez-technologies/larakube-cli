@@ -54,7 +54,15 @@ jobs:
         if: steps.exists.outputs.skip == 'false'
         run: |
           docker build -t backup-tools:test docker/backup-tools
-          docker run --rm backup-tools:test sh -c 'sqlite3 --version && tar --version | head -1 && tar --help | grep -q -- --transform'
+          docker run --rm backup-tools:test bash -c '
+            set -e
+            kubectl version --client
+            openssl version
+            aws --version
+            sqlite3 --version
+            tar --version | head -1
+            tar --help | grep -q -- --transform
+          '
 
       - name: Build and push
         id: push

@@ -131,15 +131,12 @@ spec:
             - name: work
               emptyDir: {}
           initContainers:
-            # Dump. kubectl reaches each tool's own pod, so pg_dump and tar run
-            # where the data already is — this image needs neither.
+            # Every step runs LaraKube's backup-tools image (docker/backup-tools/).
             #
-            # Not bitnami/kubectl: Bitnami withdrew their Docker Hub images in
-            # 2025 and the tag now 404s. alpine/k8s is maintained and carries a
-            # shell, which the official registry.k8s.io/kubectl (distroless)
-            # does not.
+            # Dump. kubectl reaches each tool's own pod, so pg_dump and tar run
+            # where the data already is.
             - name: dump
-              image: alpine/k8s:1.34.1
+              image: {{ \App\Support\BackupTools::IMAGE }}
               command:
                 - /bin/bash
                 - -c
@@ -236,20 +233,14 @@ spec:
               resources:
                 requests: { memory: 128Mi, cpu: 100m }
                 limits: { memory: 1Gi, cpu: 1000m }
-            # Encrypt. A separate stage only because no maintained image ships
-            # both kubectl and the openssl CLI — alpine/k8s has no openssl and
-            # amazon/aws-cli has neither.
-            #
-            # Deliberately NOT the Commons database image: that would only be
-            # "already on the node" for whichever engine this cluster happens to
-            # run, and would need re-checking for openssl per driver.
+            # Encrypt. Its own step so the passphrase is only in this container.
             #
             # This is not an isolation boundary: every container here shares the
             # same emptyDir, so the plaintext dumps are visible to all of them
             # until this step replaces them. The boundary that matters is that
             # nothing unencrypted is ever uploaded.
             - name: encrypt
-              image: alpine/openssl:3.5.4
+              image: {{ \App\Support\BackupTools::IMAGE }}
               command:
                 - /bin/sh
                 - -c
@@ -276,7 +267,7 @@ spec:
           containers:
             # Upload only. No plaintext dump exists by this point.
             - name: upload
-              image: amazon/aws-cli:2.27.22
+              image: {{ \App\Support\BackupTools::IMAGE }}
               command:
                 - /bin/sh
                 - -c
