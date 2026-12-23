@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "3f4168c135c5b69ae1c3b57a9aa4b724",
+    "content-hash": "97b0af0512eaafd86ef937f8cc6755a9",
     "packages": [
         {
             "name": "brick/math",
@@ -1505,7 +1505,7 @@
         },
         {
             "name": "illuminate/contracts",
-            "version": "v13.48.0",
+            "version": "v13.49.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/illuminate/contracts.git",
@@ -1550,7 +1550,7 @@
                 "source": "https://github.com/laravel/framework"
             },
             "time": "2026-12-14T15:36:58+00:00",
-            "published-time": "2026-12-16T15:03:04+00:00"
+            "published-time": "2026-12-22T15:24:17+00:00"
         },
         {
             "name": "illuminate/events",
@@ -2530,6 +2530,96 @@
                 "issues": "https://github.com/luchavez-technologies/larakube-app-schema/issues"
             },
             "time": "2026-12-22T17:07:19+00:00"
+        },
+        {
+            "name": "larakube/frameworks",
+            "version": "v0.1.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/luchavez-technologies/larakube-frameworks.git",
+                "reference": "2ee8e11c688048d820a4a2f95da022daa101ce8b"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/luchavez-technologies/larakube-frameworks/zipball/2ee8e11c688048d820a4a2f95da022daa101ce8b",
+                "reference": "2ee8e11c688048d820a4a2f95da022daa101ce8b",
+                "shasum": ""
+            },
+            "require": {
+                "illuminate/contracts": "^11.0||^12.0||^13.0",
+                "php": "^8.4",
+                "spatie/laravel-package-tools": "^1.16",
+                "symfony/yaml": "^7.0||^8.0"
+            },
+            "require-dev": {
+                "larastan/larastan": "^3.0",
+                "laravel/pint": "^1.14",
+                "nunomaduro/collision": "^8.8",
+                "orchestra/testbench": "^11.0.0||^10.0.0||^9.0.0",
+                "pestphp/pest": "^4.0",
+                "pestphp/pest-plugin-arch": "^4.0",
+                "pestphp/pest-plugin-laravel": "^4.0",
+                "phpstan/extension-installer": "^1.4",
+                "phpstan/phpstan-deprecation-rules": "^2.0",
+                "phpstan/phpstan-phpunit": "^2.0"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "LaraKube\\Frameworks\\FrameworksServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "LaraKube\\Frameworks\\": "src/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "LaraKube\\Frameworks\\Tests\\": "tests/"
+                }
+            },
+            "scripts": {
+                "post-autoload-dump": [
+                    "@composer run prepare"
+                ],
+                "prepare": [
+                    "@php vendor/bin/testbench package:discover --ansi"
+                ],
+                "analyse": [
+                    "vendor/bin/phpstan analyse --memory-limit=1G"
+                ],
+                "test": [
+                    "vendor/bin/pest"
+                ],
+                "format": [
+                    "vendor/bin/pint"
+                ]
+            },
+            "license": [
+                "FSL-1.1-MIT"
+            ],
+            "authors": [
+                {
+                    "name": "LuchTech Web Development Services",
+                    "email": "jamescarloluchavez@gmail.com",
+                    "role": "Developer"
+                }
+            ],
+            "description": "The frameworks LaraKube can create, run and deploy: what each one needs and the files that build it, shared by the LaraKube CLI and LaraKube Cloud.",
+            "homepage": "https://github.com/luchavez-technologies/larakube-frameworks",
+            "keywords": [
+                "LaraKube",
+                "frameworks",
+                "laravel"
+            ],
+            "support": {
+                "source": "https://github.com/luchavez-technologies/larakube-frameworks/tree/v0.1.0",
+                "issues": "https://github.com/luchavez-technologies/larakube-frameworks/issues"
+            },
+            "time": "2026-12-23T13:10:50+00:00"
         },
         {
             "name": "laravel-zero/foundation",
@@ -7213,16 +7303,16 @@
         },
         {
             "name": "symfony/yaml",
-            "version": "v8.1.14",
+            "version": "v8.1.15",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/yaml.git",
-                "reference": "b6e733299bb83667fbe4cb06f155ac1b5481784f"
+                "reference": "803d7c676f713d9ab1b6f2f2c7bde84213b0e33a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/yaml/zipball/b6e733299bb83667fbe4cb06f155ac1b5481784f",
-                "reference": "b6e733299bb83667fbe4cb06f155ac1b5481784f",
+                "url": "https://api.github.com/repos/symfony/yaml/zipball/803d7c676f713d9ab1b6f2f2c7bde84213b0e33a",
+                "reference": "803d7c676f713d9ab1b6f2f2c7bde84213b0e33a",
                 "shasum": ""
             },
             "require": {
@@ -7265,7 +7355,7 @@
             "description": "Loads and dumps YAML files",
             "homepage": "https://symfony.com",
             "support": {
-                "source": "https://github.com/symfony/yaml/tree/v8.1.14"
+                "source": "https://github.com/symfony/yaml/tree/v8.1.15"
             },
             "funding": [
                 {
@@ -7285,8 +7375,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-10T11:03:41+00:00",
-            "published-time": "2026-12-10T12:14:02+00:00"
+            "time": "2026-12-16T07:51:08+00:00",
+            "published-time": "2026-12-16T08:33:47+00:00"
         },
         {
             "name": "vlucas/phpdotenv",

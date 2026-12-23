@@ -98,16 +98,16 @@ test('Laravel Go and Rust SQLite URLs use the runtime storage directory', functi
     'Rust' => [AppFramework::LARAVEL_RUST],
 ]);
 
-test('Go and Rust Dockerfiles use published runtime image tags', function (AppFramework $framework, string $view, string $image): void {
-    $dockerfile = view('docker.'.$view, [
+test('Go and Rust Dockerfiles use published runtime image tags', function (AppFramework $framework, string $image): void {
+    $dockerfile = view($framework->dockerfileView(), [
         'config' => new ConfigData(name: 'runtime-demo', framework: $framework),
     ])->render();
 
     expect($dockerfile)->toContain("FROM ghcr.io/luchavez-technologies/larakube-runtime/{$image} AS deploy")
         ->not->toContain('-runtime AS deploy');
 })->with([
-    'Go' => [AppFramework::LARAVEL_GO, 'laravel-go', 'go:1.27'],
-    'Rust' => [AppFramework::LARAVEL_RUST, 'laravel-rust', 'rust:1.100'],
+    'Go' => [AppFramework::LARAVEL_GO, 'go:1.27'],
+    'Rust' => [AppFramework::LARAVEL_RUST, 'rust:1.100'],
 ]);
 
 test('new Go and Rust scaffolds select PostgreSQL unless a supported driver was selected', function (): void {

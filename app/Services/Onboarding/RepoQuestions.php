@@ -78,9 +78,8 @@ final class RepoQuestions
     public function problems(): array
     {
         $problems = [];
-        $needed = match ($this->framework) {
+        $needed = $this->framework->definition()?->repoFiles ?? match ($this->framework) {
             AppFramework::LARAVEL_GO => ['go.sum'],
-            AppFramework::LARAVEL_RUST => ['Cargo.lock', 'src/main.rs'],
             default => [],
         };
 

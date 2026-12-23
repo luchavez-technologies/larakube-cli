@@ -771,7 +771,7 @@ trait GeneratesProjectInfrastructure
 
         return match (true) {
             $framework?->isStaticSpa() => ['Dockerfile.static', 'Caddyfile', '.dockerignore'],
-            $framework?->isServerApp() && ! View::exists('docker.'.$framework->value) => ['.dockerignore'],
+            $framework?->isServerApp() && ! View::exists($framework->dockerfileView()) => ['.dockerignore'],
             $framework === AppFramework::NEXTJS, $framework?->isServerApp() => [$framework->dockerfile(), '.dockerignore'],
             default => ["Dockerfile.php ({$config->getServerVariation()?->value})"],
         };
@@ -802,7 +802,7 @@ trait GeneratesProjectInfrastructure
             // server variation or PHP version. Each gets its own image template
             // as it joins the server-app engine.
             $dockerfile = $config->framework->dockerfile();
-            $view = 'docker.'.$config->framework->value;
+            $view = $config->framework->dockerfileView();
 
             if (! View::exists($view)) {
                 $this->laraKubeWarn("No production image template for {$config->framework->getLabel()} yet — {$dockerfile} was not generated.");
