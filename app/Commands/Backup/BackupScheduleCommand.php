@@ -3,6 +3,8 @@
 namespace App\Commands\Backup;
 
 use App\Services\BackupSchedule;
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithBackup;
@@ -41,6 +43,7 @@ class BackupScheduleCommand extends Command
         {--cron= : Cron expression, read in --timezone. Prompts with common schedules when omitted.}
         {--timezone= : IANA timezone the schedule is read in (defaults to yours). Needs Kubernetes >= 1.27.}
         {--prune-after-days=7 : Delete backups older than this many days right after each successful run. 0 disables it — nothing is ever pruned automatically.}
+        {--guest= : Guest token of a rented space: schedule the backup of that space only, inside it}
         {--context= : Target a specific kube-context}';
 
     protected $description = 'Deploy the nightly backup CronJob into the cluster';
@@ -53,6 +56,10 @@ class BackupScheduleCommand extends Command
         $context = $this->resolveToolContext($env, (string) $this->option('context') ?: null);
         $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->backupNamespace();
+
+        if ((string) $this->option('guest') !== '') {
+            return $this->scheduleGuest($kubectl, $env, GuestSpace::validateToken((string) $this->option('guest')));
+        }
 
         // Scheduling a job that has nowhere to upload would fail nightly and
         // quietly, which is the worst shape a backup problem can take.
@@ -146,6 +153,76 @@ class BackupScheduleCommand extends Command
         }
         $this->line('  <fg=gray>Scheduling is not verification. Prove it still restores:</>');
         $this->line("  <fg=blue>larakube backup:restore {$env}</>");
+        $this->newLine();
+
+        return 0;
+    }
+
+    /**
+     * A renter's backup: a CronJob inside their own space, with no cluster access at all.
+     */
+    protected function scheduleGuest(string $kubectl, string $env, string $token): int
+    {
+        $backup = app(GuestBackup::class);
+        $namespace = GuestSpace::namespace($token);
+
+        if ($backup->readConfig($kubectl, $token) === null) {
+            $this->laraKubeError("No backup destination configured for {$namespace}. Run `larakube backup:init {$env} --guest={$token}` first.");
+
+            return 1;
+        }
+
+        $schedule = $this->resolveSchedule();
+        $timezone = (string) ($this->option('timezone') ?: $this->detectTimezone());
+        if (! in_array($timezone, timezone_identifiers_list(), true)) {
+            $this->laraKubeError("'{$timezone}' is not a known IANA timezone (e.g. Asia/Manila, Europe/London, UTC).");
+
+            return 1;
+        }
+
+        $pruneAfterDays = (int) $this->option('prune-after-days');
+        if ($pruneAfterDays < 0) {
+            $this->laraKubeError('--prune-after-days cannot be negative.');
+
+            return 1;
+        }
+
+        $plan = $backup->plan($kubectl, $token);
+        $ok = $this->withSpin("Deploying the backup CronJob in {$namespace}...", fn () => $backup->apply($kubectl, $backup->cronJob($token, $plan, $schedule, $timezone, $pruneAfterDays)));
+
+        if (! $ok) {
+            $this->laraKubeError('Failed to deploy the CronJob.');
+
+            return 1;
+        }
+
+        // The first backup now: once one has landed, the server's own backup leaves this
+        // space to its renter. Until then the server's backup still covers it.
+        $first = [];
+        $this->withSpin("Taking the first backup of {$namespace}...", function () use ($backup, $kubectl, $token, &$first): void {
+            $first = $backup->runNow($kubectl, $token);
+        });
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo("✅ Backups scheduled for {$namespace}.");
+        $this->newLine();
+        $this->line('  <fg=gray>Runs at:</>   <fg=blue>'.$this->describeSchedule($schedule, $timezone).'</>');
+        $this->line("  <fg=gray>Cron:</>      <fg=blue>{$schedule}</>");
+        $this->line('  <fg=gray>Covers:</>    <fg=blue>'.count($plan['databases']).' databases, '.count($plan['buckets']).' buckets, '.count($plan['volumes']).' volumes, '.count($plan['secrets']).' app keys</>');
+        if ($plan['unreachable'] !== []) {
+            $this->laraKubeWarn('Not running, so not found and named as missing in each backup: '.implode(', ', $plan['unreachable']));
+        }
+        if ($first['handedOver']) {
+            $this->line("  <fg=gray>First backup:</> <fg=blue>{$first['stamp']}</> <fg=gray>— the server's own backup now leaves this space to its renter.</>");
+        } else {
+            $this->laraKubeWarn('The first backup did not complete, so the server\'s own backup keeps covering this space until one does.');
+            $this->line("  <fg=gray>Job:</> <fg=blue>{$first['job']}</> <fg=gray>in {$namespace}</>");
+        }
+        $this->newLine();
+        $this->line('  <fg=gray>The job reads only this space, with each app\'s own logins, and has no');
+        $this->line('  access to the cluster.</>');
+        $this->line("  <fg=gray>Run one now:</>      <fg=blue>larakube backup:run {$env} --guest={$token}</>");
+        $this->line("  <fg=gray>Stop scheduling:</>  <fg=blue>larakube backup:unschedule {$env} --guest={$token}</>");
         $this->newLine();
 
         return 0;

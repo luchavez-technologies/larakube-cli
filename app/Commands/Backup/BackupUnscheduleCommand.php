@@ -2,6 +2,8 @@
 
 namespace App\Commands\Backup;
 
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\DeploysClusterTool;
@@ -29,6 +31,7 @@ class BackupUnscheduleCommand extends Command
     protected $signature = 'backup:unschedule
         {environment=local : Environment whose cluster to stop scheduling on}
         {--force   : Skip the confirmation prompt}
+        {--guest=  : Guest token of a rented space: stop the backup of that space only}
         {--context= : Target a specific kube-context}';
 
     protected $description = 'Remove the nightly backup CronJob';
@@ -41,6 +44,10 @@ class BackupUnscheduleCommand extends Command
         $context = $this->resolveToolContext($env, (string) $this->option('context') ?: null);
         $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->backupNamespace();
+
+        if ((string) $this->option('guest') !== '') {
+            return $this->unscheduleGuest($kubectl, $env, GuestSpace::validateToken((string) $this->option('guest')));
+        }
 
         $exists = trim(Process::run(
             "{$kubectl} get cronjob larakube-backup -n {$ns} --no-headers --ignore-not-found",
@@ -94,6 +101,46 @@ class BackupUnscheduleCommand extends Command
         $this->line('  <fg=gray>Existing backups are untouched:</> <fg=blue>larakube backup:list '.$env.'</>');
         $this->line("  <fg=gray>Take one by hand:</>              <fg=blue>larakube backup:run {$env}</>");
         $this->newLine();
+
+        return 0;
+    }
+
+    /** The renter's CronJob only; their destination and their backups stay. */
+    protected function unscheduleGuest(string $kubectl, string $env, string $token): int
+    {
+        $namespace = GuestSpace::namespace($token);
+        $exists = trim(Process::run(
+            "{$kubectl} get cronjob ".GuestBackup::CRONJOB.' -n '.escapeshellarg($namespace).' --no-headers --ignore-not-found',
+        )->output()) !== '';
+
+        if (! $exists) {
+            // A mark left without a schedule would leave the space backed up by nobody.
+            app(GuestBackup::class)->markBackedUpByRenter($kubectl, $token, false);
+            $this->laraKubeInfo("No backup is scheduled in {$namespace} — nothing to do.");
+
+            return 0;
+        }
+
+        if (! $this->confirmDestructive([
+            "Stop taking automated backups of {$namespace}.",
+            'Its backups and its destination are left untouched, and the server\'s own backup covers the space again.',
+        ])) {
+            return 0;
+        }
+
+        $ok = $this->withSpin('Removing the backup CronJob...', fn () => Process::run(
+            "{$kubectl} delete cronjob/".GuestBackup::CRONJOB.' -n '.escapeshellarg($namespace).' --ignore-not-found',
+        )->successful());
+
+        if (! $ok) {
+            $this->laraKubeError('Failed to remove the CronJob.');
+
+            return 1;
+        }
+
+        app(GuestBackup::class)->markBackedUpByRenter($kubectl, $token, false);
+        $this->laraKubeInfo("✅ Automated backups of {$namespace} stopped. The server's own backup covers it again.");
+        $this->line("  <fg=gray>Take one by hand:</> <fg=blue>larakube backup:run {$env} --guest={$token}</>");
 
         return 0;
     }

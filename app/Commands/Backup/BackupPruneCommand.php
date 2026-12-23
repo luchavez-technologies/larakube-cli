@@ -182,7 +182,7 @@ class BackupPruneCommand extends Command
             $ok = $this->withSpin("Deleting {$stamp}...", fn () => Process::timeout(600)
                 ->env($this->backupAwsEnv($config))->run(
                     'aws --endpoint-url '.escapeshellarg($config['endpoint'])
-                    .' s3 rm --recursive '.escapeshellarg("s3://{$config['bucket']}/".$this->backupRunPrefix($stamp)),
+                    .' s3 rm --recursive '.escapeshellarg("s3://{$config['bucket']}/".$this->backupRunPrefix($stamp, $this->backupRoot($config))),
                 )->successful());
 
             if (! $ok) {

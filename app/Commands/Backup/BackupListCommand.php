@@ -2,6 +2,8 @@
 
 namespace App\Commands\Backup;
 
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
@@ -21,6 +23,7 @@ class BackupListCommand extends Command
 
     protected $signature = 'backup:list
         {environment=local : Environment whose backups to list}
+        {--guest= : Guest token of a rented space: list the backups of that space}
         {--context= : Target a specific kube-context}
         {--json : Emit one machine-readable JSON result on stdout}';
 
@@ -40,7 +43,10 @@ class BackupListCommand extends Command
             (string) $this->argument('environment'),
             (string) $this->option('context') ?: null,
         ))->prefix();
-        $config = $this->readBackupConfig($kubectl, $this->backupNamespace());
+        $guest = (string) $this->option('guest');
+        $config = $guest !== ''
+            ? app(GuestBackup::class)->readConfig($kubectl, GuestSpace::validateToken($guest))
+            : $this->readBackupConfig($kubectl, $this->backupNamespace());
 
         if ($config === null) {
             $this->laraKubeError('No backup destination configured. Run `larakube backup:init` first.');

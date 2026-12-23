@@ -159,7 +159,7 @@ spec:
       template:
         metadata:
           annotations:
-            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).json_encode($secrets).$pruneAfterDays), 0, 16) }}"
+            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).json_encode($secrets).json_encode($skipDatabases ?? []).$pruneAfterDays), 0, 16) }}"
         spec:
           restartPolicy: OnFailure
           serviceAccountName: larakube-backup
@@ -195,9 +195,12 @@ spec:
                     exit 1
                   fi
 
+                  # Databases of rented spaces whose renters back them up into their own storage.
+                  SKIP_DBS={!! escapeshellarg(' '.implode(' ', $skipDatabases ?? []).' ') !!}
                   for db in $DBS; do
                     db=$(echo "$db" | tr -d '\r')
                     [ -z "$db" ] && continue
+                    case "$SKIP_DBS" in *" $db "*) echo "  $db (backed up by its renter)"; continue ;; esac
                     echo "  $db"
                     CMD=$(printf '%s' {!! escapeshellarg($dbDumpTemplate) !!} | sed "s|__DB__|$db|g")
                     kubectl exec deploy/{{ $dbService }} -n larakube-plex -c {{ $dbService }} -- \

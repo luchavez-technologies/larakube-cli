@@ -463,3 +463,14 @@ test('the CronJob writes the same per-item layout the CLI does', function (): vo
     $last = strrpos($manifest, 's3 cp');
     expect(substr($manifest, $last, 120))->toContain('manifest.json');
 });
+
+test('the CronJob skips the databases of spaces their renters back up', function (): void {
+    $manifest = view('k8s.backup.cronjob', [
+        'schedule' => '17 3 * * *', 'timezone' => 'UTC', 'volumes' => [], 'secrets' => [],
+        'dbDriver' => 'postgres', 'dbService' => 'postgres', 'dbListCommand' => 'list', 'dbDumpTemplate' => 'dump __DB__',
+        'skipDatabases' => ['flow_own', 'cms_own'], 'pruneAfterDays' => 7,
+    ])->render();
+
+    expect($manifest)->toContain("SKIP_DBS=' flow_own cms_own '")
+        ->toContain('case "$SKIP_DBS" in *" $db "*)');
+});

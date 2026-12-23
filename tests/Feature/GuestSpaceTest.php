@@ -454,3 +454,39 @@ test('cloud:guest:remove deletes the guest namespace with a short-lived kubeconf
         ->and($result['token'])->toBe('team88')
         ->and($result['namespace'])->toBe('larakube-guest-team88');
 });
+
+test('a rented space gives its backup room the server owner provides, outside the renter quota', function (): void {
+    $docs = collect(preg_split('/^---$/m', GuestSpace::renderManifests('team1234ab', new GuestQuota(memory: '1Gi', cpu: '1', storage: '5Gi', pods: 6))))
+        ->map(fn (string $doc) => Symfony\Component\Yaml\Yaml::parse(trim($doc)))
+        ->filter()
+        ->keyBy(fn (array $doc) => $doc['kind'].'/'.$doc['metadata']['name']);
+
+    expect($docs['PriorityClass/larakube-backup'])->toMatchArray(['value' => 0, 'preemptionPolicy' => 'Never', 'globalDefault' => false]);
+
+    // The renter's own apps: everything except backup pods.
+    $apps = $docs['ResourceQuota/guest-quota']['spec'];
+    expect($apps['scopeSelector']['matchExpressions'][0])->toBe(['scopeName' => 'PriorityClass', 'operator' => 'NotIn', 'values' => ['larakube-backup']])
+        ->and($apps['hard'])->toHaveKeys(['requests.cpu', 'limits.memory', 'pods'])
+        ->and($apps['hard'])->not->toHaveKey('requests.storage');
+
+    // Disk can't be counted by a scoped quota, so it keeps its own.
+    expect($docs['ResourceQuota/guest-storage']['spec']['hard'])->toBe(['requests.storage' => '5Gi', 'persistentvolumeclaims' => '10']);
+
+    // Backup pods only, and small: the class buys no extra room for anything else.
+    $backup = $docs['ResourceQuota/guest-backup']['spec'];
+    expect($backup['scopeSelector']['matchExpressions'][0])->toBe(['scopeName' => 'PriorityClass', 'operator' => 'In', 'values' => ['larakube-backup']])
+        ->and($backup['hard'])->toBe(['pods' => '2', 'requests.cpu' => '100m', 'requests.memory' => '128Mi', 'limits.cpu' => '1', 'limits.memory' => '512Mi']);
+});
+
+test('a rented space usage includes its disk from the storage quota', function (): void {
+    $quota = fn (array $used, array $hard) => Process::result(output: (string) json_encode(['kind' => 'ResourceQuota', 'status' => ['used' => $used, 'hard' => $hard]]));
+    Process::fake([
+        '*resourcequota guest-quota*' => $quota(['pods' => '1'], ['pods' => '6']),
+        '*resourcequota guest-storage*' => $quota(['requests.storage' => '5Gi'], ['requests.storage' => '10Gi']),
+    ]);
+
+    $usage = app(GuestSpace::class)->usage(Kubectl::forContext('kiri'), 'team1234ab');
+
+    expect($usage['used'])->toBe(['pods' => '1', 'requests.storage' => '5Gi'])
+        ->and($usage['hard'])->toBe(['pods' => '6', 'requests.storage' => '10Gi']);
+});

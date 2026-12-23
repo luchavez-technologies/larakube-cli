@@ -753,6 +753,80 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
      * safety backup). $db is a sanitized identifier. Same sh -c invocation as
      * commonsAdminClient so the password env var expands in the pod.
      */
+    /**
+     * Dump one tenant's database as that tenant's own login, over the network: how a renter's
+     * backup reads its apps' databases without any access to the Commons pod. Reads DB_HOST,
+     * DB_PORT, DB_USER, DB_NAME and DB_PASSWORD from the environment; writes SQL to stdout.
+     * Postgres drops and recreates what it restores and leaves owners and grants out, so the
+     * same login can restore it into its own database.
+     */
+    public function tenantDumpCommand(): string
+    {
+        return match ($this) {
+            self::POSTGRESQL => 'PGPASSWORD="$DB_PASSWORD" pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-privileges',
+            self::MYSQL => 'MYSQL_PWD="$DB_PASSWORD" mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --single-transaction --routines --no-tablespaces "$DB_NAME"',
+            self::MARIADB => 'MYSQL_PWD="$DB_PASSWORD" mariadb-dump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --single-transaction --routines --no-tablespaces "$DB_NAME"',
+            default => '',
+        };
+    }
+
+    /**
+     * SQL that empties an app's database before its dump is loaded, so a restore leaves it as
+     * it was at backup time rather than the backup plus whatever was created since. It drops
+     * only what the app's own login owns. On Postgres it runs in the same transaction as the
+     * load, so a failed restore changes nothing.
+     */
+    public function tenantResetSql(): string
+    {
+        $owned = 'pg_get_userbyid(%s) = current_user';
+
+        return match ($this) {
+            self::POSTGRESQL => implode("\n", [
+                'DO $larakube$ DECLARE r record; BEGIN',
+                "  FOR r IN SELECT n.nspname FROM pg_namespace n WHERE n.nspname <> 'public' AND ".sprintf($owned, 'n.nspowner').' LOOP',
+                "    EXECUTE format('DROP SCHEMA %I CASCADE', r.nspname);",
+                '  END LOOP;',
+                "  FOR r IN SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ".sprintf($owned, 'c.relowner').' LOOP',
+                "    EXECUTE format('DROP %s IF EXISTS public.%I CASCADE', CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.relname);",
+                '  END LOOP;',
+                "  FOR r IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'S' AND ".sprintf($owned, 'c.relowner').' LOOP',
+                "    EXECUTE format('DROP SEQUENCE IF EXISTS public.%I CASCADE', r.relname);",
+                '  END LOOP;',
+                "  FOR r IN SELECT p.oid::regprocedure AS routine FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND ".sprintf($owned, 'p.proowner').' LOOP',
+                "    EXECUTE format('DROP ROUTINE IF EXISTS %s CASCADE', r.routine);",
+                '  END LOOP;',
+                "  FOR r IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typtype IN ('e', 'c', 'd', 'r') AND ".sprintf($owned, 't.typowner').' AND NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.reltype = t.oid) LOOP',
+                "    EXECUTE format('DROP TYPE IF EXISTS public.%I CASCADE', r.typname);",
+                '  END LOOP;',
+                'END $larakube$;',
+            ])."\n",
+            self::MYSQL, self::MARIADB => implode("\n", [
+                'SET FOREIGN_KEY_CHECKS = 0;',
+                'SET SESSION group_concat_max_len = 1048576;',
+                ...array_merge(...array_map(fn (string $kind): array => [
+                    "SELECT GROUP_CONCAT(CONCAT('`', REPLACE(table_name, '`', '``'), '`')) INTO @larakube_drop FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = '".($kind === 'VIEW' ? 'VIEW' : 'BASE TABLE')."';",
+                    "SET @larakube_drop = IF(@larakube_drop IS NULL, 'DO 0', CONCAT('DROP {$kind} IF EXISTS ', @larakube_drop));",
+                    'PREPARE larakube_drop FROM @larakube_drop;',
+                    'EXECUTE larakube_drop;',
+                    'DEALLOCATE PREPARE larakube_drop;',
+                ], ['VIEW', 'TABLE'])),
+                'SET FOREIGN_KEY_CHECKS = 1;',
+            ])."\n",
+            default => '',
+        };
+    }
+
+    /** Load SQL from stdin into one tenant's database as its own login. Same environment as tenantDumpCommand(). */
+    public function tenantRestoreCommand(): string
+    {
+        return match ($this) {
+            self::POSTGRESQL => 'PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -q --single-transaction -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME"',
+            self::MYSQL => 'MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME"',
+            self::MARIADB => 'MYSQL_PWD="$DB_PASSWORD" mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME"',
+            default => '',
+        };
+    }
+
     public function commonsBackupCommand(string $db): string
     {
         return match ($this) {

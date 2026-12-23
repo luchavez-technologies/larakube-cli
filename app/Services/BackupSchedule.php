@@ -47,6 +47,8 @@ class BackupSchedule
             'dbDriver' => $driver->value,
             'dbService' => $driver->commonsServiceName(),
             'dbListCommand' => $driver->commonsListDatabasesCommand(),
+            // Databases of rented spaces their renters back up themselves.
+            'skipDatabases' => $this->renterBackedUpDatabases($kubectl),
             // A placeholder, not "$db": the rendered command is single-quoted
             // in the job script (MySQL's own -p"$VAR" makes another layer of
             // double quotes impossible), so the name is substituted by sed.

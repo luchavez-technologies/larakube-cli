@@ -2,6 +2,8 @@
 
 namespace App\Commands\Backup;
 
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Support\SqliteSnapshot;
 use App\Traits\DeploysClusterTool;
@@ -36,6 +38,7 @@ class BackupRunCommand extends Command
     protected $signature = 'backup:run
         {environment=local : Environment whose cluster to back up}
         {--keep-local=     : Also leave the unencrypted archive in this directory}
+        {--guest=          : Guest token of a rented space: back up that space only, into its own storage}
         {--context=        : Target a specific kube-context}
         {--json            : Emit one machine-readable JSON result on stdout}';
 
@@ -55,6 +58,10 @@ class BackupRunCommand extends Command
         $context = $this->resolveToolContext($env, (string) $this->option('context') ?: null);
         $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->backupNamespace();
+
+        if ((string) $this->option('guest') !== '') {
+            return $this->runGuest($kubectl, $env, GuestSpace::validateToken((string) $this->option('guest')));
+        }
 
         $config = $this->readBackupConfig($kubectl, $ns);
 
@@ -88,9 +95,11 @@ class BackupRunCommand extends Command
             return 1;
         }
 
-        $databases = $this->backupDatabases($kubectl);
+        $renterDatabases = $this->renterBackedUpDatabases($kubectl);
+        $live = $this->backupDatabases($kubectl);
+        $databases = array_values(array_diff($live, $renterDatabases));
 
-        if ($databases === []) {
+        if ($live === []) {
             $this->laraKubeError("Found no databases to back up — is the Commons {$driver->value} reachable?");
 
             return 1;
@@ -283,6 +292,67 @@ class BackupRunCommand extends Command
         $this->newLine();
         $this->line('  <fg=gray>A backup you have never restored is a hypothesis. Try one:</>');
         $this->line('  <fg=blue>larakube backup:restore --deep</>');
+        $this->newLine();
+
+        return 0;
+    }
+
+    /**
+     * A renter's backup: the same Job their schedule runs, started once inside their space and
+     * waited for. Nothing is read through this machine; the Job uploads straight to their storage.
+     */
+    protected function runGuest(string $kubectl, string $env, string $token): int
+    {
+        $backup = app(GuestBackup::class);
+        $namespace = GuestSpace::namespace($token);
+
+        if ($backup->readConfig($kubectl, $token) === null) {
+            $this->laraKubeError("No backup destination configured for {$namespace}. Run `larakube backup:init {$env} --guest={$token}` first.");
+
+            return 1;
+        }
+
+        $run = [];
+        $this->withSpin("Backing up {$namespace} (databases, buckets, volumes and app keys)...", function () use ($backup, $kubectl, $token, &$run): void {
+            $run = $backup->runNow($kubectl, $token);
+        });
+        ['job' => $job, 'plan' => $plan, 'state' => $state, 'stamp' => $stamp, 'logs' => $logs] = $run;
+
+        if ($state === 'not-started') {
+            $this->laraKubeError('Could not start the backup Job.');
+
+            return 1;
+        }
+
+        if ($state !== 'succeeded') {
+            $this->laraKubeError($state === null ? 'The backup did not finish in 3 hours.' : ($stamp !== null ? 'The backup was stored, but some items could not be reached.' : 'The backup failed.'));
+            if ($logs !== '') {
+                $this->line('<fg=gray>'.implode("\n", array_slice(explode("\n", $logs), -20)).'</>');
+            }
+            $this->line("  <fg=gray>Job:</> <fg=blue>{$job}</> <fg=gray>in {$namespace}</>");
+
+            if ($this->flag('json')) {
+                $this->jsonOutput(['success' => false, 'guest' => $token, 'job' => $job, 'backup' => $stamp === null ? null : ['id' => $stamp]]);
+            }
+
+            return 1;
+        }
+
+        if ($this->flag('json')) {
+            $this->jsonOutput(['success' => true, 'guest' => $token, 'job' => $job, 'backup' => ['id' => $stamp], 'renter_backed_up' => $run['handedOver']]);
+
+            return 0;
+        }
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo("✅ Backup of {$namespace} complete and off-site.");
+        if ($run['handedOver']) {
+            $this->line('  <fg=gray>The server\'s own backup now leaves this space to its renter.</>');
+        }
+        $this->line('  <fg=gray>Covered:</> <fg=blue>'.count($plan['databases']).' databases, '.count($plan['buckets']).' buckets, '.count($plan['volumes']).' volumes, '.count($plan['secrets']).' app keys</>');
+        if ($stamp !== null) {
+            $this->line("  <fg=gray>Backup:</>  <fg=blue>{$stamp}</>");
+        }
         $this->newLine();
 
         return 0;

@@ -3,7 +3,10 @@
 namespace App\Commands\Cloud;
 
 use App\Facades\State;
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
+use App\Support\AgeKeys;
 use App\Support\Console\MaskedLogOutput;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
@@ -39,6 +42,9 @@ class CloudSuiteRunCommand extends Command
         'sso' => ['status', 'wire', 'unwire', 'grant', 'revoke', 'create-user', 'reset-password', 'create-org', 'org-grant', 'delete-org', 'prune'],
         'openbao' => ['status', 'seal', 'unseal', 'rotate', 'wire', 'unwire', 'grant', 'revoke'],
     ];
+
+    /** The backups actions LaraKube Cloud may run for one rented space. */
+    private const array GUEST_BACKUP_ACTIONS = ['status', 'init', 'schedule', 'unschedule', 'run'];
 
     protected $signature = 'cloud:suite:run
         {suite : Suite name (backups|mail|sso|openbao)}
@@ -128,8 +134,21 @@ class CloudSuiteRunCommand extends Command
      */
     private function runBackupsAction(string $action, string $context, array $payload): array
     {
+        // A rented space's own backup: same actions, scoped to that space with --guest. Restore
+        // needs the renter's secret key and pruning runs inside their scheduled job, so those
+        // aren't offered for a space.
+        $guest = trim((string) ($payload['guest'] ?? ''));
+        $scope = [];
+        if ($guest !== '') {
+            $guest = GuestSpace::validateToken($guest);
+            if (! in_array($action, self::GUEST_BACKUP_ACTIONS, true)) {
+                throw new InvalidArgumentException("LaraKube Cloud cannot run backups:{$action} for a rented space.");
+            }
+            $scope = ['--guest' => $guest];
+        }
+
         if ($action === 'status') {
-            return ['success' => true, 'snapshot' => $this->backupsSnapshot($context)];
+            return ['success' => true, 'snapshot' => $this->backupsSnapshot($context, $scope)];
         }
 
         if ($action === 'prune-preview') {
@@ -178,7 +197,17 @@ class CloudSuiteRunCommand extends Command
                 '--access-key' => $accessKey,
                 '--json' => true,
                 '--no-interaction' => true,
+                ...$scope,
             ];
+            if ($guest !== '') {
+                // Cloud makes the renter's key pair and passes only the public key; the secret
+                // key never reaches the runner.
+                $recipient = $this->requireNonEmptyString($payload['recipient'] ?? null, 'The renter\'s age public key is required.');
+                if (! AgeKeys::isRecipient($recipient)) {
+                    throw new InvalidArgumentException('The renter\'s public key is not an age public key.');
+                }
+                $args['--recipient'] = $recipient;
+            }
             if ($region !== '') {
                 $args['--region'] = $region;
             }
@@ -195,7 +224,15 @@ class CloudSuiteRunCommand extends Command
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Backup destination setup failed.');
 
-            if ($ok) {
+            if ($ok && $guest !== '') {
+                $config = app(GuestBackup::class)->readConfig(Kubectl::forContext($context)->prefix(), $guest);
+                $credentials = array_filter([
+                    'endpoint' => $config['endpoint'] ?? $endpoint,
+                    'bucket' => $config['bucket'] ?? $bucket,
+                    'region' => $config['region'] ?? ($region !== '' ? $region : null),
+                    'recipient' => $config['recipient'] ?? null,
+                ], fn (?string $value): bool => $value !== null && $value !== '');
+            } elseif ($ok) {
                 $kubectl = Kubectl::forContext($context)->prefix();
                 $config = $this->readBackupConfig($kubectl, $this->backupNamespace());
                 $cardPath = home_path('.larakube/backup-recovery.txt');
@@ -221,6 +258,7 @@ class CloudSuiteRunCommand extends Command
                 '--timezone' => $timezone,
                 '--prune-after-days' => (string) $pruneDays,
                 '--no-interaction' => true,
+                ...$scope,
             ], $output);
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to save backup schedule.');
@@ -230,6 +268,7 @@ class CloudSuiteRunCommand extends Command
                 '--context' => $context,
                 '--force' => true,
                 '--no-interaction' => true,
+                ...$scope,
             ], $output);
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to remove backup schedule.');
@@ -239,6 +278,7 @@ class CloudSuiteRunCommand extends Command
                 '--context' => $context,
                 '--json' => true,
                 '--no-interaction' => true,
+                ...$scope,
             ], $output);
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Backup run failed.');
@@ -308,7 +348,7 @@ class CloudSuiteRunCommand extends Command
             $result['credentials'] = $credentials;
         }
         if ($ok) {
-            $result['snapshot'] = $this->backupsSnapshot($context);
+            $result['snapshot'] = $this->backupsSnapshot($context, $scope);
         }
 
         return $result;
@@ -317,15 +357,17 @@ class CloudSuiteRunCommand extends Command
     /**
      * Reads `backup:status --json` and strips host-local paths.
      *
+     * @param  array<string, string>  $scope
      * @return array<string, mixed>
      */
-    private function backupsSnapshot(string $context): array
+    private function backupsSnapshot(string $context, array $scope = []): array
     {
         $status = $this->callJsonSubcommand('backup:status', [
             'environment' => 'production',
             '--context' => $context,
             '--json' => true,
             '--no-interaction' => true,
+            ...$scope,
         ]) ?? ['success' => true, 'configured' => false];
 
         unset($status['success'], $status['recoveryCard']);
