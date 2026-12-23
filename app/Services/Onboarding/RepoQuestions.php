@@ -78,10 +78,7 @@ final class RepoQuestions
     public function problems(): array
     {
         $problems = [];
-        $needed = $this->framework->definition()?->repoFiles ?? match ($this->framework) {
-            AppFramework::LARAVEL_GO => ['go.sum'],
-            default => [],
-        };
+        $needed = $this->framework->definition()?->repoFiles ?? [];
 
         if (! $this->has('package-lock.json')) {
             $other = PackageManager::detect($this->path);
