@@ -196,6 +196,13 @@ class BackupScheduleCommand extends Command
             return 1;
         }
 
+        // The first backup now: once one has landed, the server's own backup leaves this
+        // space to its renter. Until then the server's backup still covers it.
+        $first = [];
+        $this->withSpin("Taking the first backup of {$namespace}...", function () use ($backup, $kubectl, $token, &$first): void {
+            $first = $backup->runNow($kubectl, $token);
+        });
+
         $this->laraKubeNewLine();
         $this->laraKubeInfo("✅ Backups scheduled for {$namespace}.");
         $this->newLine();
@@ -204,6 +211,12 @@ class BackupScheduleCommand extends Command
         $this->line('  <fg=gray>Covers:</>    <fg=blue>'.count($plan['databases']).' databases, '.count($plan['buckets']).' buckets, '.count($plan['volumes']).' volumes, '.count($plan['secrets']).' app keys</>');
         if ($plan['unreachable'] !== []) {
             $this->laraKubeWarn('Not running, so not found and named as missing in each backup: '.implode(', ', $plan['unreachable']));
+        }
+        if ($first['handedOver']) {
+            $this->line("  <fg=gray>First backup:</> <fg=blue>{$first['stamp']}</> <fg=gray>— the server's own backup now leaves this space to its renter.</>");
+        } else {
+            $this->laraKubeWarn('The first backup did not complete, so the server\'s own backup keeps covering this space until one does.');
+            $this->line("  <fg=gray>Job:</> <fg=blue>{$first['job']}</> <fg=gray>in {$namespace}</>");
         }
         $this->newLine();
         $this->line('  <fg=gray>The job reads only this space, with each app\'s own logins, and has no');

@@ -37,6 +37,9 @@ trait InteractsWithBackup
 {
     use ReadsClusterSecrets;
 
+    /** On a rented space's namespace: its renter backs it up, so the server-wide backup doesn't. */
+    public const string RENTER_BACKED_UP_LABEL = 'larakube.app/backed-up-by';
+
     /** Where the destination config Secret lives. */
     protected function backupNamespace(): string
     {
@@ -61,55 +64,12 @@ trait InteractsWithBackup
      */
     protected function backupVolumeTargets(string $kubectl): array
     {
-        $targets = [
-            // The object store itself. Holds chat media, git LFS, notes, sheets,
-            // signed documents and screen recordings — archived whole because
-            // SeaweedFS stores volume files, not a browsable tree. Plex Commons
-            // infrastructure, not a ClusterTool, so it can never be discovered
-            // via ClusterTool::forDeployment() — kept as the one explicit entry.
-            ['name' => 'seaweedfs', 'namespace' => 'larakube-plex', 'deployment' => 'seaweedfs', 'container' => 'seaweedfs', 'paths' => ['/data']],
-        ];
-
-        foreach ($this->larakubeNamespaces($kubectl) as $namespace) {
-            foreach ($this->namespaceDeploymentNames($kubectl, $namespace) as $deploymentName) {
-                $match = ClusterTool::forDeployment($deploymentName);
-
-                if ($match === null || ! $match['component']->backupVolume) {
-                    continue;
-                }
-
-                $targets[] = [
-                    // The Deployment's own name — which already IS
-                    // {category}-{app}-{instance} under ADR 0021, so the archive
-                    // inherits the convention instead of restating it through a
-                    // component key ('secrets-openbao-…', not 'secrets-app').
-                    //
-                    // It is also the discovery key itself, so it cannot collide:
-                    // the name is a key, not a label — backup:run writes every
-                    // target to "{work}/vol-{name}.tar.gz", and two targets
-                    // sharing a name means the second silently overwrites the
-                    // first and one instance's data never reaches the archive.
-                    'name' => $deploymentName,
-                    'namespace' => $namespace,
-                    'deployment' => $deploymentName,
-                    'container' => $match['component']->container ?? $deploymentName,
-                    'paths' => $match['component']->backupPaths,
-                ];
-            }
+        $skip = $this->renterBackedUpNamespaces($kubectl);
+        if ($skip !== []) {
+            return array_values(array_filter($this->allBackupVolumeTargets($kubectl), fn (array $t): bool => ! in_array($t['namespace'], $skip, true)));
         }
 
-        foreach ($this->dataAppVolumeTargets($kubectl) as $target) {
-            $duplicate = collect($targets)->contains(fn (array $t): bool => $t['namespace'] === $target['namespace']
-                && $t['deployment'] === $target['deployment']
-                && $t['container'] === $target['container']
-                && $t['paths'] === $target['paths']);
-
-            if (! $duplicate) {
-                $targets[] = $target;
-            }
-        }
-
-        return $targets;
+        return $this->allBackupVolumeTargets($kubectl);
     }
 
     /**
@@ -228,10 +188,11 @@ trait InteractsWithBackup
     protected function backupSecretTargets(string $kubectl): array
     {
         $targets = [];
+        $skip = $this->renterBackedUpNamespaces($kubectl);
 
         foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
             $spec = $app->appSpec();
-            if ($spec === null || $spec->secrets === []) {
+            if ($spec === null || $spec->secrets === [] || in_array($app->namespace(), $skip, true)) {
                 continue;
             }
 
@@ -242,6 +203,49 @@ trait InteractsWithBackup
         }
 
         return $targets;
+    }
+
+    /**
+     * Rented spaces whose renter backs them up into their own storage. The server-wide backup
+     * leaves their volumes, app keys and databases alone, so restoring an older server backup
+     * can't roll a renter's newer data back.
+     *
+     * @return list<string>
+     */
+    protected function renterBackedUpNamespaces(string $kubectl): array
+    {
+        $out = Process::timeout(60)->run(
+            "{$kubectl} get namespace -l ".self::RENTER_BACKED_UP_LABEL.'=renter -o jsonpath={.items[*].metadata.name}',
+        );
+
+        return $out->successful() ? array_values(array_filter(preg_split('/\s+/', trim($out->output())) ?: [])) : [];
+    }
+
+    /**
+     * The Commons databases of apps in renter-covered spaces, which the server backup skips.
+     *
+     * @return list<string>
+     */
+    protected function renterBackedUpDatabases(string $kubectl): array
+    {
+        $skip = $this->renterBackedUpNamespaces($kubectl);
+        if ($skip === []) {
+            return [];
+        }
+
+        $databases = [];
+        foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
+            if (! in_array($app->namespace(), $skip, true)) {
+                continue;
+            }
+            foreach ($app->bindings() as $binding) {
+                if (($binding['source'] ?? 'commons') === 'commons' && isset($binding['database'], $binding['password_secret_name'])) {
+                    $databases[] = (string) $binding['database'];
+                }
+            }
+        }
+
+        return array_values(array_unique($databases));
     }
 
     /** @return list<InstalledApp> */
@@ -1063,5 +1067,63 @@ trait InteractsWithBackup
         }
 
         return array_map('strval', array_keys($names));
+    }
+
+    /**
+     * Every volume target, renter-covered spaces included.
+     *
+     * @return array<int, array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind?: string, sqlite?: list<string>, claim?: string, mountPath?: string, subPath?: string, selector?: string}>
+     */
+    private function allBackupVolumeTargets(string $kubectl): array
+    {
+        $targets = [
+            // The object store itself. Holds chat media, git LFS, notes, sheets,
+            // signed documents and screen recordings — archived whole because
+            // SeaweedFS stores volume files, not a browsable tree. Plex Commons
+            // infrastructure, not a ClusterTool, so it can never be discovered
+            // via ClusterTool::forDeployment() — kept as the one explicit entry.
+            ['name' => 'seaweedfs', 'namespace' => 'larakube-plex', 'deployment' => 'seaweedfs', 'container' => 'seaweedfs', 'paths' => ['/data']],
+        ];
+
+        foreach ($this->larakubeNamespaces($kubectl) as $namespace) {
+            foreach ($this->namespaceDeploymentNames($kubectl, $namespace) as $deploymentName) {
+                $match = ClusterTool::forDeployment($deploymentName);
+
+                if ($match === null || ! $match['component']->backupVolume) {
+                    continue;
+                }
+
+                $targets[] = [
+                    // The Deployment's own name — which already IS
+                    // {category}-{app}-{instance} under ADR 0021, so the archive
+                    // inherits the convention instead of restating it through a
+                    // component key ('secrets-openbao-…', not 'secrets-app').
+                    //
+                    // It is also the discovery key itself, so it cannot collide:
+                    // the name is a key, not a label — backup:run writes every
+                    // target to "{work}/vol-{name}.tar.gz", and two targets
+                    // sharing a name means the second silently overwrites the
+                    // first and one instance's data never reaches the archive.
+                    'name' => $deploymentName,
+                    'namespace' => $namespace,
+                    'deployment' => $deploymentName,
+                    'container' => $match['component']->container ?? $deploymentName,
+                    'paths' => $match['component']->backupPaths,
+                ];
+            }
+        }
+
+        foreach ($this->dataAppVolumeTargets($kubectl) as $target) {
+            $duplicate = collect($targets)->contains(fn (array $t): bool => $t['namespace'] === $target['namespace']
+                && $t['deployment'] === $target['deployment']
+                && $t['container'] === $target['container']
+                && $t['paths'] === $target['paths']);
+
+            if (! $duplicate) {
+                $targets[] = $target;
+            }
+        }
+
+        return $targets;
     }
 }

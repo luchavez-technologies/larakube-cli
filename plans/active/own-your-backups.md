@@ -1,6 +1,6 @@
 # Own your backups: one storage account, every server
 
-**Status:** Approved in direction by James. Phases 1, 1b and 2 are built and proven on kiri. Phase 3 is next.
+**Status:** Approved in direction by James. Phases 1, 1b, 2 and 3 are built and proven on kiri (object storage in Phase 3 is open). Phase 4 is next.
 **Spans:** the LaraKube CLI (Phases 1–3), then LaraKube Cloud (Phases 4–5). A pointer lives in `cloud/plans/active/own-your-backups.md`.
 **Replaces:** `backup-volume-discovery.md` and `backup-per-tool-declaration.md` (Phase 1 here is their goal, done through app packages).
 **Builds on:** `portable-backups-and-cloud-jump.md` (format, scoped runs). Don't redo its decisions; where this plan needs one of its scopes early, build that scope the way that plan describes.
@@ -128,11 +128,13 @@ A volume is archived with `tar` inside the running app. A SQLite database is two
   - `backup:restore <env> --guest=<token> --identity=<file>`: downloads and decrypts on the operator's machine with a local `age` (the secret key never reaches the cluster; asked for when `--identity` is omitted), then restores a database as the app's own login, a volume with the app scaled down, a bucket (`--storage=<bucket>`) with the app's storage key from a short-lived pod in the space, or app keys.
 - The renter's Job has no Kubernetes access at all: no ServiceAccount token, no Role.
 
-### Phase 3: the host's backup leaves opted-out spaces alone (CLI)
+### Phase 3: the host's backup leaves opted-out spaces alone (CLI) — built, proven on kiri
 
-- The host's whole-server backup and restore skip any guest namespace marked as backing up itself (a label on the namespace, set by `backup:schedule --guest` **after** its first successful run, removed by `backup:unschedule --guest`).
-- `backup:status` lists those spaces as "backed up by the renter" with their last success time (time only; no access to their data).
-- **Done when:** a host restore of an older backup leaves an opted-out guest's newer data untouched, and the space comes back into the host's backup after `backup:unschedule --guest`.
+- A space is marked with the namespace label `larakube.app/backed-up-by: renter`. The renter's Job has no API access, so the CLI sets the mark: after any renter backup that lands while the space has a schedule. `backup:schedule --guest` takes the first backup at once, so the mark follows straight away; if that backup fails, the server's backup keeps covering the space. `backup:unschedule --guest` removes the mark. Each change re-renders the server's CronJob.
+- The server-wide backup (CronJob and `backup:run`) leaves out marked spaces' volumes, app keys and Commons databases (a skip list, since the database list is read live).
+- The server's `backup:status` lists marked spaces with the time of their last renter backup, and nothing else of theirs.
+- **Proven on kiri:** scheduling `bkpa` took its first backup and marked it; the server backup then skipped its database, volume and keys and still covered the unmarked `bkpb`; unscheduling put `bkpa` back.
+- **Still open: object storage.** SeaweedFS is archived whole, so a renter's buckets are still in the server's backup, and restoring an older SeaweedFS archive would roll their buckets back too. Fixing it means copying buckets one by one instead of the whole store (James to decide).
 
 ### Phase 4: Connect with Cloudflare (Cloud)
 

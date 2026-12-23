@@ -16,7 +16,6 @@ use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\ResolvesToolEnvironment;
 use App\Traits\StreamsProcessOutput;
 use Illuminate\Support\Facades\Process;
-use Illuminate\Support\Sleep;
 use LaravelZero\Framework\Commands\Command;
 
 /**
@@ -96,9 +95,11 @@ class BackupRunCommand extends Command
             return 1;
         }
 
-        $databases = $this->backupDatabases($kubectl);
+        $renterDatabases = $this->renterBackedUpDatabases($kubectl);
+        $live = $this->backupDatabases($kubectl);
+        $databases = array_values(array_diff($live, $renterDatabases));
 
-        if ($databases === []) {
+        if ($live === []) {
             $this->laraKubeError("Found no databases to back up — is the Commons {$driver->value} reachable?");
 
             return 1;
@@ -311,36 +312,17 @@ class BackupRunCommand extends Command
             return 1;
         }
 
-        $job = 'larakube-backup-'.date('YmdHis');
-        $plan = $backup->plan($kubectl, $token);
+        $run = [];
+        $this->withSpin("Backing up {$namespace} (databases, buckets, volumes and app keys)...", function () use ($backup, $kubectl, $token, &$run): void {
+            $run = $backup->runNow($kubectl, $token);
+        });
+        ['job' => $job, 'plan' => $plan, 'state' => $state, 'stamp' => $stamp, 'logs' => $logs] = $run;
 
-        if (! $this->withSpin("Starting the backup of {$namespace}...", fn () => $backup->apply($kubectl, $backup->job($token, $plan, $job)))) {
+        if ($state === 'not-started') {
             $this->laraKubeError('Could not start the backup Job.');
 
             return 1;
         }
-
-        $state = null;
-        $this->withSpin('Backing up (databases, buckets, volumes and app keys)...', function () use ($kubectl, $namespace, $job, &$state): void {
-            $deadline = now()->addHours(3);
-            while (now()->lessThan($deadline)) {
-                $status = json_decode(Process::timeout(60)->run("{$kubectl} get job {$job} -n ".escapeshellarg($namespace).' -o jsonpath='.escapeshellarg('{.status}'))->output(), true);
-                if ((int) ($status['succeeded'] ?? 0) > 0) {
-                    $state = 'succeeded';
-
-                    return;
-                }
-                if ((int) ($status['failed'] ?? 0) > 0) {
-                    $state = 'failed';
-
-                    return;
-                }
-                Sleep::for(5)->seconds();
-            }
-        });
-
-        $logs = trim(Process::timeout(60)->run("{$kubectl} logs job/{$job} -n ".escapeshellarg($namespace).' --all-containers --prefix=false --tail=200')->output());
-        $stamp = preg_match('#s3://[^/\s]+/(?:larakube|larakube-guest-[a-z0-9-]+)/([0-9-]+)/#', $logs, $m) === 1 ? $m[1] : null;
 
         if ($state !== 'succeeded') {
             $this->laraKubeError($state === null ? 'The backup did not finish in 3 hours.' : ($stamp !== null ? 'The backup was stored, but some items could not be reached.' : 'The backup failed.'));
@@ -357,13 +339,16 @@ class BackupRunCommand extends Command
         }
 
         if ($this->flag('json')) {
-            $this->jsonOutput(['success' => true, 'guest' => $token, 'job' => $job, 'backup' => ['id' => $stamp]]);
+            $this->jsonOutput(['success' => true, 'guest' => $token, 'job' => $job, 'backup' => ['id' => $stamp], 'renter_backed_up' => $run['handedOver']]);
 
             return 0;
         }
 
         $this->laraKubeNewLine();
         $this->laraKubeInfo("✅ Backup of {$namespace} complete and off-site.");
+        if ($run['handedOver']) {
+            $this->line('  <fg=gray>The server\'s own backup now leaves this space to its renter.</>');
+        }
         $this->line('  <fg=gray>Covered:</> <fg=blue>'.count($plan['databases']).' databases, '.count($plan['buckets']).' buckets, '.count($plan['volumes']).' volumes, '.count($plan['secrets']).' app keys</>');
         if ($stamp !== null) {
             $this->line("  <fg=gray>Backup:</>  <fg=blue>{$stamp}</>");

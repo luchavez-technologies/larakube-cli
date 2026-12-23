@@ -132,7 +132,7 @@ test('backup:run --guest starts the job in the renter space and reports the back
     Process::fake(backupGuestFakes([
         '*apply -f -*' => Process::result(output: 'job created'),
         '*get job larakube-backup-*' => Process::result(output: '{"succeeded":1}'),
-        '*logs job/larakube-backup-*' => Process::result(output: "stored s3://renter-backups/larakube/2026-12-24-031700/\n"),
+        '*logs job/larakube-backup-*' => Process::result(output: "stored s3://renter-backups/larakube-guest-abc123/2026-12-24-031700/\n"),
     ]));
 
     $this->artisan('backup:run local --guest=abc123 --context=kiri')
@@ -146,7 +146,7 @@ test('backup:run --guest fails when items could not be reached', function (): vo
     Process::fake(backupGuestFakes([
         '*apply -f -*' => Process::result(output: 'job created'),
         '*get job larakube-backup-*' => Process::result(output: '{"failed":1}'),
-        '*logs job/larakube-backup-*' => Process::result(output: "stored s3://renter-backups/larakube/2026-12-24-031700/\nINCOMPLETE — not in this backup: volume x\n"),
+        '*logs job/larakube-backup-*' => Process::result(output: "stored s3://renter-backups/larakube-guest-abc123/2026-12-24-031700/\nINCOMPLETE — not in this backup: volume x\n"),
     ]));
 
     $this->artisan('backup:run local --guest=abc123 --context=kiri')
@@ -220,4 +220,66 @@ test('backup:restore --guest lists the renter buckets with the rest', function (
     } finally {
         @unlink((string) $key);
     }
+});
+
+test('a scheduled renter backup that lands hands the space over from the server backup', function (): void {
+    Process::fake(backupGuestFakes([
+        '*apply -f -*' => Process::result(output: 'job created'),
+        '*get job larakube-backup-*' => Process::result(output: '{"succeeded":1}'),
+        '*logs job/larakube-backup-*' => Process::result(output: "stored s3://renter-backups/larakube-guest-abc123/2026-12-24-031700/\n"),
+        "*get cronjob larakube-backup -n 'larakube-guest-abc123' -o name*" => Process::result(output: 'cronjob.batch/larakube-backup'),
+    ]));
+
+    $this->artisan('backup:run local --guest=abc123 --context=kiri')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('now leaves this space to its renter');
+
+    Process::assertRan(fn ($process): bool => str_contains((string) $process->command, "label namespace 'larakube-guest-abc123' 'larakube.app/backed-up-by=renter' --overwrite"));
+});
+
+test('a one-off renter backup without a schedule leaves the server backup covering the space', function (): void {
+    Process::fake(backupGuestFakes([
+        '*apply -f -*' => Process::result(output: 'job created'),
+        '*get job larakube-backup-*' => Process::result(output: '{"succeeded":1}'),
+        '*logs job/larakube-backup-*' => Process::result(output: "stored s3://renter-backups/larakube-guest-abc123/2026-12-24-031700/\n"),
+    ]));
+
+    $this->artisan('backup:run local --guest=abc123 --context=kiri')->assertExitCode(0);
+
+    Process::assertNotRan(fn ($process): bool => str_contains((string) $process->command, 'label namespace'));
+});
+
+test('a renter backup that fails never hands the space over', function (): void {
+    Process::fake(backupGuestFakes([
+        '*apply -f -*' => Process::result(output: 'job created'),
+        '*get job larakube-backup-*' => Process::result(output: '{"failed":1}'),
+        "*get cronjob larakube-backup -n 'larakube-guest-abc123' -o name*" => Process::result(output: 'cronjob.batch/larakube-backup'),
+    ]));
+
+    $this->artisan('backup:run local --guest=abc123 --context=kiri')->assertExitCode(1);
+
+    Process::assertNotRan(fn ($process): bool => str_contains((string) $process->command, 'label namespace'));
+});
+
+test('backup:schedule --guest takes the first backup at once', function (): void {
+    Process::fake(backupGuestFakes([
+        '*apply -f -*' => Process::result(output: 'created'),
+        '*get job larakube-backup-*' => Process::result(output: '{"succeeded":1}'),
+        '*logs job/larakube-backup-*' => Process::result(output: "stored s3://renter-backups/larakube-guest-abc123/2026-12-24-031700/\n"),
+        "*get cronjob larakube-backup -n 'larakube-guest-abc123' -o name*" => Process::result(output: 'cronjob.batch/larakube-backup'),
+    ]));
+
+    $this->artisan('backup:schedule local --no-interaction --guest=abc123 --context=kiri --timezone=UTC')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('First backup:');
+});
+
+test('backup:unschedule --guest gives the space back to the server backup', function (): void {
+    Process::fake(backupGuestFakes(['*get cronjob larakube-backup -n *' => Process::result(output: 'larakube-backup   17 3 * * *')]));
+
+    $this->artisan('backup:unschedule local --guest=abc123 --context=kiri --force')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('covers it again');
+
+    Process::assertRan(fn ($process): bool => str_contains((string) $process->command, "label namespace 'larakube-guest-abc123' 'larakube.app/backed-up-by-' --overwrite"));
 });

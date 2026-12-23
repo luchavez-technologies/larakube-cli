@@ -70,9 +70,33 @@ class BackupStatusCommand extends Command
             'schedule' => $this->scheduleOf($kubectl, $ns),
             'backups' => $this->backupsAt($config),
             'recoveryCard' => $this->recoveryCard(),
+            'renterBackedUp' => $this->renterBackedUpSpaces($kubectl),
         ];
 
         return $this->report($status, $json);
+    }
+
+    /**
+     * Spaces whose renters back them up, which this backup leaves alone, with when each last
+     * succeeded. Only the time: nothing of the renter's backup is readable from here.
+     *
+     * @return list<array{namespace: string, lastSuccessfulTime: ?string}>
+     */
+    protected function renterBackedUpSpaces(string $kubectl): array
+    {
+        $spaces = [];
+        foreach ($this->renterBackedUpNamespaces($kubectl) as $namespace) {
+            $times = preg_split('/\s+/', trim(Process::timeout(60)->run(
+                "{$kubectl} get jobs -n ".escapeshellarg($namespace).' -l app=larakube-backup -o jsonpath='.escapeshellarg('{.items[*].status.completionTime}'),
+            )->output())) ?: [];
+            $times[] = (string) ($this->scheduleOf($kubectl, $namespace)['lastSuccessfulTime'] ?? '');
+            $times = array_values(array_filter($times));
+            sort($times);
+
+            $spaces[] = ['namespace' => $namespace, 'lastSuccessfulTime' => $times === [] ? null : end($times)];
+        }
+
+        return $spaces;
     }
 
     /**
@@ -184,6 +208,12 @@ class BackupStatusCommand extends Command
                 ? ['Recovery card', $status['recoveryCard']['exists'] ? $status['recoveryCard']['path'] : 'not found']
                 : ['Public key', (string) ($status['recipient'] ?? '')],
         ]);
+
+        if (($status['renterBackedUp'] ?? []) !== []) {
+            $this->newLine();
+            $this->line('  <fg=gray>Backed up by their renters, so left out of this backup:</>');
+            table(['Space', 'Last renter backup'], array_map(fn (array $space): array => [$space['namespace'], $space['lastSuccessfulTime'] ?? 'never'], $status['renterBackedUp']));
+        }
 
         return 0;
     }

@@ -114,6 +114,8 @@ class BackupUnscheduleCommand extends Command
         )->output()) !== '';
 
         if (! $exists) {
+            // A mark left without a schedule would leave the space backed up by nobody.
+            app(GuestBackup::class)->markBackedUpByRenter($kubectl, $token, false);
             $this->laraKubeInfo("No backup is scheduled in {$namespace} — nothing to do.");
 
             return 0;
@@ -121,7 +123,7 @@ class BackupUnscheduleCommand extends Command
 
         if (! $this->confirmDestructive([
             "Stop taking automated backups of {$namespace}.",
-            'Its backups and its destination are left untouched.',
+            'Its backups and its destination are left untouched, and the server\'s own backup covers the space again.',
         ])) {
             return 0;
         }
@@ -136,7 +138,8 @@ class BackupUnscheduleCommand extends Command
             return 1;
         }
 
-        $this->laraKubeInfo("✅ Automated backups of {$namespace} stopped.");
+        app(GuestBackup::class)->markBackedUpByRenter($kubectl, $token, false);
+        $this->laraKubeInfo("✅ Automated backups of {$namespace} stopped. The server's own backup covers it again.");
         $this->line("  <fg=gray>Take one by hand:</> <fg=blue>larakube backup:run {$env} --guest={$token}</>");
 
         return 0;

@@ -7,6 +7,7 @@ use App\Support\BackupTools;
 use App\Support\SqliteSnapshot;
 use App\Traits\InteractsWithBackup;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 
 /**
  * A renter's own backup of their space (`larakube-guest-<token>`), into their own storage.
@@ -207,6 +208,72 @@ class GuestBackup
         $prune = (int) ($cronJob['metadata']['annotations'][BackupSchedule::PRUNE_ANNOTATION] ?? BackupSchedule::DEFAULT_PRUNE_AFTER_DAYS);
 
         return $this->apply($kubectl, $this->cronJob($token, $this->plan($kubectl, $token), $cronJob['spec']['schedule'], $timezone !== '' ? $timezone : 'UTC', max(0, $prune)));
+    }
+
+    /**
+     * Take one backup of the space now and wait for it. When the space also has a schedule and
+     * the backup landed, the space is marked as backed up by its renter, and the server-wide
+     * backup leaves it alone from then on (marked only after a backup that worked, so the space
+     * is never left with neither side covering it).
+     *
+     * @return array{job: string, plan: array<string, mixed>, state: string|null, stamp: string|null, logs: string, handedOver: bool}
+     */
+    public function runNow(string $kubectl, string $token): array
+    {
+        $namespace = GuestSpace::namespace($token);
+        $job = 'larakube-backup-'.date('YmdHis');
+        $plan = $this->plan($kubectl, $token);
+        $result = ['job' => $job, 'plan' => $plan, 'state' => null, 'stamp' => null, 'logs' => '', 'handedOver' => false];
+
+        if (! $this->apply($kubectl, $this->job($token, $plan, $job))) {
+            return ['state' => 'not-started'] + $result;
+        }
+
+        $deadline = now()->addHours(3);
+        while (now()->lessThan($deadline)) {
+            $status = json_decode(Process::timeout(60)->run("{$kubectl} get job {$job} -n ".escapeshellarg($namespace).' -o jsonpath='.escapeshellarg('{.status}'))->output(), true);
+            if ((int) ($status['succeeded'] ?? 0) > 0) {
+                $result['state'] = 'succeeded';
+                break;
+            }
+            if ((int) ($status['failed'] ?? 0) > 0) {
+                $result['state'] = 'failed';
+                break;
+            }
+            Sleep::for(5)->seconds();
+        }
+
+        $result['logs'] = trim(Process::timeout(60)->run("{$kubectl} logs job/{$job} -n ".escapeshellarg($namespace).' --all-containers --prefix=false --tail=200')->output());
+        $result['stamp'] = preg_match('#s3://[^/\s]+/'.preg_quote($namespace, '#').'/([0-9-]+)/#', $result['logs'], $m) === 1 ? $m[1] : null;
+
+        if ($result['state'] === 'succeeded' && $this->isScheduled($kubectl, $token)) {
+            $result['handedOver'] = $this->markBackedUpByRenter($kubectl, $token, true);
+        }
+
+        return $result;
+    }
+
+    public function isScheduled(string $kubectl, string $token): bool
+    {
+        return trim(Process::timeout(60)->run(
+            "{$kubectl} get cronjob ".self::CRONJOB.' -n '.escapeshellarg(GuestSpace::namespace($token)).' -o name --ignore-not-found',
+        )->output()) !== '';
+    }
+
+    /**
+     * Mark (or unmark) the space as backed up by its renter, then re-render the server-wide
+     * backup so it leaves the space alone (or covers it again).
+     */
+    public function markBackedUpByRenter(string $kubectl, string $token, bool $renter): bool
+    {
+        $label = self::RENTER_BACKED_UP_LABEL.($renter ? '=renter' : '-');
+        if (! Process::timeout(60)->run("{$kubectl} label namespace ".escapeshellarg(GuestSpace::namespace($token)).' '.escapeshellarg($label).' --overwrite')->successful()) {
+            return false;
+        }
+
+        app(BackupSchedule::class)->refreshIfScheduled($kubectl);
+
+        return true;
     }
 
     /** The priority class backup pods run under: no higher than any app's, and never preempting one. */
