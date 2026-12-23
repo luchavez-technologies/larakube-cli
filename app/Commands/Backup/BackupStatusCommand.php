@@ -3,6 +3,8 @@
 namespace App\Commands\Backup;
 
 use App\Enums\CliTool;
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
@@ -27,6 +29,7 @@ class BackupStatusCommand extends Command
 
     protected $signature = 'backup:status
         {environment=local : Environment whose backup state to read}
+        {--guest= : Guest token of a rented space: show the backup of that space}
         {--context= : Target a specific kube-context}
         {--json : Emit one machine-readable JSON result on stdout}';
 
@@ -46,6 +49,11 @@ class BackupStatusCommand extends Command
             (string) $this->argument('environment'),
             (string) $this->option('context') ?: null,
         ))->prefix();
+        $guest = (string) $this->option('guest');
+        if ($guest !== '') {
+            return $this->guestStatus($kubectl, GuestSpace::validateToken($guest), $json);
+        }
+
         $ns = $this->backupNamespace();
         $config = $this->readBackupConfig($kubectl, $ns);
 
@@ -117,6 +125,29 @@ class BackupStatusCommand extends Command
         ];
     }
 
+    /**
+     * A renter's backup: their own destination and schedule, in their space. No recovery card on
+     * this machine; the secret key is the renter's.
+     */
+    protected function guestStatus(string $kubectl, string $token, bool $json): int
+    {
+        $config = app(GuestBackup::class)->readConfig($kubectl, $token);
+
+        if ($config === null) {
+            return $this->report(['success' => true, 'guest' => $token, 'configured' => false], $json);
+        }
+
+        return $this->report([
+            'success' => true,
+            'guest' => $token,
+            'configured' => true,
+            'destination' => ['endpoint' => $config['endpoint'], 'bucket' => $config['bucket'], 'region' => $config['region']],
+            'recipient' => $config['recipient'],
+            'schedule' => $this->scheduleOf($kubectl, GuestSpace::namespace($token)),
+            'backups' => $this->backupsAt($config),
+        ], $json);
+    }
+
     /** @return array{exists: bool, path: string} */
     protected function recoveryCard(): array
     {
@@ -149,7 +180,9 @@ class BackupStatusCommand extends Command
             ['Last scheduled run', $schedule['lastSuccessfulTime'] ?? 'never'],
             ['Backups kept', $backups['available'] ? (string) $backups['count'] : 'unknown (aws CLI missing)'],
             ['Latest', $backups['last'] === null ? 'none' : "{$backups['last']['taken']} ({$this->humanBytes($backups['last']['bytes'])})"],
-            ['Recovery card', $status['recoveryCard']['exists'] ? $status['recoveryCard']['path'] : 'not found'],
+            isset($status['recoveryCard'])
+                ? ['Recovery card', $status['recoveryCard']['exists'] ? $status['recoveryCard']['path'] : 'not found']
+                : ['Public key', (string) ($status['recipient'] ?? '')],
         ]);
 
         return 0;

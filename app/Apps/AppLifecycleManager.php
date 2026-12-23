@@ -6,6 +6,8 @@ use App\Apps\Commons\CommonsClaims;
 use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
 use App\Services\BackupSchedule;
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Labels;
@@ -241,7 +243,7 @@ final class AppLifecycleManager
             $this->plexCommons->finalize($kubectl, $plexState['spec'], $plexState['enabled'], $progress);
         }
 
-        $this->refreshBackupSchedule($kubectl);
+        $this->refreshBackupSchedule($kubectl, $namespace);
 
         return [
             'namespace' => $namespace,
@@ -330,7 +332,7 @@ final class AppLifecycleManager
         }
 
         ToolRegistry::on($kubectl)->unregisterSlug($slug, $instance);
-        $this->refreshBackupSchedule($kubectl);
+        $this->refreshBackupSchedule($kubectl, $namespace);
 
         return [
             'deleted' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $toDelete),
@@ -588,10 +590,15 @@ final class AppLifecycleManager
      * Keep the nightly backup's list of what to back up in step with what is installed. Never
      * fails the install or removal: a stale list is reported by the next backup run.
      */
-    private function refreshBackupSchedule(Kubectl $kubectl): void
+    private function refreshBackupSchedule(Kubectl $kubectl, string $namespace): void
     {
         try {
             app(BackupSchedule::class)->refreshIfScheduled($kubectl->prefix());
+
+            // A renter's own backup, in their space, covers what is installed there too.
+            if (str_starts_with($namespace, GuestSpace::PREFIX)) {
+                app(GuestBackup::class)->refreshIfScheduled($kubectl->prefix(), substr($namespace, strlen(GuestSpace::PREFIX)));
+            }
         } catch (Throwable) {
             // The install itself succeeded; the backup names anything it can't reach.
         }

@@ -9,7 +9,7 @@ namespace App\Support;
  */
 final class BackupTools
 {
-    public const VERSION = 'v1.0.0';
+    public const VERSION = 'v1.1.0';
 
     public const IMAGE = 'ghcr.io/luchavez-technologies/larakube-backup-tools:'.self::VERSION;
 }

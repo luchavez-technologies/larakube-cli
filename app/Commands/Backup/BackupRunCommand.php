@@ -2,6 +2,8 @@
 
 namespace App\Commands\Backup;
 
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Support\SqliteSnapshot;
 use App\Traits\DeploysClusterTool;
@@ -14,6 +16,7 @@ use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\ResolvesToolEnvironment;
 use App\Traits\StreamsProcessOutput;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 use LaravelZero\Framework\Commands\Command;
 
 /**
@@ -36,6 +39,7 @@ class BackupRunCommand extends Command
     protected $signature = 'backup:run
         {environment=local : Environment whose cluster to back up}
         {--keep-local=     : Also leave the unencrypted archive in this directory}
+        {--guest=          : Guest token of a rented space: back up that space only, into its own storage}
         {--context=        : Target a specific kube-context}
         {--json            : Emit one machine-readable JSON result on stdout}';
 
@@ -55,6 +59,10 @@ class BackupRunCommand extends Command
         $context = $this->resolveToolContext($env, (string) $this->option('context') ?: null);
         $kubectl = Kubectl::forContext($context)->prefix();
         $ns = $this->backupNamespace();
+
+        if ((string) $this->option('guest') !== '') {
+            return $this->runGuest($kubectl, $env, GuestSpace::validateToken((string) $this->option('guest')));
+        }
 
         $config = $this->readBackupConfig($kubectl, $ns);
 
@@ -283,6 +291,83 @@ class BackupRunCommand extends Command
         $this->newLine();
         $this->line('  <fg=gray>A backup you have never restored is a hypothesis. Try one:</>');
         $this->line('  <fg=blue>larakube backup:restore --deep</>');
+        $this->newLine();
+
+        return 0;
+    }
+
+    /**
+     * A renter's backup: the same Job their schedule runs, started once inside their space and
+     * waited for. Nothing is read through this machine; the Job uploads straight to their storage.
+     */
+    protected function runGuest(string $kubectl, string $env, string $token): int
+    {
+        $backup = app(GuestBackup::class);
+        $namespace = GuestSpace::namespace($token);
+
+        if ($backup->readConfig($kubectl, $token) === null) {
+            $this->laraKubeError("No backup destination configured for {$namespace}. Run `larakube backup:init {$env} --guest={$token}` first.");
+
+            return 1;
+        }
+
+        $job = 'larakube-backup-'.date('YmdHis');
+        $plan = $backup->plan($kubectl, $token);
+
+        if (! $this->withSpin("Starting the backup of {$namespace}...", fn () => $backup->apply($kubectl, $backup->job($token, $plan, $job)))) {
+            $this->laraKubeError('Could not start the backup Job.');
+
+            return 1;
+        }
+
+        $state = null;
+        $this->withSpin('Backing up (databases, buckets, volumes and app keys)...', function () use ($kubectl, $namespace, $job, &$state): void {
+            $deadline = now()->addHours(3);
+            while (now()->lessThan($deadline)) {
+                $status = json_decode(Process::timeout(60)->run("{$kubectl} get job {$job} -n ".escapeshellarg($namespace).' -o jsonpath='.escapeshellarg('{.status}'))->output(), true);
+                if ((int) ($status['succeeded'] ?? 0) > 0) {
+                    $state = 'succeeded';
+
+                    return;
+                }
+                if ((int) ($status['failed'] ?? 0) > 0) {
+                    $state = 'failed';
+
+                    return;
+                }
+                Sleep::for(5)->seconds();
+            }
+        });
+
+        $logs = trim(Process::timeout(60)->run("{$kubectl} logs job/{$job} -n ".escapeshellarg($namespace).' --all-containers --prefix=false --tail=200')->output());
+        $stamp = preg_match('#s3://[^/\s]+/(?:larakube|larakube-guest-[a-z0-9-]+)/([0-9-]+)/#', $logs, $m) === 1 ? $m[1] : null;
+
+        if ($state !== 'succeeded') {
+            $this->laraKubeError($state === null ? 'The backup did not finish in 3 hours.' : ($stamp !== null ? 'The backup was stored, but some items could not be reached.' : 'The backup failed.'));
+            if ($logs !== '') {
+                $this->line('<fg=gray>'.implode("\n", array_slice(explode("\n", $logs), -20)).'</>');
+            }
+            $this->line("  <fg=gray>Job:</> <fg=blue>{$job}</> <fg=gray>in {$namespace}</>");
+
+            if ($this->flag('json')) {
+                $this->jsonOutput(['success' => false, 'guest' => $token, 'job' => $job, 'backup' => $stamp === null ? null : ['id' => $stamp]]);
+            }
+
+            return 1;
+        }
+
+        if ($this->flag('json')) {
+            $this->jsonOutput(['success' => true, 'guest' => $token, 'job' => $job, 'backup' => ['id' => $stamp]]);
+
+            return 0;
+        }
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo("✅ Backup of {$namespace} complete and off-site.");
+        $this->line('  <fg=gray>Covered:</> <fg=blue>'.count($plan['databases']).' databases, '.count($plan['buckets']).' buckets, '.count($plan['volumes']).' volumes, '.count($plan['secrets']).' app keys</>');
+        if ($stamp !== null) {
+            $this->line("  <fg=gray>Backup:</>  <fg=blue>{$stamp}</>");
+        }
         $this->newLine();
 
         return 0;

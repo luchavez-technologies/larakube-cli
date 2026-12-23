@@ -3,7 +3,10 @@
 namespace App\Commands\Backup;
 
 use App\Exceptions\MissingFlagException;
+use App\Services\GuestBackup;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
+use App\Support\AgeKeys;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithBackup;
@@ -39,6 +42,8 @@ class BackupInitCommand extends Command
         {--recovery-file= : Path to recovery card file to read secret credentials from}
         {--cloudflare-token= : Cloudflare API token, to create the R2 bucket for you}
         {--create-bucket : Create the bucket before configuring (Cloudflare R2 only)}
+        {--guest=      : Guest token of a rented space: configure the backup of that space only, into its own storage}
+        {--recipient=  : With --guest: the age public key (age1…) to encrypt to. Made for you, and shown once, when omitted.}
         {--context=    : Target a specific kube-context}
         {--json        : Emit one machine-readable JSON result on stdout, and never print the passphrase}';
 
@@ -107,6 +112,16 @@ class BackupInitCommand extends Command
             if (! $this->provisionR2Bucket($endpoint, $bucket)) {
                 return 1;
             }
+        }
+
+        if ((string) $this->option('guest') !== '') {
+            return $this->configureGuest($kubectl, $env, (string) $this->option('guest'), [
+                'endpoint' => $endpoint,
+                'bucket' => $bucket,
+                'access_key' => $accessKey,
+                'secret_key' => $secretKey,
+                'region' => $region,
+            ], $json);
         }
 
         // Reuse an existing passphrase: regenerating it would orphan every
@@ -182,6 +197,88 @@ class BackupInitCommand extends Command
                 'newPassphrase' => $isNew,
             ]);
         }
+
+        return 0;
+    }
+
+    /**
+     * A renter's own destination, in their space. Encrypted to a public key: the server holds
+     * only the recipient, so it can lock the renter's backups but never unlock them. The key
+     * already configured is kept, so re-running never strands earlier backups.
+     *
+     * @param  array{endpoint: string, bucket: string, access_key: string, secret_key: string, region: string}  $destination
+     */
+    protected function configureGuest(string $kubectl, string $env, string $rawToken, array $destination, bool $json): int
+    {
+        $token = GuestSpace::validateToken($rawToken);
+        $namespace = GuestSpace::namespace($token);
+
+        if (! Kubectl::fromPrefix($kubectl)->raw(['get', 'namespace', $namespace])->ok) {
+            $this->laraKubeError("There is no renter space {$namespace} on this cluster.");
+
+            return 1;
+        }
+
+        $backup = app(GuestBackup::class);
+        $existing = $backup->readConfig($kubectl, $token);
+        $recipient = trim((string) ($this->option('recipient') ?? '')) ?: ($existing['recipient'] ?? '');
+        $identity = null;
+
+        if ($recipient === '') {
+            // A secret key printed by a run nobody watches ends up in a log. LaraKube Cloud makes
+            // the pair itself and passes only the public key.
+            if ($json || $this->cannotPrompt()) {
+                throw new MissingFlagException('recipient', 'the age public key renter backups are encrypted to', "larakube backup:init {$env} --guest={$token} --recipient=age1…");
+            }
+
+            ['identity' => $identity, 'recipient' => $recipient] = AgeKeys::generate();
+        }
+
+        if (! AgeKeys::isRecipient($recipient)) {
+            $this->laraKubeError("'{$recipient}' is not an age public key (age1…).");
+
+            return 1;
+        }
+
+        $ok = $this->withSpin('Storing the backup destination in the renter\'s space...', fn () => $backup->writeConfig($kubectl, $token, $destination + ['recipient' => $recipient]));
+
+        if (! $ok) {
+            $this->laraKubeError('Failed to write the backup config Secret.');
+
+            return 1;
+        }
+
+        if ($json) {
+            $this->jsonOutput([
+                'success' => true,
+                'guest' => $token,
+                'destination' => ['endpoint' => $destination['endpoint'], 'bucket' => $destination['bucket']],
+                'recipient' => $recipient,
+            ]);
+
+            return 0;
+        }
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo("✅ Backup destination configured for {$namespace}.");
+        $this->newLine();
+        $this->line("  <fg=gray>Endpoint:</>    <fg=blue>{$destination['endpoint']}</>");
+        $this->line("  <fg=gray>Bucket:</>      <fg=blue>{$destination['bucket']}</>");
+        $this->line("  <fg=gray>Public key:</>  <fg=blue>{$recipient}</>");
+        $this->newLine();
+
+        if ($identity !== null) {
+            $this->laraKubeWarn('SAVE THIS SECRET KEY OFF THIS SERVER. It is the only key that unlocks these backups, and it is not stored anywhere.');
+            $this->newLine();
+            $this->line("      <fg=yellow;options=bold>{$identity}</>");
+            $this->newLine();
+            $this->line('  <fg=gray>Give it to the renter. The server keeps only the public key, so it can');
+            $this->line('  lock their backups but never unlock them. Restoring needs this key.</>');
+            $this->newLine();
+        }
+
+        $this->line("  <fg=gray>Next:</> <fg=blue>larakube backup:schedule {$env} --guest={$token}</>");
+        $this->newLine();
 
         return 0;
     }

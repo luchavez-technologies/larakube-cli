@@ -1,6 +1,6 @@
 # Own your backups: one storage account, every server
 
-**Status:** Approved in direction by James. Phase 0 is a check; nothing is built. Written for Antigravity to build.
+**Status:** Approved in direction by James. Phases 1, 1b and 2 are built and proven on kiri. Phase 3 is next.
 **Spans:** the LaraKube CLI (Phases 1–3), then LaraKube Cloud (Phases 4–5). A pointer lives in `cloud/plans/active/own-your-backups.md`.
 **Replaces:** `backup-volume-discovery.md` and `backup-per-tool-declaration.md` (Phase 1 here is their goal, done through app packages).
 **Builds on:** `portable-backups-and-cloud-jump.md` (format, scoped runs). Don't redo its decisions; where this plan needs one of its scopes early, build that scope the way that plan describes.
@@ -71,8 +71,8 @@ When a renter turns on their own backups, **both** the renter and the host are t
    - **Scope names:** these match API token permission names, but the docs list them only through `GET /client/v4/oauth/scopes`, which needs an API token. **Still open:** whether an OAuth grant may create buckets and mint a bucket-scoped token. One third-party project asks for `workers-r2.write` and an optional `account-api-tokens.write`; that's unconfirmed. Settle it by calling the scopes endpoint and trying a private test client.
    - **Token lifetime and refresh:** not documented. Find out with the test client.
    - **Note:** R2's "Object Read & Write" works through the S3-compatible API only, which is what the backup Job uses.
-2. **Images: answered.** No official `age` image exists (community builds only), so use OpenSSL public-key encryption in the image the CronJob already runs, `alpine/openssl`. Envelope encryption: a random key per backup encrypts the archive (`openssl enc`), and the public key encrypts that random key (`openssl pkeyutl -encrypt -pubin`). Check that image's latest tag when building.
-3. **Quota: not measured yet.** Needs the kiri run in Phase 1.
+2. **Images: answered, then changed.** No official `age` image exists, which first pointed at OpenSSL envelope encryption. Since then every backup step runs LaraKube's own backup-tools image, built on Alpine, and Alpine's own package `age` is 1.4.0 in Alpine 3.25, the same as upstream's latest (2026-12-01). So backup-tools v1.1.0 adds `age`, and renters' backups use it: its secret key is one 74-character line a person can keep on a recovery card (an RSA private key is thousands), and it authenticates what it decrypts, which `openssl enc -aes-256-cbc` does not.
+3. **Quota: measured, and it doesn't fit today.** On kiri, n8n alone took a guest's whole limit (2 CPU / 2Gi limits from a 1 CPU / 1Gi slot), so the backup Job (50m / 64Mi requested, 500m / 256Mi limit, one step at a time) was refused by the ResourceQuota. Disk is not a concern: the Job's working space is an `emptyDir`, and n8n's backup was about 115 KB. **For Phase 4:** when a renter turns backups on, Cloud adds 0.5 CPU and 256Mi to the space's limits (requests stay as they are), or slot sizes include it from the start. James decides which.
 
 ### Phase 1: back up what app packages declare (CLI) — built, not yet run on kiri
 
@@ -101,12 +101,32 @@ A volume is archived with `tar` inside the running app. A SQLite database is two
 - **Packages first:** n8n. Then Grafana, Metabase, NetBird, PocketBase, Vaultwarden and WordPress, each checked for its real database path.
 - **Done when:** on kiri, n8n on SQLite is backed up while a workflow writes every few seconds, and a restore opens with the last writes present; a paused app's volume is archived.
 
-### Phase 2: one space only (CLI)
+### Phase 2: one space only (CLI) — built, proven on kiri
 
-- `backup:run --guest=<token>` and `backup:restore --guest=<token>`: only that guest's namespace, its Commons tenant database (dumped with the **guest's own** database login), its bucket, and its declared volumes and secrets.
-- `backup:schedule --guest=<token>` and `backup:unschedule --guest=<token>`: a CronJob inside the guest's namespace, with a Role limited to that namespace, the destination key and the public key as Secrets there.
-- Must fit the guest's ResourceQuota (Phase 0 numbers).
-- **Done when:** on kiri, two guests and the host each back up; each guest's restore touches only its own space; the guest CronJob has no permission outside its namespace.
+**Proven on kiri:** two rented spaces, n8n on Postgres (`bkpa`) and n8n on SQLite (`bkpb`), each with its own key pair, backed up to R2 and restored. Restoring one changed nothing in the other, the restored space matched its backup exactly (a table and a file made after the backup were gone), and both apps came back serving.
+
+**Found while testing, fixed:**
+- backup-tools was still pinned at v1.0.0, which has no `age`; now v1.1.0.
+- A restore only added back: a Postgres table or a file created after the backup survived it. Now a database restore first drops what the app's login owns (on Postgres in the same transaction as the load, so a failed restore changes nothing), and a volume restore empties what the archive covers before unpacking it, after reading the whole archive so a damaged one clears nothing. The volume part is shared with the server-wide restore, which had the same gap.
+- A renter's backups shared the server's `larakube/` folder when both used one bucket, so one side's pruning could delete the other's runs. A renter's backups now live under `larakube-guest-<token>/`.
+
+**Design:**
+
+- **No Kubernetes API from the renter's Job.** The guest NetworkPolicy blocks private addresses, the API server included, and that stays. So the renter's backup never uses `kubectl exec`; everything it reads, it reaches directly:
+  - **databases:** `pg_dump` / `mysqldump` over the network to the Commons (ports the guest policy already allows), as each app's **own** login, from its binding (`host`, `port`, `database`, `user`, `password_secret_name` / `password_secret_key`). The dump step runs the Commons' own database image, read from the running Commons at schedule time, so client and server versions always match. Postgres dumps use `--clean --if-exists --no-owner --no-privileges`, so the same login can restore them into its own database.
+  - **buckets:** `aws s3 sync` from the Commons object store with the app's own storage key (`credentials_secret`), then `tar`.
+  - **volumes:** mounted read-only into the Job (RWO allows a second pod on the same node; local-path volumes already pin the Job to that node). A volume listing SQLite files is copied with `sqlite3 .backup` in the Job itself, so no helper pod is needed.
+  - **app keys:** the credentials Secret mounted into the Job, saved in the same JSON shape as the server-wide backup.
+- **Encryption:** `age`, to a public key (recipient) kept in the renter's `larakube-backup-config` Secret. `age` 1.4.0 comes from Alpine's own package in the backup-tools image (v1.1.0). The CLI makes the key pair itself (X25519 through libsodium, Bech32 encoding), prints the secret key once as the recovery card, and never stores it. The server can only lock backups.
+- **Fits the quota:** every step is an init container except a small upload container, so the pod's request is the largest single step, not their sum. `automountServiceAccountToken: false`.
+- **Manifest:** same layout as the server-wide backup, plus `"encryption": "age"`, `"scope": "guest:<token>"`, and `bucket` items (`bkt-<name>.tar.gz`).
+- **Commands:**
+  - `backup:init <env> --guest=<token>`: destination Secret in the renter's namespace, key pair made and the secret key shown once (`--recipient=age1…` to bring your own).
+  - `backup:schedule` / `backup:unschedule <env> --guest=<token>`: the CronJob `larakube-backup` in the renter's namespace. It's re-rendered after an app is installed or removed in that space.
+  - `backup:run <env> --guest=<token>`: a one-off Job from the same template, waited for.
+  - `backup:status` / `backup:list <env> --guest=<token>`.
+  - `backup:restore <env> --guest=<token> --identity=<file>`: downloads and decrypts on the operator's machine with a local `age` (the secret key never reaches the cluster; asked for when `--identity` is omitted), then restores a database as the app's own login, a volume with the app scaled down, a bucket (`--storage=<bucket>`) with the app's storage key from a short-lived pod in the space, or app keys.
+- The renter's Job has no Kubernetes access at all: no ServiceAccount token, no Role.
 
 ### Phase 3: the host's backup leaves opted-out spaces alone (CLI)
 

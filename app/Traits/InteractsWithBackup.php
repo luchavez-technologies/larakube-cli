@@ -118,11 +118,12 @@ trait InteractsWithBackup
      * Each entry names a claim; the claim is found on the live workload, so the archive is taken
      * from whichever container really mounts it, at the paths the package lists (or the whole
      * mount when it lists none). `backup: volumes:` also sets each volume's size, so an entry
-     * marked `rebuildable: true` (metrics, logs, caches) is sized but not backed up.
+     * marked `rebuildable: true` (metrics, logs, caches) is sized but not backed up. With
+     * $withMount, every target found running also names its claim, mount path and subPath.
      *
-     * @return list<array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind: strin, sqlite?: list<string>, claim?: string, mountPath?: string, subPath?: string, selector?: string}>
+     * @return list<array{name: string, namespace: string, deployment: string, container: string, paths: list<string>, kind: string, sqlite?: list<string>, claim?: string, mountPath?: string, subPath?: string, selector?: string}>
      */
-    protected function dataAppVolumeTargets(string $kubectl): array
+    protected function dataAppVolumeTargets(string $kubectl, bool $withMount = false): array
     {
         $targets = [];
 
@@ -202,6 +203,11 @@ trait InteractsWithBackup
                         'subPath' => $mount['subPath'],
                         'selector' => $mount['selector'],
                     ];
+                }
+
+                // A renter's backup mounts the claim itself instead of reaching into the app's pod.
+                if ($withMount) {
+                    $target += ['claim' => $pvc, 'mountPath' => $root, 'subPath' => $mount['subPath']];
                 }
 
                 $targets[] = $target;
@@ -588,10 +594,20 @@ trait InteractsWithBackup
             || str_contains($endpoint, '127.0.0.1');
     }
 
-    /** Everything for one run lives under its own prefix. */
-    protected function backupRunPrefix(string $stamp): string
+    /**
+     * Everything for one run lives under its own prefix, inside the destination's root:
+     * `larakube/` for the server-wide backup, the space's own name for a renter's, so a
+     * shared bucket never mixes them and one's pruning never touches the other's runs.
+     */
+    protected function backupRunPrefix(string $stamp, string $root = 'larakube'): string
     {
-        return "larakube/{$stamp}/";
+        return "{$root}/{$stamp}/";
+    }
+
+    /** @param  array<string, string>  $config */
+    protected function backupRoot(array $config): string
+    {
+        return $config['root'] ?? 'larakube';
     }
 
     /**
@@ -605,9 +621,9 @@ trait InteractsWithBackup
      *
      * Do not "optimise" this into being written first.
      */
-    protected function manifestKey(string $stamp): string
+    protected function manifestKey(string $stamp, string $root = 'larakube'): string
     {
-        return $this->backupRunPrefix($stamp).'manifest.json';
+        return $this->backupRunPrefix($stamp, $root).'manifest.json';
     }
 
     /**
@@ -627,7 +643,7 @@ trait InteractsWithBackup
     {
         $out = Process::timeout(300)->env($this->backupAwsEnv($config))->run(
             'aws --endpoint-url '.escapeshellarg($config['endpoint'])
-            .' s3 ls --recursive '.escapeshellarg("s3://{$config['bucket']}/larakube/"),
+            .' s3 ls --recursive '.escapeshellarg("s3://{$config['bucket']}/{$this->backupRoot($config)}/"),
         )->output();
 
         $runs = [];
@@ -641,9 +657,9 @@ trait InteractsWithBackup
 
             [$date, $time, $bytes, $key] = $parts;
 
-            // larakube/<stamp>/<object>. Anything else is from the old
+            // <root>/<stamp>/<object>. Anything else is from the old
             // single-archive layout, or something we did not write.
-            if (! preg_match('#^larakube/([^/]+)/(.+)$#', $key, $m)) {
+            if (! preg_match('#^'.preg_quote($this->backupRoot($config), '#').'/([^/]+)/(.+)$#', $key, $m)) {
                 continue;
             }
 
@@ -694,7 +710,7 @@ trait InteractsWithBackup
     {
         $out = Process::timeout(120)->env($this->backupAwsEnv($config))->run(
             'aws --endpoint-url '.escapeshellarg($config['endpoint'])
-            .' s3 cp '.escapeshellarg("s3://{$config['bucket']}/".$this->manifestKey($stamp)).' -',
+            .' s3 cp '.escapeshellarg("s3://{$config['bucket']}/".$this->manifestKey($stamp, $this->backupRoot($config))).' -',
         )->output();
 
         $decoded = json_decode(trim($out), true);
@@ -991,6 +1007,23 @@ trait InteractsWithBackup
                 );
             }
 
+            // A restore puts the volume back as it was: what the archive covers is cleared
+            // first, so files created since the backup don't survive it. Directories are
+            // emptied rather than removed, because one of them may be the mount point.
+            $clear = $this->archiveTopLevel($archivePath);
+            if ($clear === null) {
+                return false;
+            }
+            if ($clear !== []) {
+                $script = 'set -e; cd '.escapeshellarg($extractDir).'; for p in "$@"; do '
+                    .'if [ -d "$p" ] && [ ! -L "$p" ]; then find "$p" -mindepth 1 -delete; else rm -f "$p"; fi; done';
+                if (! Process::timeout(600)->run(
+                    "{$kubectl} exec {$pod} -n {$namespace} -- sh -c ".escapeshellarg($script).' sh '.implode(' ', array_map('escapeshellarg', $clear)),
+                )->successful()) {
+                    return false;
+                }
+            }
+
             return Process::timeout(1800)->run(
                 "{$kubectl} exec -i {$pod} -n {$namespace} -- tar xzf - -C ".escapeshellarg($extractDir)
                 .' < '.escapeshellarg($archivePath),
@@ -1005,5 +1038,30 @@ trait InteractsWithBackup
                 );
             }
         }
+    }
+
+    /**
+     * The top-level names in a volume archive, read in full so a damaged archive is caught
+     * before anything on the volume is cleared. Null when the archive can't be read.
+     *
+     * @return list<string>|null
+     */
+    protected function archiveTopLevel(string $archivePath): ?array
+    {
+        $listing = Process::timeout(600)->run('tar tzf '.escapeshellarg($archivePath));
+        if (! $listing->successful()) {
+            return null;
+        }
+
+        $names = [];
+        foreach (preg_split('/\R/', $listing->output()) ?: [] as $entry) {
+            $top = explode('/', (string) preg_replace('#^(\./)+#', '', trim($entry)))[0];
+            if ($top === '' || $top === '..') {
+                continue;
+            }
+            $names[$top] = true;
+        }
+
+        return array_map('strval', array_keys($names));
     }
 }
