@@ -131,6 +131,8 @@ final class GuestSpace
         $token = self::validateToken($token);
         $namespace = self::namespace($token);
         $quota = $cluster->raw(['get', 'resourcequota', 'guest-quota', '-n', $namespace, '-o', 'json', '--ignore-not-found'])->json();
+        // Disk is counted by its own quota (a quota scoped by priority class can't count it).
+        $storage = $cluster->raw(['get', 'resourcequota', 'guest-storage', '-n', $namespace, '-o', 'json', '--ignore-not-found'])->json();
 
         if (! is_array($quota)) {
             return [
@@ -143,13 +145,14 @@ final class GuestSpace
         }
 
         $used = [];
-        foreach ((array) ($quota['status']['used'] ?? []) as $key => $value) {
-            $used[(string) $key] = (string) $value;
-        }
-
         $hard = [];
-        foreach ((array) ($quota['status']['hard'] ?? []) as $key => $value) {
-            $hard[(string) $key] = (string) $value;
+        foreach ([$quota, is_array($storage) ? $storage : []] as $source) {
+            foreach ((array) ($source['status']['used'] ?? []) as $key => $value) {
+                $used[(string) $key] = (string) $value;
+            }
+            foreach ((array) ($source['status']['hard'] ?? []) as $key => $value) {
+                $hard[(string) $key] = (string) $value;
+            }
         }
 
         return [
@@ -182,6 +185,7 @@ final class GuestSpace
 
         return implode("\n---\n", [
             $namespaceManifest,
+            trim(GuestBackup::priorityClassYaml()),
             trim(view('k8s.guest.quota', $data)->render()),
             trim(view('k8s.guest.network-policy', $data)->render()),
         ])."\n";

@@ -737,6 +737,7 @@ class BackupRestoreCommand extends Command
             'metadata' => ['name' => $pod, 'namespace' => $namespace, 'labels' => ['app.kubernetes.io/managed-by' => 'larakube']],
             'spec' => [
                 'restartPolicy' => 'Never',
+                'priorityClassName' => GuestBackup::PRIORITY_CLASS,
                 'automountServiceAccountToken' => false,
                 'terminationGracePeriodSeconds' => 0,
                 'activeDeadlineSeconds' => 3600,
@@ -760,7 +761,7 @@ class BackupRestoreCommand extends Command
             Process::timeout(120)->run("{$kubectl} delete pod {$pod} -n {$namespace} --ignore-not-found --wait=true");
 
             try {
-                if (! Process::timeout(60)->input((string) json_encode($manifest))->run("{$kubectl} apply -f -")->successful()
+                if (! app(GuestBackup::class)->apply($kubectl, $manifest)
                     || ! Process::timeout(240)->run("{$kubectl} wait --for=condition=Ready pod/{$pod} -n {$namespace} --timeout=180s")->successful()) {
                     return false;
                 }

@@ -28,6 +28,13 @@ class GuestBackup
     /** Stamped on the Job's pods, so `backup:run --guest` can find the one it started. */
     public const string JOB_LABEL = 'larakube.app/guest-backup';
 
+    /**
+     * Backup pods in a rented space run under this class. The space's own quota leaves them
+     * out and a small quota of their own (`guest-backup`) gives them room: the server owner
+     * provides a renter's backup capacity, the renter provides the storage and the key.
+     */
+    public const string PRIORITY_CLASS = 'larakube-backup';
+
     private const string TOOLS = 'tools';
 
     /** @var array<string, string|null> Commons image per database engine, read once per render. */
@@ -202,9 +209,31 @@ class GuestBackup
         return $this->apply($kubectl, $this->cronJob($token, $this->plan($kubectl, $token), $cronJob['spec']['schedule'], $timezone !== '' ? $timezone : 'UTC', max(0, $prune)));
     }
 
+    /** The priority class backup pods run under: no higher than any app's, and never preempting one. */
+    public static function priorityClassYaml(): string
+    {
+        return implode("\n", [
+            'apiVersion: scheduling.k8s.io/v1',
+            'kind: PriorityClass',
+            'metadata:',
+            '  name: '.self::PRIORITY_CLASS,
+            '  labels:',
+            '    app.kubernetes.io/managed-by: larakube',
+            'value: 0',
+            'preemptionPolicy: Never',
+            'globalDefault: false',
+            'description: LaraKube backups of rented spaces, counted outside the renter quota.',
+        ])."\n";
+    }
+
     /** @param array<string, mixed> $manifest */
     public function apply(string $kubectl, array $manifest): bool
     {
+        // A space set up before backups had a class has none yet, and a pod naming a missing class is refused.
+        if (! Process::timeout(60)->input(self::priorityClassYaml())->run("{$kubectl} apply -f -")->successful()) {
+            return false;
+        }
+
         return Process::timeout(120)
             ->input((string) json_encode($manifest, JSON_UNESCAPED_SLASHES))
             ->run("{$kubectl} apply -f -")
@@ -375,6 +404,7 @@ class GuestBackup
                 'metadata' => ['labels' => [self::JOB_LABEL => $token]],
                 'spec' => [
                     'restartPolicy' => 'Never',
+                    'priorityClassName' => self::PRIORITY_CLASS,
                     'automountServiceAccountToken' => false,
                     'terminationGracePeriodSeconds' => 30,
                     'volumes' => $volumes,

@@ -98,3 +98,19 @@ test('a renter backup lives in its own folder, never the server-wide one', funct
         ->toContain('--prefix "larakube-guest-abc123/"')
         ->not->toContain('larakube/');
 });
+
+test('renter backup pods run under the backup class, which is made before any pod needs it', function (): void {
+    $applied = [];
+    Process::fake(['*' => function ($process) use (&$applied) {
+        $applied[] = str_contains((string) $process->input, 'kind: PriorityClass') ? 'class' : 'job';
+
+        return Process::result(output: 'configured');
+    }]);
+    $job = (new GuestBackup)->job('abc123', guestBackupPlan(), 'x');
+
+    expect($job['spec']['template']['spec']['priorityClassName'])->toBe('larakube-backup');
+
+    (new GuestBackup)->apply('kubectl --context kiri', $job);
+
+    expect($applied)->toBe(['class', 'job']);
+});
