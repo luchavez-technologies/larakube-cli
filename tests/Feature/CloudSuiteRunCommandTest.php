@@ -575,3 +575,83 @@ test('nested subcommand calling enableJsonMode does not clobber outer jsonOutput
         ->and($result['snapshot']['sealed'])->toBeFalse()
         ->and($result['snapshot']['staticRoles'][0]['slug'])->toBe('stalwart');
 });
+
+test('backups for a rented space pass --guest and only the renter public key', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+        '*larakube-backup-config*bucket*' => Process::result(output: base64_encode('renter-backups')),
+        '*larakube-backup-config*endpoint*' => Process::result(output: base64_encode('https://acct.r2.cloudflarestorage.com')),
+        '*larakube-backup-config*recipient*' => Process::result(output: base64_encode('age1q740705lc9njw42y7np6dgtumqml9mrw0rxc54a3u00m8nqrtfmqg3lme7')),
+        '*' => Process::result(output: ''),
+    ]);
+
+    $seen = [];
+    app(Kernel::class)->registerCommand(new class($seen) extends Command
+    {
+        protected $signature = 'backup:init {environment=local} {--endpoint=} {--bucket=} {--access-key=} {--region=} {--create-bucket} {--context=} {--guest=} {--recipient=} {--json}';
+
+        public function __construct(private array &$seen)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $this->seen = ['guest' => $this->option('guest'), 'recipient' => $this->option('recipient')];
+
+            return 0;
+        }
+    });
+    app(Kernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'backup:status {environment=local} {--context=} {--guest=} {--json}';
+
+        public function handle(): int
+        {
+            $this->line((string) json_encode(['success' => true, 'configured' => true, 'guest' => $this->option('guest')]));
+
+            return 0;
+        }
+    });
+
+    $payloadPath = $directory->path('init.json');
+    file_put_contents($payloadPath, json_encode([
+        'guest' => 'abc123',
+        'endpoint' => 'https://acct.r2.cloudflarestorage.com',
+        'bucket' => 'renter-backups',
+        'access_key' => 'key-id-123',
+        'secret_key' => 's3cr3t-k3y',
+        'recipient' => 'age1q740705lc9njw42y7np6dgtumqml9mrw0rxc54a3u00m8nqrtfmqg3lme7',
+    ]));
+
+    $exit = Artisan::call('cloud:suite:run', ['suite' => 'backups', '--action' => 'init', '--kubeconfig' => cloudSuiteKubeconfig($directory), '--payload-file' => $payloadPath, '--json' => true]);
+    $result = cloudSuiteResult(Artisan::output());
+
+    expect($exit)->toBe(0)
+        ->and($seen)->toBe(['guest' => 'abc123', 'recipient' => 'age1q740705lc9njw42y7np6dgtumqml9mrw0rxc54a3u00m8nqrtfmqg3lme7'])
+        ->and($result['credentials'])->toMatchArray(['bucket' => 'renter-backups', 'recipient' => 'age1q740705lc9njw42y7np6dgtumqml9mrw0rxc54a3u00m8nqrtfmqg3lme7'])
+        ->and($result['credentials'])->not->toHaveKey('recovery_passphrase')
+        ->and($result['snapshot']['guest'])->toBe('abc123');
+});
+
+test('a rented space backup refuses a missing public key and actions it cannot have', function (string $action, array $payload, string $error): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+    ]);
+    $payloadPath = $directory->path('payload.json');
+    file_put_contents($payloadPath, json_encode(['guest' => 'abc123'] + $payload));
+
+    expect(Artisan::call('cloud:suite:run', ['suite' => 'backups', '--action' => $action, '--kubeconfig' => cloudSuiteKubeconfig($directory), '--payload-file' => $payloadPath, '--json' => true]))->toBe(1)
+        ->and(cloudSuiteResult(Artisan::output())['error'])->toContain($error);
+})->with([
+    'no public key' => ['init', ['endpoint' => 'https://acct.r2.cloudflarestorage.com', 'bucket' => 'b', 'access_key' => 'k', 'secret_key' => 's'], 'public key is required'],
+    'not a public key' => ['init', ['endpoint' => 'https://acct.r2.cloudflarestorage.com', 'bucket' => 'b', 'access_key' => 'k', 'secret_key' => 's', 'recipient' => 'age1nope'], 'not an age public key'],
+    'restore' => ['restore', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'database' => 'app'], 'for a rented space'],
+    'prune' => ['prune', [], 'for a rented space'],
+]);
