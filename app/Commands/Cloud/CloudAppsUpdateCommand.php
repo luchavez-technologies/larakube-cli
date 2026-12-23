@@ -33,6 +33,7 @@ class CloudAppsUpdateCommand extends Command
         {--release= : Release version to update to}
         {--release-file= : A team release LaraKube Cloud handed over: verified with team keys, for --team only}
         {--team= : The LaraKube Cloud team updating to a team release}
+        {--approve-critical : The person updating approved updating a critical platform package, such as the secrets vault}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'Update an installed app to a release for LaraKube Cloud with a short-lived kubeconfig';
@@ -79,6 +80,7 @@ class CloudAppsUpdateCommand extends Command
                 '--domain' => $domain,
                 '--context' => $context,
                 '--no-interaction' => true,
+                ...($this->option('approve-critical') ? ['--approve-critical' => true] : []),
             ], $output);
 
             if ($exit !== 0) {
