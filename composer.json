@@ -22,7 +22,7 @@
         "illuminate/validation": "^13.24",
         "illuminate/view": "^13.24",
         "larakube/app-schema": "^0.9.0",
-        "larakube/frameworks": "^0.1.0",
+        "larakube/frameworks": "^0.1.1",
         "laravel-zero/framework": "^13.0",
         "laravel/prompts": "^0.3.16",
         "luchtech/laravel-openbao": "^0.2",
