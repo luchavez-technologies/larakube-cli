@@ -8,11 +8,18 @@ use App\Data\ConfigData;
 use App\Services\Scaffolding\BuilderImage;
 use App\Support\HostNodeModules;
 use LaraKube\AppSchema\Env\StoreEnv;
+use LaraKube\Frameworks\Framework;
+use LaraKube\Frameworks\Frameworks;
+use LogicException;
 
 enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 {
     public function getLabel(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->label;
+        }
+
         return match ($this) {
             self::LARAVEL => 'Laravel',
             self::STATAMIC => 'Statamic',
@@ -22,8 +29,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::FASTAPI => 'FastAPI',
             self::SPRINGBOOT => 'Spring Boot',
             self::DOTNET => '.NET Core',
-            self::LARAVEL_GO => 'Laravel Go',
-            self::LARAVEL_RUST => 'Laravel Rust',
             self::NESTJS => 'NestJS',
             self::ADONISJS => 'AdonisJS',
             self::ASTRO => 'Astro',
@@ -35,6 +40,10 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** One line on what the framework is for, shown on its card. */
     public function description(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->description;
+        }
+
         return match ($this) {
             self::LARAVEL => 'A full PHP web app with a database and background queue.',
             self::STATAMIC => 'A flat-file or database CMS built on top of Laravel.',
@@ -46,8 +55,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::ADONISJS => 'TypeScript-first MVC web framework for Node.js.',
             self::SPRINGBOOT => 'Production-ready Java application framework.',
             self::DOTNET => 'Cross-platform, high-performance .NET web application.',
-            self::LARAVEL_GO => 'A Laravel application built with Go (Inertia, Vite, queues, scheduler).',
-            self::LARAVEL_RUST => 'A Laravel application built with Rust (Inertia, Vite, queues, scheduler).',
             self::VITE => 'A single-page app, served as static files.',
             self::ASTRO => 'A content site, served as static files.',
             self::DOCUSAURUS => 'A documentation site, served as static files.',
@@ -57,6 +64,10 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Where it sits in a picker: fullstack, cms, frontend or docs. */
     public function category(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->category;
+        }
+
         return match ($this) {
             self::STATAMIC, self::WORDPRESS => 'cms',
             self::VITE, self::ASTRO => 'frontend',
@@ -68,6 +79,10 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** The language or runtime, as a badge. */
     public function tech(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->tech;
+        }
+
         return match ($this) {
             self::LARAVEL, self::STATAMIC, self::WORDPRESS => 'PHP',
             self::NEXTJS, self::VITE => 'React',
@@ -75,18 +90,21 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::NESTJS, self::ADONISJS => 'Node',
             self::SPRINGBOOT => 'Java',
             self::DOTNET => '.NET',
-            self::LARAVEL_GO => 'Go',
-            self::LARAVEL_RUST => 'Rust',
             self::ASTRO => 'Astro',
             self::DOCUSAURUS => 'Docs',
+            default => $this->packaged(),
         };
     }
 
     /** The artisan command that scaffolds a new app. */
     public function scaffoldCommand(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->scaffoldCommand;
+        }
+
         return match ($this) {
-            self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST => 'new',
+            self::LARAVEL => 'new',
             self::DOCUSAURUS => 'docs:new',
             default => "{$this->value}:new",
         };
@@ -113,7 +131,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function joinsCommons(): bool
     {
-        return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC, self::WORDPRESS, self::NEXTJS], true);
+        return $this->definition()?->has('joins_commons')
+            ?? in_array($this, [self::LARAVEL, self::STATAMIC, self::WORDPRESS, self::NEXTJS], true);
     }
 
     public function isLaravel(): bool
@@ -124,7 +143,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Laravel-family apps (PHP, Go, Rust) that share Laravel app semantics (DB/queue/scheduler/migrations). */
     public function isLaravelApp(): bool
     {
-        return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC], true);
+        return $this->definition()?->has('laravel_app')
+            ?? in_array($this, [self::LARAVEL, self::STATAMIC], true);
     }
 
     /**
@@ -143,18 +163,22 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 
     public function isLaravelCliFramework(): bool
     {
-        return in_array($this, [self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST], true);
+        return $this->definition()?->has('laravel_cli')
+            ?? in_array($this, [self::LARAVEL], true);
     }
 
     public function usesDatabaseUrl(): bool
     {
-        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true);
+        return $this->definition()?->has('uses_database_url') ?? false;
     }
 
     public function consoleCommand(string $command): ?string
     {
+        if ($framework = $this->definition()) {
+            return $framework->console($command);
+        }
+
         return match ($this) {
-            self::LARAVEL_GO, self::LARAVEL_RUST => './app '.$command,
             self::LARAVEL, self::STATAMIC => 'php artisan '.$command,
             default => null,
         };
@@ -168,33 +192,37 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function rebuildScripts(): array
     {
-        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true) ? ['dev:server', 'dev:queue', 'dev:vite'] : [];
+        return $this->definition()?->rebuildScripts ?? [];
     }
 
     /** Runs a console command from source, compiling first when the code changed. */
     public function sourceConsoleCommand(string $command): ?string
     {
-        return match ($this) {
-            self::LARAVEL_GO => 'go run . '.$command,
-            self::LARAVEL_RUST => 'cargo run --quiet -- '.$command,
-            default => null,
-        };
+        if ($framework = $this->definition()) {
+            return $framework->sourceConsole($command);
+        }
+
+        return null;
     }
 
     /** Extra arguments the rebuild scripts need to notice edits made outside the container. */
     public function rebuildScriptFlags(): string
     {
-        return $this === self::LARAVEL_GO ? '-build.poll true -build.poll_interval 500' : '';
+        return $this->definition()?->rebuildScriptFlags ?? '';
     }
 
     /** The image with the language's toolchain and Node that local development pods run in. */
     public function developmentImage(): ?string
     {
-        return match ($this) {
-            self::LARAVEL_GO => BuilderImage::go(BuilderImage::GO_VERSIONS[0]),
-            self::LARAVEL_RUST => BuilderImage::rust(BuilderImage::RUST_VERSIONS[0]),
-            default => null,
-        };
+        if ($framework = $this->definition()) {
+            return match ($framework->developmentBuilder) {
+                'go' => BuilderImage::go(BuilderImage::GO_VERSIONS[0]),
+                'rust' => BuilderImage::rust(BuilderImage::RUST_VERSIONS[0]),
+                default => null,
+            };
+        }
+
+        return null;
     }
 
     /**
@@ -205,20 +233,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function developmentEnvironment(): array
     {
-        $cache = match ($this) {
-            self::LARAVEL_GO => ['GOMODCACHE' => '/dev-cache/mod', 'GOCACHE' => '/dev-cache/build'],
-            self::LARAVEL_RUST => [
-                'CARGO_TARGET_DIR' => '/dev-cache/target',
-                'CARGO_BUILD_BUILD_DIR' => '/dev-cache/target',
-                // Full debug info needs far more memory to link.
-                'CARGO_PROFILE_DEV_DEBUG' => 'line-tables-only',
-                // Linking is most of a rebuild, and lld is several times faster than the system's linker.
-                // developmentSetupCommand() puts it where the compiler looks.
-                'RUSTFLAGS' => '-Clink-arg=-fuse-ld=lld',
-                'COMPILER_PATH' => '/dev-cache/linker',
-            ],
-            default => [],
-        };
+        $cache = $this->definition()?->developmentEnvironment ?? [];
 
         return [
             'SERVER_HOST' => '0.0.0.0',
@@ -233,11 +248,11 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Prepares the cache volume before local development pods start. */
     public function developmentSetupCommand(): ?string
     {
-        return match ($this) {
-            // The toolchain ships lld in a folder named after its version and the computer's processor.
-            self::LARAVEL_RUST => 'mkdir -p /dev-cache/linker && ln -sf "$(rustc --print target-libdir)/../bin/gcc-ld/ld.lld" /dev-cache/linker/ld.lld',
-            default => null,
-        };
+        if ($framework = $this->definition()) {
+            return $framework->developmentSetupCommand;
+        }
+
+        return null;
     }
 
     /**
@@ -249,32 +264,31 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     {
         return [
             '/dev-cache' => 'cache',
-            // Only the registry: the rest of CARGO_HOME holds the toolchain.
-            ...($this === self::LARAVEL_RUST ? ['/usr/local/cargo/registry' => 'registry'] : []),
+            ...($this->definition()?->developmentCacheMounts ?? []),
         ];
     }
 
     public function runsQueueWorkers(?ConfigData $config = null): bool
     {
-        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true)
+        return ($this->definition()?->has('runs_queue_workers') ?? false)
             && $config?->hasFeature(LaravelFeature::QUEUES);
     }
 
     public function runsScheduler(?ConfigData $config = null): bool
     {
-        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true)
+        return ($this->definition()?->has('runs_scheduler') ?? false)
             && $config?->hasFeature(LaravelFeature::TASK_SCHEDULING);
     }
 
     public function isBeta(): bool
     {
-        return in_array($this, [self::LARAVEL_GO, self::LARAVEL_RUST], true);
+        return $this->definition()?->beta ?? false;
     }
 
     /** Offered in the CLI but kept out of pickers, for now. */
     public function isHidden(): bool
     {
-        return $this === self::WORDPRESS;
+        return $this->definition()?->has('hidden') ?? $this === self::WORDPRESS;
     }
 
     public function comingSoon(): bool
@@ -285,10 +299,12 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** The Laravel CLI language flag for scaffolding, or null for non-Laravel-CLI frameworks. */
     public function laravelCliLanguageFlag(): ?string
     {
+        if ($framework = $this->definition()) {
+            return $framework->laravelCliFlag;
+        }
+
         return match ($this) {
             self::LARAVEL => '--php',
-            self::LARAVEL_GO => '--go',
-            self::LARAVEL_RUST => '--rust',
             default => null,
         };
     }
@@ -304,6 +320,10 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function supportedDatabaseDrivers(): array
     {
+        if ($framework = $this->definition()) {
+            return array_map(DatabaseDriver::from(...), $framework->databaseDrivers);
+        }
+
         return match ($this) {
             self::LARAVEL, self::STATAMIC => [
                 DatabaseDriver::POSTGRESQL,
@@ -329,8 +349,12 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function supportedCacheDrivers(): array
     {
+        if ($framework = $this->definition()) {
+            return array_map(CacheDriver::from(...), $framework->cacheDrivers);
+        }
+
         return match ($this) {
-            self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC => [
+            self::LARAVEL, self::STATAMIC => [
                 CacheDriver::REDIS,
                 CacheDriver::MEMCACHED,
                 CacheDriver::DATABASE,
@@ -369,15 +393,19 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function healthProbePath(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->healthProbePath;
+        }
+
         return match ($this) {
             self::LARAVEL, self::STATAMIC => '/up',
             // Bedrock serves WordPress core from web/wp; no database needed to answer.
             self::WORDPRESS => '/wp/wp-includes/version.php',
             self::NEXTJS => '/api/health',
             self::SPRINGBOOT => '/actuator/health',
-            self::LARAVEL_GO, self::LARAVEL_RUST => '/up',
             self::DJANGO, self::FASTAPI, self::DOTNET, self::NESTJS, self::ADONISJS => '/healthz',
             self::ASTRO, self::VITE, self::DOCUSAURUS => '/',
+            default => $this->packaged(),
         };
     }
 
@@ -388,8 +416,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function isDeployable(): bool
     {
-        return in_array($this, [
-            self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC, self::WORDPRESS,
+        return $this->definition()?->has('deployable') ?? in_array($this, [
+            self::LARAVEL, self::STATAMIC, self::WORDPRESS,
             self::NEXTJS, self::NESTJS,
             self::SPRINGBOOT, self::DOTNET,
             self::ASTRO, self::VITE, self::DOCUSAURUS,
@@ -431,11 +459,14 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** The port the production server listens on inside its container. */
     public function containerPort(): int
     {
+        if ($framework = $this->definition()) {
+            return $framework->containerPort;
+        }
+
         return match ($this) {
             self::NESTJS, self::NEXTJS => 3000,
             self::ADONISJS => 3333,
             self::DJANGO, self::FASTAPI => 8000,
-            self::LARAVEL_GO, self::LARAVEL_RUST => 8000,
             self::SPRINGBOOT, self::DOTNET => 8080,
             default => 80,
         };
@@ -444,14 +475,17 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** The toolchain a workspace for this framework runs on. */
     public function workspaceRuntime(): WorkspaceRuntime
     {
+        if ($framework = $this->definition()) {
+            return WorkspaceRuntime::from($framework->workspaceRuntime);
+        }
+
         return match ($this) {
             self::LARAVEL, self::STATAMIC, self::WORDPRESS => WorkspaceRuntime::PHP,
             self::NEXTJS, self::NESTJS, self::ADONISJS, self::ASTRO, self::VITE, self::DOCUSAURUS => WorkspaceRuntime::NODE,
             self::DJANGO, self::FASTAPI => WorkspaceRuntime::PYTHON,
             self::SPRINGBOOT => WorkspaceRuntime::JAVA,
             self::DOTNET => WorkspaceRuntime::DOTNET,
-            self::LARAVEL_GO => WorkspaceRuntime::GO,
-            self::LARAVEL_RUST => WorkspaceRuntime::RUST,
+            default => $this->packaged(),
         };
     }
 
@@ -463,8 +497,12 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function devPorts(): array
     {
+        if ($framework = $this->definition()) {
+            return $framework->devPorts;
+        }
+
         return match ($this) {
-            self::LARAVEL, self::STATAMIC, self::LARAVEL_GO, self::LARAVEL_RUST => [['name' => 'App', 'port' => 8000], ['name' => 'Vite', 'port' => 5173]],
+            self::LARAVEL, self::STATAMIC => [['name' => 'App', 'port' => 8000], ['name' => 'Vite', 'port' => 5173]],
             self::WORDPRESS, self::DJANGO, self::FASTAPI => [['name' => 'App', 'port' => 8000]],
             self::NEXTJS, self::NESTJS, self::DOCUSAURUS => [['name' => 'App', 'port' => 3000]],
             self::ADONISJS => [['name' => 'App', 'port' => 3333]],
@@ -472,16 +510,19 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::VITE => [['name' => 'App', 'port' => 5173]],
             self::SPRINGBOOT => [['name' => 'App', 'port' => 8081]],
             self::DOTNET => [['name' => 'App', 'port' => 5000]],
+            default => $this->packaged(),
         };
     }
 
     /** The command that starts the app for development, run in the workspace's terminal. */
     public function devCommand(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->devCommand;
+        }
+
         return match ($this) {
             self::LARAVEL, self::STATAMIC => 'composer run dev',
-            self::LARAVEL_GO => 'go run .',
-            self::LARAVEL_RUST => 'cargo run',
             self::WORDPRESS => 'php -S 0.0.0.0:8000 -t web',
             self::NEXTJS, self::ASTRO, self::VITE => 'npm run dev',
             self::NESTJS => 'npm run start:dev',
@@ -491,6 +532,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::FASTAPI => 'fastapi dev --host 0.0.0.0',
             self::SPRINGBOOT => "./gradlew bootRun --args='--server.port=8081'",
             self::DOTNET => 'dotnet watch run --urls http://0.0.0.0:5000',
+            default => $this->packaged(),
         };
     }
 
@@ -501,8 +543,11 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function migrateCommand(bool $hasPrisma): ?string
     {
+        if ($framework = $this->definition()) {
+            return $framework->migrateCommand();
+        }
+
         return match ($this) {
-            self::LARAVEL_GO, self::LARAVEL_RUST => $this->consoleCommand('migrate --force'),
             self::NESTJS => $hasPrisma ? 'npx --yes prisma@6 migrate deploy' : null,
             default => null,
         };
@@ -511,7 +556,8 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Whether dependencies come from npm, so CI audits them with `npm audit`. */
     public function usesNpm(): bool
     {
-        return $this->isStaticSpa() || in_array($this, [self::NEXTJS, self::NESTJS, self::ADONISJS, self::LARAVEL_GO, self::LARAVEL_RUST], true);
+        return $this->isStaticSpa()
+            || ($this->definition()?->has('uses_npm') ?? in_array($this, [self::NEXTJS, self::NESTJS, self::ADONISJS], true));
     }
 
     public function isStaticSpa(): bool
@@ -681,9 +727,13 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function publicEnvPrefixes(): array
     {
+        if ($framework = $this->definition()) {
+            return $framework->publicEnvPrefixes;
+        }
+
         return match ($this) {
             // Laravel and Statamic ship their browser assets through Vite too.
-            self::VITE, self::LARAVEL, self::LARAVEL_GO, self::LARAVEL_RUST, self::STATAMIC => ['VITE_'],
+            self::VITE, self::LARAVEL, self::STATAMIC => ['VITE_'],
             self::ASTRO => ['PUBLIC_'],
             self::NEXTJS => ['NEXT_PUBLIC_'],
             default => [],
@@ -695,9 +745,12 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function proxyCommand(): string
     {
+        if ($framework = $this->definition()) {
+            return $framework->proxyCommand;
+        }
+
         return match ($this) {
             self::LARAVEL, self::STATAMIC => 'php artisan',
-            self::LARAVEL_GO, self::LARAVEL_RUST => './app',
             self::WORDPRESS => 'wp',
             self::NEXTJS, self::NESTJS => 'node',
             self::ADONISJS => 'node ace',
@@ -706,6 +759,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::SPRINGBOOT => 'java -jar app.jar',
             self::DOTNET => 'dotnet',
             self::ASTRO, self::VITE, self::DOCUSAURUS => 'npm run dev',
+            default => $this->packaged(),
         };
     }
 
@@ -725,9 +779,12 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function postEnvSetupCommand(): ?string
     {
+        if ($framework = $this->definition()) {
+            return $framework->postEnvSetupCommand;
+        }
+
         return match ($this) {
             self::LARAVEL, self::STATAMIC => 'php artisan key:generate --no-interaction',
-            self::LARAVEL_GO, self::LARAVEL_RUST => null,
             default => null,
         };
     }
@@ -799,6 +856,10 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function markerFiles(): array
     {
+        if ($framework = $this->definition()) {
+            return $framework->markerFiles;
+        }
+
         return match ($this) {
             self::LARAVEL => [['artisan', 'composer.json']],
             self::STATAMIC => [['artisan', 'composer.json']],
@@ -815,13 +876,12 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             self::FASTAPI => [['main.py']],
             self::SPRINGBOOT => [['build.gradle.kts'], ['pom.xml']],
             self::DOTNET => [['Program.cs']],
-            self::LARAVEL_GO => [['go.mod']],
-            self::LARAVEL_RUST => [['Cargo.toml']],
             self::NESTJS => [['nest-cli.json']],
             self::ADONISJS => [['adonisrc.ts'], ['adonisrc.js']],
             self::ASTRO => [['astro.config.mjs'], ['astro.config.ts'], ['astro.config.js']],
             self::DOCUSAURUS => [['docusaurus.config.ts'], ['docusaurus.config.js']],
             self::VITE => [['vite.config.ts'], ['vite.config.js']],
+            default => $this->packaged(),
         };
     }
 
@@ -843,12 +903,10 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             }
         }
 
-        if (self::hasLaravelRuntimeDependency("$projectPath/go.mod", self::LARAVEL_GO)) {
-            return self::LARAVEL_GO;
-        }
-
-        if (self::hasLaravelRuntimeDependency("$projectPath/Cargo.toml", self::LARAVEL_RUST)) {
-            return self::LARAVEL_RUST;
+        foreach (self::cases() as $case) {
+            if ($case->definition()?->matches($projectPath)) {
+                return $case;
+            }
         }
 
         // WordPress: wp-config.php OR composer.json containing roots/bedrock
@@ -896,6 +954,30 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     }
 
     /**
+     * The definition from larakube/frameworks, for a framework that has moved there. It is the
+     * source for everything below; the cases still listed in this enum's matches are waiting to move.
+     */
+    public function definition(): ?Framework
+    {
+        static $frameworks = null;
+        $frameworks ??= app()->bound(Frameworks::class) ? app(Frameworks::class) : new Frameworks;
+
+        return $frameworks->find($this->value);
+    }
+
+    /** The Blade view that renders this framework's production Dockerfile. */
+    public function dockerfileView(): string
+    {
+        return $this->definition()?->dockerfileView() ?? 'docker.'.$this->value;
+    }
+
+    /** Reached only by a framework whose definition lives in larakube/frameworks. */
+    private function packaged(): never
+    {
+        throw new LogicException("{$this->value} is defined by larakube/frameworks; read it through definition().");
+    }
+
+    /**
      * @param  array<int, string>  $files
      */
     private static function allFilesExist(string $base, array $files): bool
@@ -907,24 +989,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return true;
-    }
-
-    private static function hasLaravelRuntimeDependency(string $manifestPath, self $framework): bool
-    {
-        if (! is_file($manifestPath)) {
-            return false;
-        }
-
-        $manifest = file_get_contents($manifestPath);
-        if ($manifest === false) {
-            return false;
-        }
-
-        return match ($framework) {
-            self::LARAVEL_GO => preg_match('/^\s*(?:require\s+)?[^\s()]*laravel[^\s()]*\s+v[^\s]+/im', $manifest) === 1,
-            self::LARAVEL_RUST => preg_match('/^\s*[A-Za-z0-9_-]*laravel[A-Za-z0-9_-]*\s*=/im', $manifest) === 1,
-            default => false,
-        };
     }
 
     case LARAVEL = 'laravel';    // Default (backwards-compatible when field omitted)

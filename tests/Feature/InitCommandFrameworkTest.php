@@ -176,7 +176,7 @@ test('an existing server app is adopted with its own image and the server-app ma
 test('every deployable server framework ships a production image template', function (): void {
     foreach (AppFramework::cases() as $framework) {
         if ($framework->isDeployable() && $framework->isServerApp()) {
-            expect(view()->exists('docker.'.$framework->value))->toBeTrue("{$framework->value} is deployable but has no docker.{$framework->value} view");
+            expect(view()->exists($framework->dockerfileView()))->toBeTrue("{$framework->value} is deployable but has no {$framework->dockerfileView()} view");
         }
     }
 });

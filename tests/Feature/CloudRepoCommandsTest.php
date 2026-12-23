@@ -212,6 +212,8 @@ test('Laravel Go and Rust repos get their own image, and Rust its crate features
 })->with([
     'Go' => ['laravel-go', ['go.mod' => "module acme\n"], ['go.sum'], 'Dockerfile.laravel-go'],
     'Rust' => ['laravel-rust', ['Cargo.toml' => "[dependencies]\nlaravel-rust = \"0.3\"\n"], ['Cargo.lock', 'src/main.rs'], 'Dockerfile.laravel-rust'],
+    // A Rust app made in LaraKube Cloud has no Cargo.lock until it is first built.
+    'Rust without Cargo.lock' => ['laravel-rust', ['Cargo.toml' => "[dependencies]\nlaravel-rust = \"0.3\"\n"], ['src/main.rs'], 'Dockerfile.laravel-rust'],
 ]);
 
 test('a new repo gets the publish environment, with nothing about a server in it', function (): void {

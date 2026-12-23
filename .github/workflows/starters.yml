@@ -1,0 +1,75 @@
+# Every night, start a new app from each framework's official starter the way LaraKube Cloud does
+# (newest release, named, then the files `cloud:repo:files` writes) and build its image. A starter
+# that changed under us fails here before a customer presses "Start a new app". Nothing is created
+# on GitHub and nothing runs on LaraKube's servers.
+name: Starters
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      slugs: ${{ steps.list.outputs.slugs }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, xml, ctype, iconv, intl, zip, phar, curl
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - id: list
+        run: echo "slugs=$(php .github/scripts/starter-check.php list)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: list
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        slug: ${{ fromJSON(needs.list.outputs.slugs) }}
+    name: ${{ matrix.slug }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, xml, ctype, iconv, intl, zip, phar, curl
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Start from the newest release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: php .github/scripts/starter-check.php prepare "${{ matrix.slug }}" "$RUNNER_TEMP/app"
+
+      - name: Add the LaraKube files with the default answers
+        run: |
+          set -euo pipefail
+          php larakube cloud:repo:questions --repo-file="$RUNNER_TEMP/app.json" --json > "$RUNNER_TEMP/questions.json"
+          jq -e '.success and (.problems | length == 0)' "$RUNNER_TEMP/questions.json" > /dev/null || { jq . "$RUNNER_TEMP/questions.json"; exit 1; }
+          jq '[.questions[] | {(.key): .value}] | add // {}' "$RUNNER_TEMP/questions.json" > "$RUNNER_TEMP/answers.json"
+          php larakube cloud:repo:files --repo-file="$RUNNER_TEMP/app.json" --answers-file="$RUNNER_TEMP/answers.json" --json > "$RUNNER_TEMP/files.json"
+          jq -e '.success' "$RUNNER_TEMP/files.json" > /dev/null || { jq '{error}' "$RUNNER_TEMP/files.json"; exit 1; }
+          jq -c '.files[]' "$RUNNER_TEMP/files.json" | while read -r file; do
+            path="$RUNNER_TEMP/app/$(jq -r .path <<< "$file")"
+            mkdir -p "$(dirname "$path")"
+            jq -j .contents <<< "$file" > "$path"
+          done
+
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ runner.temp }}/app
+          file: ${{ runner.temp }}/app/Dockerfile.${{ matrix.slug }}
+          target: deploy
+          platforms: linux/amd64
+          push: false

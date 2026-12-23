@@ -1,6 +1,6 @@
 # Remote workspaces (experimental)
 
-A workspace is one developer's copy of one repository, running as a pod with a browser editor on a server the developer owns. LaraKube hosts nothing. Spike numbers and the go decision: `remote-workspaces-spike.md`.
+A workspace is one developer's copy of one repository, running as a pod with a browser editor on a server the developer owns. LaraKube hosts nothing. Spike numbers and the go decision: `remote-workspaces-spike.md`. Workspaces opened from LaraKube Cloud (and rental dev servers) are planned in LaraKube Cloud's `plans/active/cloud-projects-and-workspaces.md`.
 
 ## Built (Step 1)
 - CLI `workspace:create|list|suspend|resume|remove|open|options`, no positional; the server is `--stack=` (a `cloud:create` server) or `--context=` (any kube-context). `--json` on all for Desktop.
