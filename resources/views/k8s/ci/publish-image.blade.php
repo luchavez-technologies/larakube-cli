@@ -78,6 +78,10 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 60
+@if($deploy ?? null)
+    outputs:
+      digest: $@{{ steps.build.outputs.digest }}
+@endif
     steps:
       - uses: actions/checkout@v7
         with:
@@ -142,3 +146,84 @@ jobs:
         with:
           subject-name: {{ $image }}
           subject-digest: $@{{ steps.build.outputs.digest }}
+@if($deploy ?? null)
+
+  # Updates the app at {{ $deploy->host }} to the version just built. The key in {{ $deploy->secret }} can
+  # only update this app's own space on the server.
+  deploy:
+    name: Deploy $@{{ needs.version.outputs.tag }}
+    needs: [ version, publish ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-{{ $deploy->host }}
+      cancel-in-progress: false
+    env:
+      APP_HOST: "{{ $deploy->host }}"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+@if($branch)
+          ref: $@{{ github.event_name == 'push' && github.sha || env.BRANCH }}
+@endif
+
+      - name: Install the LaraKube CLI
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/larakube" "https://github.com/luchavez-technologies/larakube-cli/releases/download/{{ $deploy->cliVersion }}/larakube-linux-x64"
+          echo "{{ $deploy->cliSha256 }}  $RUNNER_TEMP/larakube" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/larakube"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Use the deploy key
+        env:
+          DEPLOY_KUBECONFIG: {!! '${'.'{ secrets.'.$deploy->secret.' }'.'}' !!}
+        run: |
+          if [ -z "$DEPLOY_KUBECONFIG" ]; then
+            echo "::error::The secret {{ $deploy->secret }} is missing. Turn on deploying from GitHub again in LaraKube Cloud."
+            exit 1
+          fi
+          mkdir -p "$HOME/.kube"
+          ( umask 077 && printf '%s\n' "$DEPLOY_KUBECONFIG" > "$HOME/.kube/config" )
+
+      - name: Package this version
+        run: |
+          larakube app:package \
+            --repository="{{ $image }}" \
+            --tag="$@{{ needs.version.outputs.tag }}" \
+            --digest="$@{{ needs.publish.outputs.digest }}" \
+            --output="$RUNNER_TEMP/package"
+
+      - name: Update the app
+        run: |
+          larakube app:update production \
+            --path="$RUNNER_TEMP/package" \
+            --domain="$APP_HOST" \
+            --context="$(kubectl config current-context)" \
+            --no-interaction
+
+      - name: Wait for the new version to start
+        run: |
+          failed=0
+          for deployment in $(kubectl get deployments -l "{{ \App\Support\Labels::TOOL }}={{ $deploy->slug }},{{ \App\Support\Labels::INSTANCE }}={{ \LaraKube\AppSchema\AppSpec::instanceSlugFromHost($deploy->host) }}" -o name); do
+            kubectl rollout status "$deployment" --timeout=420s || failed=1
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::The new version was applied but didn't start. Kubernetes keeps the old pods running until new ones are ready. Check the app's logs, then push a fix."
+            exit 1
+          fi
+
+      - name: Check the app answers
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS -o /dev/null --max-time 10 "https://$APP_HOST{{ $config->framework?->healthProbePath() ?? '/' }}"; then
+              echo "✅ $APP_HOST answers."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$APP_HOST did not answer after the update."
+          exit 1
+@endif

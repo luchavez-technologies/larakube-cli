@@ -36,7 +36,7 @@ final class RepoAnswers
         $values = self::check($questions->all(), $answers);
 
         $config = new ConfigData(id: $name, name: $name, path: $path, framework: $snapshot->framework);
-        $config->setEnvironments(['local', ConfigData::PUBLISH_ENVIRONMENT => PublishEnvironment::make($snapshot->publish?->image, $snapshot->publish?->branch)]);
+        $config->setEnvironments(['local', ConfigData::PUBLISH_ENVIRONMENT => PublishEnvironment::make($snapshot->publish?->image, $snapshot->publish?->branch, $snapshot->publish?->deploy)]);
         $config->setIsScaffolding(false);
         $config->setPackageManager($questions->packageManager());
         $config->setFeatures((array) $values['features']);

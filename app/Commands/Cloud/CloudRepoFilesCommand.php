@@ -152,6 +152,7 @@ class CloudRepoFilesCommand extends Command
             'image' => 'ghcr.io/'.strtolower($image),
             'imagePath' => strtolower($image),
             'branch' => $publish?->release?->branch,
+            'deploy' => $publish?->release?->deploy,
             'dockerfile' => $config->framework?->dockerfile(),
             'devPackages' => $this->needsDevPackages($config, $snapshot),
         ])->render());

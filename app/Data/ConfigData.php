@@ -2334,6 +2334,8 @@ class ConfigData extends Data
             );
             if (($data['environments'][self::PUBLISH_ENVIRONMENT]['release'] ?? null) === null) {
                 unset($data['environments'][self::PUBLISH_ENVIRONMENT]['release']);
+            } elseif (($data['environments'][self::PUBLISH_ENVIRONMENT]['release']['deploy'] ?? null) === null) {
+                unset($data['environments'][self::PUBLISH_ENVIRONMENT]['release']['deploy']);
             }
         }
 
