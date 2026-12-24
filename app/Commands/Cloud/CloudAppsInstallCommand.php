@@ -41,6 +41,7 @@ class CloudAppsInstallCommand extends Command
         {--team= : The LaraKube Cloud team installing a team release}
         {--path= : Local app.yaml directory when installing a declarative release}
         {--inputs-file= : Path to JSON or YAML inputs/bindings/oidc file for data-app releases}
+        {--registry-login-file= : The sign-in its private images are pulled with, handed over by LaraKube Cloud}
         {--cluster-type= : Cluster kind ("vps" or "managed")}
         {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
         {--json : Emit one machine-readable JSON result on stdout}';
@@ -139,7 +140,7 @@ class CloudAppsInstallCommand extends Command
             '--no-interaction' => true,
         ];
 
-        foreach (['release', 'path', 'inputs-file', 'cluster-type', 'cloud-provider'] as $option) {
+        foreach (['release', 'path', 'inputs-file', 'registry-login-file', 'cluster-type', 'cloud-provider'] as $option) {
             $value = trim((string) ($this->option($option) ?? ''));
             if ($value !== '') {
                 $arguments["--{$option}"] = $value;
