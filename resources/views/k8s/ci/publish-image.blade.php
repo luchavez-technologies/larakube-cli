@@ -141,8 +141,10 @@ jobs:
           secret-files: dotenv=./.env
 @endif
 
-      # Proves which commit and workflow built the image.
+      # Proves which commit and workflow built the image. GitHub keeps this record for public repos only
+      # (private ones need GitHub Enterprise), and refusing it would fail the build.
       - uses: actions/attest-build-provenance@v4
+        if: $@{{ !github.event.repository.private }}
         with:
           subject-name: {{ $image }}
           subject-digest: $@{{ steps.build.outputs.digest }}

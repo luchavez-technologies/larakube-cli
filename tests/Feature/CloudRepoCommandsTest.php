@@ -156,6 +156,13 @@ test('picked settings change a repo that is set up already', function (): void {
         ->and(generatedFiles(runRepoCommand([...$repo, ...$changed, ...$back], [], publish: ['image' => 'acme/guest-book', 'branch' => null])))->toBeEmpty();
 });
 
+test('a private repo builds without the provenance record GitHub refuses it', function (): void {
+    $workflow = Yaml::parse(generatedFiles(runRepoCommand(laravelRepo(), []))['.github/workflows/larakube-publish.yml']);
+    $attest = collect($workflow['jobs']['publish']['steps'])->first(fn (array $step): bool => str_starts_with((string) ($step['uses'] ?? ''), 'actions/attest-build-provenance@'));
+
+    expect($attest['if'])->toBe('${{ !github.event.repository.private }}');
+});
+
 /** @return array{slug: string, host: string, secret: string, cliVersion: string, cliSha256: string} */
 function repoDeploy(array $overrides = []): array
 {
