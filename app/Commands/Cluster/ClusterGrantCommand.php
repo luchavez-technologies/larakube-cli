@@ -32,6 +32,8 @@ class ClusterGrantCommand extends Command
         {--read : Read-only (view): logs + status, no exec/secrets}
         {--edit : Operate the app (edit) — the DEFAULT}
         {--admin : Namespace-admin (edit + manage access within the namespace)}
+        {--deployer : Deploy-only access for the own CI of one install: update the app in its namespace, nothing else (no exec, no access elsewhere). --name names the install.}
+        {--rotate : Issue a new token; any kubeconfig holding the old one stops working}
         {--namespaces= : Comma-separated namespaces to bind (omit to pick them interactively)}
         {--cluster : Grant across EVERY namespace (ClusterRoleBinding) — last resort; prefer --namespaces}
         {--context= : Standalone: target a kube-context directly (when not in a project)}
@@ -230,6 +232,10 @@ class ClusterGrantCommand extends Command
     {
         $this->renderHeader();
 
+        if ($this->option('deployer')) {
+            return $this->grantDeployer();
+        }
+
         $clusterWide = (bool) $this->option('cluster');
         $rawNamespaces = (string) ($this->option('namespaces') ?? '');
         $arg = (string) ($this->argument('environment') ?? '');
@@ -308,8 +314,12 @@ class ClusterGrantCommand extends Command
         $identityManifest = $this->teammateIdentityManifest($accessNs, $sa, $name);
         $appliedManifests = [$identityManifest];
 
+        if ($this->option('rotate')) {
+            $this->deleteTokenSecret($ctx, $accessNs, $sa);
+        }
+
         // 1. Identity — namespace + SA + bound-token Secret (idempotent; an
-        //    existing teammate keeps the same token).
+        //    existing teammate keeps the same token unless --rotate).
         $identityOutput = [];
         if (! $this->applyManifest($adminContext, $identityManifest, $identityOutput)) {
             // Keep kubectl's own reason (auth plugin missing, RBAC denied, API unreachable): without it
@@ -392,23 +402,7 @@ class ClusterGrantCommand extends Command
         $defaultNs = $clusterWide ? 'default' : $grantNamespaces[0];
         $kubeconfig = $this->assembleTeammateKubeconfig($contextName, $server, $ca, $defaultNs, $token, $sa);
 
-        $outputOption = (string) ($this->option('output') ?? '');
-        if ($outputOption !== '') {
-            $outputOption = $this->isWsl() ? $this->toWslPath($outputOption) : $outputOption;
-            $file = (is_dir($outputOption) || str_ends_with($outputOption, '/') || str_ends_with($outputOption, '\\'))
-                ? rtrim($outputOption, '/\\').DIRECTORY_SEPARATOR.$sa.'.kubeconfig'
-                : $outputOption;
-        } else {
-            if ($this->isWsl()) {
-                $downloads = $this->wslDownloadsPath();
-                $file = ($downloads !== null && is_dir($downloads))
-                    ? $downloads.DIRECTORY_SEPARATOR.$sa.'.kubeconfig'
-                    : getcwd().DIRECTORY_SEPARATOR.$sa.'.kubeconfig';
-            } else {
-                $file = getcwd().DIRECTORY_SEPARATOR.$sa.'.kubeconfig';
-            }
-        }
-
+        $file = $this->kubeconfigTargetFile($sa);
         $fileDir = dirname($file);
         if (! is_dir($fileDir)) {
             @mkdir($fileDir, 0755, true);
@@ -462,5 +456,152 @@ class ClusterGrantCommand extends Command
         $this->line("  <fg=gray>To add another app later:</> <fg=yellow>larakube cluster:grant <other-ns> --name {$name}</> <fg=gray>(same identity — no new file).</>");
 
         return 0;
+    }
+
+    /** Where a minted kubeconfig is written: --output (a file or a folder), else here (Downloads on WSL). */
+    private function kubeconfigTargetFile(string $sa): string
+    {
+        $outputOption = (string) ($this->option('output') ?? '');
+        if ($outputOption !== '') {
+            $outputOption = $this->isWsl() ? $this->toWslPath($outputOption) : $outputOption;
+            $file = (is_dir($outputOption) || str_ends_with($outputOption, '/') || str_ends_with($outputOption, '\\'))
+                ? rtrim($outputOption, '/\\').DIRECTORY_SEPARATOR.$sa.'.kubeconfig'
+                : $outputOption;
+        } else {
+            if ($this->isWsl()) {
+                $downloads = $this->wslDownloadsPath();
+                $file = ($downloads !== null && is_dir($downloads))
+                    ? $downloads.DIRECTORY_SEPARATOR.$sa.'.kubeconfig'
+                    : getcwd().DIRECTORY_SEPARATOR.$sa.'.kubeconfig';
+            } else {
+                $file = getcwd().DIRECTORY_SEPARATOR.$sa.'.kubeconfig';
+            }
+        }
+
+        return $file;
+    }
+
+    /**
+     * Deploy-only access to one install, for its own CI (`app:takeover` mints it).
+     *
+     * A namespaced Role, not a built-in ClusterRole: `edit` can exec into pods. Re-running keeps
+     * the same token; --rotate issues a new one. Revoke with `cluster:revoke <ns> --deployer --name=`.
+     */
+    private function grantDeployer(): int
+    {
+        if ($this->option('cluster') || $this->option('read') || $this->option('edit') || $this->option('admin')) {
+            $this->laraKubeError('--deployer is its own access level: drop --cluster, --read, --edit and --admin.');
+
+            return 1;
+        }
+
+        $namespaces = array_values(array_filter(array_map('trim', explode(',', (string) ($this->option('namespaces') ?? '')))));
+        $arg = (string) ($this->argument('environment') ?? '');
+
+        if ($namespaces === [] && $arg !== '') {
+            [$resolvedNs, $adminContext] = $this->resolveClusterTarget($arg, $this->option('context'));
+            if ($resolvedNs === null || $adminContext === null) {
+                return 1;
+            }
+            $namespaces = [$resolvedNs];
+        } else {
+            $adminContext = $this->resolveClusterContext($this->option('context'));
+        }
+
+        if (count($namespaces) !== 1 || $adminContext === null) {
+            $this->laraKubeError('A deploy credential covers exactly one install: pass its namespace with --namespaces=<ns> (and --context=).');
+
+            return 1;
+        }
+        $namespace = $namespaces[0];
+
+        $name = trim((string) ($this->option('name') ?? ''));
+        $sa = $this->appDeployerName($name);
+        if ($sa === '') {
+            $this->laraKubeError('Name the install this credential deploys with --name= (for example its instance).');
+
+            return 1;
+        }
+
+        if (! $this->kubectlSupportsTokens()) {
+            $this->laraKubeError('kubectl >= 1.24 is required to mint a token. Please upgrade kubectl.');
+
+            return 1;
+        }
+
+        $ctx = Kubectl::forContext($adminContext)->prefix();
+
+        // Never created here: an install's namespace that doesn't exist means the wrong cluster or name.
+        if (! Process::run("{$ctx} get namespace ".escapeshellarg($namespace))->successful()) {
+            $this->laraKubeError("Namespace '{$namespace}' doesn't exist on '{$adminContext}'. Is the app installed there?");
+
+            return 1;
+        }
+
+        $this->laraKubeInfo("Granting deploy-only access to '{$namespace}'...");
+        $this->line("  <fg=gray>Cluster:</> <fg=cyan>{$adminContext}</>");
+
+        if ($this->option('rotate')) {
+            $this->deleteTokenSecret($ctx, $namespace, $sa);
+        }
+
+        $manifest = $this->appDeployerManifest($namespace, $sa);
+        $applyOutput = [];
+        if (! $this->applyManifest($adminContext, $manifest, $applyOutput)) {
+            $this->laraKubeError("Failed to create the deploy credential in '{$namespace}':\n  ".implode("\n  ", array_slice($applyOutput, -3)));
+
+            return 1;
+        }
+
+        $token = $this->pollSecretToken($adminContext, $namespace, $sa.'-token');
+        $server = $this->clusterServer($adminContext);
+        $ca = $this->readSecretCaData($adminContext, $namespace, $sa.'-token');
+
+        if ($token === null || $token === '' || $server === '' || $ca === '') {
+            $this->laraKubeError('Could not mint the deploy token (Secret never populated, or server/CA unreadable).');
+
+            return 1;
+        }
+
+        $kubeconfig = $this->assembleTeammateKubeconfig($sa, $server, $ca, $namespace, $token, $sa);
+        $file = $this->kubeconfigTargetFile($sa);
+        $fileDir = dirname($file);
+        if (! is_dir($fileDir)) {
+            @mkdir($fileDir, 0755, true);
+        }
+        file_put_contents($file, $kubeconfig);
+        @chmod($file, 0600);
+        $this->ensureKubeconfigIgnored($fileDir);
+
+        $this->registerSecret($token);
+        $this->result = [
+            'name' => $name,
+            'role' => 'deployer',
+            'scope' => 'namespace',
+            'namespace' => $namespace,
+            'namespaces' => [$namespace],
+            'context' => $sa,
+            'identity' => $namespace.'/'.$sa,
+            'kubeconfigPath' => $file,
+            'kubeconfig' => $kubeconfig,
+            'rbacPath' => null,
+            'rbacManifest' => $manifest,
+            'rotated' => (bool) $this->option('rotate'),
+        ];
+
+        $this->laraKubeInfo("✅ Deploy-only access to '{$namespace}' is ready.");
+        $this->line("  <fg=gray>Identity:</> {$namespace}/{$sa}  <fg=gray>· context:</> <fg=cyan>{$sa}</>");
+        $this->line('  <fg=gray>Kubeconfig credential:</> <fg=cyan>'.$file.'</> <fg=gray>(0600)</>');
+        $this->laraKubeWarn('Store it as a CI secret, never in the repo.');
+        $this->line("  <fg=gray>Revoke it:</> <fg=yellow>larakube cluster:revoke --deployer --name={$name} --context={$adminContext} {$namespace}</>");
+
+        return 0;
+    }
+
+    /** Remove a bound-token Secret so the next apply makes a new token; the old one stops working. */
+    private function deleteTokenSecret(string $ctx, string $namespace, string $sa): void
+    {
+        Process::run("{$ctx} -n ".escapeshellarg($namespace).' delete secret '.escapeshellarg($sa.'-token').' --ignore-not-found --wait=true');
+        $this->line('  <fg=gray>Old token removed; a new one is being issued.</>');
     }
 }

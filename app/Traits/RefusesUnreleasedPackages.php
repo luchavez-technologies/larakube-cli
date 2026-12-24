@@ -9,7 +9,7 @@ use App\Services\Kubectl;
  * A package from `--path` was never released, signed or recorded, so on a cluster that isn't
  * local an app changes only through a published release (ADR 0060). The one exception is an
  * install handed to its own CI by app:takeover: its record says `deploys_from: ci`, and that CI
- * updates it from its own package with `app:update --path`.
+ * updates it from its own package with `app:update --path`, and nothing else updates it.
  */
 trait RefusesUnreleasedPackages
 {
@@ -21,7 +21,10 @@ trait RefusesUnreleasedPackages
     protected function unreleasedPackageRefusal(string $environment, ?string $contextName, ?array $savedMeta = null): ?string
     {
         if (trim((string) ($this->option('path') ?? '')) === '') {
-            return null;
+            // Two updaters would undo each other: an install its own CI deploys takes no release from elsewhere.
+            return ($savedMeta[AppSpecStore::DEPLOYS_FROM] ?? null) === 'ci'
+                ? 'This install deploys from its own CI. Hand it back to LaraKube Cloud to update it from there again.'
+                : null;
         }
 
         // The local environment with no context named is local; a named context is checked by name,

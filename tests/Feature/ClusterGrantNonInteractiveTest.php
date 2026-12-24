@@ -112,3 +112,105 @@ test('a failing identity apply reports kubectl\'s own reason, so Cloud can show 
 
     expect(State::lastError())->toContain('Failed to create the teammate identity: getting credentials: exec: executable gke-gcloud-auth-plugin not found');
 });
+
+/** @return array<string, mixed> */
+function grantDeployerFakes(array $overrides = []): array
+{
+    return array_merge([
+        '*version --client*' => Process::result(output: '{"clientVersion":{"minor":"34"}}'),
+        '*get namespace*' => Process::result(output: 'namespace/larakube-widget'),
+        '*apply -f*' => Process::result(output: 'serviceaccount/larakube-deployer-widget-example-com created'),
+        '*{.data.token}*' => Process::result(output: base64_encode('deploy-token')),
+        '*{.data.ca*crt}*' => Process::result(output: 'Q0EtREFUQQ=='),
+        '*cluster.server*' => Process::result(output: 'https://203.0.113.10:6443'),
+    ], $overrides, ['*' => Process::result(output: '')]);
+}
+
+test('--deployer mints deploy-only access to one install and writes its kubeconfig', function (): void {
+    Process::fake(grantDeployerFakes());
+
+    $this->artisan('cluster:grant', [
+        '--deployer' => true,
+        '--name' => 'widget.example.com',
+        '--namespaces' => 'larakube-widget',
+        '--context' => 'kiri',
+        '--no-interaction' => true,
+    ])->assertExitCode(0);
+
+    $kubeconfig = (string) file_get_contents($this->tempDir.'/larakube-deployer-widget-example-com.kubeconfig');
+    expect($kubeconfig)->toContain('namespace: larakube-widget')
+        ->and($kubeconfig)->toContain('token: deploy-token');
+
+    Process::assertNotRan(fn ($job) => str_contains($job->command, 'create namespace'));
+    Process::assertNotRan(fn ($job) => str_contains($job->command, 'delete secret'));
+});
+
+test('--deployer refuses to mix with another access level', function (): void {
+    Process::fake(grantDeployerFakes());
+
+    $this->artisan('cluster:grant', [
+        '--deployer' => true,
+        '--edit' => true,
+        '--name' => 'widget.example.com',
+        '--namespaces' => 'larakube-widget',
+        '--context' => 'kiri',
+        '--no-interaction' => true,
+    ])->assertExitCode(1);
+
+    expect(State::lastError())->toContain('--deployer is its own access level');
+    Process::assertNotRan(fn ($job) => str_contains($job->command, 'apply -f'));
+});
+
+test('--deployer covers exactly one install', function (): void {
+    Process::fake(grantDeployerFakes());
+
+    $this->artisan('cluster:grant', [
+        '--deployer' => true,
+        '--name' => 'widget.example.com',
+        '--namespaces' => 'larakube-widget,larakube-other',
+        '--context' => 'kiri',
+        '--no-interaction' => true,
+    ])->assertExitCode(1);
+
+    expect(State::lastError())->toContain('exactly one install');
+});
+
+test('--deployer never creates a missing namespace', function (): void {
+    Process::fake(grantDeployerFakes(['*get namespace*' => Process::result(output: '', exitCode: 1)]));
+
+    $this->artisan('cluster:grant', [
+        '--deployer' => true,
+        '--name' => 'widget.example.com',
+        '--namespaces' => 'larakube-widget',
+        '--context' => 'kiri',
+        '--no-interaction' => true,
+    ])->assertExitCode(1);
+
+    Process::assertNotRan(fn ($job) => str_contains($job->command, 'create namespace') || str_contains($job->command, 'apply -f'));
+});
+
+test('--rotate removes the old token before issuing a new one', function (): void {
+    Process::fake(grantDeployerFakes());
+
+    $this->artisan('cluster:grant', [
+        '--deployer' => true,
+        '--rotate' => true,
+        '--name' => 'widget.example.com',
+        '--namespaces' => 'larakube-widget',
+        '--context' => 'kiri',
+        '--no-interaction' => true,
+    ])->assertExitCode(0);
+
+    $seen = [];
+    Process::assertNotRan(function ($job) use (&$seen): bool {
+        $seen[] = $job->command;
+
+        return false;
+    });
+    $commands = collect($seen);
+    $deleted = $commands->search(fn (string $c) => str_contains($c, "delete secret 'larakube-deployer-widget-example-com-token'"));
+    $applied = $commands->search(fn (string $c) => str_contains($c, 'apply -f'));
+
+    expect($deleted)->not->toBeFalse()
+        ->and($deleted)->toBeLessThan($applied);
+});

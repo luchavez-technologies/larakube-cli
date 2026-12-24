@@ -3,6 +3,7 @@
 namespace App\Services\Onboarding;
 
 use App\Data\ConfigData;
+use App\Data\DeployData;
 use App\Data\EnvironmentData;
 use App\Data\RegistryData;
 use App\Data\ReleaseData;
@@ -13,11 +14,12 @@ use stdClass;
 /** The reserved environment that describes the version of an app people install (ADR 0058). */
 final class PublishEnvironment
 {
-    public static function make(?string $image = null, ?string $branch = null): EnvironmentData
+    /** @param  array{slug: string, host: string, secret: string, cliVersion: string, cliSha256: string}|null  $deploy */
+    public static function make(?string $image = null, ?string $branch = null, ?array $deploy = null): EnvironmentData
     {
         return new EnvironmentData(
             registry: new RegistryData(provider: RegistryProvider::GHCR, image: $image),
-            release: $branch === null ? null : new ReleaseData(branch: $branch),
+            release: $branch === null ? null : new ReleaseData(branch: $branch, deploy: $deploy === null ? null : DeployData::from($deploy)),
         );
     }
 
@@ -44,7 +46,11 @@ final class PublishEnvironment
             if ($settings->branch === null) {
                 unset($publish->release);
             } else {
-                $publish->release = (object) [...(array) ($publish->release ?? []), 'branch' => $settings->branch];
+                $release = [...(array) ($publish->release ?? []), 'branch' => $settings->branch, 'deploy' => $settings->deploy];
+                if ($settings->deploy === null) {
+                    unset($release['deploy']);
+                }
+                $publish->release = (object) $release;
             }
 
             return self::encode($data, $blueprint);
@@ -55,9 +61,11 @@ final class PublishEnvironment
             $environments = array_fill_keys((new ConfigData)->getEnvironments(), new stdClass);
         }
 
-        $environment = array_intersect_key(self::make($settings?->image, $settings?->branch)->toArray(), array_flip(ConfigData::PUBLISH_FIELDS));
+        $environment = array_intersect_key(self::make($settings?->image, $settings?->branch, $settings?->deploy)->toArray(), array_flip(ConfigData::PUBLISH_FIELDS));
         if ($environment['release'] === null) {
             unset($environment['release']);
+        } elseif ($environment['release']['deploy'] === null) {
+            unset($environment['release']['deploy']);
         }
         $environments[ConfigData::PUBLISH_ENVIRONMENT] = $environment;
         $data->environments = $environments;

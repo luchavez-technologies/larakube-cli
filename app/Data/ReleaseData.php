@@ -13,5 +13,7 @@ class ReleaseData extends Data
 {
     public function __construct(
         public ?string $branch = null,
+        /** Set once the repo's own workflow deploys an install; LaraKube Cloud then leaves that install alone. */
+        public ?DeployData $deploy = null,
     ) {}
 }

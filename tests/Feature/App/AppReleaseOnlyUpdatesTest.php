@@ -156,6 +156,13 @@ test('without --path nothing is refused whatever the cluster', function (): void
     expect(releaseOnlyRefuser('')->refusal('production', 'larakube-203.0.113.5'))->toBeNull();
 });
 
+test('a release is refused for an install its own CI deploys, and allowed again once handed back', function (): void {
+    releaseOnlyCluster('larakube-203.0.113.5');
+
+    expect(releaseOnlyRefuser('')->refusal('production', 'larakube-203.0.113.5', ['deploys_from' => 'ci']))->toContain('deploys from its own CI')
+        ->and(releaseOnlyRefuser('')->refusal('production', 'larakube-203.0.113.5', ['deploys_from' => 'cloud']))->toBeNull();
+});
+
 test('app:install local --path with no context is not refused by this rule', function (): void {
     $fake = releaseOnlyCluster('larakube-203.0.113.5');
     FakeToolRegistry::install();

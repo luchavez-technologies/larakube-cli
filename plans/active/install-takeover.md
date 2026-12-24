@@ -270,9 +270,20 @@ Write the "Deploy without LaraKube Cloud" docs page from what actually ran.
 3. **Packaging:** add a non-cloud `app:package` command that reads the checkout, and an optional `digest` on `ReleaseListing` written to `images.app.digest`. The workflow uses it.
 4. **CLI in CI:** releases publish `SHA256SUMS`; `install.sh` (and `docs/static/install.sh`) gains `--version` and `--sha256` and skips `sudo` when already root. The workflow writes the kubeconfig to `~/.kube/config` with mode 600.
 
-- [ ] Phase A
+- [x] Phase A (code and tests on `feat/app-takeover`; not yet run on `kiri`)
 - [ ] Phase B
 - [ ] Phase B2
 - [ ] Phase C
 - [ ] Phase D
 - [ ] Phase E
+
+### Phase A: what was built
+
+- **`cluster:grant --deployer --name=<install> --namespaces=<ns> --context=<ctx>`** mints `larakube-deployer-<install>` (ServiceAccount, Role, RoleBinding and bound-token Secret) in the install's own namespace, with exactly the finding 6 rules (`InteractsWithScopedRbac::appDeployerManifest()`). It writes a kubeconfig like the other presets (and returns it under `--json`).
+  - Covers exactly one namespace; refuses `--cluster`, `--read`, `--edit` and `--admin`; never creates a missing namespace (a missing one means the wrong cluster or name).
+  - Idempotent: everything is `kubectl apply`, and the token Secret is kept, so a second run hands back the same token. `--rotate` deletes the token Secret first, so the next apply issues a new one (also works for teammates).
+- **`cluster:revoke <ns> --deployer --name=<install>`** deletes the RoleBinding, Role, token Secret and ServiceAccount by name. Nothing in `larakube-access` or cluster scope is touched. Deleting the app's namespace also removes it.
+- **Decision 1:** when the registry lists no install, `app:update --path --domain=<host>` rebuilds the row from `{component}-app-spec-{instance}` in the app's namespace (`AppNamespace::for()`, so guest spaces work). It then passes `register: false` to `AppLifecycleManager::install()`, which skips `registerSlug()` and the cluster-wide backup refresh. Without `--domain` it still refuses.
+- **Not done yet (Phase B):** `tool:list` / `tool:show` reading the version from `spec_configmap` for `deploys_from: ci` entries. That flag doesn't exist until `app:takeover` writes it.
+- **Tests:** `ScopedRbacTest` (exact rules, nothing outside the namespace, safe names), `ClusterGrantNonInteractiveTest` (mint, guards, rotate order), `ClusterRevokeCommandTest` (revoke removes the four pieces only), `AppLifecycleCommandsTest` (update with an empty registry succeeds and writes nothing to it; no host still refused).
+- **Still to prove on `kiri`** (after `./build`): mint the credential for an installed app, run `app:update --path` with it, and confirm `kubectl auth can-i create pods/exec` is `no`.

@@ -22,6 +22,8 @@ final readonly class ReleaseListing
         public string $tag,
         /** @var array<string, array{as: string, label?: string, help?: string, length?: int, required?: bool}> where the publisher put each .env.example key */
         public array $env = [],
+        /** The image's sha256 digest, when the caller knows it: an update of a live app needs one. */
+        public ?string $digest = null,
     ) {}
 
     public static function fromFile(string $path): self
@@ -56,6 +58,7 @@ final readonly class ReleaseListing
             repository: $text('repository', '#^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+$#', 'an image "repository" such as ghcr.io/owner/app'),
             tag: $text('tag', '/^v?\d+\.\d+\.\d+$/', 'a version "tag" such as v1.2.0'),
             env: self::envChoices($data['env'] ?? []),
+            digest: self::digest($data['digest'] ?? null),
         );
     }
 
@@ -63,6 +66,18 @@ final readonly class ReleaseListing
     public function version(): string
     {
         return ltrim($this->tag, 'v');
+    }
+
+    private static function digest(mixed $digest): ?string
+    {
+        if ($digest === null || $digest === '') {
+            return null;
+        }
+        if (! is_string($digest) || preg_match('/^sha256:[a-f0-9]{64}$/', $digest) !== 1) {
+            throw new InvalidArgumentException('The release file\'s "digest" must look like sha256: followed by 64 hex characters.');
+        }
+
+        return $digest;
     }
 
     /** @return array<string, array{as: string, label?: string, help?: string, length?: int, required?: bool}> */

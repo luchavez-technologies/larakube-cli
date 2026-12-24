@@ -1202,3 +1202,33 @@ test('a required env input missing from the run and the cluster stops the instal
     expect(fn () => $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction"))
         ->toThrow(MissingFlagException::class, 'stripe_secret');
 });
+
+test('app:update finds the install by its own record when the shared registry is out of reach', function (): void {
+    // A deploy-only credential (cluster:grant --deployer) can't read larakube-tools-registry.
+    lifecycleCommonsFake();
+    $fake = FakeKubectl::install();
+    $registry = FakeToolRegistry::install();
+    $appDir = makeLifecycleApp();
+
+    $this->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
+        ->assertExitCode(0);
+
+    $registry->stored = [];
+
+    $this->artisan("app:update local --path={$appDir} --domain=widget.example.com --allow-undigested --force --no-interaction")
+        ->assertExitCode(0);
+
+    expect($fake->has(new ResourceRef('Deployment', 'widget-widget-example-com', 'larakube-widget')))->toBeTrue()
+        ->and($registry->stored)->toBeEmpty();
+});
+
+test('without a host, an install the registry does not list is still refused', function (): void {
+    lifecycleCommonsFake();
+    FakeKubectl::install();
+    FakeToolRegistry::install();
+    $appDir = makeLifecycleApp();
+
+    $this->artisan("app:update local --path={$appDir} --allow-undigested --force --no-interaction")
+        ->expectsOutputToContain("App 'widget' is not registered on this cluster.")
+        ->assertExitCode(1);
+});

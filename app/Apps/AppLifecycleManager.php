@@ -54,6 +54,7 @@ final class AppLifecycleManager
         bool $community = false,
         ?Closure $progress = null,
         bool $verifyPlatformHealth = true,
+        bool $register = true,
     ): array {
         $progress ??= static function (string $step): void {};
         $validation = $this->schema->validate($spec, community: $community, requireDigests: $requireDigests);
@@ -229,7 +230,11 @@ final class AppLifecycleManager
             $registryMeta['guest'] = $context->guestToken;
         }
 
-        ToolRegistry::on($kubectl)->registerSlug($spec->slug, $registryMeta, $instance);
+        // Off for a deploy-only credential: it can't write the shared registry, and the
+        // install's own record (the spec ConfigMap above) already holds the new version.
+        if ($register) {
+            ToolRegistry::on($kubectl)->registerSlug($spec->slug, $registryMeta, $instance);
+        }
 
         if (array_key_exists('oidc_provider', $spec->provides)) {
             $this->captureZitadelMachinePat($kubectl, $namespace, $spec, $instance, $context->host);
@@ -243,7 +248,9 @@ final class AppLifecycleManager
             $this->plexCommons->finalize($kubectl, $plexState['spec'], $plexState['enabled'], $progress);
         }
 
-        $this->refreshBackupSchedule($kubectl, $namespace);
+        if ($register) {
+            $this->refreshBackupSchedule($kubectl, $namespace);
+        }
 
         return [
             'namespace' => $namespace,

@@ -156,6 +156,78 @@ test('picked settings change a repo that is set up already', function (): void {
         ->and(generatedFiles(runRepoCommand([...$repo, ...$changed, ...$back], [], publish: ['image' => 'acme/guest-book', 'branch' => null])))->toBeEmpty();
 });
 
+/** @return array{slug: string, host: string, secret: string, cliVersion: string, cliSha256: string} */
+function repoDeploy(array $overrides = []): array
+{
+    return ['slug' => 'acme-guest-book', 'host' => 'guests.example.com', 'secret' => 'PRODUCTION_KUBECONFIG', 'cliVersion' => 'v0.55.0', 'cliSha256' => str_repeat('ab', 32), ...$overrides];
+}
+
+test('a repo that deploys itself gets a deploy job after the image is published', function (): void {
+    $files = generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy()]));
+    $raw = $files['.github/workflows/larakube-publish.yml'];
+    $workflow = Yaml::parse($raw);
+    $deploy = $workflow['jobs']['deploy'];
+    $steps = implode("\n", array_map(fn (array $step): string => (string) ($step['run'] ?? ''), $deploy['steps']));
+
+    expect(json_decode($files['.larakube.json'], true)['environments']['publish']['release'])->toBe(['branch' => 'main', 'deploy' => repoDeploy()])
+        ->and($deploy['needs'])->toBe(['version', 'publish'])
+        ->and($deploy['permissions'])->toBe(['contents' => 'read'])
+        ->and($workflow['jobs']['publish']['outputs'])->toBe(['digest' => '${{ steps.build.outputs.digest }}'])
+        ->and($steps)->toContain('releases/download/v0.55.0/larakube-linux-x64')
+        ->and($steps)->toContain(str_repeat('ab', 32).'  $RUNNER_TEMP/larakube')
+        ->and($steps)->toContain('sha256sum --check --strict')
+        ->and($steps)->toContain('--repository="ghcr.io/acme/guest-book"')
+        ->and($steps)->toContain('--digest="${{ needs.publish.outputs.digest }}"')
+        ->and($steps)->toContain('larakube app:update production')
+        ->and($steps)->toContain('--domain="$APP_HOST"')
+        ->and($steps)->toContain('luchtech.dev/tool=acme-guest-book,luchtech.dev/instance=guests-example-com')
+        ->and($steps)->toContain('https://$APP_HOST/up')
+        ->and($deploy['env'])->toBe(['APP_HOST' => 'guests.example.com']);
+
+    $key = collect($deploy['steps'])->firstWhere('name', 'Use the deploy key');
+    expect($key['env'])->toBe(['DEPLOY_KUBECONFIG' => '${{ secrets.PRODUCTION_KUBECONFIG }}'])
+        ->and($key['run'])->not->toContain('echo "$DEPLOY_KUBECONFIG"')
+        ->and($key['run'])->toContain('umask 077');
+});
+
+test('a repo that deploys itself gets the listing its deploy job packages the app with', function (): void {
+    $listing = ['slug' => 'acme-guest-book', 'name' => 'Guest Book', 'description' => 'Signs guests in.', 'category' => 'tools', 'prefix' => 'guests', 'env' => []];
+    $publish = ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy(), 'listing' => $listing];
+    $result = runRepoCommand(laravelRepo(), [], publish: $publish);
+    $files = generatedFiles($result);
+    $again = generatedFiles(runRepoCommand([...laravelRepo(), ...$files], [], publish: $publish));
+
+    expect(json_decode($files['.larakube/release.json'], true))->toBe($listing)
+        ->and($files['.larakube/release.json'])->toContain('"env": {}')
+        ->and(collect($result['files'])->firstWhere('path', '.larakube/release.json')['about'])->toContain('deploy job')
+        ->and($again)->toBeEmpty()
+        ->and(generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'listing' => $listing])))->not->toHaveKey('.larakube/release.json');
+});
+
+test('the deploy job stays when the workflow is written again, and goes when the repo stops deploying itself', function (): void {
+    $repo = laravelRepo();
+    $on = generatedFiles(runRepoCommand($repo, [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy()]));
+    $again = generatedFiles(runRepoCommand([...$repo, ...$on], [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy()]));
+    $off = generatedFiles(runRepoCommand([...$repo, ...$on], [], publish: ['image' => 'acme/guest-book', 'branch' => 'main']));
+
+    expect($again)->toBeEmpty()
+        ->and(Yaml::parse($off['.github/workflows/larakube-publish.yml'])['jobs'])->not->toHaveKey('deploy')
+        ->and(Yaml::parse($off['.github/workflows/larakube-publish.yml'])['jobs']['publish'])->not->toHaveKey('outputs')
+        ->and(json_decode($off['.larakube.json'], true)['environments']['publish']['release'])->toBe(['branch' => 'main']);
+});
+
+test('deploying from the repo is refused without a branch or with a setting that is off', function (array $publish, string $message): void {
+    $result = runRepoCommand(laravelRepo(), [], publish: $publish);
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['error'])->toContain($message);
+})->with([
+    'no branch' => [['image' => 'acme/guest-book', 'branch' => null, 'deploy' => repoDeploy()], 'needs a branch'],
+    'a secret name with a space' => [['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy(['secret' => 'my key'])], 'secret name'],
+    'a checksum that is not sha256' => [['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy(['cliSha256' => 'abc'])], 'sha256'],
+    'no version' => [['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy(['cliVersion' => 'latest'])], 'version'],
+]);
+
 test('an image outside the repo owner, or a branch git refuses, is refused', function (array $publish, string $message): void {
     $result = runRepoCommand(laravelRepo(), [], publish: $publish);
 
