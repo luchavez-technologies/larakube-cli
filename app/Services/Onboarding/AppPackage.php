@@ -137,7 +137,7 @@ final readonly class AppPackage
             'category' => $this->listing->category,
             'description' => $this->listing->description,
             'images' => [
-                'app' => ['repository' => $this->listing->repository, 'tag' => $this->listing->tag],
+                'app' => ['repository' => $this->listing->repository, 'tag' => $this->listing->tag, ...($this->listing->digest === null ? [] : ['digest' => $this->listing->digest])],
             ],
         ];
 
