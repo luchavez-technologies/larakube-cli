@@ -6,6 +6,7 @@ use App\Data\ConfigData;
 use App\Data\KubectlResult;
 use App\Data\ResourceRef;
 use App\Support\Os;
+use Closure;
 use Illuminate\Support\Facades\Process;
 use LogicException;
 use stdClass;
@@ -424,6 +425,22 @@ final readonly class Kubectl
             'exec', ...($stdin !== null ? ['-i'] : []), '-n', $namespace, $target,
             ...($container !== null ? ['-c', $container] : []), '--', ...$command,
         ], $stdin, $timeoutSeconds);
+    }
+
+    /**
+     * Run a command in a pod and hand over its output as it arrives, for a command that takes a while.
+     *
+     * @param  list<string>  $command
+     * @param  Closure(string): void  $onOutput
+     */
+    public function execStreaming(string $namespace, string $target, array $command, Closure $onOutput, int $timeoutSeconds = 1800): KubectlResult
+    {
+        $line = $this->prefix().' '.implode(' ', array_map(self::arg(...), ['exec', '-n', $namespace, $target, '--', ...$command]));
+        $result = Process::timeout($timeoutSeconds)->run($line, function (string $type, string $buffer) use ($onOutput): void {
+            $onOutput($buffer);
+        });
+
+        return new KubectlResult($result->successful(), $result->output(), $result->errorOutput(), $result->exitCode());
     }
 
     public function rolloutStatus(string $namespace, string $deployment, int $timeoutSeconds = 120, string $kind = 'deployment'): KubectlResult

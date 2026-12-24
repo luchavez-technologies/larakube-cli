@@ -6,6 +6,7 @@ use App\Apps\AppLifecycleManager;
 use App\Apps\AppNamespace;
 use App\Apps\AppVersionLabel;
 use App\Apps\InputsParser;
+use App\Apps\RegistryLogin;
 use App\Apps\RenderContext;
 use App\Data\ConfigData;
 use App\Data\ResourceRef;
@@ -54,6 +55,7 @@ class AppInstallCommand extends Command
         {--cloud-provider= : Cloud provider ("do", "gcp", "doks", "eks", "gke", "aks", "hetzner")}
         {--skip-firewall : Skip opening VPS firewall ports over provider API / SSH}
         {--guest= : Isolated ADR 0047 guest token}
+        {--registry-login-file= : Path to a JSON or YAML file with the registry, username and password its private images are pulled with}
         {--context= : Target a specific kube-context}
         {--allow-undigested : Allow container images without @sha256 digest during local authoring}
         {--json : Emit machine-readable JSON output}';
@@ -143,6 +145,15 @@ class AppInstallCommand extends Command
         );
 
         [$customEnv, $customEnvSecrets] = $this->requireEnvInputs($spec, $cluster, AppNamespace::for($spec, $context->guestToken), $instance, $customEnv, $customEnvSecrets);
+
+        $loginFile = trim((string) ($this->option('registry-login-file') ?? ''));
+        if ($loginFile !== '') {
+            try {
+                app(RegistryLogin::class)->save($cluster, AppNamespace::for($spec, $context->guestToken), RegistryLogin::fromFile($loginFile));
+            } catch (InvalidArgumentException|RuntimeException $e) {
+                return $this->failOut($json, $e->getMessage());
+            }
+        }
 
         try {
             $summary = $manager->install(

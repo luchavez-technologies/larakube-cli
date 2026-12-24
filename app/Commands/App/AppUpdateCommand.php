@@ -7,6 +7,7 @@ use App\Apps\AppNamespace;
 use App\Apps\AppSpecStore;
 use App\Apps\AppVersionLabel;
 use App\Apps\InputsParser;
+use App\Apps\RegistryLogin;
 use App\Apps\RenderContext;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
@@ -45,6 +46,7 @@ class AppUpdateCommand extends Command
         {--allow-undigested : Allow container images without @sha256 digest during local authoring}
         {--approve-critical : Explicitly approve updating a critical platform package without interactive confirmation}
         {--force : Proceed across breaking releases without interactive confirmation}
+        {--registry-login-file= : Path to a JSON or YAML file with the registry, username and password its private images are pulled with}
         {--json : Emit machine-readable JSON output}';
 
     protected $description = 'Update or adopt an installed app using a declarative app.yaml release';
@@ -192,6 +194,15 @@ class AppUpdateCommand extends Command
             clusterType: $clusterType,
             cloudProvider: $cloudProvider,
         );
+
+        $loginFile = trim((string) ($this->option('registry-login-file') ?? ''));
+        if ($loginFile !== '') {
+            try {
+                app(RegistryLogin::class)->save($cluster, AppNamespace::for($spec, $renderContext->guestToken), RegistryLogin::fromFile($loginFile));
+            } catch (InvalidArgumentException|RuntimeException $e) {
+                return $this->failOut($json, $e->getMessage());
+            }
+        }
 
         try {
             $summary = $manager->install(

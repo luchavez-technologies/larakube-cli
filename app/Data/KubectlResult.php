@@ -11,6 +11,7 @@ final readonly class KubectlResult
         public bool $ok,
         public string $output,
         public string $error = '',
+        public ?int $exitCode = null,
     ) {}
 
     /** The output decoded as JSON, or null when it isn't JSON. */

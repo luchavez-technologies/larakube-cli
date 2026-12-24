@@ -33,6 +33,7 @@ class CloudAppsUpdateCommand extends Command
         {--release= : Release version to update to}
         {--release-file= : A team release LaraKube Cloud handed over: verified with team keys, for --team only}
         {--team= : The LaraKube Cloud team updating to a team release}
+        {--registry-login-file= : The sign-in its private images are pulled with, handed over by LaraKube Cloud}
         {--approve-critical : The person updating approved updating a critical platform package, such as the secrets vault}
         {--json : Emit one machine-readable JSON result on stdout}';
 
@@ -81,6 +82,7 @@ class CloudAppsUpdateCommand extends Command
                 '--context' => $context,
                 '--no-interaction' => true,
                 ...($this->option('approve-critical') ? ['--approve-critical' => true] : []),
+                ...(trim((string) ($this->option('registry-login-file') ?? '')) !== '' ? ['--registry-login-file' => trim((string) $this->option('registry-login-file'))] : []),
             ], $output);
 
             if ($exit !== 0) {
