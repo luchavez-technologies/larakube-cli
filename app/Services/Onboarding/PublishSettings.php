@@ -14,6 +14,8 @@ final readonly class PublishSettings
         public ?string $branch,
         /** @var array{slug: string, host: string, secret: string, cliVersion: string, cliSha256: string}|null the install the repo's own workflow deploys, or null when LaraKube Cloud deploys */
         public ?array $deploy = null,
+        /** @var array<string, mixed>|null how the app is described when the repo packages it for a deploy */
+        public ?array $listing = null,
     ) {}
 
     /** @param  array<mixed>  $data */
@@ -30,7 +32,9 @@ final readonly class PublishSettings
             throw new InvalidArgumentException('That branch name is not one GitHub allows.');
         }
 
-        return new self($image, $branch, self::deploy($data['deploy'] ?? null, $branch));
+        $deploy = self::deploy($data['deploy'] ?? null, $branch);
+
+        return new self($image, $branch, $deploy, $deploy !== null && is_array($data['listing'] ?? null) ? $data['listing'] : null);
     }
 
     /** @return array{slug: string, host: string, secret: string, cliVersion: string, cliSha256: string}|null */

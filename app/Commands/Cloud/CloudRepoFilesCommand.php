@@ -2,6 +2,7 @@
 
 namespace App\Commands\Cloud;
 
+use App\Commands\App\AppPackageCommand;
 use App\Data\ConfigData;
 use App\Enums\AppFramework;
 use App\Enums\LaravelFeature;
@@ -60,6 +61,7 @@ class CloudRepoFilesCommand extends Command
                 $config = RepoAnswers::blueprint($snapshot, $folder->path(), $questions, $this->answers());
                 $this->writeFiles($config, $snapshot);
             }
+            $this->writeListing($snapshot, $folder->path());
             FormatterIgnores::add($snapshot, $folder->path());
 
             $about = $this->about($config, $existing);
@@ -131,6 +133,22 @@ class CloudRepoFilesCommand extends Command
         return $config;
     }
 
+    /** A repo that deploys itself packages its own app, and needs the app's listing to do it. */
+    private function writeListing(RepoSnapshot $snapshot, string $path): void
+    {
+        $listing = $snapshot->publish?->listing;
+        if ($listing === null) {
+            return;
+        }
+
+        $file = $path.'/'.AppPackageCommand::LISTING_FILE;
+        if (! is_dir(dirname($file))) {
+            mkdir(dirname($file), 0700, true);
+        }
+        $listing['env'] = (object) ($listing['env'] ?? []);
+        file_put_contents($file, json_encode($listing, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n");
+    }
+
     private function refuseProblems(RepoQuestions $questions): void
     {
         if ($questions->problems() !== []) {
@@ -182,6 +200,7 @@ class CloudRepoFilesCommand extends Command
             '.dockerignore' => 'Keeps secrets and local files out of the image.',
             self::WORKFLOW => $this->workflowAbout($config),
             FormatterIgnores::FILE => 'Keeps your code formatter from checking the files above, which are generated.',
+            AppPackageCommand::LISTING_FILE => 'Describes the app to the deploy job: its name, and what its settings are for.',
         ];
 
         return $existing ? $files : [

@@ -190,6 +190,20 @@ test('a repo that deploys itself gets a deploy job after the image is published'
         ->and($key['run'])->toContain('umask 077');
 });
 
+test('a repo that deploys itself gets the listing its deploy job packages the app with', function (): void {
+    $listing = ['slug' => 'acme-guest-book', 'name' => 'Guest Book', 'description' => 'Signs guests in.', 'category' => 'tools', 'prefix' => 'guests', 'env' => []];
+    $publish = ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy(), 'listing' => $listing];
+    $result = runRepoCommand(laravelRepo(), [], publish: $publish);
+    $files = generatedFiles($result);
+    $again = generatedFiles(runRepoCommand([...laravelRepo(), ...$files], [], publish: $publish));
+
+    expect(json_decode($files['.larakube/release.json'], true))->toBe($listing)
+        ->and($files['.larakube/release.json'])->toContain('"env": {}')
+        ->and(collect($result['files'])->firstWhere('path', '.larakube/release.json')['about'])->toContain('deploy job')
+        ->and($again)->toBeEmpty()
+        ->and(generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'listing' => $listing])))->not->toHaveKey('.larakube/release.json');
+});
+
 test('the deploy job stays when the workflow is written again, and goes when the repo stops deploying itself', function (): void {
     $repo = laravelRepo();
     $on = generatedFiles(runRepoCommand($repo, [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy()]));
