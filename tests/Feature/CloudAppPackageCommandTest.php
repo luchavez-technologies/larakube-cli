@@ -104,6 +104,76 @@ it('packages a Laravel Rust app the community rules accept', function (): void {
     expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBeEmpty();
 });
 
+it('packages a Laravel PHP app', function (): void {
+    $result = runAppPackage(appPackageBlueprint([
+        'framework' => 'laravel',
+        'serverVariation' => 'fpm-nginx',
+        'cacheDriver' => 'database',
+        'queueDriver' => 'database',
+        'objectStorage' => null,
+        'environments' => [
+            'local' => [],
+            'publish' => ['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book'], 'resources' => ['default' => ['limits' => ['memory' => '352Mi']], 'queues' => ['limits' => ['memory' => '160Mi']]]],
+        ],
+    ]), framework: 'laravel');
+
+    expect($result['success'])->toBeTrue();
+
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    foreach ($result['files'] as $file) {
+        @mkdir(dirname($folder->path($file['path'])), recursive: true);
+        file_put_contents($folder->path($file['path']), $file['contents']);
+    }
+    $app = Yaml::parseFile($folder->path('app.yaml'));
+    $manifests = $result['files'][1]['contents'];
+
+    $byPart = [];
+    $kinds = [];
+    foreach (explode("\n---\n", $manifests) as $document) {
+        $doc = Yaml::parse(str_replace('${labels_yaml}', '', $document));
+        $kinds[] = $doc['kind'];
+        if ($doc['kind'] === 'Deployment') {
+            $byPart[$doc['spec']['template']['spec']['containers'][0]['name']] = $doc['spec']['template']['spec'];
+        }
+        if ($doc['kind'] === 'Service') {
+            $service = $doc;
+        }
+    }
+    $web = $byPart['web']['containers'][0];
+    $env = collect($web['env'])->keyBy('name');
+
+    expect($kinds)->toBe(['PersistentVolumeClaim', 'Deployment', 'Deployment', 'Deployment', 'Service'])
+        ->and($app['requires'])->toBe(['database' => ['engines' => ['postgres']]])
+        ->and($app['backup']['volumes'][0])->toBe(['component' => 'acme-guest-book', 'claim' => 'storage', 'size' => '2Gi', 'paths' => ['/var/www/html/storage/app']])
+        ->and($app['components'][0]['resources']['limits']['memory'])->toBe('352Mi')
+        ->and($app['components'][1]['resources']['limits']['memory'])->toBe('160Mi')
+        ->and($web['ports'][0]['containerPort'])->toBe(8080)
+        ->and($web['startupProbe']['httpGet'])->toBe(['path' => '/up', 'port' => 8080])
+        ->and($service['spec']['ports'][0]['targetPort'])->toBe(8080)
+        ->and($env['DB_CONNECTION']['value'])->toBe('pgsql')
+        ->and($env['DB_URL']['valueFrom']['secretKeyRef'])->toBe(['name' => '${requires.database.credentials_secret}', 'key' => 'DATABASE_URL'])
+        ->and($web['volumeMounts'])->toBe([['name' => 'storage', 'mountPath' => '/var/www/html/storage/app']])
+        ->and($byPart['web']['securityContext'])->toBe(['fsGroup' => 33])
+        ->and($byPart['web']['volumes'][0]['persistentVolumeClaim']['claimName'])->toBe('${volume:storage.name}')
+        ->and($byPart['web']['initContainers'][0]['args'])->toBe(['sh', '-c', 'php artisan migrate --force'])
+        ->and($byPart['worker']['containers'][0]['args'])->toBe(['sh', '-c', 'exec php artisan queue:work'])
+        ->and($byPart['worker']['containers'][0])->not->toHaveKey('command')
+        ->and($byPart['scheduler']['containers'][0]['args'])->toBe(['sh', '-c', 'exec php artisan schedule:work'])
+        ->and($byPart['scheduler']['volumes'][0]['name'])->toBe('storage');
+
+    $app['images']['app']['digest'] = 'sha256:'.str_repeat('a', 64);
+    file_put_contents($folder->path('app.yaml'), Yaml::dump($app, 6, 2));
+    expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBeEmpty();
+});
+
+it('runs Horizon as a Laravel PHP app\'s worker', function (): void {
+    $result = runAppPackage(appPackageBlueprint(['framework' => 'laravel', 'features' => ['horizon'], 'objectStorage' => null]), framework: 'laravel');
+
+    expect($result['success'])->toBeTrue()
+        ->and($result['files'][1]['contents'])->toContain('exec php artisan horizon')
+        ->and($result['files'][1]['contents'])->not->toContain('queue:work');
+});
+
 it('leaves out what the app does not use', function (): void {
     $result = runAppPackage(appPackageBlueprint(['features' => [], 'cacheDriver' => null, 'queueDriver' => null, 'objectStorage' => null]));
     $app = Yaml::parse($result['files'][0]['contents']);
@@ -119,7 +189,8 @@ it('refuses what store apps cannot run yet', function (array $blueprint, string 
     expect($result['success'])->toBeFalse()
         ->and($result['error'])->toContain($says);
 })->with([
-    'Laravel PHP' => [appPackageBlueprint(['framework' => 'laravel']), 'laravel', "can't be added to the store yet"],
+    'Statamic' => [appPackageBlueprint(['framework' => 'statamic']), 'statamic', "can't be added to the store yet"],
+    'Laravel PHP on SQLite' => [appPackageBlueprint(['framework' => 'laravel', 'database' => 'sqlite']), 'laravel', 'SQLite can\'t be used by Laravel store apps yet'],
     'search' => [appPackageBlueprint(['scoutDriver' => 'meilisearch']), 'laravel-rust', 'Search engines'],
     'MongoDB' => [appPackageBlueprint(['database' => 'mongodb']), 'laravel-rust', 'MongoDB'],
 ]);
