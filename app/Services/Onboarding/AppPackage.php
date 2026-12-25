@@ -7,7 +7,9 @@ use App\Enums\AppFramework;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
+use App\Enums\ServerVariation;
 use InvalidArgumentException;
+use LaraKube\AppSchema\Env\StoreEnv;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -19,7 +21,13 @@ use Symfony\Component\Yaml\Yaml;
 final readonly class AppPackage
 {
     /** Frameworks the store can run from a repo today. */
-    public const array FRAMEWORKS = [AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST];
+    public const array FRAMEWORKS = [AppFramework::LARAVEL, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST];
+
+    /** Where a Laravel PHP app writes its files inside the image; a volume there keeps them across restarts. */
+    private const string PHP_STORAGE = '/var/www/html/storage/app';
+
+    /** Laravel PHP's names for the database engines. */
+    private const array PHP_CONNECTIONS = ['postgres' => 'pgsql', 'mysql' => 'mysql', 'mariadb' => 'mariadb'];
 
     /** How long a stopping scheduler may finish the tasks it is running before it is killed. */
     private const int SCHEDULER_GRACE_SECONDS = 120;
@@ -83,7 +91,10 @@ final readonly class AppPackage
         $problems = [];
 
         if (! in_array($framework, self::FRAMEWORKS, true)) {
-            $problems[] = ($framework?->getLabel() ?? 'This kind of').' apps can\'t be added to the store yet. Laravel Go and Laravel Rust apps can.';
+            $problems[] = ($framework?->getLabel() ?? 'This kind of').' apps can\'t be added to the store yet. Laravel, Laravel Go and Laravel Rust apps can.';
+        }
+        if ($this->isPhp() && $this->config->getDatabase() === DatabaseDriver::SQLITE) {
+            $problems[] = 'SQLite can\'t be used by Laravel store apps yet. Postgres, MySQL and MariaDB can.';
         }
 
         $databases = $this->config->getDatabases();
@@ -174,6 +185,9 @@ final readonly class AppPackage
                 'vars' => [...self::SMTP_VARS, 'static' => ['MAIL_MAILER' => 'smtp']],
             ],
         ];
+        if ($this->isPhp()) {
+            $app['backup'] = ['volumes' => [['component' => $this->componentName('web'), 'claim' => 'storage', 'size' => '2Gi', 'paths' => [self::PHP_STORAGE]]]];
+        }
         $app['health'] = ['workloads' => array_map(fn (string $component): string => $this->deploymentName($component), $this->components())];
         $app['access'] = ['url' => 'https://${host}'];
         $app['manifests'] = [['file' => 'manifests/app.yaml']];
@@ -184,12 +198,29 @@ final readonly class AppPackage
     private function manifests(): string
     {
         $framework = $this->framework();
-        $port = $framework->containerPort();
+        $port = $this->port();
         $probe = $framework->healthProbePath();
-        $documents = [$this->deployment('web', null, $this->webProbes($probe, $port), $port, $framework->migrateCommand(false))];
+        $migrate = $framework->migrateCommand(false) ?? ($this->isPhp() ? $framework->consoleCommand('migrate --force') : null);
+        $documents = [$this->deployment('web', null, $this->webProbes($probe, $port), $port, $migrate)];
+        if ($this->isPhp()) {
+            array_unshift($documents, <<<'YAML'
+                apiVersion: v1
+                kind: PersistentVolumeClaim
+                metadata:
+                  name: ${volume:storage.name}
+                  namespace: ${namespace}
+                  labels:
+                    ${labels_yaml}
+                spec:
+                  accessModes: [ReadWriteOnce]
+                  resources:
+                    requests:
+                      storage: ${volume:storage.size}
+                YAML);
+        }
 
         if ($this->runsWorker()) {
-            $documents[] = $this->deployment('worker', $framework->consoleCommand('queue:work'));
+            $documents[] = $this->deployment('worker', $framework->consoleCommand($this->runsHorizon() ? 'horizon' : 'queue:work'));
         }
         if ($this->runsScheduler()) {
             $documents[] = $this->deployment('scheduler', $framework->consoleCommand('schedule:work'));
@@ -223,12 +254,14 @@ final readonly class AppPackage
         $replicas = $component === 'scheduler' ? 1 : $this->config->getReplicas(ConfigData::PUBLISH_ENVIRONMENT, $component);
         $resources = $this->indent(Yaml::dump($this->resources($component), 4, 2, self::YAML), 12);
         // exec hands the process over to the app, so a stop signal reaches it rather than the shell.
-        $commandLines = $command === null ? '' : "\n          command: [\"sh\", \"-c\", ".json_encode('exec '.$command, JSON_UNESCAPED_SLASHES).']';
+        // A Laravel PHP image sets PHP up in its entrypoint, so its command goes in as arguments to it.
+        $run = $this->isPhp() ? 'args' : 'command';
+        $commandLines = $command === null ? '' : "\n          {$run}: [\"sh\", \"-c\", ".json_encode('exec '.$command, JSON_UNESCAPED_SLASHES).']';
         $portLines = $port === null ? '' : "\n          ports:\n            - containerPort: {$port}\n              name: http";
         $environment = $this->environment($port);
         $init = '';
         if ($migrate !== null && $this->engine() !== null) {
-            $init = "\n      initContainers:\n        - name: migrate\n          image: \${image:app}\n          command: [\"sh\", \"-c\", ".json_encode($migrate, JSON_UNESCAPED_SLASHES).']'
+            $init = "\n      initContainers:\n        - name: migrate\n          image: \${image:app}\n          {$run}: [\"sh\", \"-c\", ".json_encode($migrate, JSON_UNESCAPED_SLASHES).']'
                 ."\n".$environment;
         }
 
@@ -236,6 +269,11 @@ final readonly class AppPackage
         // starts nothing new and lets the running tasks finish, for up to two minutes.
         $strategy = $component === 'scheduler' ? "\n  strategy:\n    type: Recreate" : '';
         $grace = $component === 'scheduler' ? "\n      terminationGracePeriodSeconds: ".self::SCHEDULER_GRACE_SECONDS : '';
+
+        // The app runs as www-data (33); the group lets it write to its volume on any kind of disk.
+        $pod = $this->isPhp() ? "\n      securityContext:\n        fsGroup: 33\n      enableServiceLinks: false" : '';
+        $mounts = $this->isPhp() ? "\n          volumeMounts:\n            - name: storage\n              mountPath: ".self::PHP_STORAGE : '';
+        $volumes = $this->isPhp() ? "\n      volumes:\n        - name: storage\n          persistentVolumeClaim:\n            claimName: \${volume:storage.name}" : '';
 
         return <<<YAML
             apiVersion: apps/v1
@@ -256,13 +294,13 @@ final readonly class AppPackage
                   labels:
                     app: {$name}
                     \${labels_yaml}
-                spec:{$grace}{$init}
+                spec:{$grace}{$pod}{$init}
                   containers:
                     - name: {$component}
                       image: \${image:app}{$commandLines}{$portLines}
             {$environment}
                       resources:
-            {$resources}{$probes}
+            {$resources}{$probes}{$mounts}{$volumes}
             YAML;
     }
 
@@ -302,6 +340,11 @@ final readonly class AppPackage
         if ($port !== null) {
             $env[] = ['name' => 'SERVER_PORT', 'value' => (string) $port];
         }
+        // Laravel PHP reads its database address from DB_URL and needs the driver named.
+        if ($this->isPhp() && ($engine = $this->engine()) !== null) {
+            $env[] = ['name' => 'DB_CONNECTION', 'value' => self::PHP_CONNECTIONS[$engine]];
+            $env[] = ['name' => 'DB_URL', 'valueFrom' => ['secretKeyRef' => ['name' => '${requires.database.credentials_secret}', 'key' => 'DATABASE_URL']]];
+        }
         if ($this->usesStorage()) {
             $env[] = ['name' => 'AWS_BUCKET', 'value' => '${requires.s3.bucket}'];
             $env[] = ['name' => 'AWS_DEFAULT_REGION', 'value' => '${requires.s3.region}'];
@@ -328,11 +371,31 @@ final readonly class AppPackage
         return array_values(array_unique([
             ...array_keys($this->defaults()),
             ...$redis,
-            ...array_column($this->inlineEnv($this->framework()->containerPort()), 'name'),
+            ...array_column($this->inlineEnv($this->port()), 'name'),
             ...array_values(self::SMTP_VARS),
             'MAIL_MAILER',
             'SERVER_HOST',
+            ...$this->phpKeys(),
         ]));
+    }
+
+    /**
+     * Keys a Laravel PHP app's install gets from the server under the store's names, which a value
+     * from .env.example must not replace.
+     *
+     * @return list<string>
+     */
+    private function phpKeys(): array
+    {
+        if (! $this->isPhp()) {
+            return [];
+        }
+
+        return [
+            'DB_CONNECTION',
+            ...($this->config->getDatabases() === [] ? [] : ['DATABASE_URL']),
+            ...($this->usesRedis() ? StoreEnv::REDIS : []),
+        ];
     }
 
     private function webProbes(string $path, int $port): string
@@ -355,6 +418,17 @@ final readonly class AppPackage
     private function framework(): AppFramework
     {
         return $this->config->framework ?? AppFramework::LARAVEL_RUST;
+    }
+
+    private function isPhp(): bool
+    {
+        return $this->framework() === AppFramework::LARAVEL;
+    }
+
+    /** A Laravel PHP image listens where its web server does; the others say so themselves. */
+    private function port(): int
+    {
+        return $this->isPhp() ? ($this->config->getServerVariation() ?? ServerVariation::FPM_NGINX)->containerPort() : $this->framework()->containerPort();
     }
 
     /** @return array<string, string> what every install gets for the keys the package sets itself */
@@ -395,7 +469,10 @@ final readonly class AppPackage
     /** @return array{requests: array<string, string>, limits: array<string, string>} */
     private function resources(string $component): array
     {
-        $resources = $this->config->getResources(ConfigData::PUBLISH_ENVIRONMENT, $component);
+        // A project's own files call the queue worker `queues`.
+        $configured = $this->config->getEnvironment(ConfigData::PUBLISH_ENVIRONMENT)?->resources ?? [];
+        $key = $component === 'worker' && ! isset($configured['worker']) ? 'queues' : $component;
+        $resources = $this->config->getResources(ConfigData::PUBLISH_ENVIRONMENT, $key);
 
         return ['requests' => (array) ($resources['requests'] ?? []), 'limits' => (array) ($resources['limits'] ?? [])];
     }
@@ -420,7 +497,12 @@ final readonly class AppPackage
 
     private function runsWorker(): bool
     {
-        return $this->config->hasFeature(LaravelFeature::QUEUES, ConfigData::PUBLISH_ENVIRONMENT);
+        return $this->config->hasFeature(LaravelFeature::QUEUES, ConfigData::PUBLISH_ENVIRONMENT) || $this->runsHorizon();
+    }
+
+    private function runsHorizon(): bool
+    {
+        return $this->isPhp() && $this->config->hasFeature(LaravelFeature::HORIZON, ConfigData::PUBLISH_ENVIRONMENT);
     }
 
     private function runsScheduler(): bool
