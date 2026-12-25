@@ -19,7 +19,7 @@ use Throwable;
 
 /**
  * Reads what one part of an installed app last printed, for LaraKube Cloud: the newest lines of its
- * container's output, or of the run before its last restart. The lines go to the Job's log,
+ * output, set-up steps such as database migrations included, or of the run before its last restart. The lines go to the Job's log,
  * credentials masked. Unlike running a command, this works on a part that keeps crashing, which is
  * when it is needed most.
  */
@@ -75,7 +75,7 @@ class CloudAppsLogsCommand extends Command
             }
             $result['part'] = $part;
 
-            $read = $cluster->raw(['logs', '-n', $namespace, "deploy/{$part}", "--tail={$lines}", '--timestamps', ...($previous ? ['--previous'] : [])], timeoutSeconds: 60);
+            $read = $cluster->raw(['logs', '-n', $namespace, "deploy/{$part}", "--tail={$lines}", '--timestamps', ...($previous ? ['--previous'] : ['--all-containers'])], timeoutSeconds: 60);
             if (! $read->ok) {
                 throw new RuntimeException($this->whyNot($read->error, $wanted, $previous));
             }

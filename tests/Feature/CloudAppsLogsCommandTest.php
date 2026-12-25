@@ -46,7 +46,7 @@ test('cloud:apps:logs reads the newest lines of the app\'s web part', function (
 
     expect($result)->toMatchArray(['exit' => 0, 'success' => true, 'host' => 'blog.example.com', 'part' => 'james-blog-blog-example-com', 'lines' => 2, 'error' => null])
         ->and($reads)->toHaveCount(1)
-        ->and($reads[0])->toContain('logs -n larakube-guest-abc deploy/james-blog-blog-example-com --tail=300 --timestamps')
+        ->and($reads[0])->toContain('logs -n larakube-guest-abc deploy/james-blog-blog-example-com --tail=300 --timestamps --all-containers')
         ->and($reads[0])->not->toContain('--previous')
         ->and($output)->toContain('GET /up 200');
 });
@@ -56,7 +56,8 @@ test('cloud:apps:logs reads the run before the last restart, within the line lim
 
     expect($result['success'])->toBeTrue()
         ->and($reads[0])->toContain('--tail=2000')
-        ->and($reads[0])->toContain('--previous');
+        ->and($reads[0])->toContain('--previous')
+        ->and($reads[0])->not->toContain('--all-containers');
 });
 
 test('cloud:apps:logs says so when a part never restarted or has nothing running', function (array $options, string $error, string $says): void {
