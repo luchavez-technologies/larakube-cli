@@ -182,6 +182,10 @@ jobs:
   build:
     name: 🔨 Build & Push
     runs-on: ubuntu-latest
+@if($auditJob)
+    # No image is built or pushed for a commit the security audit refused. The tests still run beside it.
+    needs: [ audit ]
+@endif
     # A warm build takes minutes. Anything near this cap means the layer cache
     # stopped matching, and failing says so instead of burning the runner.
     timeout-minutes: 45

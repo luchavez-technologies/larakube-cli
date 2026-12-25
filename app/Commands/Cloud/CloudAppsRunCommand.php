@@ -10,6 +10,7 @@ use App\Traits\EmitsJsonOutput;
 use App\Traits\FindsAppDeployments;
 use App\Traits\InstallsForLaraKubeCloud;
 use App\Traits\LaraKubeOutput;
+use App\Traits\PicksAppPart;
 use App\Traits\RunsKubectlSteps;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use InvalidArgumentException;
@@ -24,10 +25,7 @@ use Throwable;
  */
 class CloudAppsRunCommand extends Command
 {
-    use EmitsJsonOutput, FindsAppDeployments, InstallsForLaraKubeCloud, LaraKubeOutput, RunsKubectlSteps;
-
-    /** The parts a command can run in. The web app is the app's first Deployment; the others carry their role in their name. */
-    public const PARTS = ['web', 'worker', 'scheduler'];
+    use EmitsJsonOutput, FindsAppDeployments, InstallsForLaraKubeCloud, LaraKubeOutput, PicksAppPart, RunsKubectlSteps;
 
     private const MAX_LENGTH = 2000;
 
@@ -98,23 +96,6 @@ class CloudAppsRunCommand extends Command
         return $result['success'] ? 0 : 1;
     }
 
-    /**
-     * The Deployment of one part of an app, or null when the app has no such part.
-     *
-     * @param  list<string>  $deployments  in the order the app created them, the web app first
-     */
-    public static function deploymentFor(array $deployments, string $part): ?string
-    {
-        if ($part === 'web') {
-            return $deployments[0] ?? null;
-        }
-
-        return array_find(
-            array_slice($deployments, 1),
-            fn (string $deployment): bool => preg_match('/-'.preg_quote($part, '/').'(-|$)/', $deployment) === 1,
-        );
-    }
-
     /** The one-line command from the file LaraKube Cloud handed over. */
     private function commandToRun(): string
     {
@@ -130,24 +111,5 @@ class CloudAppsRunCommand extends Command
         }
 
         return $command;
-    }
-
-    /**
-     * The Deployment the command runs in. It never falls back to another part: a command meant
-     * for one part must not run somewhere else unasked.
-     *
-     * @param  list<string>  $deployments
-     */
-    private function runningPart(Kubectl $cluster, string $namespace, array $deployments, string $part): string
-    {
-        $deployment = self::deploymentFor($deployments, $part);
-        if ($deployment === null) {
-            throw new RuntimeException("This app has no {$part} part.");
-        }
-        if (($this->liveReplicas($cluster, $namespace, $deployment) ?? 0) < 1) {
-            throw new RuntimeException("The app's {$part} part is paused or not running. Resume the app, then run the command again.");
-        }
-
-        return $deployment;
     }
 }

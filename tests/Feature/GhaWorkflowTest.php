@@ -386,13 +386,13 @@ test('the CI test step makes a throwaway APP_KEY, so no key is committed and a p
         ->toContain('$([ -d vendor/brianium/paratest ] && echo --parallel)');
 });
 
-test('the tests run in their own job beside the build, and the build no longer waits on them', function (): void {
+test('the tests run in their own job beside the build, and the build waits only for the security audit', function (): void {
     $jobs = Symfony\Component\Yaml\Yaml::parse(view('k8s.cloud-pilot-deploy', ghaViewData(['audit' => ['withTests' => true]]))->render())['jobs'];
 
     $buildSteps = collect($jobs['build']['steps'])->pluck('name');
 
     expect($jobs['test'])->not->toHaveKey('needs')
-        ->and($jobs['build'])->not->toHaveKey('needs')
+        ->and($jobs['build']['needs'])->toBe(['audit'])
         ->and($jobs['audit'])->not->toHaveKey('needs')
         ->and($jobs['deploy']['needs'])->toBe(['audit', 'test', 'build'])
         ->and($buildSteps)->not->toContain('🧪 Application tests')
@@ -471,4 +471,11 @@ test('the smoke test runs only once the environment has a public address', funct
         ->toContain('home=$(http_code "$PUBLIC_URL/")')
         // An unreachable site is inconclusive, never a failed deploy.
         ->toContain('so the smoke test is inconclusive');
+});
+
+test('with the audit skipped, the build waits for nothing', function (): void {
+    $jobs = Symfony\Component\Yaml\Yaml::parse(view('k8s.cloud-pilot-deploy', ghaViewData(['audit' => ['skip' => true, 'gitleaks' => false, 'semgrep' => false, 'dependencyAudit' => false, 'trivy' => false]]))->render())['jobs'];
+
+    expect($jobs)->not->toHaveKey('audit')
+        ->and($jobs['build'])->not->toHaveKey('needs');
 });
