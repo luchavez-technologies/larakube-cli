@@ -5,6 +5,7 @@ namespace App\Commands\Cloud;
 use App\Apps\AppLifecycleManager;
 use App\Apps\AppReleaseStore;
 use App\Apps\AppSpecStore;
+use App\Data\GuestQuota;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
@@ -15,6 +16,7 @@ use App\Traits\LaraKubeOutput;
 use Illuminate\Support\Facades\Artisan;
 use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -84,6 +86,9 @@ class CloudAppsInstallCommand extends Command
             }
 
             $context = $this->useKubeconfig((string) $this->option('kubeconfig'));
+            if ($guestToken !== null) {
+                $this->ensureGuestSpace($context, $guestToken);
+            }
             $arguments = $this->dataInstallArguments($app, $context, $guestToken);
             $result['host'] = $arguments['--domain'] ?? null;
             // Which release installed, so Cloud's activity can show where an install came from.
@@ -130,6 +135,24 @@ class CloudAppsInstallCommand extends Command
             || is_dir(home_path(".larakube/apps/{$app}"));
     }
 
+    /**
+     * The renter's own namespace with its limits, made or brought up to date before the app goes in.
+     * app:install only places the app there; it takes no limits.
+     */
+    private function ensureGuestSpace(string $context, string $guestToken): void
+    {
+        $quota = GuestQuota::fromOptions(
+            memory: $this->option('guest-memory') ?: null,
+            cpu: $this->option('guest-cpu') ?: null,
+            storage: $this->option('guest-storage') ?: null,
+            pods: $this->option('guest-pods') ?: null,
+        );
+
+        if (! app(GuestSpace::class)->ensure(Kubectl::forContext($context), $guestToken, $quota)) {
+            throw new RuntimeException('The server refused the space\'s namespace or its limits.');
+        }
+    }
+
     /** @return array<string, mixed> */
     private function dataInstallArguments(string $app, string $context, ?string $guestToken): array
     {
@@ -158,12 +181,6 @@ class CloudAppsInstallCommand extends Command
 
         if ($guestToken !== null) {
             $arguments['--guest'] = $guestToken;
-            foreach (['guest-memory', 'guest-cpu', 'guest-storage', 'guest-pods'] as $quotaOption) {
-                $val = trim((string) ($this->option($quotaOption) ?: ''));
-                if ($val !== '') {
-                    $arguments["--{$quotaOption}"] = $val;
-                }
-            }
         }
         if ((bool) $this->option('vpn-only')) {
             $arguments['--vpn-only'] = true;

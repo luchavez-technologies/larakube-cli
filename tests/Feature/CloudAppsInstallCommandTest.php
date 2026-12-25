@@ -127,6 +127,36 @@ test('dataInstallArguments forwards release, inputs-file, cluster topology, doma
     ]);
 })->with(['plex', 'openbao', 'zitadel', 'photon']);
 
+test('a guest install hands app:install only options it has, and sets the space\'s limits itself', function (): void {
+    Process::fake(['*' => Process::result(output: "configured\n")]);
+    $command = app(CloudAppsInstallCommand::class);
+    $command->setLaravel(app());
+    $setInput = (function (ArrayInput $in): void {
+        $this->input = $in;
+    })->bindTo($command, CloudAppsInstallCommand::class);
+    $setInput(new ArrayInput([
+        'app' => 'photon',
+        '--release' => '1.0.0',
+        '--guest' => 'team1234ab',
+        '--guest-memory' => '768Mi',
+        '--guest-cpu' => '500m',
+        '--guest-storage' => '3Gi',
+        '--guest-pods' => '12',
+        '--registry-login-file' => '/secrets/registry.json',
+    ], $command->getDefinition()));
+
+    $args = (fn (): array => $this->dataInstallArguments('photon', 'larakube-cloud-installer', 'team1234ab'))->call($command);
+    $accepted = Artisan::all()['app:install']->getDefinition();
+    $options = array_filter(array_keys($args), fn (string $key): bool => str_starts_with($key, '--'));
+
+    expect($args['--guest'])->toBe('team1234ab')
+        ->and(array_filter($options, fn (string $option): bool => $option !== '--no-interaction' && ! $accepted->hasOption(substr($option, 2))))->toBeEmpty();
+
+    (fn () => $this->ensureGuestSpace('larakube-cloud-installer', 'team1234ab'))->call($command);
+
+    Process::assertRan(fn ($process): bool => str_contains((string) ($process->input ?? ''), 'larakube-guest-team1234ab') && str_contains((string) $process->input, '768Mi'));
+});
+
 test('dataInstallArguments omits --proxied when opted out', function (): void {
     $command = app(CloudAppsInstallCommand::class);
     $command->setLaravel(app());
