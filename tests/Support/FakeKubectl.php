@@ -175,6 +175,12 @@ final class FakeKubectl
             'exec' => $this->exec($args, (string) $namespace, $process->input !== null ? (string) $process->input : null),
             'patch' => $this->patch($args, (string) $namespace, (string) $process->input),
             'rollout' => $this->rollout($args, (string) $namespace),
+            // What a command asks of a kubeconfig file it was handed: its context, then the merged file.
+            'config' => Process::result(output: match (true) {
+                in_array('--flatten', $args, true) => "apiVersion: v1\nkind: Config\n",
+                in_array('--kubeconfig', $args, true) => 'larakube-cloud-installer',
+                default => '',
+            }),
             default => Process::result(output: ''),
         };
     }
