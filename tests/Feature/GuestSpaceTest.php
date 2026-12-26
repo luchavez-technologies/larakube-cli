@@ -629,3 +629,41 @@ test('setting a space up before an install applies the plan alone, and the room 
         ->and($applied)->toHaveCount(3)
         ->and($applied[2])->toContain('requests.memory: "1120Mi"');
 });
+
+test('a version that would take a rented space past its plan is refused, counting the space\'s other apps', function (array $parts, ?string $refusal): void {
+    $cluster = guestSpaceCluster(
+        [
+            guestSpacePart('blog', 'blog', '128Mi', '50m'),
+            guestSpacePart('blog-worker', 'blog', '128Mi', '50m'),
+            guestSpacePart('notes', 'notes', '256Mi', '100m'),
+        ],
+        // The ceilings include room for replacing an app; only the plan counts.
+        ['metadata' => ['annotations' => ['larakube.app/plan-memory' => '768Mi', 'larakube.app/plan-cpu' => '500m']], 'spec' => ['hard' => ['requests.memory' => '1024Mi', 'requests.cpu' => '600m']]],
+        $applied,
+    );
+    $documents = [
+        ['kind' => 'Service', 'metadata' => ['name' => 'blog']],
+        ...array_map(fn (array $part): array => ['kind' => 'Deployment', ...guestSpacePart(...$part)], $parts),
+    ];
+
+    $why = app(GuestSpace::class)->whyTooBig($cluster, 'larakube-guest-team1234ab', $documents, 'blog', 'x');
+
+    $refusal === null
+        ? expect($why)->toBeNull()
+        : expect($why)->toContain($refusal)->toContain('Nothing was changed');
+    expect($applied)->toBe([]);
+})->with([
+    'the same size as before fits' => [[['blog', 'blog', '128Mi', '50m'], ['blog-worker', 'blog', '128Mi', '50m']], null],
+    'growing into what is left of the plan fits' => [[['blog', 'blog', '384Mi', '50m'], ['blog-worker', 'blog', '128Mi', '50m']], null],
+    'growing past the plan is refused, though the ceiling would allow it' => [[['blog', 'blog', '400Mi', '50m'], ['blog-worker', 'blog', '128Mi', '50m']], 'needs 528 MB of memory, and the space has 512 MB for it out of 768 MB'],
+    'two copies of a part count twice' => [[['blog', 'blog', '300Mi', '50m', ['replicas' => 2]]], 'needs 600 MB of memory'],
+    'a paused part counts as nothing' => [[['blog', 'blog', '384Mi', '50m'], ['blog-worker', 'blog', '2Gi', '50m', ['replicas' => 0]]], null],
+    'too much processor is refused' => [[['blog', 'blog', '128Mi', '450m']], 'needs 0.45 of a core of processor, and the space has 0.4 of a core for it out of 0.5 of a core'],
+]);
+
+test('a release is not measured outside a rented space, or in one with no limits yet', function (): void {
+    $documents = [['kind' => 'Deployment', ...guestSpacePart('blog', 'blog', '64Gi', '32')]];
+
+    expect(app(GuestSpace::class)->whyTooBig(guestSpaceCluster([], null, $applied), 'larakube-guest-team1234ab', $documents, 'blog', 'x'))->toBeNull()
+        ->and(app(GuestSpace::class)->whyTooBig(guestSpaceCluster([], ['spec' => ['hard' => ['requests.memory' => '1Gi', 'requests.cpu' => '1']]], $applied), 'larakube-shared', $documents, 'blog', 'x'))->toBeNull();
+});
