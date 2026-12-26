@@ -54,7 +54,7 @@ class GuestShowCommand extends Command
         }
 
         $rows = [];
-        foreach (['requests.memory', 'limits.memory', 'requests.cpu', 'limits.cpu', 'requests.storage', 'persistentvolumeclaims', 'pods'] as $resource) {
+        foreach (['requests.memory', 'limits.memory', 'requests.cpu', 'requests.storage', 'persistentvolumeclaims', 'pods'] as $resource) {
             $rows[] = [
                 $resource,
                 $usage['used'][$resource] ?? '0',

@@ -267,7 +267,9 @@ final readonly class AppPackage
 
         // Two schedulers at once run a task twice, so the old one stops first. On a stop signal it
         // starts nothing new and lets the running tasks finish, for up to two minutes.
-        $strategy = $component === 'scheduler' ? "\n  strategy:\n    type: Recreate" : '';
+        // A queue worker serves no visitors, so it also stops first: jobs wait a few seconds, and the
+        // app never needs room for two workers. Only the web part starts its new copy beside the old.
+        $strategy = in_array($component, ['scheduler', 'worker'], true) ? "\n  strategy:\n    type: Recreate" : '';
         $grace = $component === 'scheduler' ? "\n      terminationGracePeriodSeconds: ".self::SCHEDULER_GRACE_SECONDS : '';
 
         // The app runs as www-data (33); the group lets it write to its volume on any kind of disk.

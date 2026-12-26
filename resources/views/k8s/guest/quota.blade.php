@@ -8,12 +8,18 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: larakube
     larakube.app/guest: "{{ $token }}"
+  {{-- The plan itself. The ceilings below add room to replace an app, which is not for installing more. --}}
+  annotations:
+    {{ \App\Services\GuestSpace::PLAN_MEMORY }}: "{{ $quota->memory }}"
+    {{ \App\Services\GuestSpace::PLAN_CPU }}: "{{ $quota->cpu }}"
 spec:
   hard:
-    requests.memory: "{{ $quota->memory }}"
-    limits.memory: "{{ $quota->memoryLimit() }}"
-    requests.cpu: "{{ $quota->cpu }}"
-    limits.cpu: "{{ $quota->cpuLimit() }}"
+    requests.memory: "{{ $quota->memoryCeiling() }}"
+    limits.memory: "{{ $quota->memoryLimitCeiling() }}"
+    {{-- Processor time is counted by what parts reserve only. A part's maximum just caps its speed,
+         and a busy server shares processor time by reservation, so adding maximums up would refuse
+         apps that fit. --}}
+    requests.cpu: "{{ $quota->cpuCeiling() }}"
     pods: "{{ $quota->pods }}"
   scopeSelector:
     matchExpressions:

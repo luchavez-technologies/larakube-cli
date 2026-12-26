@@ -45,7 +45,12 @@ trait FindsAppDeployments
         $result['host'] = $host;
         $result['namespace'] = $namespace;
 
-        $restarting = [];
+        // A rented space gets room for the new copy that starts beside the old one, sized to what runs in it now.
+        if (! app(GuestSpace::class)->refreshAllowance($cluster, $namespace)) {
+            $this->laraKubeInfo('The space\'s room for restarting could not be brought up to date; restarting anyway.');
+        }
+
+        // One part at a time, each ready before the next begins, so only one extra copy runs at any moment.
         foreach ($deployments as $deployment) {
             $replicas = $this->liveReplicas($cluster, $namespace, $deployment);
             if ($replicas === null) {
@@ -62,12 +67,12 @@ trait FindsAppDeployments
                 continue;
             }
 
-            $this->kubectlStep("Restarting {$deployment}...", fn () => $cluster->rolloutRestart($namespace, $deployment))
-                ? $restarting[] = $deployment
-                : $result['failed'][] = $deployment;
-        }
+            if (! $this->kubectlStep("Restarting {$deployment}...", fn () => $cluster->rolloutRestart($namespace, $deployment))) {
+                $result['failed'][] = $deployment;
 
-        foreach ($restarting as $deployment) {
+                continue;
+            }
+
             $this->kubectlStep("Waiting for {$deployment}'s new pods to be ready...", fn () => $cluster->rolloutStatus($namespace, $deployment, 300))
                 ? $result['restarted'][] = $deployment
                 : $result['failed'][] = $deployment;

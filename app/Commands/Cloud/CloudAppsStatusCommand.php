@@ -106,7 +106,13 @@ class CloudAppsStatusCommand extends Command
         $pods = $selector !== '' ? (array) (($cluster->raw(['get', 'pods', '-n', $namespace, '-l', $selector, '-o', 'json'])->json() ?? [])['items'] ?? []) : [];
         $used = $selector !== '' ? $this->memoryInUse($cluster, $namespace, $selector) : [];
 
+        // A copy the space refused never becomes a pod, so the part itself has to say so.
+        $refused = collect((array) ($spec['status']['conditions'] ?? []))->first(fn (mixed $condition): bool => is_array($condition) && ($condition['type'] ?? '') === 'ReplicaFailure' && ($condition['status'] ?? '') === 'True');
+
         $copies = [];
+        if (is_array($refused)) {
+            $copies[] = ['state' => 'no_room', 'reason' => (string) ($refused['reason'] ?? 'FailedCreate'), 'step' => null, 'restarts' => 0, 'started_at' => null, 'last_end' => null, 'memory_used_mb' => null];
+        }
         foreach ($pods as $pod) {
             if (is_array($pod) && ($pod['metadata']['deletionTimestamp'] ?? null) === null) {
                 $copies[] = [...$this->copyStatus($pod, $container), 'memory_used_mb' => $used[(string) ($pod['metadata']['name'] ?? '')] ?? null];

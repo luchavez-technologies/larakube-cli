@@ -96,7 +96,8 @@ it('packages a Laravel Rust app the community rules accept', function (): void {
 
     expect($scheduler['spec']['strategy'] ?? null)->toBe(['type' => 'Recreate'])
         ->and($scheduler['spec']['template']['spec']['terminationGracePeriodSeconds'] ?? null)->toBe(120)
-        ->and($worker['spec']['strategy'] ?? null)->toBeNull()
+        ->and($worker['spec']['strategy'] ?? null)->toBe(['type' => 'Recreate'])
+        ->and($byPart['web']['spec']['strategy'] ?? null)->toBeNull()
         ->and($worker['spec']['template']['spec']['terminationGracePeriodSeconds'] ?? null)->toBeNull();
 
     $app['images']['app']['digest'] = 'sha256:'.str_repeat('a', 64);
