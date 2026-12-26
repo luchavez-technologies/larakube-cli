@@ -396,5 +396,26 @@ test('a Docusaurus repo is asked nothing and gets a static image, its web server
 
     expect($generated)->toHaveKeys(['.larakube.json', 'Dockerfile.static', 'Caddyfile', '.dockerignore', '.github/workflows/larakube-publish.yml'])
         ->and($generated['Caddyfile'])->toContain(':8080')
-        ->and($generated['.github/workflows/larakube-publish.yml'])->toContain('file: Dockerfile.static')->not->toContain('target:');
+        ->and($generated['.github/workflows/larakube-publish.yml'])->toContain('file: Dockerfile.static')->not->toContain('target:')->not->toContain('secret-files');
 });
+
+test('an Astro or Vite repo is asked nothing, and its public values reach the build from the repo and its GitHub variables', function (string $framework, array $packages, string $prefix): void {
+    $files = ['package.json' => ['scripts' => ['build' => 'build'], 'dependencies' => $packages]];
+
+    expect(runRepoCommand($files, framework: $framework))->problems->toBeEmpty()->questions->toBeEmpty();
+
+    $generated = generatedFiles(runRepoCommand($files, [], $framework));
+    $workflow = $generated['.github/workflows/larakube-publish.yml'];
+
+    expect($generated)->toHaveKeys(['.larakube.json', 'Dockerfile.static', 'Caddyfile', '.dockerignore'])
+        ->and($generated['Dockerfile.static'])->toContain('target=/app/.env.production')
+        ->and($workflow)->toContain('file: Dockerfile.static')->not->toContain('target:')
+        ->toContain('cp .env.production .env.build')
+        ->toContain('test("^('.$prefix.')")')
+        ->toContain('"\\(.key)=\\(.value | @json)"')
+        ->toContain("BUILD_ENV_HASH=\${{ hashFiles('.env.build') }}")
+        ->toContain('secret-files: dotenv=./.env.build');
+})->with([
+    'Astro' => ['astro', ['astro' => '^6.0'], 'PUBLIC_'],
+    'Vite' => ['vite', ['vite' => '^8.0'], 'VITE_'],
+]);

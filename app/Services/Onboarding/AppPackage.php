@@ -21,7 +21,7 @@ use Symfony\Component\Yaml\Yaml;
 final readonly class AppPackage
 {
     /** Frameworks the store can run from a repo today. */
-    public const array FRAMEWORKS = [AppFramework::LARAVEL, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST, AppFramework::NESTJS, AppFramework::DOCUSAURUS];
+    public const array FRAMEWORKS = [AppFramework::LARAVEL, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST, AppFramework::NESTJS, AppFramework::DOCUSAURUS, AppFramework::ASTRO, AppFramework::VITE];
 
     /** Where a Laravel PHP app writes its files inside the image; a volume there keeps them across restarts. */
     private const string PHP_STORAGE = '/var/www/html/storage/app';

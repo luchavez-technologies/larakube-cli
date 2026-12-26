@@ -47,7 +47,7 @@ final class RepoQuestions
 
     private const array COVERED = [
         AppFramework::LARAVEL, AppFramework::STATAMIC, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST,
-        AppFramework::NESTJS, AppFramework::DOCUSAURUS,
+        AppFramework::NESTJS, AppFramework::DOCUSAURUS, AppFramework::ASTRO, AppFramework::VITE,
     ];
 
     /** @var array<string, string> */

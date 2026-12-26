@@ -107,6 +107,18 @@ jobs:
           touch .env.example
           grep -v '^APP_KEY=' .env.example > .env || true
           echo "APP_KEY=base64:$(openssl rand -base64 32)" >> .env
+@elseif($config->framework->bakesEnvIntoBuild())
+
+      # The site's public values are built into its pages. They come from the repo's .env.production,
+      # then from this repo's GitHub variables named {{ implode('* or ', $config->framework->publicEnvPrefixes()) }}*, which win.
+      # Only the build reads this file. It never ends up in the image.
+      - name: Prepare the build settings
+        env:
+          REPO_VARIABLES: $@{{ toJSON(vars) }}
+        run: |
+          touch .env.production
+          cp .env.production .env.build
+          echo "$REPO_VARIABLES" | jq -r 'to_entries[] | select(.key | test("^({{ implode('|', $config->framework->publicEnvPrefixes()) }})")) | "\(.key)=\(.value | @@json)"' >> .env.build
 @endif
 
       - uses: docker/setup-buildx-action@v4
@@ -141,6 +153,9 @@ jobs:
 @if($config->framework->isPhp())
           build-args: BUILD_ENV_HASH=$@{{ github.sha }}
           secret-files: dotenv=./.env
+@elseif($config->framework->bakesEnvIntoBuild())
+          build-args: BUILD_ENV_HASH=$@{{ hashFiles('.env.build') }}
+          secret-files: dotenv=./.env.build
 @endif
 
       # Proves which commit and workflow built the image. GitHub keeps this record for public repos only

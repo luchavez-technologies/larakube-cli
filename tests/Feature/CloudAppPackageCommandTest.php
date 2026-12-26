@@ -405,6 +405,17 @@ it('migrates a NestJS app with Prisma when the repo has a Prisma schema', functi
     expect($pods[0]['initContainers'][0]['command'][2])->toContain('prisma')->toContain('migrate deploy');
 });
 
+it('packages an Astro or Vite site as a web server that reads nothing when it runs', function (string $framework): void {
+    $result = runAppPackage(appPackageBlueprint(['framework' => $framework, 'environments' => ['local' => [], 'publish' => ['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book']]]]), framework: $framework, envExample: "PUBLIC_API_URL=https://api.example.com\nVITE_API_URL=https://api.example.com\n");
+    [$app, , $pods] = packagedParts($result);
+    $web = $pods[0]['containers'][0];
+
+    expect($app)->not->toHaveKeys(['requires', 'secrets', 'wiring', 'backup'])
+        ->and($web['env'] ?? [])->toBe([])
+        ->and($web['ports'][0]['containerPort'])->toBe(8080)
+        ->and($pods)->toHaveCount(1);
+})->with(['astro', 'vite']);
+
 it('packages a Docusaurus site as a web server with no settings, database or secrets', function (): void {
     $result = runAppPackage(appPackageBlueprint(['framework' => 'docusaurus', 'environments' => ['local' => [], 'publish' => ['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book']]]]), framework: 'docusaurus', envExample: "ALGOLIA_API_KEY=\nSITE_TITLE=Docs\n");
     [$app, , $pods] = packagedParts($result);
