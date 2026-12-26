@@ -1,0 +1,34 @@
+# Made-up keys in tests: fixtures for masking, refusing or never echoing a secret.
+22cc6671179633af7fea8bc11bc787c7e97757cc:tests/Feature/CloudAppsTerminalTest.php:generic-api-key:100
+3a234e309abbe1a8e1dca5ade82ef8d2b9de6457:tests/Unit/EnvKeyClassifierTest.php:private-key:106
+4cae1a0d1d7fe2dc98313209d93e64ff62870bfa:tests/Feature/Tool/DataAppToolCommandsContractTest.php:generic-api-key:125
+5f8265c59a6ca17adaf34774fc9a105a6fc9737d:tests/Unit/MaskedLogOutputTest.php:generic-api-key:26
+6586b09d40476a55c21ab7415a8547936e9cd88b:tests/.pest/snapshots/Feature/ServicesManifestTest/Services__Garage.snap:generic-api-key:104
+84cf5aa9440ea593e2ea9fe2f244ea0de071e2fe:tests/Feature/StorageCommandsTest.php:generic-api-key:12
+9dddef2cdfc94c108b41311dc9e36a8026ffc554:tests/Unit/VaultManifestYamlTest.php:generic-api-key:8
+a70e001fadaeb6ebcf764f20e3d9eea023ab0bf2:tests/Feature/CloudAppPackageCommandTest.php:stripe-access-token:131
+a70e001fadaeb6ebcf764f20e3d9eea023ab0bf2:tests/Feature/CloudAppPackageCommandTest.php:stripe-access-token:161
+bf752defac8d27258296eeee821437cc15dd6bb0:tests/Feature/PlexRotateCommandTest.php:generic-api-key:264
+bf752defac8d27258296eeee821437cc15dd6bb0:tests/Feature/PlexRotateCommandTest.php:generic-api-key:322
+bf752defac8d27258296eeee821437cc15dd6bb0:tests/Unit/VaultManifestYamlTest.php:generic-api-key:40
+c22e79f3a094af8d4eac0cc0fb0faf9e1ea54711:tests/Feature/DotenvCommandTest.php:private-key:236
+
+# Text in plans that names a key format, not a key.
+202877b98e6be8716ce6ddbf24cffefd1b6dc85b:plans/active/existing-server-desktop-and-ubuntu-26-readiness.md:private-key:86
+e79f7e22e634a23d68e097dabb3ca3df1579c831:plans/active/openbao-canonical-naming-live-migration.md:generic-api-key:308
+
+# Values written into templates the LaraKube CLI ships: the local development certificate's key and
+# the storage cluster's fixed join secret. Both are public by design of those templates.
+3bc2db332dd48ab012599c7fa8522d0466df33e8:resources/views/k8s/plex/commons.blade.php:generic-api-key:677
+c45cfd1146cf76667020cce77f3845f3a2b549df:resources/stubs/traefik/dev/certificates/local-dev-key.pem:private-key:1
+f2e978ee39740c2d92c682065622258836870962:resources/views/k8s/garage/deployment.blade.php:generic-api-key:54
+
+# Real values that reached this public repo's history: a GitHub token in .env and the values in a
+# rendered chat manifest. History is not rewritten, so the scan is told to pass over them here.
+# Treat every one as compromised: it is only safe once revoked or changed at its source.
+963fadf89bbd3e28edd441b58c14a89bc3dc5b46:.env:github-pat:1
+f4a766905b42f19c0bde4f7d4b2de20435fe0543:storage/chat-test.yaml:generic-api-key:101
+f4a766905b42f19c0bde4f7d4b2de20435fe0543:storage/chat-test.yaml:generic-api-key:40
+f4a766905b42f19c0bde4f7d4b2de20435fe0543:storage/chat-test.yaml:generic-api-key:47
+f4a766905b42f19c0bde4f7d4b2de20435fe0543:storage/chat-test.yaml:generic-api-key:48
+f4a766905b42f19c0bde4f7d4b2de20435fe0543:storage/chat-test.yaml:generic-api-key:80

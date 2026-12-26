@@ -45,7 +45,7 @@ final readonly class RepoSnapshot
 
         $framework = AppFramework::tryFrom(is_string($data['framework'] ?? null) ? $data['framework'] : '');
         if ($framework === null || ! RepoQuestions::covers($framework)) {
-            throw new InvalidArgumentException('Only Laravel, Statamic, Laravel Go and Laravel Rust repos can be set up this way.');
+            throw new InvalidArgumentException('Only these kinds of repo can be set up this way: '.RepoQuestions::coveredLabels().'.');
         }
 
         $files = [];

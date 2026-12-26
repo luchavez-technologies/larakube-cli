@@ -19,6 +19,7 @@ use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 use App\Services\Scaffolding\BuilderImage;
 use App\Services\Scaffolding\HostLaravelCli;
+use App\Services\Scaffolding\StackDownloads;
 use App\Traits\CheckPrerequisites;
 use App\Traits\GathersInfrastructureConfig;
 use App\Traits\GeneratesProjectInfrastructure;
@@ -37,6 +38,8 @@ use Illuminate\Support\Str;
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\info;
 use function Laravel\Prompts\select;
+use function Laravel\Prompts\spin;
+use function Laravel\Prompts\table;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
@@ -179,6 +182,10 @@ class NewCommand extends Command
 
         if ($language === 'php') {
             $config = $this->gatherConfig($config);
+        }
+
+        if ($this->input->isInteractive()) {
+            $this->showStackDownloads($config);
         }
 
         // Preserve framework chosen by language selection.
@@ -577,5 +584,27 @@ class NewCommand extends Command
             ],
             default: 'php',
         );
+    }
+
+    /** What the chosen services download the first time they run, with sizes read from the registry. */
+    private function showStackDownloads(ConfigData $config): void
+    {
+        $rows = spin(fn (): array => app(StackDownloads::class)->for($config), 'Checking how much your services download...');
+
+        if ($rows === []) {
+            return;
+        }
+
+        $known = array_filter(array_column($rows, 'bytes'), is_int(...));
+
+        table(
+            headers: ['Service', 'Image', 'Download'],
+            rows: [
+                ...array_map(static fn (array $row): array => [$row['service'], $row['image'], $row['bytes'] === null ? '-' : StackDownloads::megabytes($row['bytes'])], $rows),
+                ...($known === [] ? [] : [['Total', '', StackDownloads::megabytes((int) array_sum($known))]]),
+            ],
+        );
+        $this->line('  <fg=gray>Downloaded once, the first time each service runs on this machine. A service this machine already shares between projects is not downloaded again.</>');
+        $this->newLine();
     }
 }

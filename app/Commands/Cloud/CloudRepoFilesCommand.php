@@ -172,6 +172,8 @@ class CloudRepoFilesCommand extends Command
             'branch' => $publish?->release?->branch,
             'deploy' => $publish?->release?->deploy,
             'dockerfile' => $config->framework?->dockerfile(),
+            // A static site's image has one final stage, so it names none.
+            'target' => $config->framework?->buildTarget() ?? false,
             'devPackages' => $this->needsDevPackages($config, $snapshot),
         ])->render());
     }
@@ -198,6 +200,7 @@ class CloudRepoFilesCommand extends Command
                 : 'How the app runs: its framework, database, cache and background services.',
             (string) $config->framework?->dockerfile() => 'Builds the production image.',
             '.dockerignore' => 'Keeps secrets and local files out of the image.',
+            ...($config->framework?->isStaticSpa() ? ['Caddyfile' => 'Tells the web server in the image how to hand out the site\'s pages.'] : []),
             self::WORKFLOW => $this->workflowAbout($config),
             FormatterIgnores::FILE => 'Keeps your code formatter from checking the files above, which are generated.',
             AppPackageCommand::LISTING_FILE => 'Describes the app to the deploy job: its name, and what its settings are for.',

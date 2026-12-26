@@ -53,4 +53,6 @@ COPY --from=builder --chown=node:node /app/prisma ./prisma
 USER node
 EXPOSE {{ $config->framework->containerPort() }}
 
-CMD ["node", "dist/main.js"]
+{{-- `nest build` writes dist/main.js, or dist/src/main.js when the project keeps TypeScript files
+     beside src/. exec hands the process over to Node, so a stop signal reaches it. --}}
+CMD ["sh", "-c", "exec node $(test -f dist/main.js && echo dist/main.js || echo dist/src/main.js)"]

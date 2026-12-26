@@ -21,7 +21,7 @@ use Symfony\Component\Yaml\Yaml;
 final readonly class AppPackage
 {
     /** Frameworks the store can run from a repo today. */
-    public const array FRAMEWORKS = [AppFramework::LARAVEL, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST];
+    public const array FRAMEWORKS = [AppFramework::LARAVEL, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST, AppFramework::NESTJS, AppFramework::DOCUSAURUS, AppFramework::ASTRO, AppFramework::VITE];
 
     /** Where a Laravel PHP app writes its files inside the image; a volume there keeps them across restarts. */
     private const string PHP_STORAGE = '/var/www/html/storage/app';
@@ -50,11 +50,15 @@ final readonly class AppPackage
 
     private EnvExamplePlan $env;
 
-    /** @param  array<string, string>  $envExample  the repo's .env.example at this version */
+    /**
+     * @param  array<string, string>  $envExample  the repo's .env.example at this version
+     * @param  bool  $hasPrisma  the repo has a prisma/schema.prisma, so its database is migrated with Prisma
+     */
     public function __construct(
         private ConfigData $config,
         private ReleaseListing $listing,
         array $envExample = [],
+        private bool $hasPrisma = false,
     ) {
         $this->env = new EnvExamplePlan($config, $envExample, $listing->env, $this->packageKeys(), $this->framework()->storeEnv()['suggested']);
     }
@@ -91,10 +95,18 @@ final readonly class AppPackage
         $problems = [];
 
         if (! in_array($framework, self::FRAMEWORKS, true)) {
-            $problems[] = ($framework?->getLabel() ?? 'This kind of').' apps can\'t be added to the store yet. Laravel, Laravel Go and Laravel Rust apps can.';
+            $can = implode(', ', array_map(fn (AppFramework $one): string => $one->getLabel(), self::FRAMEWORKS));
+            $problems[] = ($framework?->getLabel() ?? 'This kind of').' apps can\'t be added to the store yet. These can: '.$can.'.';
+        }
+        if ($this->isStatic()) {
+            // A site of plain files has no database, cache or storage to refuse.
+            return $problems;
         }
         if ($this->isPhp() && $this->config->getDatabase() === DatabaseDriver::SQLITE) {
             $problems[] = 'SQLite can\'t be used by Laravel store apps yet. Postgres, MySQL and MariaDB can.';
+        }
+        if ($this->isNode() && $this->config->getDatabase() === DatabaseDriver::SQLITE) {
+            $problems[] = "SQLite can't be used by {$this->framework()->getLabel()} store apps yet: its file is lost when the app restarts. Postgres and MySQL can.";
         }
 
         $databases = $this->config->getDatabases();
@@ -172,19 +184,24 @@ final readonly class AppPackage
         if (($settings = $this->env->settingEntries()) !== []) {
             $app['settings'] = $settings;
         }
-        $app['secrets'] = [['name' => 'app-key', 'kind' => 'random_string', 'length' => 32], ...$this->env->secretEntries()];
+        $secrets = [...($this->hasAppKey() ? [['name' => 'app-key', 'kind' => 'random_string', 'length' => 32]] : []), ...$this->env->secretEntries()];
+        if ($secrets !== []) {
+            $app['secrets'] = $secrets;
+        }
         $app['env'] = $this->defaults() + $this->env->fixed + $this->env->unlistedSuggestions;
         $app['components'] = array_map(fn (string $component): array => [
             'name' => $this->componentName($component),
             'resources' => $this->resources($component),
         ], $this->components());
         $app['hosts'] = [['prefix' => $this->listing->prefix, 'port' => 80, 'paths' => ['/'], 'promptable' => true]];
-        $app['wiring'] = [
-            'smtp' => [
-                'mode' => 'env',
-                'vars' => [...self::SMTP_VARS, 'static' => ['MAIL_MAILER' => 'smtp']],
-            ],
-        ];
+        if (! $this->isStatic()) {
+            $app['wiring'] = [
+                'smtp' => [
+                    'mode' => 'env',
+                    'vars' => [...self::SMTP_VARS, 'static' => ['MAIL_MAILER' => 'smtp']],
+                ],
+            ];
+        }
         if ($this->isPhp()) {
             $app['backup'] = ['volumes' => [['component' => $this->componentName('web'), 'claim' => 'storage', 'size' => '2Gi', 'paths' => [self::PHP_STORAGE]]]];
         }
@@ -200,7 +217,7 @@ final readonly class AppPackage
         $framework = $this->framework();
         $port = $this->port();
         $probe = $framework->healthProbePath();
-        $migrate = $framework->migrateCommand(false) ?? ($this->isPhp() ? $framework->consoleCommand('migrate --force') : null);
+        $migrate = $framework->migrateCommand($this->hasPrisma) ?? ($this->isPhp() ? $framework->consoleCommand('migrate --force') : null);
         $documents = [$this->deployment('web', null, $this->webProbes($probe, $port), $port, $migrate)];
         if ($this->isPhp()) {
             array_unshift($documents, <<<'YAML'
@@ -335,12 +352,20 @@ final readonly class AppPackage
     /** @return list<array<string, mixed>> what LaraKube Cloud sets on the container itself; people can't change these */
     private function inlineEnv(?int $port): array
     {
-        $env = [
-            ['name' => 'APP_URL', 'value' => 'https://${host}'],
-            ['name' => 'APP_KEY', 'valueFrom' => ['secretKeyRef' => ['name' => '${credentials_secret}', 'key' => 'app-key']]],
-        ];
+        if ($this->isStatic()) {
+            return [];
+        }
+
+        $env = [['name' => 'APP_URL', 'value' => 'https://${host}']];
+        if ($this->hasAppKey()) {
+            $env[] = ['name' => 'APP_KEY', 'valueFrom' => ['secretKeyRef' => ['name' => '${credentials_secret}', 'key' => 'app-key']]];
+        }
+        if ($this->isNode()) {
+            // A Node server listens only on its own machine unless told otherwise.
+            $env[] = ['name' => 'HOST', 'value' => '0.0.0.0'];
+        }
         if ($port !== null) {
-            $env[] = ['name' => 'SERVER_PORT', 'value' => (string) $port];
+            $env[] = ['name' => $this->isNode() ? 'PORT' : 'SERVER_PORT', 'value' => (string) $port];
         }
         // Laravel PHP reads its database address from DB_URL and needs the driver named.
         if ($this->isPhp() && ($engine = $this->engine()) !== null) {
@@ -370,14 +395,19 @@ final readonly class AppPackage
             ...array_keys(CacheDriver::REDIS->getSecretEnvironmentVariables($this->config, ConfigData::PUBLISH_ENVIRONMENT)),
         ] : [];
 
+        if ($this->isStatic()) {
+            return [];
+        }
+
         return array_values(array_unique([
             ...array_keys($this->defaults()),
             ...$redis,
             ...array_column($this->inlineEnv($this->port()), 'name'),
             ...array_values(self::SMTP_VARS),
             'MAIL_MAILER',
-            'SERVER_HOST',
+            ...($this->isNode() ? [] : ['SERVER_HOST']),
             ...$this->phpKeys(),
+            ...$this->nodeKeys(),
         ]));
     }
 
@@ -398,6 +428,26 @@ final readonly class AppPackage
             ...($this->config->getDatabases() === [] ? [] : ['DATABASE_URL']),
             ...($this->usesRedis() ? StoreEnv::REDIS : []),
         ];
+    }
+
+    /**
+     * A Node server reads one address for its database and one for Redis, which its install gets from
+     * the server. A value from .env.example must not replace either.
+     *
+     * @return list<string>
+     */
+    private function nodeKeys(): array
+    {
+        if (! $this->isNode()) {
+            return [];
+        }
+
+        $keys = [];
+        foreach ($this->config->getDatabases() as $database) {
+            $keys = [...$keys, ...(StoreEnv::DATABASE[$database->value] ?? [])];
+        }
+
+        return [...$keys, ...($this->usesRedis() ? StoreEnv::REDIS : [])];
     }
 
     private function webProbes(string $path, int $port): string
@@ -427,17 +477,43 @@ final readonly class AppPackage
         return $this->framework() === AppFramework::LARAVEL;
     }
 
+    /** A site of plain files behind a web server: nothing of its own runs, and it reads no settings. */
+    private function isStatic(): bool
+    {
+        return $this->framework()->isStaticSpa();
+    }
+
+    /** A Node server, which reads its address from HOST and PORT. */
+    private function isNode(): bool
+    {
+        return $this->framework() === AppFramework::NESTJS;
+    }
+
+    /** Laravel apps sign and encrypt with an app key; the others have no such key. */
+    private function hasAppKey(): bool
+    {
+        return ! $this->isStatic() && ! $this->isNode();
+    }
+
     /** A Laravel PHP image listens where its web server does; the others say so themselves. */
     private function port(): int
     {
-        return $this->isPhp() ? ($this->config->getServerVariation() ?? ServerVariation::FPM_NGINX)->containerPort() : $this->framework()->containerPort();
+        return match (true) {
+            $this->isPhp() => ($this->config->getServerVariation() ?? ServerVariation::FPM_NGINX)->containerPort(),
+            $this->isStatic() => AppFramework::STATIC_SERVER_PORT,
+            default => $this->framework()->containerPort(),
+        };
     }
 
     /** @return array<string, string> what every install gets for the keys the package sets itself */
     private function defaults(): array
     {
+        if ($this->isStatic()) {
+            return [];
+        }
+
         $defaults = ['APP_NAME' => $this->listing->name, ...$this->framework()->storeEnv()['forced']];
-        if ($this->usesRedis()) {
+        if ($this->usesRedis() && ! $this->isNode()) {
             $defaults += ['CACHE_STORE' => 'redis', 'QUEUE_CONNECTION' => 'redis', 'SESSION_DRIVER' => 'redis'];
         }
         if ($this->usesStorage()) {
@@ -481,25 +557,27 @@ final readonly class AppPackage
 
     private function engine(): ?string
     {
-        $database = $this->config->getDatabase();
+        $database = $this->isStatic() ? null : $this->config->getDatabase();
 
         return $database === null || $database === DatabaseDriver::SQLITE ? null : (self::ENGINES[$database->value] ?? null);
     }
 
     private function usesRedis(): bool
     {
-        return in_array(CacheDriver::REDIS, $this->config->getCacheDrivers(), true)
-            || $this->config->getQueueDriver() === CacheDriver::REDIS;
+        return ! $this->isStatic() && (in_array(CacheDriver::REDIS, $this->config->getCacheDrivers(), true)
+            || $this->config->getQueueDriver() === CacheDriver::REDIS);
     }
 
     private function usesStorage(): bool
     {
-        return $this->config->getObjectStorages() !== [];
+        return ! $this->isStatic() && $this->config->getObjectStorages() !== [];
     }
 
     private function runsWorker(): bool
     {
-        return $this->config->hasFeature(LaravelFeature::QUEUES, ConfigData::PUBLISH_ENVIRONMENT) || $this->runsHorizon();
+        // Only a framework with a console can be told to work a queue.
+        return $this->framework()->consoleCommand('queue:work') !== null
+            && ($this->config->hasFeature(LaravelFeature::QUEUES, ConfigData::PUBLISH_ENVIRONMENT) || $this->runsHorizon());
     }
 
     private function runsHorizon(): bool
@@ -509,7 +587,8 @@ final readonly class AppPackage
 
     private function runsScheduler(): bool
     {
-        return $this->config->hasFeature(LaravelFeature::TASK_SCHEDULING, ConfigData::PUBLISH_ENVIRONMENT);
+        return $this->framework()->consoleCommand('schedule:work') !== null
+            && $this->config->hasFeature(LaravelFeature::TASK_SCHEDULING, ConfigData::PUBLISH_ENVIRONMENT);
     }
 
     private function indent(string $yaml, int $spaces): string
