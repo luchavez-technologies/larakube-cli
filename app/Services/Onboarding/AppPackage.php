@@ -474,7 +474,7 @@ final readonly class AppPackage
         // A project's own files call the queue worker `queues`.
         $configured = $this->config->getEnvironment(ConfigData::PUBLISH_ENVIRONMENT)?->resources ?? [];
         $key = $component === 'worker' && ! isset($configured['worker']) ? 'queues' : $component;
-        $resources = $this->config->getResources(ConfigData::PUBLISH_ENVIRONMENT, $key);
+        $resources = $this->config->getResources(ConfigData::PUBLISH_ENVIRONMENT, $key, $this->framework()->packagedResources());
 
         return ['requests' => (array) ($resources['requests'] ?? []), 'limits' => (array) ($resources['limits'] ?? [])];
     }

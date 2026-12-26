@@ -627,12 +627,13 @@ class ConfigData extends Data
      * full {requests:{cpu,memory}, limits:{cpu,memory}} so templates render it
      * unconditionally — that's the "default limits on every app pod" hardening.
      *
+     * @param  array{requests: array{cpu: string, memory: string}, limits: array{cpu: string, memory: string}}|null  $defaults  in place of the code default
      * @return array{requests: array{cpu: string, memory: string}, limits: array{cpu: string, memory: string}}
      */
-    public function getResources(string $environment, string $component): array
+    public function getResources(string $environment, string $component, ?array $defaults = null): array
     {
         $configured = $this->getEnvironment($environment)?->resources ?? [];
-        $merged = self::DEFAULT_RESOURCES;
+        $merged = $defaults ?? self::DEFAULT_RESOURCES;
 
         foreach (['default', $component] as $key) {
             $block = $configured[$key] ?? [];

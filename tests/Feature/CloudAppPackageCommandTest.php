@@ -316,3 +316,24 @@ it('asks at install without requiring an answer unless the publisher said so', f
 
     expect($app['inputs'][0])->toMatchArray(['key' => 'support_email', 'type' => 'text', 'required' => false, 'env' => 'SUPPORT_EMAIL']);
 });
+
+it('sizes a part by what its kind of app needs when the project chose nothing', function (string $framework, array $extra, array $reserved, array $most): void {
+    $result = runAppPackage(appPackageBlueprint([
+        'framework' => $framework,
+        'environments' => ['local' => [], 'publish' => ['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book'], 'resources' => ['queues' => ['limits' => ['memory' => '96Mi']]]]],
+        ...$extra,
+    ]), framework: $framework);
+
+    expect($result['success'])->toBeTrue();
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    file_put_contents($folder->path('app.yaml'), $result['files'][0]['contents']);
+    $parts = Yaml::parseFile($folder->path('app.yaml'))['components'];
+
+    // The web part takes the kind's own sizes; the queue worker keeps the project's one choice on top of them.
+    expect($parts[0]['resources'])->toBe(['requests' => $reserved, 'limits' => $most])
+        ->and($parts[1]['resources'])->toBe(['requests' => $reserved, 'limits' => ['cpu' => $most['cpu'], 'memory' => '96Mi']]);
+})->with([
+    'Go' => ['laravel-go', [], ['cpu' => '25m', 'memory' => '32Mi'], ['cpu' => '500m', 'memory' => '256Mi']],
+    'Rust' => ['laravel-rust', [], ['cpu' => '25m', 'memory' => '64Mi'], ['cpu' => '500m', 'memory' => '256Mi']],
+    'Laravel PHP' => ['laravel', ['serverVariation' => 'fpm-nginx', 'cacheDriver' => 'database', 'queueDriver' => 'database', 'objectStorage' => null], ['cpu' => '50m', 'memory' => '128Mi'], ['cpu' => '1', 'memory' => '1Gi']],
+]);
