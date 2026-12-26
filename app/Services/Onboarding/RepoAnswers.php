@@ -39,10 +39,17 @@ final class RepoAnswers
         $config->setEnvironments(['local', ConfigData::PUBLISH_ENVIRONMENT => PublishEnvironment::make($snapshot->publish?->image, $snapshot->publish?->branch, $snapshot->publish?->deploy)]);
         $config->setIsScaffolding(false);
         $config->setPackageManager($questions->packageManager());
-        $config->setFeatures((array) $values['features']);
-        $config->setDatabase(DatabaseDriver::from((string) $values['database']));
-        $config->setCacheDriver(CacheDriver::from((string) $values['cache']));
-        $config->setSessionDriver(CacheDriver::from((string) $values['sessions']));
+        // A framework is asked only what it can use, so a question may be missing or left empty.
+        $config->setFeatures((array) ($values['features'] ?? []));
+        if (($database = DatabaseDriver::tryFrom((string) ($values['database'] ?? ''))) !== null) {
+            $config->setDatabase($database);
+        }
+        if (($cache = CacheDriver::tryFrom((string) ($values['cache'] ?? ''))) !== null) {
+            $config->setCacheDriver($cache);
+        }
+        if (($sessions = CacheDriver::tryFrom((string) ($values['sessions'] ?? ''))) !== null) {
+            $config->setSessionDriver($sessions);
+        }
         $config->setQueueDriver(CacheDriver::tryFrom((string) ($values['queueBackend'] ?? '')));
         $config->setSchedulerDriver(CacheDriver::tryFrom((string) ($values['schedulerBackend'] ?? '')));
         $config->setObjectStorage(StorageDriver::tryFrom((string) ($values['storage'] ?? '')));

@@ -360,3 +360,41 @@ test('composer PHP constraints', function (string $constraint, array $allowed): 
     ['^7.4|~8.3.0', ['8.3']],
     ['*', ['8.2', '8.3', '8.4', '8.5', '8.6']],
 ]);
+
+test('a NestJS repo is asked only for what a Node server can use, answered from its files', function (): void {
+    $files = [
+        'package.json' => ['scripts' => ['build' => 'nest build'], 'dependencies' => ['@nestjs/core' => '^12.0']],
+        'prisma/schema.prisma' => "datasource db {\n  provider = \"postgresql\"\n  url      = env(\"DATABASE_URL\")\n}\n",
+        '.env.example' => "DATABASE_URL=\nREDIS_URL=\n",
+    ];
+    $result = runRepoCommand($files, framework: 'nestjs');
+    $questions = questionsByKey($result);
+
+    expect($result['problems'])->toBeEmpty()
+        ->and(array_keys($questions))->toBe(['database', 'cache', 'storage'])
+        ->and($questions['database']['value'])->toBe('postgres')
+        ->and($questions['database']['reason'])->toContain('prisma/schema.prisma')
+        ->and($questions['cache']['value'])->toBe('redis')
+        ->and($questions['storage']['value'])->toBeNull();
+
+    $generated = generatedFiles(runRepoCommand($files, [], 'nestjs'));
+    $blueprint = json_decode($generated['.larakube.json'], true);
+
+    expect($blueprint['framework'])->toBe('nestjs')
+        ->and($blueprint['database'] ?? ($blueprint['databases'][0] ?? null))->toBe('postgres')
+        ->and($generated['Dockerfile.nestjs'])->toContain('prisma')->toContain('dist/src/main.js')
+        ->and($generated['.github/workflows/larakube-publish.yml'])->toContain('file: Dockerfile.nestjs')->toContain('target: deploy');
+});
+
+test('a Docusaurus repo is asked nothing and gets a static image, its web server file and a workflow with no stage', function (): void {
+    $files = ['package.json' => ['scripts' => ['build' => 'docusaurus build'], 'dependencies' => ['@docusaurus/core' => '^3.10']]];
+    $result = runRepoCommand($files, framework: 'docusaurus');
+
+    expect($result['problems'])->toBeEmpty()->and($result['questions'])->toBe([]);
+
+    $generated = generatedFiles(runRepoCommand($files, [], 'docusaurus'));
+
+    expect($generated)->toHaveKeys(['.larakube.json', 'Dockerfile.static', 'Caddyfile', '.dockerignore', '.github/workflows/larakube-publish.yml'])
+        ->and($generated['Caddyfile'])->toContain(':8080')
+        ->and($generated['.github/workflows/larakube-publish.yml'])->toContain('file: Dockerfile.static')->not->toContain('target:');
+});

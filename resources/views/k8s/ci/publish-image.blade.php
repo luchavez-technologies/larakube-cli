@@ -129,7 +129,9 @@ jobs:
         with:
           context: .
           file: {{ $dockerfile }}
-          target: deploy
+@if(($target ?? 'deploy') !== false)
+          target: {{ $target ?? 'deploy' }}
+@endif
           platforms: linux/amd64
           push: true
           tags: $@{{ steps.meta.outputs.tags }}

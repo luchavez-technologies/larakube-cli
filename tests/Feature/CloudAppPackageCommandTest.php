@@ -192,6 +192,7 @@ it('refuses what store apps cannot run yet', function (array $blueprint, string 
 })->with([
     'Statamic' => [appPackageBlueprint(['framework' => 'statamic']), 'statamic', "can't be added to the store yet"],
     'Laravel PHP on SQLite' => [appPackageBlueprint(['framework' => 'laravel', 'database' => 'sqlite']), 'laravel', 'SQLite can\'t be used by Laravel store apps yet'],
+    'NestJS on SQLite' => [appPackageBlueprint(['framework' => 'nestjs', 'database' => 'sqlite']), 'nestjs', 'SQLite can\'t be used by NestJS store apps yet'],
     'search' => [appPackageBlueprint(['scoutDriver' => 'meilisearch']), 'laravel-rust', 'Search engines'],
     'MongoDB' => [appPackageBlueprint(['database' => 'mongodb']), 'laravel-rust', 'MongoDB'],
 ]);
@@ -337,3 +338,84 @@ it('sizes a part by what its kind of app needs when the project chose nothing', 
     'Rust' => ['laravel-rust', [], ['cpu' => '25m', 'memory' => '64Mi'], ['cpu' => '500m', 'memory' => '256Mi']],
     'Laravel PHP' => ['laravel', ['serverVariation' => 'fpm-nginx', 'cacheDriver' => 'database', 'queueDriver' => 'database', 'objectStorage' => null], ['cpu' => '50m', 'memory' => '128Mi'], ['cpu' => '1', 'memory' => '1Gi']],
 ]);
+
+/** @return array{0: array<string, mixed>, 1: string, 2: list<array<string, mixed>>} the app, its manifests and the web container */
+function packagedParts(array $result): array
+{
+    expect($result['error'])->toBeNull();
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    foreach ($result['files'] as $file) {
+        @mkdir(dirname($folder->path($file['path'])), recursive: true);
+        file_put_contents($folder->path($file['path']), $file['contents']);
+    }
+    $app = Yaml::parseFile($folder->path('app.yaml'));
+    $manifests = $result['files'][1]['contents'];
+
+    $checked = $app;
+    $checked['images']['app']['digest'] = 'sha256:'.str_repeat('a', 64);
+    file_put_contents($folder->path('app.yaml'), Yaml::dump($checked, 6, 2));
+    expect(app(AppSchema::class)->validate(AppSpec::fromDirectory($folder->path()), community: true)->errors)->toBeEmpty();
+
+    $containers = [];
+    foreach (explode("\n---\n", $manifests) as $document) {
+        $doc = Yaml::parse(str_replace('${labels_yaml}', '', $document));
+        if (is_array($doc) && ($doc['kind'] ?? null) === 'Deployment') {
+            $containers[] = $doc['spec']['template']['spec'];
+        }
+    }
+
+    return [$app, $manifests, $containers];
+}
+
+it('packages a NestJS app as one Node server that reads HOST, PORT and its database address', function (): void {
+    $result = runAppPackage(appPackageBlueprint(['framework' => 'nestjs', 'features' => ['queues', 'scheduler'], 'environments' => ['local' => [], 'publish' => ['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book']]]]), framework: 'nestjs');
+    [$app, $manifests, $pods] = packagedParts($result);
+    $web = $pods[0]['containers'][0];
+    $env = array_column($web['env'], 'value', 'name');
+
+    expect(array_column($app['components'], 'name'))->toBe(['acme-guest-book'])
+        ->and($app['components'][0]['resources'])->toBe(['requests' => ['cpu' => '50m', 'memory' => '128Mi'], 'limits' => ['cpu' => '500m', 'memory' => '512Mi']])
+        ->and($app['requires'])->toBe(['database' => ['engines' => ['postgres']], 'redis' => ['source' => 'commons'], 's3' => ['source' => 'commons']])
+        ->and($app)->not->toHaveKey('secrets')
+        ->and($app['env'])->toMatchArray(['NODE_ENV' => 'production'])
+        ->and($app['env'])->not->toHaveKey('CACHE_STORE')
+        ->and($env)->toMatchArray(['HOST' => '0.0.0.0', 'PORT' => '3000', 'APP_URL' => 'https://${host}'])
+        ->and($env)->not->toHaveKeys(['APP_KEY', 'SERVER_PORT'])
+        ->and($web['ports'][0]['containerPort'])->toBe(3000)
+        ->and($web['readinessProbe']['httpGet'])->toBe(['path' => '/healthz', 'port' => 3000])
+        ->and($pods)->toHaveCount(1)
+        ->and($pods[0])->not->toHaveKey('initContainers')
+        ->and($manifests)->toContain('${requires.database.credentials_secret}');
+});
+
+it('migrates a NestJS app with Prisma when the repo has a Prisma schema', function (): void {
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    file_put_contents($folder->path('repo.json'), json_encode([
+        'name' => 'acme/guest-book',
+        'framework' => 'nestjs',
+        'files' => ['.larakube.json' => json_encode(appPackageBlueprint(['framework' => 'nestjs']), JSON_THROW_ON_ERROR)],
+        'paths' => ['prisma/schema.prisma'],
+    ], JSON_THROW_ON_ERROR));
+    file_put_contents($folder->path('release.json'), json_encode(['slug' => 'acme-guest-book', 'name' => 'Guest Book', 'description' => 'Visitors sign a guest book.', 'category' => 'tools', 'prefix' => 'guests', 'repository' => 'ghcr.io/acme/guest-book', 'tag' => 'v1.2.0'], JSON_THROW_ON_ERROR));
+
+    Artisan::call('cloud:app:package', ['--repo-file' => $folder->path('repo.json'), '--release-file' => $folder->path('release.json'), '--json' => true]);
+    $lines = array_filter(explode("\n", trim(Artisan::output())));
+    [, , $pods] = packagedParts(json_decode((string) end($lines), true, flags: JSON_THROW_ON_ERROR));
+
+    expect($pods[0]['initContainers'][0]['command'][2])->toContain('prisma')->toContain('migrate deploy');
+});
+
+it('packages a Docusaurus site as a web server with no settings, database or secrets', function (): void {
+    $result = runAppPackage(appPackageBlueprint(['framework' => 'docusaurus', 'environments' => ['local' => [], 'publish' => ['registry' => ['provider' => 'ghcr', 'image' => 'acme/guest-book']]]]), framework: 'docusaurus', envExample: "ALGOLIA_API_KEY=\nSITE_TITLE=Docs\n");
+    [$app, , $pods] = packagedParts($result);
+    $web = $pods[0]['containers'][0];
+
+    expect($app)->not->toHaveKeys(['requires', 'secrets', 'wiring', 'backup'])
+        ->and(array_column($app['components'], 'name'))->toBe(['acme-guest-book'])
+        ->and($app['components'][0]['resources'])->toBe(['requests' => ['cpu' => '10m', 'memory' => '16Mi'], 'limits' => ['cpu' => '200m', 'memory' => '128Mi']])
+        ->and($web['env'] ?? [])->toBe([])
+        ->and($web['ports'][0]['containerPort'])->toBe(8080)
+        ->and($web['readinessProbe']['httpGet'])->toBe(['path' => '/', 'port' => 8080])
+        ->and($pods)->toHaveCount(1)
+        ->and($pods[0])->not->toHaveKey('initContainers');
+});
