@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ca5cc35bd42caf38109841cb08ed210e",
+    "content-hash": "f7db8eba47228f3d3c9af05dbb414522",
     "packages": [
         {
             "name": "brick/math",
@@ -2538,16 +2538,16 @@
         },
         {
             "name": "larakube/frameworks",
-            "version": "v0.3.0",
+            "version": "v0.3.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/luchavez-technologies/larakube-frameworks.git",
-                "reference": "79377a92a637d770386bf4f47f7fe07706e61a08"
+                "reference": "02a3351dbf9c12c9600df519096492ae63e2e28f"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/luchavez-technologies/larakube-frameworks/zipball/79377a92a637d770386bf4f47f7fe07706e61a08",
-                "reference": "79377a92a637d770386bf4f47f7fe07706e61a08",
+                "url": "https://api.github.com/repos/luchavez-technologies/larakube-frameworks/zipball/02a3351dbf9c12c9600df519096492ae63e2e28f",
+                "reference": "02a3351dbf9c12c9600df519096492ae63e2e28f",
                 "shasum": ""
             },
             "require": {
@@ -2621,10 +2621,10 @@
                 "laravel"
             ],
             "support": {
-                "source": "https://github.com/luchavez-technologies/larakube-frameworks/tree/v0.3.0",
+                "source": "https://github.com/luchavez-technologies/larakube-frameworks/tree/v0.3.1",
                 "issues": "https://github.com/luchavez-technologies/larakube-frameworks/issues"
             },
-            "time": "2026-12-23T16:06:58+00:00"
+            "time": "2026-12-26T14:33:29+00:00"
         },
         {
             "name": "laravel-zero/foundation",

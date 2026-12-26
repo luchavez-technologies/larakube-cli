@@ -12,6 +12,7 @@ use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\DeploymentStrategy;
 use App\Enums\LaravelFeature;
+use App\Services\Development\SourceBuild;
 use App\Services\Scaffolding\RustCrateFeatures;
 use App\Support\EnvKeyClassifier;
 use Illuminate\Support\Facades\View;
@@ -2230,13 +2231,15 @@ trait GeneratesProjectInfrastructure
     {
         $framework = $config->framework ?? AppFramework::LARAVEL;
         $script = fn (string $name): string => trim($config->getPackageManager()->runScript($name).' '.$framework->rebuildScriptFlags());
+        // A framework that says how to compile is built once for the whole pod; otherwise each part runs the starter's own watcher.
+        $build = SourceBuild::for($framework->definition());
 
         $data += [
             'devImage' => $framework->developmentImage(),
             'devEnv' => $framework->developmentEnvironment(),
             'devCacheMounts' => $framework->developmentCacheMounts(),
             'devInstallCommand' => implode(' && ', array_filter([$framework->developmentSetupCommand(), $config->getPackageManager()->installCommand()])),
-            'devSchedulerCommand' => $framework->sourceConsoleCommand('schedule:run'),
+            'devSchedulerCommand' => $build?->once('schedule:run') ?? $framework->sourceConsoleCommand('schedule:run'),
         ];
 
         $render('overlays/local/kustomization.yaml', 'k8s.server.dev.kustomization', $data);
@@ -2249,10 +2252,12 @@ trait GeneratesProjectInfrastructure
                     'name' => $framework->value,
                     // A compile error must not stop the watcher: it recovers on the next save.
                     // Not quiet, because this is the long first compile and its progress belongs in the logs.
-                    'command' => str_replace(' --quiet', '', (string) $framework->sourceConsoleCommand('migrate --force')).'; exec '.$script('dev:server'),
+                    'command' => $build?->runner(before: 'migrate --force')
+                        ?? str_replace(' --quiet', '', (string) $framework->sourceConsoleCommand('migrate --force')).'; exec '.$script('dev:server'),
                     'port' => $framework->containerPort(),
                     'path' => $framework->healthProbePath(),
                 ],
+                ...($build === null ? [] : [['name' => 'build', 'command' => $build->builder()]]),
                 [
                     'name' => 'vite',
                     'command' => 'exec '.$config->getPackageManager()->runScript('dev:vite').' --host 0.0.0.0',
@@ -2267,7 +2272,7 @@ trait GeneratesProjectInfrastructure
             $render('overlays/local/worker-deployment.yaml', 'k8s.server.dev.deployment', $data + [
                 'name' => $data['workerName'],
                 'waitForWeb' => true,
-                'containers' => [['name' => 'worker', 'command' => 'exec '.$script('dev:queue')]],
+                'containers' => [['name' => 'worker', 'command' => $build?->runner('queue:work') ?? 'exec '.$script('dev:queue')]],
             ]);
         }
         if ($data['schedulerCommand'] !== null) {
