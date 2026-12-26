@@ -6,6 +6,7 @@ use App\Enums\AppFramework;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
+use App\Services\Development\SourceBuild;
 use App\Traits\GeneratesProjectInfrastructure;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Yaml\Yaml;
@@ -152,4 +153,12 @@ test('the builder watches only the files the framework names, and skips the fold
 
     expect($go)->toContain("-path './node_modules'")->toContain("-name '*.go'")->toContain('-prune')
         ->and($rust)->toContain("find 'src' 'database/migrations' 'database/schema' 'Cargo.toml' 'Cargo.lock'")->toContain("-name '*.rs'")->not->toContain('-prune');
+});
+
+test('a restart runs the step before it while the old program still serves', function (): void {
+    $script = (new ReflectionClass(SourceBuild::class))->newInstanceWithoutConstructor()->runner(before: 'migrate --force');
+    $restart = substr($script, (int) strpos($script, '[run] starting again'));
+
+    expect(strpos($restart, 'migrate --force'))->toBeLessThan(strpos($restart, 'kill -TERM'))
+        ->and($script)->toContain("  /dev-cache/bin/app &\n");
 });

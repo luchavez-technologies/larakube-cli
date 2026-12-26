@@ -96,25 +96,30 @@ class SourceBuild
     {
         $program = self::PROGRAM;
         $run = trim("{$program} {$arguments}");
-        $first = $before === null ? '' : "{$program} {$before} || echo \"[run] '{$before}' failed\"\n  ";
+        $prepare = $before === null ? ':' : "{$program} {$before} || echo \"[run] '{$before}' failed\"";
 
+        // The step before a start (migrations) runs while the old program still serves, so the only
+        // moment nothing answers is the new program's own start.
         return <<<SH
         until [ -x {$program} ]; do echo "[run] waiting for the first build..."; sleep 3; done
         seen() { stat -c '%y' {$program} .env 2>/dev/null; }
         pid=
         trap 'kill -TERM "\$pid" 2>/dev/null; exit 0' TERM INT
+        {$prepare}
         while true; do
           started="$(seen)"
-          {$first}{$run} &
+          {$run} &
           pid=\$!
           while kill -0 "\$pid" 2>/dev/null && [ "$(seen)" = "\$started" ]; do sleep 1; done
           if kill -0 "\$pid" 2>/dev/null; then
             echo "[run] starting again: there is a new build, or .env changed"
+            {$prepare}
             kill -TERM "\$pid"
             wait "\$pid" 2>/dev/null
           else
             echo "[run] the program stopped; waiting for a change"
             until [ "$(seen)" != "\$started" ]; do sleep 1; done
+            {$prepare}
           fi
         done
         SH;
