@@ -14,7 +14,6 @@ use App\Traits\RequiresFlagsWhenNonInteractive;
 use App\Traits\ResolvesContainerRuntime;
 use App\Traits\TargetsWorkspaceServer;
 use Illuminate\Support\Facades\Process;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 use function Laravel\Prompts\text;
@@ -23,10 +22,11 @@ use LaravelZero\Framework\Commands\Command;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 /**
- * Creates a development workspace on a server: a namespace with a code-server
- * editor pod, the repository cloned into a persistent volume, its own deploy key
- * and password, and a network policy that keeps it away from the cluster API.
- * Safe to run again: the password and key already in the cluster are kept.
+ * Creates a development workspace on a server: a namespace with a pod that carries
+ * the toolchain and a terminal editor, the repository cloned into a persistent
+ * volume, its own deploy key, and a network policy that keeps it away from the
+ * cluster API and takes no visitors. Safe to run again: the key already in the
+ * cluster is kept.
  */
 class WorkspaceCreateCommand extends Command
 {
@@ -47,7 +47,7 @@ class WorkspaceCreateCommand extends Command
         {--image= : Run this image instead of the published one (it must follow the larakube-workspace image contract)}
         {--json : Emit one machine-readable JSON result on stdout}';
 
-    protected $description = 'Create a development workspace (browser editor + your repository) on a server';
+    protected $description = 'Create a development workspace (toolchain, editor and your repository) on a server';
 
     public function handle(): int
     {
@@ -159,13 +159,12 @@ class WorkspaceCreateCommand extends Command
         }
 
         $secret = $kubectl->putSecret($namespace, WorkspaceSpec::SECRET, [
-            'password' => $kubectl->secretValue($namespace, WorkspaceSpec::SECRET, 'password') ?? Str::random(24),
             'deploy-key' => $keys['private'],
             'deploy-key.pub' => $keys['public'],
         ]);
 
         if (! $secret->ok) {
-            return $this->failWith('Could not store the workspace credentials: '.trim($secret->error));
+            return $this->failWith('Could not store the workspace deploy key: '.trim($secret->error));
         }
 
         // The pod may have started before its Secret existed; this makes it pick the Secret up.

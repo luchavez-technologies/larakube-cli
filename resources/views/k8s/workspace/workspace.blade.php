@@ -55,13 +55,8 @@ metadata:
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - port: 8080
+  # Nothing listens for visitors: people reach the workspace through the cluster's own exec and port-forward.
+  ingress: []
   egress:
     - to:
         - namespaceSelector:
@@ -114,7 +109,7 @@ spec:
         runAsGroup: 1000
         fsGroup: 1000
       containers:
-        - name: editor
+        - name: workspace
           image: {{ $image }}
           imagePullPolicy: {{ $pullPolicy }}
           command: ["/bin/bash", "-c"]
@@ -139,13 +134,12 @@ spec:
                 fi
               fi
               mkdir -p ~/project
-              exec code-server --bind-addr 0.0.0.0:8080 --auth password ~/project
+              if command -v workspace-editor-setup >/dev/null 2>&1; then workspace-editor-setup; fi
+              touch /tmp/workspace-ready
+              exec sleep infinity
           env:
             - name: HOME
               value: /home/coder
-            - name: PASSWORD
-              valueFrom:
-                secretKeyRef: { name: workspace, key: password }
             - name: WORKSPACE_REPO
               value: {!! json_encode($repo, JSON_UNESCAPED_SLASHES) !!}
             - name: WORKSPACE_BRANCH
@@ -155,12 +149,11 @@ spec:
             - name: GIT_AUTHOR_EMAIL
               value: {!! json_encode($gitEmail, JSON_UNESCAPED_SLASHES) !!}
           ports:
-            - containerPort: 8080
 @foreach ($devPorts as $devPort)
             - containerPort: {{ $devPort }}
 @endforeach
           readinessProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            exec: { command: ["test", "-f", "/tmp/workspace-ready"] }
             periodSeconds: 3
           resources:
             requests:
@@ -193,9 +186,6 @@ spec:
   selector:
     app: workspace
   ports:
-    - name: editor
-      port: 8080
-      targetPort: 8080
 @foreach ($devPorts as $devPort)
     - name: dev-{{ $devPort }}
       port: {{ $devPort }}
