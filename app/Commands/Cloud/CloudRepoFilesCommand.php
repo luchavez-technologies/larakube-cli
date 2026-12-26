@@ -98,6 +98,7 @@ class CloudRepoFilesCommand extends Command
         }
         if ($config->framework === AppFramework::LARAVEL_RUST) {
             $this->ensureRustCrateFeatures($config);
+            $this->ensureRustTrustedProxies($config);
         }
 
         $this->writeWorkflow($config, $snapshot);

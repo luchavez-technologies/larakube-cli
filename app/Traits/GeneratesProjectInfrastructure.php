@@ -1328,6 +1328,41 @@ trait GeneratesProjectInfrastructure
     }
 
     /**
+     * Trust the ingress proxy in a Laravel Rust app, for the same reason as ensureTrustedProxies():
+     * the ingress ends TLS and forwards plain HTTP, so without it every absolute URL the app builds
+     * from the request (sign-in redirects, signed links) starts with http://.
+     */
+    protected function ensureRustTrustedProxies(ConfigData $config): void
+    {
+        $path = $config->getPath().'/src/app.rs';
+        if (! is_file($path) || $config->isLocked('src/app.rs')) {
+            return;
+        }
+
+        $content = (string) file_get_contents($path);
+
+        if (str_contains($content, 'trust_proxies')) {
+            return;
+        }
+
+        $pattern = '/^([ \t]*)\.with_middleware\(\|\s*(\w+)\s*,\s*\w+\s*\|\s*\{[ \t]*$/m';
+
+        if (preg_match($pattern, $content, $match) !== 1) {
+            $this->laraKubeWarn('Could not trust the ingress proxy automatically: src/app.rs has no recognisable with_middleware() block.');
+            $this->laraKubeLine('  <fg=gray>Add</> <fg=cyan>middleware.trust_proxies(["*"]);</> <fg=gray>inside it, or sign-in redirects will use http://.</>');
+
+            return;
+        }
+
+        $this->laraKubeInfo('Trusting the ingress proxy in src/app.rs...');
+
+        $indent = $match[1].'    ';
+        $injection = $match[0]."\n{$indent}// The ingress ends TLS; the pod itself receives plain HTTP.\n{$indent}{$match[2]}.trust_proxies([\"*\"]);";
+
+        file_put_contents($path, preg_replace_callback($pattern, fn (): string => $injection, $content, 1));
+    }
+
+    /**
      * Generate Bedrock's salts once per env file. Only a salt that is absent, empty or
      * still Bedrock's placeholder is written, so a re-run never logs anyone out; a cloud
      * env file's salt copied from .env is replaced, so environments never share cookies.
@@ -2137,6 +2172,7 @@ trait GeneratesProjectInfrastructure
 
             if ($config->framework === AppFramework::LARAVEL_RUST) {
                 $this->ensureRustCrateFeatures($config);
+                $this->ensureRustTrustedProxies($config);
             }
         }
 
