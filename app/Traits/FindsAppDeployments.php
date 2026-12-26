@@ -11,6 +11,7 @@ use App\Enums\ClusterToolComponentRole;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
+use Illuminate\Support\Sleep;
 
 use function Laravel\Prompts\select;
 
@@ -73,7 +74,10 @@ trait FindsAppDeployments
                 continue;
             }
 
-            $this->kubectlStep("Waiting for {$deployment}'s new pods to be ready...", fn () => $cluster->rolloutStatus($namespace, $deployment, 300))
+            $ready = $this->kubectlStep("Waiting for {$deployment}'s new pods to be ready...", fn () => $cluster->rolloutStatus($namespace, $deployment, 300))
+                || $this->settledAfterAll($cluster, $namespace, $deployment);
+
+            $ready
                 ? $result['restarted'][] = $deployment
                 : $result['failed'][] = $deployment;
         }
@@ -197,6 +201,33 @@ trait FindsAppDeployments
         $output = trim($result->output);
 
         return $output === '' ? null : (int) $output;
+    }
+
+    /**
+     * Whether a part did come up although the wait for it reported a failure. The wait reads the
+     * Deployment's own account of its progress, which can still describe an earlier stuck rollout for
+     * a moment after a new one starts; what is running is the evidence that counts.
+     */
+    private function settledAfterAll(Kubectl $cluster, string $namespace, string $deployment): bool
+    {
+        foreach ([0, 5, 5] as $pause) {
+            Sleep::sleep($pause);
+
+            $result = $cluster->raw(['get', "deployment/{$deployment}", '-n', $namespace, '-o', 'jsonpath={.metadata.generation} {.status.observedGeneration} {.spec.replicas} {.status.replicas} {.status.updatedReplicas} {.status.availableReplicas}', '--ignore-not-found']);
+            $read = preg_split('/\s+/', trim($result->output)) ?: [];
+            if (count($read) !== 6) {
+                continue;
+            }
+
+            [$generation, $observed, $wanted, $running, $updated, $available] = array_map(intval(...), $read);
+            if ($observed >= $generation && $wanted > 0 && $running === $wanted && $updated === $wanted && $available === $wanted) {
+                $this->laraKubeInfo("{$deployment} is running its new copy.");
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, mixed>|null the registry row for --domain, or a picked one */
