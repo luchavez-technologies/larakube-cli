@@ -156,3 +156,12 @@ test('cloud:apps:terminal refuses to start without its session details', functio
         ->and($result['success'])->toBeFalse()
         ->and($result['error'])->toContain('session file is missing');
 });
+
+test('the shell shows a prompt of the folder alone, not the pod\'s generated name', function (): void {
+    $script = PodShell::COMMAND[2];
+
+    expect($script)->toContain('PROMPT_COMMAND=\'PS1="\w \$ "\' exec bash')
+        ->and($script)->toContain('PS1=\'$PWD $ \' exec sh')
+        ->and($script)->not->toContain('\h')
+        ->and($script)->not->toContain('\u');
+});

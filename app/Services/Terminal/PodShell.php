@@ -12,8 +12,12 @@ use App\Support\WebSocket\Socket;
  */
 final class PodShell
 {
-    /** bash when the image has it, otherwise sh. */
-    public const COMMAND = ['sh', '-c', 'export TERM=xterm-256color; if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'];
+    /**
+     * bash when the image has it, otherwise sh. The prompt is the folder and nothing else: an image's own
+     * prompt leads with the user and the pod's long generated name, which says nothing to the person and
+     * fills a narrow screen. bash gets it through PROMPT_COMMAND, because its startup files set PS1 after us.
+     */
+    public const COMMAND = ['sh', '-c', 'export TERM=xterm-256color; if command -v bash >/dev/null 2>&1; then PROMPT_COMMAND=\'PS1="\\w \\$ "\' exec bash; else PS1=\'$PWD $ \' exec sh; fi'];
 
     private const PROTOCOL = 'v4.channel.k8s.io';
 
