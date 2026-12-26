@@ -2,6 +2,7 @@
 
 namespace App\Data;
 
+use App\Support\Quantity;
 use InvalidArgumentException;
 
 /**
@@ -19,6 +20,7 @@ final readonly class GuestQuota
         public string $storage = '5Gi',
         public int $pods = 20,
         public int $pvcs = 10,
+        public RestartAllowance $allowance = new RestartAllowance,
     ) {
         self::assertValid($this->memory, self::MEMORY_PATTERN, 'memory');
         self::assertValid($this->cpu, self::CPU_PATTERN, 'cpu');
@@ -49,16 +51,31 @@ final readonly class GuestQuota
         );
     }
 
+    public function withAllowance(RestartAllowance $allowance): self
+    {
+        return new self($this->memory, $this->cpu, $this->storage, $this->pods, $this->pvcs, $allowance);
+    }
+
+    /** What the space's parts may reserve in memory: the plan, plus room to replace an app. */
+    public function memoryCeiling(): string
+    {
+        return $this->allowance->memoryBytes === 0 ? $this->memory : Quantity::mebibytes(Quantity::bytes($this->memory) + $this->allowance->memoryBytes);
+    }
+
+    public function memoryLimitCeiling(): string
+    {
+        return $this->allowance->memoryLimitBytes === 0 ? $this->memoryLimit() : Quantity::mebibytes(Quantity::bytes($this->memoryLimit()) + $this->allowance->memoryLimitBytes);
+    }
+
+    public function cpuCeiling(): string
+    {
+        return $this->allowance->cpuMillicores === 0 ? $this->cpu : (Quantity::millicores($this->cpu) + $this->allowance->cpuMillicores).'m';
+    }
+
     /** Twice the memory request cap so burstable containers aren't unnecessarily blocked by limit ceilings. */
     public function memoryLimit(): string
     {
         return self::scaleQuantity($this->memory, 2);
-    }
-
-    /** Twice the CPU request cap so pods with burst limits fit alongside requests. */
-    public function cpuLimit(): string
-    {
-        return self::scaleQuantity($this->cpu, 2);
     }
 
     private static function scaleQuantity(string $quantity, int $factor): string

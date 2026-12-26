@@ -3,6 +3,7 @@
 namespace App\Commands\Cloud;
 
 use App\Apps\AppReleaseStore;
+use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Console\MaskedLogOutput;
@@ -73,6 +74,10 @@ class CloudAppsUpdateCommand extends Command
             $installed = $this->installed($app, $context, $domain);
             $result['from'] = $installed['version'];
 
+            // In a rented space the new copies start beside the old ones, so the room for that is brought up to date first.
+            $space = app(GuestSpace::class);
+            $space->refreshAllowance(Kubectl::forContext($context), $installed['namespace']);
+
             $output = new MaskedLogOutput($this->output);
             $exit = Artisan::call('app:update', [
                 'environment' => 'production',
@@ -92,6 +97,8 @@ class CloudAppsUpdateCommand extends Command
                 $started = $this->started($context, $installed['namespace'], $app, $installed['instance']);
                 $result['success'] = $started === null;
                 $result['error'] = $started;
+                // The new version's parts may be a different size.
+                $space->refreshAllowance(Kubectl::forContext($context), $installed['namespace']);
             }
         } catch (Throwable $e) {
             $result['error'] = $e->getMessage();

@@ -11,7 +11,7 @@ use Tests\Support\FakeToolRegistry;
  * @param  list<array<string, mixed>>  $pods
  * @return array<string, mixed>
  */
-function cloudAppsStatus(array $pods, ?string $top = null, int $replicas = 1, array $options = []): array
+function cloudAppsStatus(array $pods, ?string $top = null, int $replicas = 1, array $options = [], array $conditions = []): array
 {
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     file_put_contents($kubeconfig = $directory->path('installer.kubeconfig'), "apiVersion: v1\nkind: Config\ncurrent-context: larakube-cloud-installer\n");
@@ -23,7 +23,7 @@ function cloudAppsStatus(array $pods, ?string $top = null, int $replicas = 1, ar
             'selector' => ['matchLabels' => ['app' => 'james-blog-blog-example-com']],
             'template' => ['spec' => ['containers' => [['name' => 'web', 'resources' => ['limits' => ['memory' => '352Mi']]]]]],
         ],
-        'status' => ['readyReplicas' => collect($pods)->filter(fn (array $pod): bool => ($pod['status']['containerStatuses'][0]['ready'] ?? false) === true)->count()],
+        'status' => ['conditions' => $conditions, 'readyReplicas' => collect($pods)->filter(fn (array $pod): bool => ($pod['status']['containerStatuses'][0]['ready'] ?? false) === true)->count()],
     ];
 
     Process::preventStrayProcesses();
@@ -109,4 +109,12 @@ test('cloud:apps:status refuses an app outside the renter\'s own space', functio
 
     expect($result['success'])->toBeFalse()
         ->and($result['parts'])->toBe([]);
+});
+
+test('cloud:apps:status says there is no room when the space refused a new copy', function (): void {
+    $result = cloudAppsStatus([], conditions: [['type' => 'ReplicaFailure', 'status' => 'True', 'reason' => 'FailedCreate', 'message' => 'exceeded quota: guest-quota']]);
+
+    expect($result['success'])->toBeTrue()
+        ->and($result['parts'][0]['copies'])->toHaveCount(1)
+        ->and($result['parts'][0]['copies'][0])->toMatchArray(['state' => 'no_room', 'reason' => 'FailedCreate']);
 });

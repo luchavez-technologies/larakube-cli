@@ -181,7 +181,7 @@ abstract class AbstractToolInitCommand extends Command
             pods: $this->hasOption('guest-pods') ? ($this->option('guest-pods') ?: null) : null,
         );
 
-        if (! app(GuestSpace::class)->ensure($cluster, $token, $quota)) {
+        if (! app(GuestSpace::class)->ensure($cluster, $token, $quota, roomToReplace: false)) {
             $this->laraKubeError('Failed to create or update the isolated guest namespace.');
 
             return false;

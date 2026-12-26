@@ -98,6 +98,10 @@ class CloudAppsInstallCommand extends Command
             $output = new MaskedLogOutput($this->output);
             $exit = Artisan::call('app:install', $arguments, $output);
             $result['success'] = $exit === 0;
+            // The room for replacing an app goes back, now sized to cover what just went in.
+            if ($guestToken !== null) {
+                app(GuestSpace::class)->refreshAllowance(Kubectl::forContext($context), GuestSpace::namespace($guestToken));
+            }
             $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch());
 
             if ($result['success']) {
@@ -148,7 +152,7 @@ class CloudAppsInstallCommand extends Command
             pods: $this->option('guest-pods') ?: null,
         );
 
-        if (! app(GuestSpace::class)->ensure(Kubectl::forContext($context), $guestToken, $quota)) {
+        if (! app(GuestSpace::class)->ensure(Kubectl::forContext($context), $guestToken, $quota, roomToReplace: false)) {
             throw new RuntimeException('The server refused the space\'s namespace or its limits.');
         }
     }

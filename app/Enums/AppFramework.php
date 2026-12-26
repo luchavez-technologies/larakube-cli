@@ -565,6 +565,22 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         return in_array($this, [self::ASTRO, self::VITE, self::DOCUSAURUS], true);
     }
 
+    /**
+     * What each part of this kind of app reserves and may use when it is packaged for the store
+     * and its project chose no sizes of its own; null keeps the general defaults. A compiled Go or
+     * Rust app idles at a small fraction of a PHP one, so it reserves and may use far less.
+     *
+     * @return array{requests: array{cpu: string, memory: string}, limits: array{cpu: string, memory: string}}|null
+     */
+    public function packagedResources(): ?array
+    {
+        return match ($this) {
+            self::LARAVEL_GO => ['requests' => ['cpu' => '25m', 'memory' => '32Mi'], 'limits' => ['cpu' => '500m', 'memory' => '256Mi']],
+            self::LARAVEL_RUST => ['requests' => ['cpu' => '25m', 'memory' => '64Mi'], 'limits' => ['cpu' => '500m', 'memory' => '256Mi']],
+            default => null,
+        };
+    }
+
     /** Whether components may add composer packages, artisan commands or Laravel JS. */
     public function isPhp(): bool
     {

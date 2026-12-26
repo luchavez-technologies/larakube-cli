@@ -3,6 +3,7 @@
 namespace App\Commands\Cloud;
 
 use App\Services\GuestSpace;
+use App\Services\Kubectl;
 use App\Support\Console\MaskedLogOutput;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InstallsForLaraKubeCloud;
@@ -79,6 +80,10 @@ class CloudAppsRemoveCommand extends Command
             $exit = Artisan::call('app:remove', $arguments, $output);
             $result['success'] = $exit === 0;
             $result['error'] = $exit === 0 ? null : $this->lastLines($output->fetch(), 'The removal did not finish.');
+            // With the app gone, the space's room for replacing an app shrinks to what is left.
+            if ($exit === 0 && $guestToken !== null) {
+                app(GuestSpace::class)->refreshAllowance(Kubectl::forContext($context), GuestSpace::namespace($guestToken));
+            }
         } catch (Throwable $e) {
             $result['error'] = $e->getMessage();
         }

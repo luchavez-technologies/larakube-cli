@@ -7,6 +7,7 @@ use App\Exceptions\MissingFlagException;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
+use App\Support\Labels;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -52,7 +53,7 @@ test('GuestSpace validates guest tokens and renders namespace, quota, limitrange
         ->toContain('requests.memory: "2Gi"')
         ->toContain('limits.memory: "4Gi"')
         ->toContain('requests.cpu: "1500m"')
-        ->toContain('limits.cpu: "3000m"')
+        ->not->toContain('limits.cpu: "3000m"')
         ->toContain('requests.storage: "8Gi"')
         ->toContain('pods: "12"')
         ->toContain('kind: LimitRange')
@@ -489,4 +490,142 @@ test('a rented space usage includes its disk from the storage quota', function (
 
     expect($usage['used'])->toBe(['pods' => '1', 'requests.storage' => '5Gi'])
         ->and($usage['hard'])->toBe(['pods' => '6', 'requests.storage' => '10Gi']);
+});
+
+/**
+ * A rented space whose quota and Deployments answer as given; $applied collects what was applied.
+ *
+ * @param  list<array<string, mixed>>  $deployments
+ * @param  array<string, mixed>|null  $quota
+ */
+function guestSpaceCluster(array $deployments, ?array $quota, ?array &$applied): Kubectl
+{
+    $applied = [];
+    Process::preventStrayProcesses();
+    Process::fake(function ($process) use ($deployments, $quota, &$applied) {
+        $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
+
+        return match (true) {
+            str_contains($cmd, 'get deployments -n larakube-guest-team1234ab') => Process::result(output: (string) json_encode(['items' => $deployments])),
+            str_contains($cmd, 'get resourcequota guest-quota') => Process::result(output: $quota === null ? '' : (string) json_encode($quota)),
+            str_contains($cmd, 'get resourcequota guest-storage') => Process::result(output: (string) json_encode(['spec' => ['hard' => ['requests.storage' => '8Gi', 'persistentvolumeclaims' => '6']]])),
+            str_contains($cmd, ' apply ') => (function () use ($process, &$applied) {
+                $applied[] = (string) $process->input;
+
+                return Process::result(output: 'configured');
+            })(),
+            default => Process::result(output: ''),
+        };
+    });
+
+    return Kubectl::forContext('larakube-cloud-installer');
+}
+
+/** @return array<string, mixed> */
+function guestSpacePart(string $name, string $app, string $memory, string $cpu, array $spec = [], array $pod = []): array
+{
+    return [
+        'metadata' => ['name' => $name, 'labels' => [Labels::TOOL => $app, Labels::INSTANCE => 'x']],
+        'spec' => ['replicas' => 1, ...$spec, 'template' => ['spec' => ['containers' => [['name' => 'main', 'resources' => ['requests' => ['memory' => $memory, 'cpu' => $cpu], 'limits' => ['memory' => $memory, 'cpu' => '500m']]]], ...$pod]]],
+    ];
+}
+
+test('a space\'s restart allowance is one extra copy of each rolling part of its hungriest app', function (): void {
+    $cluster = guestSpaceCluster([
+        guestSpacePart('blog', 'blog', '352Mi', '100m'),
+        guestSpacePart('blog-worker', 'blog', '160Mi', '50m'),
+        guestSpacePart('blog-scheduler', 'blog', '224Mi', '50m', ['strategy' => ['type' => 'Recreate']]),
+        guestSpacePart('notes', 'notes', '256Mi', '200m'),
+        guestSpacePart('paused', 'big', '2Gi', '1', ['replicas' => 0]),
+        guestSpacePart('no-surge', 'big', '2Gi', '1', ['strategy' => ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxSurge' => 0, 'maxUnavailable' => 1]]]),
+    ], null, $applied);
+
+    $allowance = app(GuestSpace::class)->allowance($cluster, 'larakube-guest-team1234ab');
+
+    expect($allowance->memoryBytes)->toBe(512 * 1024 ** 2)
+        ->and($allowance->memoryLimitBytes)->toBe(512 * 1024 ** 2)
+        ->and($allowance->cpuMillicores)->toBe(200);
+});
+
+test('a set-up step larger than the part counts, and a part without figures counts as the space\'s defaults', function (): void {
+    $cluster = guestSpaceCluster([
+        guestSpacePart('blog', 'blog', '128Mi', '50m', pod: ['initContainers' => [['name' => 'migrate', 'resources' => ['requests' => ['memory' => '300Mi', 'cpu' => '50m']]]]]),
+        ['metadata' => ['name' => 'bare'], 'spec' => ['template' => ['spec' => ['containers' => [['name' => 'main']]]]]],
+    ], null, $applied);
+
+    $allowance = app(GuestSpace::class)->allowance($cluster, 'larakube-guest-team1234ab');
+
+    expect($allowance->memoryBytes)->toBe(300 * 1024 ** 2)
+        ->and($allowance->cpuMillicores)->toBe(50);
+});
+
+test('refreshing the allowance keeps the plan and raises only the ceilings', function (?array $annotations): void {
+    $cluster = guestSpaceCluster(
+        [guestSpacePart('blog', 'blog', '352Mi', '100m')],
+        ['metadata' => ['annotations' => $annotations ?? []], 'spec' => ['hard' => ['requests.memory' => $annotations === null ? '768Mi' : '1120Mi', 'requests.cpu' => $annotations === null ? '500m' : '600m', 'pods' => '12']]],
+        $applied,
+    );
+
+    expect(app(GuestSpace::class)->refreshAllowance($cluster, 'larakube-guest-team1234ab'))->toBeTrue()
+        ->and($applied)->toHaveCount(1)
+        ->and($applied[0])
+        ->toContain('larakube.app/plan-memory: "768Mi"')
+        ->toContain('larakube.app/plan-cpu: "500m"')
+        ->toContain('requests.memory: "1120Mi"')
+        ->toContain('limits.memory: "1888Mi"')
+        ->toContain('requests.cpu: "600m"')
+        ->toContain('pods: "12"')
+        ->toContain('requests.storage: "8Gi"')
+        ->toContain('persistentvolumeclaims: "6"')
+        ->not->toContain('kind: Namespace');
+})->with([
+    'a space set up before plans were written down' => [null],
+    'a space that already has an allowance' => [['larakube.app/plan-memory' => '768Mi', 'larakube.app/plan-cpu' => '500m']],
+]);
+
+test('a namespace that is not a rented space, or has no limits yet, is left alone', function (): void {
+    $cluster = guestSpaceCluster([], null, $applied);
+
+    expect(app(GuestSpace::class)->refreshAllowance($cluster, 'larakube-shared'))->toBeTrue()
+        ->and(app(GuestSpace::class)->refreshAllowance($cluster, 'larakube-guest-team1234ab'))->toBeTrue()
+        ->and($applied)->toBe([]);
+});
+
+test('an empty space keeps its plan as its ceilings', function (): void {
+    $manifests = GuestSpace::renderManifests('team1234ab', new GuestQuota(memory: '768Mi', cpu: '500m'));
+
+    expect($manifests)
+        ->toContain('larakube.app/plan-memory: "768Mi"')
+        ->toContain('requests.memory: "768Mi"')
+        ->toContain('limits.memory: "1536Mi"')
+        ->toContain('requests.cpu: "500m"');
+});
+
+test('a space over its plan gets that much less room to replace an app', function (): void {
+    $cluster = guestSpaceCluster(
+        [guestSpacePart('blog', 'blog', '352Mi', '100m')],
+        ['metadata' => ['annotations' => ['larakube.app/plan-memory' => '768Mi', 'larakube.app/plan-cpu' => '500m']], 'spec' => ['hard' => ['requests.memory' => '1120Mi', 'requests.cpu' => '600m', 'pods' => '12']], 'status' => ['used' => ['requests.memory' => '868Mi', 'requests.cpu' => '550m']]],
+        $applied,
+    );
+
+    expect(app(GuestSpace::class)->refreshAllowance($cluster, 'larakube-guest-team1234ab'))->toBeTrue()
+        ->and($applied[0])
+        ->toContain('requests.memory: "1020Mi"')
+        ->toContain('requests.cpu: "550m"');
+});
+
+test('setting a space up before an install applies the plan alone, and the room only afterwards when asked', function (): void {
+    $cluster = guestSpaceCluster(
+        [guestSpacePart('blog', 'blog', '352Mi', '100m')],
+        ['metadata' => ['annotations' => ['larakube.app/plan-memory' => '768Mi', 'larakube.app/plan-cpu' => '500m']], 'spec' => ['hard' => ['requests.memory' => '768Mi', 'requests.cpu' => '500m', 'pods' => '20']]],
+        $applied,
+    );
+    $plan = new GuestQuota(memory: '768Mi', cpu: '500m');
+
+    expect(app(GuestSpace::class)->ensure($cluster, 'team1234ab', $plan, roomToReplace: false))->toBeTrue()
+        ->and($applied)->toHaveCount(1)
+        ->and($applied[0])->toContain('requests.memory: "768Mi"')->not->toContain('requests.memory: "1120Mi"')
+        ->and(app(GuestSpace::class)->ensure($cluster, 'team1234ab', $plan))->toBeTrue()
+        ->and($applied)->toHaveCount(3)
+        ->and($applied[2])->toContain('requests.memory: "1120Mi"');
 });

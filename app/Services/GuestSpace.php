@@ -3,6 +3,9 @@
 namespace App\Services;
 
 use App\Data\GuestQuota;
+use App\Data\RestartAllowance;
+use App\Support\Labels;
+use App\Support\Quantity;
 use Closure;
 use InvalidArgumentException;
 
@@ -15,8 +18,16 @@ final class GuestSpace
 {
     public const string PREFIX = 'larakube-guest-';
 
+    /** On the space's quota: the plan's own memory and processor time, without the room to replace an app. */
+    public const string PLAN_MEMORY = 'larakube.app/plan-memory';
+
+    public const string PLAN_CPU = 'larakube.app/plan-cpu';
+
     /** @var list<int> */
     public const array DEFAULT_PLEX_PORTS = [5432, 3306, 6379, 8333];
+
+    /** What a container without its own figures is given, as the space's LimitRange sets it. */
+    private const array CONTAINER_DEFAULTS = ['requests' => ['memory' => '64Mi', 'cpu' => '50m'], 'limits' => ['memory' => '256Mi']];
 
     private static ?string $activeGuestToken = null;
 
@@ -85,8 +96,14 @@ final class GuestSpace
         return self::renderDocuments($token, $quota, $plexPorts, labeledNamespace: true);
     }
 
-    /** @param list<int> $plexPorts */
-    public function ensure(Kubectl $cluster, string $token, GuestQuota $quota, array $plexPorts = self::DEFAULT_PLEX_PORTS): bool
+    /**
+     * Makes the space or brings its limits up to date. Before an install, pass `roomToReplace: false`:
+     * the ceilings are then the plan alone, so a new app can never go into the room kept for
+     * replacing one; `refreshAllowance()` puts the room back once the install is over.
+     *
+     * @param  list<int>  $plexPorts
+     */
+    public function ensure(Kubectl $cluster, string $token, GuestQuota $quota, array $plexPorts = self::DEFAULT_PLEX_PORTS, bool $roomToReplace = true): bool
     {
         $token = self::validateToken($token);
         $namespace = self::namespace($token);
@@ -100,7 +117,84 @@ final class GuestSpace
             $labelArgs[] = "{$key}={$value}";
         }
 
-        return $cluster->raw($labelArgs)->ok;
+        if (! $cluster->raw($labelArgs)->ok) {
+            return false;
+        }
+
+        return ! $roomToReplace || $this->refreshAllowance($cluster, $namespace);
+    }
+
+    /**
+     * The room the space needs to replace its hungriest app: for each app, one extra copy of every
+     * part that starts its new copy before stopping the old one; then the largest of those. Parts
+     * that stop first, and paused ones, need none.
+     */
+    public function allowance(Kubectl $cluster, string $namespace): RestartAllowance
+    {
+        $deployments = (array) (($cluster->raw(['get', 'deployments', '-n', $namespace, '-o', 'json', '--ignore-not-found'])->json() ?? [])['items'] ?? []);
+
+        $apps = [];
+        foreach ($deployments as $deployment) {
+            $spec = is_array($deployment) ? (array) ($deployment['spec'] ?? []) : [];
+            $replicas = (int) ($spec['replicas'] ?? 1);
+            $extra = ($spec['strategy']['type'] ?? 'RollingUpdate') === 'RollingUpdate' ? self::extraCopies($spec['strategy']['rollingUpdate']['maxSurge'] ?? '25%', $replicas) : 0;
+            if ($replicas < 1 || $extra < 1) {
+                continue;
+            }
+
+            $labels = (array) ($deployment['metadata']['labels'] ?? []);
+            $app = isset($labels[Labels::TOOL]) ? $labels[Labels::TOOL].'/'.($labels[Labels::INSTANCE] ?? '') : 'deployment/'.($deployment['metadata']['name'] ?? '');
+            $copy = self::copySize((array) ($spec['template']['spec'] ?? []));
+            for ($i = 0; $i < $extra; $i++) {
+                $apps[$app] = ($apps[$app] ?? new RestartAllowance)->plus($copy);
+            }
+        }
+
+        return array_reduce($apps, fn (RestartAllowance $most, RestartAllowance $app): RestartAllowance => $most->atLeast($app), new RestartAllowance);
+    }
+
+    /**
+     * Sets the space's room for replacing an app from what runs in it now, keeping its plan. Run
+     * before an app is restarted and after one is installed, updated or removed. A namespace that
+     * isn't a rented space, or has no limits yet, is left alone.
+     */
+    public function refreshAllowance(Kubectl $cluster, string $namespace): bool
+    {
+        if (! str_starts_with($namespace, self::PREFIX)) {
+            return true;
+        }
+
+        $quota = $cluster->raw(['get', 'resourcequota', 'guest-quota', '-n', $namespace, '-o', 'json', '--ignore-not-found'])->json();
+        if (! is_array($quota)) {
+            return true;
+        }
+        $storage = $cluster->raw(['get', 'resourcequota', 'guest-storage', '-n', $namespace, '-o', 'json', '--ignore-not-found'])->json() ?? [];
+        $hard = (array) ($quota['spec']['hard'] ?? []);
+        $annotations = (array) ($quota['metadata']['annotations'] ?? []);
+
+        try {
+            $token = self::validateToken(substr($namespace, strlen(self::PREFIX)));
+            // A space set up before plans were written down has ceilings that are the plan itself.
+            $plan = GuestQuota::fromOptions(
+                memory: (string) ($annotations[self::PLAN_MEMORY] ?? $hard['requests.memory'] ?? ''),
+                cpu: (string) ($annotations[self::PLAN_CPU] ?? $hard['requests.cpu'] ?? ''),
+                storage: (string) ($storage['spec']['hard']['requests.storage'] ?? ''),
+                pods: $hard['pods'] ?? null,
+                pvcs: $storage['spec']['hard']['persistentvolumeclaims'] ?? null,
+            );
+            // A space already over its plan gets that much less room, so the room is never a way to grow.
+            $used = (array) ($quota['status']['used'] ?? []);
+            $needed = $this->allowance($cluster, $namespace);
+            $plan = $plan->withAllowance(new RestartAllowance(
+                max(0, $needed->memoryBytes - max(0, Quantity::bytes((string) ($used['requests.memory'] ?? '0')) - Quantity::bytes($plan->memory))),
+                $needed->memoryLimitBytes,
+                max(0, $needed->cpuMillicores - max(0, Quantity::millicores((string) ($used['requests.cpu'] ?? '0')) - Quantity::millicores($plan->cpu))),
+            ));
+        } catch (InvalidArgumentException) {
+            return false;
+        }
+
+        return $cluster->apply(trim(view('k8s.guest.quota', ['token' => $token, 'namespace' => $namespace, 'quota' => $plan])->render())."\n")->ok;
     }
 
     public function remove(Kubectl $cluster, string $token, ?Closure $dropTenants = null): bool
@@ -162,6 +256,38 @@ final class GuestSpace
             'used' => $used,
             'hard' => $hard,
         ];
+    }
+
+    /** How many extra copies a part starts while it is replaced. */
+    private static function extraCopies(mixed $maxSurge, int $replicas): int
+    {
+        return is_string($maxSurge) && str_ends_with($maxSurge, '%')
+            ? (int) ceil($replicas * ((float) rtrim($maxSurge, '%')) / 100)
+            : (int) $maxSurge;
+    }
+
+    /**
+     * What one copy of a part counts for: its containers together, or its largest set-up step if
+     * that is more.
+     *
+     * @param  array<string, mixed>  $pod
+     */
+    private static function copySize(array $pod): RestartAllowance
+    {
+        $size = function (mixed $container): RestartAllowance {
+            $resources = is_array($container) ? (array) ($container['resources'] ?? []) : [];
+            $figure = fn (string $kind, string $what): string => (string) ($resources[$kind][$what] ?? ($kind === 'requests' ? $resources['limits'][$what] ?? null : null) ?? self::CONTAINER_DEFAULTS[$kind][$what]);
+
+            return new RestartAllowance(
+                Quantity::bytes($figure('requests', 'memory')),
+                Quantity::bytes($figure('limits', 'memory')),
+                Quantity::millicores($figure('requests', 'cpu')),
+            );
+        };
+
+        $running = array_reduce((array) ($pod['containers'] ?? []), fn (RestartAllowance $sum, mixed $container): RestartAllowance => $sum->plus($size($container)), new RestartAllowance);
+
+        return array_reduce((array) ($pod['initContainers'] ?? []), fn (RestartAllowance $most, mixed $container): RestartAllowance => $most->atLeast($size($container)), $running);
     }
 
     /** @param list<int> $plexPorts */

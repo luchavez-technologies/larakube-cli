@@ -3,6 +3,7 @@
 namespace App\Traits;
 
 use App\Services\Kubectl;
+use App\Support\Quantity;
 use Closure;
 
 /**
@@ -114,19 +115,7 @@ trait InteractsWithVolumeSizing
      */
     protected function quantityToBytes(string $quantity): int
     {
-        $quantity = trim($quantity);
-
-        if (! preg_match('/^(\d+(?:\.\d+)?)\s*([EPTGMk]i?)?$/', $quantity, $m)) {
-            return 0;
-        }
-
-        $multipliers = [
-            '' => 1,
-            'k' => 1000, 'M' => 1000 ** 2, 'G' => 1000 ** 3, 'T' => 1000 ** 4, 'P' => 1000 ** 5, 'E' => 1000 ** 6,
-            'Ki' => 1024, 'Mi' => 1024 ** 2, 'Gi' => 1024 ** 3, 'Ti' => 1024 ** 4, 'Pi' => 1024 ** 5, 'Ei' => 1024 ** 6,
-        ];
-
-        return (int) ((float) $m[1] * ($multipliers[$m[2] ?? ''] ?? 1));
+        return Quantity::bytes($quantity);
     }
 
     /**

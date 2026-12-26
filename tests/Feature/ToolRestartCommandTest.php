@@ -1,5 +1,7 @@
 <?php
 
+use App\Data\ToolInstance;
+use App\Enums\ClusterTool;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -88,4 +90,25 @@ test('cloud:apps:restart refuses a bad domain without running kubectl', function
     expect(Artisan::call('cloud:apps:restart', ['--domain' => 'not a host', '--json' => true]))->toBe(1)
         ->and(cloudRestartResult(Artisan::output())['success'])->toBeFalse();
     Process::assertNothingRan();
+});
+
+test('cloud:apps:restart restarts one part at a time, each ready before the next begins', function (): void {
+    $tool = collect(ClusterTool::cases())->first(fn (ClusterTool $tool): bool => count(ToolInstance::forInstance($tool, 'jobs-example-com')->components()) > 1);
+    $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $kubeconfig = $directory->path('installer.kubeconfig');
+    file_put_contents($kubeconfig, "apiVersion: v1\nkind: Config\ncurrent-context: larakube-cloud-installer\n");
+    toolRestartCluster($calls, replicas: 1);
+    FakeToolRegistry::install([['tool' => $tool->value, 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'namespace' => 'larakube-shared']]);
+
+    $output = new BufferedOutput;
+    $exit = Artisan::call('cloud:apps:restart', ['--domain' => 'jobs.example.com', '--kubeconfig' => $kubeconfig, '--json' => true], $output);
+    $result = cloudRestartResult($output->fetch());
+
+    expect($exit)->toBe(0)
+        ->and(count($result['restarted']))->toBeGreaterThan(1)
+        ->and($calls)->toHaveCount(2 * count($result['restarted']));
+    foreach ($result['restarted'] as $index => $deployment) {
+        expect($calls[2 * $index])->toContain("rollout restart deployment/{$deployment} ")
+            ->and($calls[2 * $index + 1])->toContain("rollout status deployment/{$deployment} ");
+    }
 });
