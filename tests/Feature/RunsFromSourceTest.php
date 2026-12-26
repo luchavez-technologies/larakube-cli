@@ -54,7 +54,9 @@ function sourceManifest(ConfigData $config, string $file): array
 test('local runs the project folder with the toolchain image and rebuilds on save', function (AppFramework $framework, string $image, string $server, string $cache): void {
     $config = sourceProject($framework);
     $pod = sourceManifest($config, 'deployment.yaml')[0]['spec']['template']['spec'];
-    [$app, $build, $vite] = $pod['containers'];
+    [$app, $vite] = $pod['containers'];
+    $builder = sourceManifest($config, 'build-deployment.yaml')[0];
+    $build = $builder['spec']['template']['spec']['containers'][0];
 
     expect($config->runsFromSource())->toBeTrue()
         ->and(array_column($pod['initContainers'], 'name'))->toBe(['wait-for-database', 'wait-for-redis', 'install'])
@@ -62,6 +64,8 @@ test('local runs the project folder with the toolchain image and rebuilds on sav
         ->and($app['image'])->toEndWith($image)
         ->and($app['command'][2])->toContain('/dev-cache/bin/app migrate --force')->toContain('/dev-cache/bin/app &')->not->toContain('npm run dev:server')
         ->and($build['name'])->toBe('build')
+        ->and($builder['metadata']['name'])->toBe("demo-{$framework->value}-build")
+        ->and(array_column($builder['spec']['template']['spec']['initContainers'] ?? [], 'name'))->not->toContain('install')
         ->and($build['command'][2])->toContain("if {$server}; then")->toContain('mv -f /dev-cache/bin/app.next /dev-cache/bin/app')
         ->and($build)->not->toHaveKey('ports')
         ->and($app)->not->toHaveKey('livenessProbe')
@@ -135,10 +139,12 @@ test('the Vite marker never ships in an image', function (AppFramework $framewor
 test('only one container compiles: the server, the worker and the scheduler never run the compiler', function (AppFramework $framework, string $compiler): void {
     $config = sourceProject($framework);
     $containers = array_column(sourceManifest($config, 'deployment.yaml')[0]['spec']['template']['spec']['containers'], null, 'name');
+    $build = sourceManifest($config, 'build-deployment.yaml')[0]['spec']['template']['spec']['containers'][0];
     $worker = sourceManifest($config, 'worker-deployment.yaml')[0]['spec']['template']['spec']['containers'][0];
     $scheduler = sourceManifest($config, 'scheduler-cronjob.yaml')[0]['spec']['jobTemplate']['spec']['template']['spec']['containers'][0];
 
-    expect($containers['build']['command'][2])->toContain($compiler)
+    expect($build['command'][2])->toContain($compiler)
+        ->and($containers)->not->toHaveKey('build')
         ->and($containers[$framework->value]['command'][2])->not->toContain($compiler)
         ->and($worker['command'][2])->not->toContain($compiler)
         ->and($scheduler['command'][2])->not->toContain($compiler);
@@ -148,8 +154,8 @@ test('only one container compiles: the server, the worker and the scheduler neve
 ]);
 
 test('the builder watches only the files the framework names, and skips the folders it excludes', function (): void {
-    $go = array_column(sourceManifest(sourceProject(AppFramework::LARAVEL_GO), 'deployment.yaml')[0]['spec']['template']['spec']['containers'], null, 'name')['build']['command'][2];
-    $rust = array_column(sourceManifest(sourceProject(AppFramework::LARAVEL_RUST), 'deployment.yaml')[0]['spec']['template']['spec']['containers'], null, 'name')['build']['command'][2];
+    $go = sourceManifest(sourceProject(AppFramework::LARAVEL_GO), 'build-deployment.yaml')[0]['spec']['template']['spec']['containers'][0]['command'][2];
+    $rust = sourceManifest(sourceProject(AppFramework::LARAVEL_RUST), 'build-deployment.yaml')[0]['spec']['template']['spec']['containers'][0]['command'][2];
 
     expect($go)->toContain("-path './node_modules'")->toContain("-name '*.go'")->toContain('-prune')
         ->and($rust)->toContain("find 'src' 'database/migrations' 'database/schema' 'Cargo.toml' 'Cargo.lock'")->toContain("-name '*.rs'")->not->toContain('-prune');

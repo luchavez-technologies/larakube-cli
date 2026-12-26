@@ -2231,7 +2231,7 @@ trait GeneratesProjectInfrastructure
     {
         $framework = $config->framework ?? AppFramework::LARAVEL;
         $script = fn (string $name): string => trim($config->getPackageManager()->runScript($name).' '.$framework->rebuildScriptFlags());
-        // A framework that says how to compile is built once for the whole pod; otherwise each part runs the starter's own watcher.
+        // A framework that says how to compile is built once, by a pod of its own; otherwise each part runs the starter's own watcher.
         $build = SourceBuild::for($framework->definition());
 
         $data += [
@@ -2239,6 +2239,8 @@ trait GeneratesProjectInfrastructure
             'devEnv' => $framework->developmentEnvironment(),
             'devCacheMounts' => $framework->developmentCacheMounts(),
             'devInstallCommand' => implode(' && ', array_filter([$framework->developmentSetupCommand(), $config->getPackageManager()->installCommand()])),
+            'devSetupCommand' => $framework->developmentSetupCommand(),
+            'devBuilds' => $build !== null,
             'devSchedulerCommand' => $build?->once('schedule:run') ?? $framework->sourceConsoleCommand('schedule:run'),
         ];
 
@@ -2257,7 +2259,6 @@ trait GeneratesProjectInfrastructure
                     'port' => $framework->containerPort(),
                     'path' => $framework->healthProbePath(),
                 ],
-                ...($build === null ? [] : [['name' => 'build', 'command' => $build->builder()]]),
                 [
                     'name' => 'vite',
                     'command' => 'exec '.$config->getPackageManager()->runScript('dev:vite').' --host 0.0.0.0',
@@ -2265,6 +2266,15 @@ trait GeneratesProjectInfrastructure
                 ],
             ],
         ]);
+        // The compiler has its own pod: it shows by name, and restarting the app does not stop a compile.
+        if ($build !== null) {
+            $render('overlays/local/build-deployment.yaml', 'k8s.server.dev.deployment', $data + [
+                'name' => $data['webServiceName'].'-build',
+                'waitForWeb' => false,
+                'setupOnly' => true,
+                'containers' => [['name' => 'build', 'command' => $build->builder()]],
+            ]);
+        }
         $render('overlays/local/service.yaml', 'k8s.server.dev.network', $data + ['kind' => 'service']);
         $render('overlays/local/ingress.yaml', 'k8s.server.dev.network', $data + ['kind' => 'ingress']);
 

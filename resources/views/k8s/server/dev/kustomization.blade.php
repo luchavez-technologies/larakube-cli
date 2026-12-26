@@ -6,6 +6,9 @@ namespace: {{ $namespace }}
 resources:
   - dev-volumes.yaml
   - deployment.yaml
+@if($devBuilds)
+  - build-deployment.yaml
+@endif
 @if($workerCommand)
   - worker-deployment.yaml
 @endif

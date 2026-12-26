@@ -17,12 +17,18 @@ spec:
       labels:
         app: {{ $name }}
     spec:
+@if(! empty($setupOnly))
+@if($devSetupCommand)
       initContainers:
-@if($waitForWeb)
+        {!! view('k8s.server.dev.container', ['container' => ['name' => 'setup', 'command' => $devSetupCommand]] + get_defined_vars())->render() !!}
+@endif
+@elseif($waitForWeb)
+      initContainers:
         - name: wait-for-web
           image: busybox:1.36
           command: ["sh", "-c", "until wget -q --spider http://{{ $webServiceName }}:{{ $config->framework->containerPort() }}/up; do echo 'Waiting for web...'; sleep 2; done"]
 @else
+      initContainers:
 @if($waitForDatabase)
         - name: wait-for-database
           image: busybox:1.36

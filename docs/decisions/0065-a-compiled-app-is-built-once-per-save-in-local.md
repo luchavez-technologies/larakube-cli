@@ -22,7 +22,7 @@ Windows and macOS would have to install and keep a toolchain that matches the cl
 A framework that compiles says how in its definition (`development.build` in `larakube/frameworks`):
 the build command, where the compiler leaves the program, and which files start a new build.
 
-- One `build` container in the app's pod is the only thing that runs the compiler. It builds at
+- One `build` pod (`<app>-build`) is the only thing that runs the compiler; it is its own pod so it shows by name and a restart of the app does not stop a compile. It builds at
   start, then again when a watched file is newer than the last build. It checks file times, not
   events, because events from the developer's computer don't reliably cross the mount.
 - A build that succeeds publishes the program to `/dev-cache/bin/app` with a rename, which is safe
