@@ -99,14 +99,9 @@ final class RepoQuestions
 
         if (! $this->has('package-lock.json')) {
             $other = PackageManager::detect($this->path);
-
-            // A new app has no lock file yet. A framework whose image installs without one lets it
-            // through; another package manager's lock file still stops it, since the image uses npm.
-            if ($other !== PackageManager::NPM) {
-                $problems[] = "The image build uses npm and this repo uses {$other->getLabel()}. Add a package-lock.json to build it.";
-            } elseif (! $this->framework->definition()?->has('npm_lock_optional')) {
-                $problems[] = 'The image build runs `npm ci`, so the repo needs a package.json and a package-lock.json.';
-            }
+            $problems[] = $other === PackageManager::NPM
+                ? 'The image build runs `npm ci`, so the repo needs a package.json and a package-lock.json.'
+                : "The image build uses npm and this repo uses {$other->getLabel()}. Add a package-lock.json to build it.";
         }
 
         if ($this->buildScript() === null) {

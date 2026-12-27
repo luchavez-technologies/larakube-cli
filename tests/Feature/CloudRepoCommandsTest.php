@@ -102,20 +102,6 @@ test('what would break the image build is reported, and stops the files', functi
         ->and(runRepoCommand($repo, [], paths: ['pnpm-lock.yaml'])['success'])->toBeFalse();
 });
 
-test('a new Laravel app with no lock file yet is set up, and its image installs without one', function (): void {
-    $result = runRepoCommand(laravelRepo(), [], paths: []);
-
-    expect($result['success'])->toBeTrue()
-        ->and(runRepoCommand(laravelRepo(), paths: [])['problems'])->toBe([])
-        ->and(generatedFiles($result)['Dockerfile.php'])->toContain('if [ -f package-lock.json ]; then npm ci; else npm install; fi');
-});
-
-test('a Laravel Go app still needs its lock file', function (): void {
-    $result = runRepoCommand(['go.mod' => "module app\n\nrequire github.com/laravel/go v0.1.0\n", 'package.json' => ['scripts' => ['build' => 'vite build']]], framework: 'laravel-go', paths: ['go.sum']);
-
-    expect(implode(' ', $result['problems']))->toContain('package-lock.json');
-});
-
 test('a Laravel repo gets its blueprint, image and publish workflow', function (): void {
     $files = generatedFiles(runRepoCommand([
         ...laravelRepo(['ext-intl' => '*', 'ext-json' => '*', 'laravel/horizon' => '^6.0']),
