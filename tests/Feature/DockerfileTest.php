@@ -73,9 +73,12 @@ test('the assets stage installs packages before copying the source, so the insta
     $assets = renderDockerfile();
     $assets = substr($assets, strpos($assets, 'AS assets'), strpos($assets, 'AS deploy') - strpos($assets, 'AS assets'));
 
-    expect(strpos($assets, 'COPY --chown=www-data:www-data package.json package-lock.json ./'))
-        ->toBeLessThan(strpos($assets, 'RUN npm ci'))
-        ->and(strpos($assets, 'RUN npm ci'))->toBeLessThan(strpos($assets, 'COPY --chown=www-data:www-data . .'))
+    $install = 'RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi';
+
+    expect($assets)->toContain($install)
+        ->and(strpos($assets, 'COPY --chown=www-data:www-data package.json package-lock.json* ./'))
+        ->toBeLessThan(strpos($assets, $install))
+        ->and(strpos($assets, $install))->toBeLessThan(strpos($assets, 'COPY --chown=www-data:www-data . .'))
         ->and(strpos($assets, 'COPY --chown=www-data:www-data . .'))->toBeLessThan(strpos($assets, 'npm run build'));
 });
 
