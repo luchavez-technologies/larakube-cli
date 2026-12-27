@@ -1430,6 +1430,7 @@ trait GeneratesProjectInfrastructure
         // and applyScopedDeploy() can `kustomize build overlays/{env}` directly.
         if ($config->framework?->isStaticSpa()) {
             $this->generateStaticSiteManifests($config);
+            $this->renderExtraServices($config);
 
             return;
         }
@@ -1440,12 +1441,14 @@ trait GeneratesProjectInfrastructure
         // dereferences the null getServerVariation() Next.js has no value for.
         if ($config->framework === AppFramework::NEXTJS) {
             $this->generateNextjsManifests($config);
+            $this->renderExtraServices($config);
 
             return;
         }
 
         if ($config->framework?->isServerApp()) {
             $this->generateServerAppManifests($config);
+            $this->renderExtraServices($config);
 
             return;
         }
@@ -1687,6 +1690,51 @@ trait GeneratesProjectInfrastructure
             if (in_array(LaravelFeature::TASK_SCHEDULING, $features, true)) {
                 $renderStub("overlays/$env/storage-emptydir-cronjob.yaml", $env, $config->getNamespace($env), 'k8s.overlays.production.storage-emptydir-cronjob');
                 $this->appendTargetedPatch($k8sPath, "overlays/$env", 'storage-emptydir-cronjob.yaml', 'CronJob', '^scheduler$');
+            }
+        }
+
+        $this->renderExtraServices($config);
+    }
+
+    /**
+     * Writes each extra service (ADR 0066) into every environment's overlay, and removes the file
+     * of a service that is no longer declared. Runs after the framework's own manifests, for every
+     * framework, because each overlay's kustomization is written fresh before it.
+     */
+    protected function renderExtraServices(ConfigData $config): void
+    {
+        $k8sPath = $config->getK8sPath();
+        $services = $config->getServices();
+
+        foreach ($config->getEnvironments() as $env) {
+            if (! is_file("$k8sPath/overlays/$env/kustomization.yaml")) {
+                continue;
+            }
+
+            $kept = [];
+            foreach ($services as $service) {
+                $file = "service-{$service->name}.yaml";
+                $kept[] = $file;
+                $content = view('k8s.service.workload', [
+                    'config' => $config,
+                    'service' => $service,
+                    'environment' => $env,
+                    'env' => $service->envFor($config, $env),
+                    'host' => $service->host($config, $env),
+                    // On one server Traefik issues the certificate itself; elsewhere the cluster's own issuer does.
+                    'issuesOwnCertificate' => $env !== 'local'
+                        && $config->getStrategy($env) === DeploymentStrategy::SINGLE_NODE
+                        && ! ($config->environments[$env]->offline ?? false),
+                ])->render();
+
+                $this->writeManagedManifest($config, "$k8sPath/overlays/$env/$file", ".infrastructure/k8s/overlays/$env/$file", $content);
+                $this->appendToKustomization($k8sPath, "overlays/$env", $file);
+            }
+
+            foreach (glob("$k8sPath/overlays/$env/service-*.yaml") ?: [] as $stale) {
+                if (! in_array(basename($stale), $kept, true) && ! $config->isLocked(".infrastructure/k8s/overlays/$env/".basename($stale))) {
+                    @unlink($stale);
+                }
             }
         }
     }
