@@ -20,9 +20,8 @@ test('a headless laravel new runs without -it and is non-interactive by flags (L
 
     expect($source)->toContain('run --rm {$ttyFlag}-v')
         ->and($source)->not->toContain('run --rm -it -v $baseDir')
-        ->and($source)->toContain("'--no-node'")
-        ->and($source)->toContain("'--no-boost'")
-        ->and($source)->not->toContain("\$extraArgs[] = '--no-interaction';");
+        ->and(App\Services\Scaffolding\InstallerCommand::laravelFlags('php', '--react'))->toBe(['--react', '--no-boost', '--no-node', '--database=sqlite'])
+        ->and(App\Services\Scaffolding\InstallerCommand::laravelFlags('go', null, ['--force']))->toBe(['--force']);
 });
 
 test('new only offers to start the app when a person can answer', function (): void {

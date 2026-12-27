@@ -2,6 +2,8 @@
 
 namespace App\Services\Scaffolding;
 
+use LaraKube\Frameworks\Framework;
+
 /**
  * Prebuilt images the scaffolders run in, with the installer and Node already in place, so a
  * new project does not install them on every run. They are published from the
@@ -10,7 +12,7 @@ namespace App\Services\Scaffolding;
  */
 final class BuilderImage
 {
-    public const REGISTRY = 'ghcr.io/luchavez-technologies/larakube-builder';
+    public const REGISTRY = Framework::BUILDER_REGISTRY;
 
     /** PHP versions that have a builder image. Scaffolding offers 8.3 and newer. */
     public const PHP_VERSIONS = ['8.6', '8.5', '8.4', '8.3'];

@@ -14,6 +14,7 @@ use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 use App\Services\Scaffolding\BuilderImage;
+use App\Services\Scaffolding\InstallerCommand;
 use App\Traits\AnswersFromFlags;
 use App\Traits\CheckPrerequisites;
 use App\Traits\GathersInfrastructureConfig;
@@ -448,26 +449,12 @@ class StatamicNewCommand extends Command
     /** `statamic new` with the kit and the official flags this command forwards. */
     protected function statamicNewCommand(string $appName): string
     {
-        $parts = ['statamic', 'new', $appName];
-        if ($this->starterKit !== null) {
-            $parts[] = $this->starterKit;
-        }
-
-        foreach (['pro', 'with-config', 'without-dependencies'] as $flag) {
-            if ($this->option($flag)) {
-                $parts[] = "--{$flag}";
-            }
-        }
-
-        if (($license = (string) $this->option('license')) !== '') {
-            $parts[] = '--license='.$license;
-        }
-
-        // Our wizard already asked everything; the CLI must not ask again.
-        $parts[] = '--no-interaction';
-        $parts[] = '--no-ascii-art';
-
-        return implode(' ', array_map(fn (string $part) => preg_match('~^[A-Za-z0-9_./:=@-]+$~', $part) === 1 ? $part : escapeshellarg($part), $parts));
+        return InstallerCommand::statamic(
+            $appName,
+            $this->starterKit,
+            array_values(array_filter(['pro', 'with-config', 'without-dependencies'], fn (string $flag): bool => (bool) $this->option($flag))),
+            (string) $this->option('license'),
+        );
     }
 
     /** Run the installer in the terminal when there is one, so paid-kit prompts reach the user. */
