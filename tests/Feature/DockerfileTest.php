@@ -1,6 +1,7 @@
 <?php
 
 use App\Data\ConfigData;
+use App\Services\Images\PhpDockerfile;
 
 function renderDockerfile(array $overrides = []): string
 {
@@ -11,7 +12,7 @@ function renderDockerfile(array $overrides = []): string
         'os' => 'alpine',
     ], $overrides));
 
-    return view('docker.php', ['config' => $config])->render();
+    return PhpDockerfile::render($config);
 }
 
 test('a WordPress build context leaves local uploads out of the image', function (): void {
