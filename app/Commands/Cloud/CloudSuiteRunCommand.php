@@ -44,7 +44,7 @@ class CloudSuiteRunCommand extends Command
     ];
 
     /** The backups actions LaraKube Cloud may run for one rented space. */
-    private const array GUEST_BACKUP_ACTIONS = ['status', 'init', 'schedule', 'unschedule', 'run'];
+    private const array GUEST_BACKUP_ACTIONS = ['status', 'init', 'schedule', 'unschedule', 'run', 'restore'];
 
     protected $signature = 'cloud:suite:run
         {suite : Suite name (backups|mail|sso|openbao)}
@@ -134,9 +134,9 @@ class CloudSuiteRunCommand extends Command
      */
     private function runBackupsAction(string $action, string $context, array $payload): array
     {
-        // A rented space's own backup: same actions, scoped to that space with --guest. Restore
-        // needs the renter's secret key and pruning runs inside their scheduled job, so those
-        // aren't offered for a space.
+        // A rented space's own backup: same actions, scoped to that space with --guest. A restore
+        // comes with the renter's secret key for this one run. Pruning runs inside their scheduled
+        // job, so it isn't offered for a space.
         $guest = trim((string) ($payload['guest'] ?? ''));
         $scope = [];
         if ($guest !== '') {
@@ -297,6 +297,11 @@ class CloudSuiteRunCommand extends Command
             $exit = $this->runSubcommand('backup:restore', $args, $output);
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Backup verification failed.');
+        } elseif ($action === 'restore' && $guest !== '') {
+            if (($payload['confirm'] ?? false) !== true) {
+                throw new InvalidArgumentException('Restoring a backup requires explicit confirmation.');
+            }
+            [$ok, $error] = $this->restoreGuestBackup($context, $guest, $payload, $output);
         } elseif ($action === 'restore') {
             if (($payload['confirm'] ?? false) !== true) {
                 throw new InvalidArgumentException('Restoring a backup requires explicit confirmation.');
@@ -352,6 +357,63 @@ class CloudSuiteRunCommand extends Command
         }
 
         return $result;
+    }
+
+    /**
+     * Puts parts of a rented space back from one of its own backups. The renter's secret key arrives
+     * in the payload, is written to a file only this run can read, and is deleted when the run ends.
+     * It stops at the first part that fails.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{0: bool, 1: string|null}
+     */
+    private function restoreGuestBackup(string $context, string $guest, array $payload, MaskedLogOutput $output): array
+    {
+        $backupId = $this->requireBackupId($payload['backup_id'] ?? null);
+        $identity = trim((string) ($payload['identity'] ?? ''));
+        if (preg_match('/^AGE-SECRET-KEY-1[A-Z0-9]{20,100}$/', $identity) !== 1) {
+            throw new InvalidArgumentException('The backup secret key is required, and this is not one.');
+        }
+        $output->redact($identity);
+
+        $flags = ['database' => '--database', 'volume' => '--volume', 'storage' => '--storage', 'keys' => '--secret'];
+        $targets = [];
+        foreach ((array) ($payload['targets'] ?? []) as $target) {
+            $kind = is_array($target) ? (string) ($target['kind'] ?? '') : '';
+            if (! isset($flags[$kind])) {
+                throw new InvalidArgumentException('A restore target must be a database, volume, storage or keys.');
+            }
+            $targets[] = [$flags[$kind], $this->requireTargetName((string) ($target['name'] ?? ''), $kind)];
+        }
+        if ($targets === [] || count($targets) > 50) {
+            throw new InvalidArgumentException('Choose what to restore.');
+        }
+
+        $file = (string) tempnam(sys_get_temp_dir(), 'restore-key-');
+        chmod($file, 0600);
+        file_put_contents($file, $identity."\n");
+
+        try {
+            foreach ($targets as [$flag, $name]) {
+                $exit = $this->runSubcommand('backup:restore', [
+                    'environment' => 'production',
+                    '--context' => $context,
+                    '--guest' => $guest,
+                    '--identity' => $file,
+                    '--backup' => $backupId,
+                    $flag => $name,
+                    '--force' => true,
+                    '--no-interaction' => true,
+                ], $output);
+                if ($exit !== 0) {
+                    return [false, $this->lastLines($output->fetch(), "Restoring {$name} failed. Parts before it were restored.")];
+                }
+            }
+        } finally {
+            @unlink($file);
+        }
+
+        return [true, null];
     }
 
     /**

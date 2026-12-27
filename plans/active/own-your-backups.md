@@ -150,6 +150,7 @@ A volume is archived with `tar` inside the running app. A SQLite database is two
 - The notices in "Who is responsible", to both sides, with the acceptance record.
 - Per server and per rented space: last backups, sizes, failures.
 - Restore into the same space, or onto the person's own server (ties into "Move to your own server" and `portable-backups-and-cloud-jump.md`).
+- **Built, not yet run on a server: history and restore for a rented space.** `backup:status --json` lists what each kept backup holds (`contents`: databases, volumes, storage, keys). `cloud:suite:run backups restore` accepts a rented space: the renter's secret key arrives in the payload, is written to a file only that run can read, passed as `--identity`, and deleted when the run ends. LaraKube Cloud checks the key against the stored public key before it starts the job, never saves it, and shows the history and a Restore dialog on the space page. The runner image carries `age` for the decrypt. This changes one earlier line: for a restore started from LaraKube Cloud, the secret key does reach LaraKube Cloud's own runner Job for that one run. It still never reaches the server being restored.
 - When a rental ends, the final backup goes to the renter's storage if connected; otherwise the host keeps it 30 days as the terms say.
 - Trial guests: no automatic backups; they can turn it on by upgrading.
 
