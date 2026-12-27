@@ -127,3 +127,10 @@ test('the starter kits `larakube new` offers are the ones the framework\'s defin
 
     expect(array_keys(App\Enums\AppFramework::LARAVEL->definition()->kits))->toEqualCanonicalizing($kits);
 });
+
+test('the new app never inherits this command\'s own Laravel settings', function (): void {
+    $run = cloudRepoCreateRun([]);
+    $installer = array_search('laravel new shop --php --no-boost --npm --database=sqlite', $run['commands'], true);
+
+    expect($run['environments'][$installer])->toMatchArray(['APP_ENV' => false, 'APP_PACKAGES_CACHE' => false, 'LARAVEL_STORAGE_PATH' => false, 'CI' => '1']);
+});

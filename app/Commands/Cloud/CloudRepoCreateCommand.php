@@ -25,6 +25,19 @@ class CloudRepoCreateCommand extends Command
 {
     use EmitsJsonOutput, LaraKubeOutput;
 
+    /**
+     * This command is a Laravel app too, and the app it makes runs `artisan` while it is installed.
+     * Its own settings are taken out of the installer's environment, so the new app never reads them.
+     *
+     * @var array<string, false>
+     */
+    private const array OWN_SETTINGS = [
+        'APP_ENV' => false, 'APP_DEBUG' => false, 'APP_KEY' => false,
+        'LARAVEL_STORAGE_PATH' => false, 'VIEW_COMPILED_PATH' => false,
+        'APP_CONFIG_CACHE' => false, 'APP_SERVICES_CACHE' => false, 'APP_PACKAGES_CACHE' => false,
+        'APP_ROUTES_CACHE' => false, 'APP_EVENTS_CACHE' => false,
+    ];
+
     protected $signature = 'cloud:repo:create
         {--framework= : A framework whose installer is in a builder image, such as laravel or statamic}
         {--name= : The app\'s name, which is also its folder}
@@ -79,8 +92,8 @@ class CloudRepoCreateCommand extends Command
             File::ensureDirectoryExists($work, 0700);
 
             $made = Process::path($work)->timeout(1800)
-                ->env(['COMPOSER_ALLOW_SUPERUSER' => '1', 'SHOW_WELCOME_MESSAGE' => 'false', 'CI' => '1'])
-                ->run($installer);
+                ->env(['COMPOSER_ALLOW_SUPERUSER' => '1', 'SHOW_WELCOME_MESSAGE' => 'false', 'CI' => '1', ...self::OWN_SETTINGS])
+                ->run($installer, $this->progress(...));
             $app = "{$work}/{$name}";
 
             if (! $made->successful() || ! is_dir($app)) {
@@ -163,7 +176,7 @@ class CloudRepoCreateCommand extends Command
         }
 
         $this->laraKubeInfo('Installing the browser packages...');
-        $installed = Process::path($app)->timeout(900)->env(['CI' => '1'])->run(PackageManager::NPM->installCommand());
+        $installed = Process::path($app)->timeout(900)->env(['CI' => '1', ...self::OWN_SETTINGS])->run(PackageManager::NPM->installCommand(), $this->progress(...));
         if (! $installed->successful()) {
             throw new RuntimeException('The browser packages could not be installed. '.$this->lastLines($installed->errorOutput()));
         }
@@ -211,6 +224,15 @@ class CloudRepoCreateCommand extends Command
         }
 
         return trim($git(['rev-parse', 'HEAD'])->output());
+    }
+
+    /**
+     * Shows what the installer prints as it prints it. It goes to the error stream, which is the job's
+     * log; the standard stream carries only the result. The token is not in the installer's hands.
+     */
+    private function progress(string $type, string $buffer): void
+    {
+        file_put_contents('php://stderr', $buffer);
     }
 
     private function lastLines(string $output): string
