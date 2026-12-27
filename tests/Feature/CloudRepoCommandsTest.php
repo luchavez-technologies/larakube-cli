@@ -2,6 +2,7 @@
 
 use App\Services\Onboarding\PhpConstraint;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Yaml\Yaml;
 
@@ -169,22 +170,26 @@ function repoDeploy(array $overrides = []): array
     return ['slug' => 'acme-guest-book', 'host' => 'guests.example.com', 'secret' => 'PRODUCTION_KUBECONFIG', 'cliVersion' => 'v0.55.0', 'cliSha256' => str_repeat('ab', 32), ...$overrides];
 }
 
-test('a repo that deploys itself gets a deploy job after the image is published', function (): void {
+test('a repo that deploys itself gets a deploy workflow of its own, and its publish workflow is left as it is', function (): void {
+    $plain = generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main']));
     $files = generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy()]));
-    $raw = $files['.github/workflows/larakube-publish.yml'];
-    $workflow = Yaml::parse($raw);
+    $workflow = Yaml::parse($files['.github/workflows/larakube-deploy.yml']);
     $deploy = $workflow['jobs']['deploy'];
     $steps = implode("\n", array_map(fn (array $step): string => (string) ($step['run'] ?? ''), $deploy['steps']));
 
     expect(json_decode($files['.larakube.json'], true)['environments']['publish']['release'])->toBe(['branch' => 'main', 'deploy' => repoDeploy()])
-        ->and($deploy['needs'])->toBe(['version', 'publish'])
-        ->and($deploy['permissions'])->toBe(['contents' => 'read'])
-        ->and($workflow['jobs']['publish']['outputs'])->toBe(['digest' => '${{ steps.build.outputs.digest }}'])
+        ->and($files['.github/workflows/larakube-publish.yml'])->toBe($plain['.github/workflows/larakube-publish.yml'])
+        ->and(Yaml::parse($files['.github/workflows/larakube-publish.yml'])['jobs'])->not->toHaveKey('deploy')
+        ->and($workflow['on'])->toBe(['workflow_run' => ['workflows' => ['Publish image'], 'types' => ['completed']]])
+        ->and($workflow['permissions'])->toBe(['contents' => 'read', 'actions' => 'read', 'packages' => 'read'])
+        ->and($deploy['if'])->toBe("\${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' }}")
+        ->and($steps)->toContain('actions/runs/$RUN_ID/jobs')
+        ->and($steps)->toContain('https://ghcr.io/v2/acme/guest-book/manifests/$tag')
         ->and($steps)->toContain('releases/download/v0.55.0/larakube-linux-x64')
         ->and($steps)->toContain(str_repeat('ab', 32).'  $RUNNER_TEMP/larakube')
         ->and($steps)->toContain('sha256sum --check --strict')
         ->and($steps)->toContain('--repository="ghcr.io/acme/guest-book"')
-        ->and($steps)->toContain('--digest="${{ needs.publish.outputs.digest }}"')
+        ->and($steps)->toContain('--digest="${{ steps.version.outputs.digest }}"')
         ->and($steps)->toContain('larakube app:update production')
         ->and($steps)->toContain('--domain="$APP_HOST"')
         ->and($steps)->toContain('luchtech.dev/tool=acme-guest-book,luchtech.dev/instance=guests-example-com')
@@ -195,7 +200,82 @@ test('a repo that deploys itself gets a deploy job after the image is published'
     expect($key['env'])->toBe(['DEPLOY_KUBECONFIG' => '${{ secrets.PRODUCTION_KUBECONFIG }}'])
         ->and($key['run'])->not->toContain('echo "$DEPLOY_KUBECONFIG"')
         ->and($key['run'])->toContain('umask 077');
+
+    // Every action the deploy workflow runs is named by its commit.
+    foreach ($deploy['steps'] as $step) {
+        if (isset($step['uses'])) {
+            expect($step['uses'])->toMatch('/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/');
+        }
+    }
 });
+
+test('the deploy workflow waits for the publish workflow by the name the repo gave it', function (): void {
+    $publish = ['image' => 'acme/guest-book', 'branch' => 'main'];
+    $first = generatedFiles(runRepoCommand(laravelRepo(), [], publish: $publish));
+    $theirs = str_replace('name: Publish image', 'name: "image"', $first['.github/workflows/larakube-publish.yml'])."# changed by the team\n";
+    $repo = [...laravelRepo(), ...$first, '.github/workflows/larakube-publish.yml' => $theirs];
+    $files = generatedFiles(runRepoCommand($repo, [], publish: [...$publish, 'deploy' => repoDeploy(), 'keep_workflow' => true]));
+
+    expect(Yaml::parse($files['.github/workflows/larakube-deploy.yml'])['on']['workflow_run']['workflows'])->toBe(['image'])
+        ->and($files)->not->toHaveKey('.github/workflows/larakube-publish.yml');
+
+    // Without that, picked settings write the publish workflow again, as before.
+    $rewritten = generatedFiles(runRepoCommand($repo, [], publish: [...$publish, 'deploy' => repoDeploy()]));
+    expect($rewritten)->toHaveKey('.github/workflows/larakube-publish.yml')
+        ->and(Yaml::parse($rewritten['.github/workflows/larakube-deploy.yml'])['on']['workflow_run']['workflows'])->toBe(['Publish image']);
+
+    $nameless = runRepoCommand([...$repo, '.github/workflows/larakube-publish.yml' => "on: push\njobs: {}\n"], [], publish: [...$publish, 'deploy' => repoDeploy(), 'keep_workflow' => true]);
+    expect($nameless['success'])->toBeFalse()
+        ->and($nameless['error'])->toContain('has no name the deploy workflow can wait for');
+});
+
+test('the next version stops the build when the list of versions cannot be read', function (array $pages, string $wanted, int $exit, string $expected): void {
+    $workflow = Yaml::parse(generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main']))['.github/workflows/larakube-publish.yml']);
+    $script = collect($workflow['jobs']['version']['steps'])->firstWhere('id', 'pick')['run'];
+
+    $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $root = $folder->path();
+    mkdir("{$root}/bin");
+    foreach ($pages as $number => $page) {
+        file_put_contents("{$root}/page{$number}.code", (string) $page[0]);
+        file_put_contents("{$root}/page{$number}.json", $page[1]);
+        file_put_contents("{$root}/page{$number}.head", $page[2] ?? '');
+    }
+    // Stands in for curl: answers the pages in order, as the registry would.
+    file_put_contents("{$root}/bin/curl", <<<'SH'
+        #!/usr/bin/env bash
+        dir="$(dirname "$0")/.."
+        n=$(cat "$dir/count" 2>/dev/null || echo 0)
+        echo $((n + 1)) > "$dir/count"
+        [ -f "$dir/page$n.code" ] || exit 7
+        out=''; head=''
+        while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; -D) head="$2"; shift ;; esac; shift; done
+        cp "$dir/page$n.json" "$out"; cp "$dir/page$n.head" "$head"
+        printf '%s' "$(cat "$dir/page$n.code")"
+        SH);
+    chmod("{$root}/bin/curl", 0755);
+    file_put_contents("{$root}/step.sh", $script);
+
+    $process = Process::path($root)->env([
+        'PATH' => "{$root}/bin:".getenv('PATH'), 'WANTED' => $wanted, 'TOKEN' => 'x', 'GITHUB_OUTPUT' => "{$root}/out",
+    ])->run('bash -e step.sh');
+
+    expect($process->exitCode())->toBe($exit)
+        ->and($exit === 0 ? trim((string) file_get_contents("{$root}/out")) : $process->output())->toContain($expected);
+})->with([
+    'no package yet' => [[[404, '{"errors":[]}']], '', 0, 'tag=v0.0.1'],
+    'the next one' => [[[200, '{"tags":["v0.0.9","v0.0.10","latest"]}']], '', 0, 'tag=v0.0.11'],
+    'the newest is on the second page' => [[[200, '{"tags":["v0.0.1"]}', "link: </v2/acme/guest-book/tags/list?n=1000&last=v0.0.1>; rel=\"next\"\r\n"], [200, '{"tags":["v0.2.0"]}']], '', 0, 'tag=v0.2.1'],
+    'typed by hand' => [[[200, '{"tags":["v0.0.1"]}']], '1.0.0', 0, 'tag=v1.0.0'],
+    'made before' => [[[200, '{"tags":["v0.0.1"]}']], 'v0.0.1', 1, 'exists already'],
+    'not a version' => [[[200, '{"tags":[]}']], 'next', 1, 'Use a version like'],
+    'no answer' => [[], '', 1, 'does not answer'],
+    'not allowed' => [[[403, '{}']], '', 1, 'answered 403'],
+    'an answer that is not a list' => [[[200, '{"tags":"v0.0.1"}']], '', 1, 'cannot be read'],
+    'a second page that fails' => [[[200, '{"tags":["v0.0.1"]}', "link: </v2/acme/guest-book/tags/list?last=v0.0.1>; rel=\"next\"\r\n"], [500, '{}']], '', 1, 'answered 500'],
+    'a second page that is missing' => [[[200, '{"tags":["v0.0.1"]}', "link: </v2/acme/guest-book/tags/list?last=v0.0.1>; rel=\"next\"\r\n"], [404, '{}']], '', 1, 'answered 404'],
+    'a next page of another package' => [[[200, '{"tags":["v0.0.1"]}', "link: </v2/other/app/tags/list>; rel=\"next\"\r\n"]], '', 1, 'not this package'],
+]);
 
 test('a repo that deploys itself gets the listing its deploy job packages the app with', function (): void {
     $listing = ['slug' => 'acme-guest-book', 'name' => 'Guest Book', 'description' => 'Signs guests in.', 'category' => 'tools', 'prefix' => 'guests', 'env' => []];
@@ -211,16 +291,33 @@ test('a repo that deploys itself gets the listing its deploy job packages the ap
         ->and(generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'listing' => $listing])))->not->toHaveKey('.larakube/release.json');
 });
 
-test('the deploy job stays when the workflow is written again, and goes when the repo stops deploying itself', function (): void {
+test('the deploy workflow stays when the files are written again, and is removed when the repo stops deploying itself', function (): void {
     $repo = laravelRepo();
-    $on = generatedFiles(runRepoCommand($repo, [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy()]));
-    $again = generatedFiles(runRepoCommand([...$repo, ...$on], [], publish: ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy()]));
-    $off = generatedFiles(runRepoCommand([...$repo, ...$on], [], publish: ['image' => 'acme/guest-book', 'branch' => 'main']));
+    $publish = ['image' => 'acme/guest-book', 'branch' => 'main'];
+    $on = generatedFiles(runRepoCommand($repo, [], publish: [...$publish, 'deploy' => repoDeploy()]));
+    $again = runRepoCommand([...$repo, ...$on], [], publish: [...$publish, 'deploy' => repoDeploy()]);
+    $off = runRepoCommand([...$repo, ...$on], [], publish: $publish);
 
-    expect($again)->toBeEmpty()
-        ->and(Yaml::parse($off['.github/workflows/larakube-publish.yml'])['jobs'])->not->toHaveKey('deploy')
-        ->and(Yaml::parse($off['.github/workflows/larakube-publish.yml'])['jobs']['publish'])->not->toHaveKey('outputs')
-        ->and(json_decode($off['.larakube.json'], true)['environments']['publish']['release'])->toBe(['branch' => 'main']);
+    expect(generatedFiles($again))->toBeEmpty()
+        ->and($again['removed'])->toBe([])
+        ->and(array_column($off['removed'], 'path'))->toBe(['.github/workflows/larakube-deploy.yml'])
+        ->and(generatedFiles($off))->not->toHaveKey('.github/workflows/larakube-publish.yml')
+        ->and(json_decode(generatedFiles($off)['.larakube.json'], true)['environments']['publish']['release'])->toBe(['branch' => 'main']);
+});
+
+test('the LaraKube folder a deploying repo gets never reaches the image', function (): void {
+    $listing = ['slug' => 'acme-guest-book', 'name' => 'Guest Book', 'description' => 'Signs guests in.', 'category' => 'tools', 'prefix' => 'guests', 'env' => []];
+    $publish = ['image' => 'acme/guest-book', 'branch' => 'main', 'deploy' => repoDeploy(), 'listing' => $listing];
+    $new = generatedFiles(runRepoCommand(laravelRepo(), [], publish: $publish));
+
+    $first = generatedFiles(runRepoCommand(laravelRepo(), [], publish: ['image' => 'acme/guest-book', 'branch' => 'main']));
+    $theirs = "vendor\n.env\n";
+    $existing = generatedFiles(runRepoCommand([...laravelRepo(), ...$first, '.dockerignore' => $theirs], [], publish: $publish));
+    $already = generatedFiles(runRepoCommand([...laravelRepo(), ...$first, '.dockerignore' => "vendor\n.larakube\n"], [], publish: $publish));
+
+    expect(explode("\n", $new['.dockerignore']))->toContain('.larakube/')
+        ->and($existing['.dockerignore'])->toBe("vendor\n.env\n.larakube/\n")
+        ->and($already)->not->toHaveKey('.dockerignore');
 });
 
 test('deploying from the repo is refused without a branch or with a setting that is off', function (array $publish, string $message): void {
