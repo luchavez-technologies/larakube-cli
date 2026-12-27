@@ -89,6 +89,9 @@ metadata:
   namespace: traefik
   labels:
     app: traefik
+  annotations:
+    # Which template made this router, so an update can be offered when the template changes (ADR 0069).
+    {{ \App\Support\RouterRevision::ANNOTATION }}: "{{ \App\Support\RouterRevision::of('k8s.traefik-install') }}"
 spec:
   replicas: 1
 @if($hostNetwork ?? false)

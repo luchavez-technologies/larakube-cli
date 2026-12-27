@@ -91,6 +91,9 @@ metadata:
   namespace: traefik
   labels:
     app: traefik
+  annotations:
+    # Which template made this router, so an update can be offered when the template changes (ADR 0069).
+    {{ \App\Support\RouterRevision::ANNOTATION }}: "{{ \App\Support\RouterRevision::of('k8s.traefik-cloud') }}"
 spec:
   replicas: 1
   # hostPort binds ports 80/443 directly on the host — only one pod can hold
