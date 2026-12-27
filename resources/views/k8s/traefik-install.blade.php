@@ -124,6 +124,12 @@ spec:
           args:
             - --api.insecure
             - --accesslog
+            # The visit log never holds a visitor's address (ADR 0068): JSON, so fields can be left
+            # out, and request headers stay out by default, which covers X-Forwarded-For.
+            - --accesslog.format=json
+            - --accesslog.fields.names.ClientAddr=drop
+            - --accesslog.fields.names.ClientHost=drop
+            - --accesslog.fields.names.ClientPort=drop
             - --entrypoints.web.Address=:80
             - --entrypoints.web.http.redirections.entrypoint.to=websecure
             - --entrypoints.web.http.redirections.entrypoint.scheme=https

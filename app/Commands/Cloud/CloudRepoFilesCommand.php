@@ -31,6 +31,12 @@ class CloudRepoFilesCommand extends Command
 
     private const string WORKFLOW = '.github/workflows/larakube-publish.yml';
 
+    /** Its own file, so a repo's publish workflow is never rewritten to add or remove deploying. */
+    private const string DEPLOY_WORKFLOW = '.github/workflows/larakube-deploy.yml';
+
+    /** The commit of actions/checkout the deploy workflow runs, named so nobody can move it. */
+    private const string CHECKOUT = '3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
+
     protected $signature = 'cloud:repo:files
         {--repo-file= : JSON file with the repo\'s name, framework and files}
         {--answers-file= : JSON file with the answers to cloud:repo:questions}
@@ -45,7 +51,7 @@ class CloudRepoFilesCommand extends Command
             $this->enableJsonMode();
         }
 
-        $result = ['success' => false, 'files' => [], 'error' => null];
+        $result = ['success' => false, 'files' => [], 'removed' => [], 'error' => null];
         $folder = TemporaryDirectory::make()->deleteWhenDestroyed();
 
         try {
@@ -62,11 +68,15 @@ class CloudRepoFilesCommand extends Command
                 $this->writeFiles($config, $snapshot);
             }
             $this->writeListing($snapshot, $folder->path());
+            $deploys = $this->writeDeployWorkflow($config, $snapshot, $folder->path());
             FormatterIgnores::add($snapshot, $folder->path());
 
             $about = $this->about($config, $existing);
             foreach ($snapshot->changedIn($folder->path(), array_keys($about)) as $path => $contents) {
                 $result['files'][] = ['path' => $path, 'contents' => $contents, 'about' => $about[$path]];
+            }
+            if (! $deploys && $snapshot->has(self::DEPLOY_WORKFLOW)) {
+                $result['removed'][] = ['path' => self::DEPLOY_WORKFLOW, 'about' => 'The repo no longer deploys the app itself.'];
             }
             $result['success'] = true;
         } catch (Throwable $e) {
@@ -78,6 +88,9 @@ class CloudRepoFilesCommand extends Command
         } elseif ($result['success']) {
             foreach ($result['files'] as $file) {
                 $this->line("  <fg=green>{$file['path']}</> <fg=gray>{$file['about']}</>");
+            }
+            foreach ($result['removed'] as $file) {
+                $this->line("  <fg=red>{$file['path']}</> <fg=gray>{$file['about']}</>");
             }
         } else {
             $this->laraKubeError((string) $result['error']);
@@ -126,8 +139,9 @@ class CloudRepoFilesCommand extends Command
             file_put_contents("{$path}/.dockerignore", $snapshot->files['.dockerignore']);
         }
 
-        // Picked settings change the workflow too. It's generated, so writing it again is safe.
-        if (! $snapshot->has(self::WORKFLOW) || $snapshot->publish !== null) {
+        // Picked settings change the workflow too. Turning deploying on or off changes nothing in it,
+        // so a workflow the team has edited is left alone then.
+        if (! $snapshot->has(self::WORKFLOW) || ($snapshot->publish !== null && ! $snapshot->publish->keepWorkflow)) {
             $this->writeWorkflow($config, $snapshot);
         }
 
@@ -148,6 +162,65 @@ class CloudRepoFilesCommand extends Command
         }
         $listing['env'] = (object) ($listing['env'] ?? []);
         file_put_contents($file, json_encode($listing, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n");
+        $this->keepOutOfImage($snapshot, $path, dirname(AppPackageCommand::LISTING_FILE).'/');
+    }
+
+    /** Adds a line to the repo's .dockerignore, so a file this pull request brings never reaches the image. */
+    private function keepOutOfImage(RepoSnapshot $snapshot, string $path, string $pattern): void
+    {
+        $file = "{$path}/.dockerignore";
+        // Known to exist, but its contents weren't handed over: writing it would replace them.
+        if (! is_file($file) || ($snapshot->has('.dockerignore') && ! isset($snapshot->files['.dockerignore']))) {
+            return;
+        }
+
+        $current = (string) file_get_contents($file);
+        $lines = array_map(fn (string $line): string => rtrim(trim($line), '/'), explode("\n", $current));
+        if (in_array(rtrim($pattern, '/'), $lines, true)) {
+            return;
+        }
+
+        file_put_contents($file, $current.($current === '' || str_ends_with($current, "\n") ? '' : "\n").$pattern."\n");
+    }
+
+    /** Writes the workflow that deploys each published version, when the repo deploys the app itself. */
+    private function writeDeployWorkflow(ConfigData $config, RepoSnapshot $snapshot, string $path): bool
+    {
+        $publish = $config->getEnvironment(ConfigData::PUBLISH_ENVIRONMENT);
+        $deploy = $publish?->release?->deploy;
+        if ($deploy === null) {
+            return false;
+        }
+
+        $image = $publish->registry?->image ?? $snapshot->image();
+        file_put_contents($path.'/'.self::DEPLOY_WORKFLOW, view('k8s.ci.deploy-app', [
+            'config' => $config,
+            'deploy' => $deploy,
+            'branch' => $publish->release->branch,
+            'image' => 'ghcr.io/'.strtolower($image),
+            'imagePath' => strtolower($image),
+            'checkout' => self::CHECKOUT,
+            'publishName' => $this->publishWorkflowName($path),
+        ])->render());
+
+        return true;
+    }
+
+    /** The name GitHub knows the publish workflow by: the deploy workflow waits for it by that name. */
+    private function publishWorkflowName(string $path): string
+    {
+        $workflow = is_file($path.'/'.self::WORKFLOW) ? (string) file_get_contents($path.'/'.self::WORKFLOW) : '';
+        if (preg_match('/^name:[ \t]*(.+?)[ \t]*$/m', $workflow, $match) === 1) {
+            $name = trim($match[1]);
+            if (preg_match('/^(["\'])(.*)\1$/', $name, $quoted) === 1) {
+                $name = $quoted[2];
+            }
+            if ($name !== '' && strlen($name) <= 120 && ! str_contains($name, '"') && ! str_contains($name, '\\') && ctype_print($name)) {
+                return $name;
+            }
+        }
+
+        throw new InvalidArgumentException('The publish workflow has no name the deploy workflow can wait for. Give '.self::WORKFLOW.' a plain `name:`.');
     }
 
     private function refuseProblems(RepoQuestions $questions): void
@@ -205,6 +278,7 @@ class CloudRepoFilesCommand extends Command
             self::WORKFLOW => $this->workflowAbout($config),
             FormatterIgnores::FILE => 'Keeps your code formatter from checking the files above, which are generated.',
             AppPackageCommand::LISTING_FILE => 'Describes the app to the deploy job: its name, and what its settings are for.',
+            self::DEPLOY_WORKFLOW => 'Updates the app on your server after each version is published, with a key that can only update this app.',
         ];
 
         return $existing ? $files : [

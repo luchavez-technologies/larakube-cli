@@ -9,6 +9,7 @@
 !.infrastructure/conf/
 .infrastructure/k8s/overlays/local/
 .larakube.json
+.larakube/
 
 # Docker & Container Files
 Dockerfile*

@@ -16,6 +16,8 @@ final readonly class PublishSettings
         public ?array $deploy = null,
         /** @var array<string, mixed>|null how the app is described when the repo packages it for a deploy */
         public ?array $listing = null,
+        /** Leave the repo's publish workflow as it is: only deploying is being turned on or off. */
+        public bool $keepWorkflow = false,
     ) {}
 
     /** @param  array<mixed>  $data */
@@ -34,7 +36,7 @@ final readonly class PublishSettings
 
         $deploy = self::deploy($data['deploy'] ?? null, $branch);
 
-        return new self($image, $branch, $deploy, $deploy !== null && is_array($data['listing'] ?? null) ? $data['listing'] : null);
+        return new self($image, $branch, $deploy, $deploy !== null && is_array($data['listing'] ?? null) ? $data['listing'] : null, ($data['keep_workflow'] ?? false) === true);
     }
 
     /** @return array{slug: string, host: string, secret: string, cliVersion: string, cliSha256: string}|null */
