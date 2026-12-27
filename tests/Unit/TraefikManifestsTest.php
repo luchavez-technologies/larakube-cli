@@ -141,3 +141,12 @@ test('traefik-install renders ClusterIP with hostNetwork, Recreate strategy, and
         ->and($deployment['spec']['strategy']['type'])->toBe('Recreate')
         ->and($service['spec']['type'])->toBe('ClusterIP');
 });
+
+test('the visit log is kept without the visitor\'s address', function (string $view): void {
+    $deployment = collect(traefikManifestsRender($view))->first(fn ($d) => ($d['kind'] ?? null) === 'Deployment' && $d['metadata']['name'] === 'traefik');
+    $args = $deployment['spec']['template']['spec']['containers'][0]['args'];
+
+    expect($args)->toContain('--accesslog', '--accesslog.format=json', '--accesslog.fields.names.ClientAddr=drop', '--accesslog.fields.names.ClientHost=drop', '--accesslog.fields.names.ClientPort=drop')
+        // Asking for request headers would bring X-Forwarded-For back.
+        ->and(collect($args)->filter(fn (string $arg): bool => str_contains(strtolower($arg), 'accesslog.fields.headers'))->all())->toBeEmpty();
+})->with(['k8s.traefik-install', 'k8s.traefik-managed', 'k8s.traefik-cloud']);
