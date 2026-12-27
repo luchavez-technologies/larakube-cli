@@ -7,6 +7,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\PhpVersion;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
+use App\Services\Images\PhpDockerfile;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
@@ -153,7 +154,7 @@ test('WordPress config pins the Nginx server variation so the Dockerfile renders
     $config->setCacheDriver(CacheDriver::REDIS);
     $config->setObjectStorage(StorageDriver::SEAWEEDFS);
 
-    $rendered = view('docker.php', ['config' => $config])->render();
+    $rendered = PhpDockerfile::render($config);
 
     expect($rendered)->toContain('serversideup/php:8.4-fpm-nginx')
         ->and(ServerVariation::FPM_NGINX->value)->toBe('fpm-nginx');

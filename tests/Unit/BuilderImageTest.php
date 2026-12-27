@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\Scaffolding\BuilderImage;
+use App\Services\Scaffolding\InstallerCommand;
 
 test('a PHP version with a published builder image names it in the registry, and others have none', function (): void {
     expect(BuilderImage::php('8.4'))->toBe('ghcr.io/luchavez-technologies/larakube-builder/php:8.4')
@@ -32,13 +33,9 @@ test('new prefers the builder image and keeps the plain image as the fallback', 
 });
 
 test('Go and Rust scaffolding does not receive the PHP-only no-node flag', function (): void {
-    $source = (string) file_get_contents(base_path('app/Commands/NewCommand.php'));
-    $start = (int) strpos($source, '// Language-specific scaffolding flags');
-    $languageSetup = substr($source, $start, (int) strpos($source, '$interactive = ', $start) - $start);
-
-    expect($languageSetup)->toContain('if ($isPhp)')
-        ->toContain("\$extraArgs[] = '--no-node';")
-        ->not->toContain('} else {');
+    expect(InstallerCommand::laravelFlags('go', null))->toBeEmpty()
+        ->and(InstallerCommand::laravelFlags('rust', null, ['--force']))->toBe(['--force'])
+        ->and(InstallerCommand::laravelFlags('php', null))->toContain('--no-node');
 });
 
 test('Laravel scaffolding runs from the mounted project directory', function (): void {

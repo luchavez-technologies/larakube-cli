@@ -24,8 +24,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL => 'Laravel',
-            self::STATAMIC => 'Statamic',
             self::WORDPRESS => 'WordPress (Bedrock)',
             self::NEXTJS => 'Next.js',
             self::DJANGO => 'Django',
@@ -48,8 +46,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL => 'A full PHP web app with a database and background queue.',
-            self::STATAMIC => 'A flat-file or database CMS built on top of Laravel.',
             self::WORDPRESS => 'Modern WordPress with Composer and 12-factor configuration.',
             self::NEXTJS => 'A React app with server rendering and API routes.',
             self::DJANGO => 'High-level Python web framework with batteries included.',
@@ -72,7 +68,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::STATAMIC, self::WORDPRESS => 'cms',
+            self::WORDPRESS => 'cms',
             self::VITE, self::ASTRO => 'frontend',
             self::DOCUSAURUS => 'docs',
             default => 'fullstack',
@@ -87,7 +83,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL, self::STATAMIC, self::WORDPRESS => 'PHP',
+            self::WORDPRESS => 'PHP',
             self::NEXTJS, self::VITE => 'React',
             self::DJANGO, self::FASTAPI => 'Python',
             self::NESTJS, self::ADONISJS => 'Node',
@@ -107,7 +103,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL => 'new',
             self::DOCUSAURUS => 'docs:new',
             default => "{$this->value}:new",
         };
@@ -135,7 +130,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function joinsCommons(): bool
     {
         return $this->definition()?->has('joins_commons')
-            ?? in_array($this, [self::LARAVEL, self::STATAMIC, self::WORDPRESS, self::NEXTJS], true);
+            ?? in_array($this, [self::WORDPRESS, self::NEXTJS], true);
     }
 
     public function isLaravel(): bool
@@ -146,8 +141,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Laravel-family apps (PHP, Go, Rust) that share Laravel app semantics (DB/queue/scheduler/migrations). */
     public function isLaravelApp(): bool
     {
-        return $this->definition()?->has('laravel_app')
-            ?? in_array($this, [self::LARAVEL, self::STATAMIC], true);
+        return $this->definition()?->has('laravel_app') ?? false;
     }
 
     /**
@@ -166,8 +160,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 
     public function isLaravelCliFramework(): bool
     {
-        return $this->definition()?->has('laravel_cli')
-            ?? in_array($this, [self::LARAVEL], true);
+        return $this->definition()?->has('laravel_cli') ?? false;
     }
 
     public function usesDatabaseUrl(): bool
@@ -177,14 +170,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 
     public function consoleCommand(string $command): ?string
     {
-        if ($framework = $this->definition()) {
-            return $framework->console($command);
-        }
-
-        return match ($this) {
-            self::LARAVEL, self::STATAMIC => 'php artisan '.$command,
-            default => null,
-        };
+        return $this->definition()?->console($command);
     }
 
     /**
@@ -302,14 +288,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** The Laravel CLI language flag for scaffolding, or null for non-Laravel-CLI frameworks. */
     public function laravelCliLanguageFlag(): ?string
     {
-        if ($framework = $this->definition()) {
-            return $framework->laravelCliFlag;
-        }
-
-        return match ($this) {
-            self::LARAVEL => '--php',
-            default => null,
-        };
+        return $this->definition()?->laravelCliFlag;
     }
 
     /** What a UI draws for it: an id a renderer knows, or later a URL. */
@@ -328,12 +307,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL, self::STATAMIC => [
-                DatabaseDriver::POSTGRESQL,
-                DatabaseDriver::MYSQL,
-                DatabaseDriver::MARIADB,
-                DatabaseDriver::SQLITE,
-            ],
             self::WORDPRESS => [
                 DatabaseDriver::MYSQL,
                 DatabaseDriver::MARIADB,
@@ -356,17 +329,10 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             return array_map(CacheDriver::from(...), $framework->cacheDrivers);
         }
 
-        return match ($this) {
-            self::LARAVEL, self::STATAMIC => [
-                CacheDriver::REDIS,
-                CacheDriver::MEMCACHED,
-                CacheDriver::DATABASE,
-            ],
-            default => [
-                CacheDriver::REDIS,
-                CacheDriver::MEMCACHED,
-            ],
-        };
+        return [
+            CacheDriver::REDIS,
+            CacheDriver::MEMCACHED,
+        ];
     }
 
     /**
@@ -401,7 +367,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL, self::STATAMIC => '/up',
             // Bedrock serves WordPress core from web/wp; no database needed to answer.
             self::WORDPRESS => '/wp/wp-includes/version.php',
             self::NEXTJS => '/api/health',
@@ -420,7 +385,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function isDeployable(): bool
     {
         return $this->definition()?->has('deployable') ?? in_array($this, [
-            self::LARAVEL, self::STATAMIC, self::WORDPRESS,
+            self::WORDPRESS,
             self::NEXTJS, self::NESTJS,
             self::SPRINGBOOT, self::DOTNET,
             self::ASTRO, self::VITE, self::DOCUSAURUS,
@@ -483,7 +448,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL, self::STATAMIC, self::WORDPRESS => WorkspaceRuntime::PHP,
+            self::WORDPRESS => WorkspaceRuntime::PHP,
             self::NEXTJS, self::NESTJS, self::ADONISJS, self::ASTRO, self::VITE, self::DOCUSAURUS => WorkspaceRuntime::NODE,
             self::DJANGO, self::FASTAPI => WorkspaceRuntime::PYTHON,
             self::SPRINGBOOT => WorkspaceRuntime::JAVA,
@@ -505,7 +470,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL, self::STATAMIC => [['name' => 'App', 'port' => 8000], ['name' => 'Vite', 'port' => 5173]],
             self::WORDPRESS, self::DJANGO, self::FASTAPI => [['name' => 'App', 'port' => 8000]],
             self::NEXTJS, self::NESTJS, self::DOCUSAURUS => [['name' => 'App', 'port' => 3000]],
             self::ADONISJS => [['name' => 'App', 'port' => 3333]],
@@ -525,7 +489,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL, self::STATAMIC => 'composer run dev',
             self::WORDPRESS => 'php -S 0.0.0.0:8000 -t web',
             self::NEXTJS, self::ASTRO, self::VITE => 'npm run dev',
             self::NESTJS => 'npm run start:dev',
@@ -754,8 +717,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            // Laravel and Statamic ship their browser assets through Vite too.
-            self::VITE, self::LARAVEL, self::STATAMIC => ['VITE_'],
+            self::VITE => ['VITE_'],
             self::ASTRO => ['PUBLIC_'],
             self::NEXTJS => ['NEXT_PUBLIC_'],
             default => [],
@@ -772,7 +734,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL, self::STATAMIC => 'php artisan',
             self::WORDPRESS => 'wp',
             self::NEXTJS, self::NESTJS => 'node',
             self::ADONISJS => 'node ace',
@@ -801,14 +762,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
      */
     public function postEnvSetupCommand(): ?string
     {
-        if ($framework = $this->definition()) {
-            return $framework->postEnvSetupCommand;
-        }
-
-        return match ($this) {
-            self::LARAVEL, self::STATAMIC => 'php artisan key:generate --no-interaction',
-            default => null,
-        };
+        return $this->definition()?->postEnvSetupCommand;
     }
 
     /**
@@ -883,8 +837,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::LARAVEL => [['artisan', 'composer.json']],
-            self::STATAMIC => [['artisan', 'composer.json']],
             self::WORDPRESS => [
                 ['composer.json'],
                 ['wp-config.php'],
@@ -943,36 +895,15 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
             if (isset($requires['roots/bedrock']) || str_contains($composer, 'roots/bedrock')) {
                 return self::WORDPRESS;
             }
-
-            // Statamic: artisan present AND statamic/cms in composer.json
-            if (file_exists("$projectPath/artisan") && (isset($requires['statamic/cms']) || str_contains($composer, 'statamic/cms'))) {
-                return self::STATAMIC;
-            }
-
-            // Laravel: artisan present AND laravel/framework in composer.json
-            if (file_exists("$projectPath/artisan") && (isset($requires['laravel/framework']) || str_contains($composer, 'laravel/framework'))) {
-                return self::LARAVEL;
-            }
         }
 
         return null;
     }
 
-    /**
-     * Extensions the framework itself needs, regardless of drivers.
-     *
-     * Statamic's `['gd', 'exif']` lived on Blueprint::STATAMIC until b7d7a10
-     * moved Statamic to its own command — the framework is not part of
-     * getComponents(), so the declaration was silently lost and both the built
-     * image AND `composer create-project` came up without GD. Intervention's GD
-     * driver checkHealth() then throws during package:discover.
-     */
+    /** Extensions the framework itself needs, whatever the project's drivers. */
     public function getPhpExtensions(): array
     {
-        return match ($this) {
-            self::STATAMIC => ['gd', 'exif'],
-            default => [],
-        };
+        return $this->definition()?->phpExtensions ?? [];
     }
 
     /**

@@ -13,6 +13,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\DeploymentStrategy;
 use App\Enums\LaravelFeature;
 use App\Services\Development\SourceBuild;
+use App\Services\Images\PhpDockerfile;
 use App\Services\Scaffolding\RustCrateFeatures;
 use App\Support\EnvKeyClassifier;
 use Illuminate\Support\Facades\View;
@@ -677,7 +678,7 @@ trait GeneratesProjectInfrastructure
      * Dockerfile.static + its Caddyfile.
      *
      * The build lives in the image rather than on the host for the same reason
-     * Laravel's does (docker/php.blade.php's `assets` stage): the host has no
+     * Laravel's does (Dockerfile.php's `assets` stage): the host has no
      * node_modules and is not meant to — local dev installs into a PVC mounted
      * over /app/node_modules, because Vite ships Rolldown, a native binary that
      * must match the container's platform. Building on the host failed with
@@ -783,14 +784,14 @@ trait GeneratesProjectInfrastructure
         $projectPath = $config->getPath();
 
         // A static site gets its own image: the bundle is built in Node and
-        // served by Caddy. docker.php would fatal here anyway — it dereferences
+        // served by Caddy. Dockerfile.php would fatal here anyway — it dereferences
         // getServerVariation()->value and getPhpVersion()->value, both null.
         if ($config->framework?->isStaticSpa()) {
             $this->generateStaticDockerfiles($config);
             $this->generateDockerIgnore($config);
         } elseif ($config->framework === AppFramework::NEXTJS) {
             // Next.js is a Node SERVER, not PHP and not static: it builds the
-            // standalone output and runs `node server.js`. docker.php would hit
+            // standalone output and runs `node server.js`. Dockerfile.php would hit
             // the same null getPhpVersion()/getServerVariation() as static does.
             if (! $config->isLocked('Dockerfile.nextjs')) {
                 $nextjsDockerfile = view('docker.nextjs', ['config' => $config])->render();
@@ -799,7 +800,7 @@ trait GeneratesProjectInfrastructure
 
             $this->generateDockerIgnore($config);
         } elseif ($config->framework?->isServerApp()) {
-            // docker/php.blade.php would fatal here: these frameworks have no
+            // Dockerfile.php would fatal here: these frameworks have no
             // server variation or PHP version. Each gets its own image template
             // as it joins the server-app engine.
             $dockerfile = $config->framework->dockerfile();
@@ -817,8 +818,7 @@ trait GeneratesProjectInfrastructure
             $this->generateDockerIgnore($config);
         } else {
             if (! $config->isLocked('Dockerfile.php')) {
-                $phpDockerfile = view('docker.php', ['config' => $config])->render();
-                file_put_contents("$projectPath/Dockerfile.php", $phpDockerfile);
+                file_put_contents("$projectPath/Dockerfile.php", PhpDockerfile::render($config));
             }
 
             $this->generateDockerIgnore($config);

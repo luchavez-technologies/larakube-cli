@@ -19,6 +19,7 @@ use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
 use App\Services\Scaffolding\BuilderImage;
 use App\Services\Scaffolding\HostLaravelCli;
+use App\Services\Scaffolding\InstallerCommand;
 use App\Services\Scaffolding\StackDownloads;
 use App\Traits\CheckPrerequisites;
 use App\Traits\GathersInfrastructureConfig;
@@ -403,21 +404,8 @@ class NewCommand extends Command
             return true;
         });
 
-        // Add Frontend Stack (the Laravel CLI accepts starter-kit flags; LaraKube owns package-manager choice).
-        if ($frontendFlag = $config->getFrontend()?->getOptionFlag()) {
-            $extraArgs[] = $frontendFlag;
-        }
-
-        // Language-specific scaffolding flags
-        if ($isPhp) {
-            // Always disable Boost during scaffolding (handled by orchestration) and avoid interactive npm prompts.
-            $extraArgs[] = '--no-boost';
-            $extraArgs[] = '--no-node';
-
-            // Always scaffold with sqlite first to ensure migrations succeed without a running database;
-            // LaraKube pre-provisions Plex database/redis/S3 and reconfigures .env during orchestration.
-            $extraArgs[] = '--database=sqlite';
-        }
+        // The starter kit and the flags every new app gets, from the one place that knows them.
+        $extraArgs = InstallerCommand::laravelFlags($language, $config->getFrontend()?->getOptionFlag(), array_values($extraArgs));
 
         $interactive = $this->installerCanPrompt((bool) $this->option('no-interaction'), ! app()->runningUnitTests() && stream_isatty(STDIN));
 
@@ -514,11 +502,11 @@ class NewCommand extends Command
      */
     private function selectBuilderImage(ConfigData $config, string $language): ?string
     {
-        return match ($language) {
-            'go' => BuilderImage::go('1.27'),
-            'rust' => BuilderImage::rust('1.100'),
-            default => BuilderImage::php($config->getPhpVersion()->value),
-        };
+        // A PHP app's builder follows the PHP version the project chose; the others are named by the
+        // framework's definition in the shared frameworks package.
+        return $language === 'php'
+            ? BuilderImage::php($config->getPhpVersion()->value)
+            : $config->framework?->definition()?->builderImage();
     }
 
     private function ensureLaravelCliAppKey(string $projectPath): void
