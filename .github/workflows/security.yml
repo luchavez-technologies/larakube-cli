@@ -1,0 +1,58 @@
+name: Security
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Full history: the secret scan reads commits, not just the working
+          # tree, so a shallow clone would quietly narrow it to one commit.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Made-up keys in tests and docs are listed in .gitleaksignore, by commit and line.
+      - name: Secret scan (gitleaks)
+        shell: bash
+        run: |
+          case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_${ARCH}.tar.gz" | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --no-banner --exit-code=1 .
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+
+      # Reads composer.lock, so nothing is installed: these are the packages built into the binary.
+      - name: Dependency audit (Composer)
+        run: composer audit --locked
+
+      # Packages only: the secret scan above covers keys. Fails on a critical finding that has a fix;
+      # a high one is printed for the record.
+      - name: Filesystem scan (Trivy)
+        shell: bash
+        run: |
+          case "$(uname -m)" in aarch64|arm64) ARCH=ARM64 ;; *) ARCH=64bit ;; esac
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-${ARCH}.tar.gz" | tar -xz -C /tmp trivy
+          /tmp/trivy fs --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 0 .
+          /tmp/trivy fs --quiet --scanners vuln --ignore-unfixed --severity CRITICAL --exit-code 1 .

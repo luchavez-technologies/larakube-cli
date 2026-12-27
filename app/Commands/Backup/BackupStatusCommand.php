@@ -137,7 +137,7 @@ class BackupStatusCommand extends Command
         $runs = $this->listBackupRuns($config);
         $complete = array_filter($runs, fn (array $run): bool => $run['complete']);
         $last = $complete === [] ? null : $complete[array_key_last($complete)];
-        $entry = fn (array $run): array => ['id' => $run['stamp'], 'taken' => $run['taken'], 'bytes' => $run['bytes'], 'items' => count($run['objects']) - 1];
+        $entry = fn (array $run): array => ['id' => $run['stamp'], 'taken' => $run['taken'], 'bytes' => $run['bytes'], 'items' => count($run['objects']) - 1, 'contents' => $this->contentsOf(array_keys($run['objects']))];
 
         return [
             'available' => true,
@@ -178,6 +178,33 @@ class BackupStatusCommand extends Command
         $path = home_path('.larakube/backup-recovery.txt');
 
         return ['exists' => is_file($path), 'path' => $path];
+    }
+
+    /**
+     * What one backup holds, by kind, read from its file names: `db-<name>.sql.gz`,
+     * `vol-<name>.tar.gz`, `bkt-<name>.tar.gz` and `sec-<name>.json`, each with `.age` when encrypted.
+     *
+     * @param  array<int, string>  $objects
+     * @return array{databases: list<string>, volumes: list<string>, storage: list<string>, keys: list<string>}
+     */
+    private function contentsOf(array $objects): array
+    {
+        $contents = ['databases' => [], 'volumes' => [], 'storage' => [], 'keys' => []];
+        $shapes = ['databases' => '/^db-(.+)\.sql\.gz(\.age)?$/', 'volumes' => '/^vol-(.+)\.tar\.gz(\.age)?$/', 'storage' => '/^bkt-(.+)\.tar\.gz(\.age)?$/', 'keys' => '/^sec-(.+)\.json(\.age)?$/'];
+
+        foreach ($objects as $object) {
+            foreach ($shapes as $kind => $shape) {
+                if (preg_match($shape, $object, $m) === 1) {
+                    $contents[$kind][] = $m[1];
+                }
+            }
+        }
+
+        return array_map(function (array $names): array {
+            sort($names);
+
+            return $names;
+        }, $contents);
     }
 
     /** @param  array<string, mixed>  $status */

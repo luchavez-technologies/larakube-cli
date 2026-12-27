@@ -193,6 +193,13 @@ class ConfigData extends Data
          * @var array<string, array{secret?: bool, build?: bool}>
          */
         public array $envKeys = [],
+        /**
+         * Extra always-on services the project runs beside its app, written by `larakube service:add`
+         * (ADR 0066). Kept as plain arrays; read them through getServices().
+         *
+         * @var list<array<string, mixed>>
+         */
+        public array $services = [],
     ) {
         if (empty($this->id)) {
             $this->id = (string) Str::uuid();
@@ -233,6 +240,19 @@ class ConfigData extends Data
                 }
             }
             $this->cloud = [];
+        }
+
+        // One entry a name, in name order, each in the shape ExtraService writes.
+        if ($this->services !== []) {
+            $services = [];
+            foreach ($this->services as $service) {
+                if (is_array($service)) {
+                    $entry = ExtraService::fromArray($service);
+                    $services[$entry->name] = $entry->toArray();
+                }
+            }
+            ksort($services);
+            $this->services = array_values($services);
         }
 
         if ($this->envKeys !== []) {
@@ -2188,8 +2208,52 @@ class ConfigData extends Data
                 $hosts = array_merge($hosts, $component->getHosts($this, $environment));
             }
         }
+        foreach ($this->getServices() as $service) {
+            if (($host = $service->host($this, $environment)) !== null) {
+                $hosts[$host] = "Service: {$service->name}";
+            }
+        }
 
         return $hosts;
+    }
+
+    /**
+     * The project's extra services (ADR 0066).
+     *
+     * @return list<ExtraService>
+     */
+    public function getServices(): array
+    {
+        return array_map(ExtraService::fromArray(...), $this->services);
+    }
+
+    public function getService(string $name): ?ExtraService
+    {
+        foreach ($this->getServices() as $service) {
+            if ($service->name === $name) {
+                return $service;
+            }
+        }
+
+        return null;
+    }
+
+    /** Adds the service, or replaces the one of the same name. */
+    public function setService(ExtraService $service): static
+    {
+        $services = array_column($this->services, null, 'name');
+        $services[$service->name] = $service->toArray();
+        ksort($services);
+        $this->services = array_values($services);
+
+        return $this;
+    }
+
+    public function removeService(string $name): static
+    {
+        $this->services = array_values(array_filter($this->services, fn (array $service): bool => ($service['name'] ?? null) !== $name));
+
+        return $this;
     }
 
     // --- ☁️ CLOUD HELPERS ---
@@ -2327,6 +2391,9 @@ class ConfigData extends Data
         unset($data['isScaffolding'], $data['path'], $data['cloud'], $data['cloudflareToken']);
         if (($data['envKeys'] ?? []) === []) {
             unset($data['envKeys']);
+        }
+        if (($data['services'] ?? []) === []) {
+            unset($data['services']);
         }
         if (isset($data['environments'][self::PUBLISH_ENVIRONMENT])) {
             $data['environments'][self::PUBLISH_ENVIRONMENT] = array_intersect_key(

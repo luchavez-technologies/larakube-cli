@@ -45,6 +45,11 @@ final class RepoQuestions
         'spatie/laravel-medialibrary' => ['gd', 'exif'],
     ];
 
+    private const array COVERED = [
+        AppFramework::LARAVEL, AppFramework::STATAMIC, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST,
+        AppFramework::NESTJS, AppFramework::DOCUSAURUS, AppFramework::ASTRO, AppFramework::VITE,
+    ];
+
     /** @var array<string, string> */
     private array $require;
 
@@ -61,13 +66,25 @@ final class RepoQuestions
     /** Whether these questions cover the framework. */
     public static function covers(AppFramework $framework): bool
     {
-        return in_array($framework, [AppFramework::LARAVEL, AppFramework::STATAMIC, AppFramework::LARAVEL_GO, AppFramework::LARAVEL_RUST], true);
+        return in_array($framework, self::COVERED, true);
+    }
+
+    /** The frameworks these questions cover, in words. */
+    public static function coveredLabels(): string
+    {
+        return implode(', ', array_map(fn (AppFramework $framework): string => $framework->getLabel(), self::COVERED));
     }
 
     /** @return list<Question> */
     public function all(): array
     {
-        return $this->framework->isPhp() ? $this->phpQuestions() : $this->compiledQuestions();
+        return match (true) {
+            $this->framework->isPhp() => $this->phpQuestions(),
+            // A site of plain files has nothing to choose: no database, cache or storage.
+            $this->framework->isStaticSpa() => [],
+            $this->framework === AppFramework::NESTJS => $this->nodeQuestions(),
+            default => $this->compiledQuestions(),
+        };
     }
 
     /**
@@ -153,6 +170,40 @@ final class RepoQuestions
         ];
 
         return array_map($this->question(...), $catalog);
+    }
+
+    /**
+     * A Node server names no drivers in its settings: it reads one address for its database and one
+     * for Redis. So each is asked only as whether the app has one.
+     *
+     * @return list<Question>
+     */
+    private function nodeQuestions(): array
+    {
+        return array_map($this->question(...), [
+            $this->choices('database', 'Database', [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL], nullable: true),
+            $this->choices('cache', 'Cache', [CacheDriver::REDIS], nullable: true),
+            $this->choices('storage', 'Object storage', StorageDriver::cases(), nullable: true),
+        ]);
+    }
+
+    /**
+     * What a Node server's files say about its database: Prisma's schema names the engine, and so
+     * does the start of DATABASE_URL in .env.example.
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function nodeDatabase(): array
+    {
+        $engines = ['postgresql' => 'postgres', 'postgres' => 'postgres', 'mysql' => 'mysql'];
+
+        if (preg_match('/datasource\s+\w+\s*\{[^}]*provider\s*=\s*"(\w+)"/s', $this->read('prisma/schema.prisma'), $found) === 1 && isset($engines[$found[1]])) {
+            return [$engines[$found[1]], "prisma/schema.prisma uses {$found[1]}"];
+        }
+
+        $scheme = strtolower((string) parse_url($this->env['DATABASE_URL'] ?? '', PHP_URL_SCHEME));
+
+        return isset($engines[$scheme]) ? [$engines[$scheme], ".env.example's DATABASE_URL starts with {$scheme}://"] : [null, null];
     }
 
     /**
@@ -245,6 +296,15 @@ final class RepoQuestions
      */
     private function detected(string $key): array
     {
+        if ($this->framework === AppFramework::NESTJS) {
+            return match ($key) {
+                'database' => $this->nodeDatabase(),
+                'cache' => isset($this->env['REDIS_URL']) || isset($this->env['REDIS_HOST']) ? [CacheDriver::REDIS->value, '.env.example has a Redis address'] : [null, null],
+                'storage' => isset($this->env['AWS_BUCKET']) || isset($this->env['S3_BUCKET']) ? [StorageDriver::SEAWEEDFS->value, '.env.example names a bucket'] : [null, null],
+                default => [null, null],
+            };
+        }
+
         return match ($key) {
             'php' => $this->phpVersion(),
             'server' => $this->missing(LaravelFeature::OCTANE->getComposerDependencies()) === []

@@ -57,7 +57,10 @@ class RestartCommand extends Command
 
         $kubectl = $this->environmentKubectl($config, $environment);
         $namespace = $this->getNamespace($environment);
-        $web = (string) $config->getServerVariation()?->getPodName($config);
+        // Only PHP projects have a server variation; every other framework names its own Deployment.
+        $web = $config->getServerVariation()?->getPodName($config)
+            ?? $config->framework?->workloadName((string) $config->getName())
+            ?? 'web';
 
         $this->laraKubeStep("Finding the app's pods in {$namespace}");
         $listed = Process::timeout(60)->run("{$kubectl} get deployments -n ".escapeshellarg($namespace).' -o json');

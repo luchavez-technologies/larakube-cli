@@ -197,6 +197,59 @@ final class GuestSpace
         return $cluster->apply(trim(view('k8s.guest.quota', ['token' => $token, 'namespace' => $namespace, 'quota' => $plan])->render())."\n")->ok;
     }
 
+    /**
+     * Why a release cannot go into a rented space: what it would reserve, added to what the space's
+     * other apps reserve, is more than the space's plan. Null when it fits, and for a namespace that
+     * is not a rented space or has no limits yet. The room for replacing an app is not counted: it
+     * is for the moment two copies overlap, never for an app to grow into.
+     *
+     * @param  list<array<string, mixed>>  $documents  the release's manifests
+     */
+    public function whyTooBig(Kubectl $cluster, string $namespace, array $documents, string $app, string $instance): ?string
+    {
+        if (! str_starts_with($namespace, self::PREFIX)) {
+            return null;
+        }
+
+        $quota = $cluster->raw(['get', 'resourcequota', 'guest-quota', '-n', $namespace, '-o', 'json', '--ignore-not-found'])->json();
+        if (! is_array($quota)) {
+            return null;
+        }
+
+        $hard = (array) ($quota['spec']['hard'] ?? []);
+        $annotations = (array) ($quota['metadata']['annotations'] ?? []);
+        $planMemory = Quantity::bytes((string) ($annotations[self::PLAN_MEMORY] ?? $hard['requests.memory'] ?? ''));
+        $planCpu = Quantity::millicores((string) ($annotations[self::PLAN_CPU] ?? $hard['requests.cpu'] ?? ''));
+        if ($planMemory === null || $planCpu === null) {
+            return null;
+        }
+
+        $running = [];
+        foreach (['deployments', 'statefulsets'] as $kind) {
+            array_push($running, ...(array) (($cluster->raw(['get', $kind, '-n', $namespace, '-o', 'json', '--ignore-not-found'])->json() ?? [])['items'] ?? []));
+        }
+        $others = array_filter($running, function (mixed $workload) use ($app, $instance): bool {
+            $labels = is_array($workload) ? (array) ($workload['metadata']['labels'] ?? []) : [];
+
+            return ($labels[Labels::TOOL] ?? null) !== $app || ($labels[Labels::INSTANCE] ?? '') !== $instance;
+        });
+
+        $theirs = self::reserved($others);
+        $wanted = self::reserved(array_filter($documents, fn (mixed $document): bool => is_array($document) && in_array($document['kind'] ?? null, ['Deployment', 'StatefulSet'], true)));
+
+        $short = [];
+        if ($theirs->memoryBytes + $wanted->memoryBytes > $planMemory) {
+            $short[] = 'needs '.self::megabytes($wanted->memoryBytes).' of memory, and the space has '.self::megabytes(max(0, $planMemory - $theirs->memoryBytes)).' for it out of '.self::megabytes($planMemory);
+        }
+        if ($theirs->cpuMillicores + $wanted->cpuMillicores > $planCpu) {
+            $short[] = 'needs '.self::cores($wanted->cpuMillicores).' of processor, and the space has '.self::cores(max(0, $planCpu - $theirs->cpuMillicores)).' for it out of '.self::cores($planCpu);
+        }
+
+        return $short === []
+            ? null
+            : 'This version does not fit in the space: it '.implode('; it also ', $short).'. Nothing was changed. Ask the server\'s owner for a bigger space, or make the app\'s parts smaller.';
+    }
+
     public function remove(Kubectl $cluster, string $token, ?Closure $dropTenants = null): bool
     {
         $token = self::validateToken($token);
@@ -256,6 +309,35 @@ final class GuestSpace
             'used' => $used,
             'hard' => $hard,
         ];
+    }
+
+    /**
+     * What a set of workloads reserves while running: every copy of every part.
+     *
+     * @param  array<array-key, mixed>  $workloads
+     */
+    private static function reserved(array $workloads): RestartAllowance
+    {
+        $sum = new RestartAllowance;
+        foreach ($workloads as $workload) {
+            $spec = is_array($workload) ? (array) ($workload['spec'] ?? []) : [];
+            $copy = self::copySize((array) ($spec['template']['spec'] ?? []));
+            for ($i = 0; $i < (int) ($spec['replicas'] ?? 1); $i++) {
+                $sum = $sum->plus($copy);
+            }
+        }
+
+        return $sum;
+    }
+
+    private static function megabytes(int $bytes): string
+    {
+        return (int) ceil($bytes / 1024 ** 2).' MB';
+    }
+
+    private static function cores(int $millicores): string
+    {
+        return rtrim(rtrim(number_format($millicores / 1000, 2, '.', ''), '0'), '.').' of a core';
     }
 
     /** How many extra copies a part starts while it is replaced. */

@@ -110,7 +110,7 @@ test('nestjs:new scaffolds, adds a health endpoint, and writes an image and mani
         ->toContain("import { HealthController } from './health.controller.js';")
         ->toContain('controllers: [AppController, HealthController]')
         ->and(file_exists("{$project}/src/health.controller.ts"))->toBeTrue()
-        ->and(file_get_contents("{$project}/Dockerfile.nestjs"))->toContain('CMD ["node", "dist/main.js"]')
+        ->and(file_get_contents("{$project}/Dockerfile.nestjs"))->toContain('exec node $(test -f dist/main.js && echo dist/main.js || echo dist/src/main.js)')
         ->and(file_get_contents("{$project}/.dockerignore"))->toContain('node_modules')
         ->and(file_get_contents("{$k8s}/overlays/local/dev-server.yaml"))->toContain('npm run start:dev');
 

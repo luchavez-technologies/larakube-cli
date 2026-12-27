@@ -97,3 +97,29 @@ test('restart without an environment fails clearly when it cannot ask', function
         chdir($original);
     }
 });
+
+test('restart finds the Deployment of a project that is not PHP', function (): void {
+    $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $config = new ConfigData(name: 'shop', framework: App\Enums\AppFramework::LARAVEL_RUST);
+    $config->setDatabase(DatabaseDriver::POSTGRESQL);
+    $config->saveToFile($directory->path());
+
+    Process::fake([
+        '*get deployments*' => Process::result(output: (string) json_encode(['items' => [[
+            'metadata' => ['name' => 'shop-laravel-rust', 'labels' => []],
+            'spec' => ['template' => ['spec' => ['containers' => [['name' => 'laravel-rust', 'image' => 'registry.example.com/shop:abc123'], ['name' => 'vite', 'image' => 'node:24-alpine']]]]],
+        ]]])),
+        '*' => Process::result(output: 'ok'),
+    ]);
+
+    $original = getcwd();
+    chdir($directory->path());
+
+    try {
+        $this->artisan('restart', ['environment' => 'local', '--json' => true])
+            ->expectsOutputToContain('"restarted":["shop-laravel-rust"]')
+            ->assertExitCode(0);
+    } finally {
+        chdir($original);
+    }
+});

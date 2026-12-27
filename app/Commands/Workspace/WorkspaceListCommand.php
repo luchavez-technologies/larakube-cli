@@ -23,7 +23,6 @@ class WorkspaceListCommand extends Command
     protected $signature = 'workspace:list
         {--stack= : The server to list}
         {--context= : A kube-context instead of a server}
-        {--reveal : Include each editor password}
         {--json : Emit one machine-readable JSON result on stdout}';
 
     protected $description = 'List the development workspaces on a server';
@@ -76,7 +75,6 @@ class WorkspaceListCommand extends Command
                     default => 'starting',
                 },
                 'publicKey' => trim((string) $kubectl->secretValue($ns, WorkspaceSpec::SECRET, 'deploy-key.pub')),
-                ...($this->flag('reveal') ? ['password' => $kubectl->secretValue($ns, WorkspaceSpec::SECRET, 'password')] : []),
             ];
         }
 

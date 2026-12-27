@@ -15,8 +15,11 @@ class WorkspaceSpec
     /** Where the published workspace images live: the larakube-workspace repository's packages. */
     public const REGISTRY = 'ghcr.io/luchavez-technologies/larakube-workspace';
 
-    /** The password and deploy key live in this Secret in the workspace's namespace. */
+    /** The deploy key lives in this Secret in the workspace's namespace. */
     public const SECRET = 'workspace';
+
+    /** What opens the editor on the project, run inside the workspace's pod. */
+    public const EDITOR_COMMAND = 'fresh /home/coder/project';
 
     /**
      * Memory is the hard limit; the request is what the scheduler reserves.

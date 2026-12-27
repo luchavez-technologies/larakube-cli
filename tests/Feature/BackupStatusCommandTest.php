@@ -39,6 +39,10 @@ test('backup:status --json reports the destination, schedule and latest backup, 
         '*s3 ls*' => Process::result(output: implode("\n", [
             '2026-10-01 03:09:00      100 larakube/2026-10-01-030000/manifest.json',
             '2026-10-01 03:08:00     5000 larakube/2026-10-01-030000/postgres.dump.enc',
+            '2026-10-01 03:08:10      300 larakube/2026-10-01-030000/db-shop.sql.gz.age',
+            '2026-10-01 03:08:20      300 larakube/2026-10-01-030000/vol-shop-data.tar.gz',
+            '2026-10-01 03:08:30      300 larakube/2026-10-01-030000/bkt-media.tar.gz.age',
+            '2026-10-01 03:08:40      300 larakube/2026-10-01-030000/sec-shop.json.age',
             '2026-10-02 03:09:00      100 larakube/2026-10-02-030000/manifest.json',
             '2026-10-02 03:08:00     7000 larakube/2026-10-02-030000/postgres.dump.enc',
             '2026-10-02 03:08:30     9000 larakube/2026-10-02-030000/forgejo.tar.enc',
@@ -54,7 +58,8 @@ test('backup:status --json reports the destination, schedule and latest backup, 
         ->and($payload['destination'])->toBe(['endpoint' => 'https://example.r2.cloudflarestorage.com', 'bucket' => 'off-site-bucket', 'region' => 'auto'])
         ->and($payload['schedule'])->toMatchArray(['scheduled' => true, 'cron' => '0 3 * * *', 'timezone' => 'Asia/Manila', 'suspended' => false, 'lastSuccessfulTime' => '2026-10-03T03:09:00Z'])
         ->and($payload['backups'])->toMatchArray(['available' => true, 'count' => 2, 'incomplete' => 1])
-        ->and($payload['backups']['last'])->toBe(['id' => '2026-10-02-030000', 'taken' => '2026-10-02 03:09:00', 'bytes' => 16100, 'items' => 2])
+        ->and($payload['backups']['last'])->toMatchArray(['id' => '2026-10-02-030000', 'taken' => '2026-10-02 03:09:00', 'bytes' => 16100, 'items' => 2])
+        ->and($payload['backups']['entries'][1]['contents'])->toBe(['databases' => ['shop'], 'volumes' => ['shop-data'], 'storage' => ['media'], 'keys' => ['shop']])
         ->and(array_column($payload['backups']['entries'], 'id'))->toBe(['2026-10-02-030000', '2026-10-01-030000'])
         ->and($raw)->not->toContain('AK-SECRET')
         ->and($raw)->not->toContain('SK-SECRET')

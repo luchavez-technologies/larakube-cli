@@ -102,7 +102,7 @@ test('a repository on a self-hosted git server opens only the SSH port its URL n
         ->and($spec->manifest($base + ['repo' => 'https://github.com/acme/app']))->not->toContain('2222');
 });
 
-test('workspace:create applies the manifest and keeps a secret with a password and a deploy key', function (): void {
+test('workspace:create applies the manifest and keeps a secret with a deploy key and no editor password', function (): void {
     fakeWorkspaceCluster($seen);
 
     workspaceCreate()->expectsOutputToContain("Workspace 'api' is running")->assertExitCode(0);
@@ -110,16 +110,15 @@ test('workspace:create applies the manifest and keeps a secret with a password a
     expect($seen['manifest'])->toContain('name: ws-api')
         ->and($seen['secret']['metadata']['name'])->toBe('workspace')
         ->and(base64_decode($seen['secret']['data']['deploy-key.pub']))->toBe('ssh-ed25519 AAAA workspace')
-        ->and(base64_decode($seen['secret']['data']['password']))->toHaveLength(24);
+        ->and($seen['secret']['data'])->not->toHaveKey('password');
 });
 
-test('workspace:create run again keeps the password and the deploy key that are already in the cluster', function (): void {
-    fakeWorkspaceCluster($seen, secret: ['password' => 'kept-password', 'deploy-key' => 'KEPT-PRIVATE', 'deploy-key.pub' => 'ssh-ed25519 KEPT']);
+test('workspace:create run again keeps the deploy key that is already in the cluster', function (): void {
+    fakeWorkspaceCluster($seen, secret: ['deploy-key' => 'KEPT-PRIVATE', 'deploy-key.pub' => 'ssh-ed25519 KEPT']);
 
     workspaceCreate()->assertExitCode(0);
 
-    expect(base64_decode($seen['secret']['data']['password']))->toBe('kept-password')
-        ->and(base64_decode($seen['secret']['data']['deploy-key']))->toBe('KEPT-PRIVATE');
+    expect(base64_decode($seen['secret']['data']['deploy-key']))->toBe('KEPT-PRIVATE');
     Process::assertNotRan(fn ($process): bool => is_array($process->command) && in_array('ssh-keygen', $process->command, true));
 });
 
@@ -144,12 +143,12 @@ test('workspace:create needs to be told which server when it cannot ask', functi
         ->and($seen['manifest'])->toBeNull();
 });
 
-test('workspace:list reports each workspace with its status as JSON and withholds the password', function (): void {
-    fakeWorkspaceCluster($seen, ['api'], ['password' => 'secret-pw', 'deploy-key.pub' => 'ssh-ed25519 KEPT']);
+test('workspace:list reports each workspace with its status as JSON and never the private deploy key', function (): void {
+    fakeWorkspaceCluster($seen, ['api'], ['deploy-key' => 'PRIVATE-PART', 'deploy-key.pub' => 'ssh-ed25519 KEPT']);
 
     $this->artisan('workspace:list', ['--context' => 'orbstack', '--json' => true, '--no-interaction' => true])
         ->expectsOutputToContain('"status":"running"')
-        ->doesntExpectOutputToContain('secret-pw')
+        ->doesntExpectOutputToContain('PRIVATE-PART')
         ->assertExitCode(0);
 });
 
@@ -180,11 +179,10 @@ test('workspace:options lists the sizes for a GUI to draw', function (): void {
         ->assertExitCode(0);
 });
 
-test('every framework has a runtime, a dev command and dev ports that never use the editor\'s port', function (AppFramework $framework): void {
+test('every framework has a runtime, a dev command and dev ports', function (AppFramework $framework): void {
     expect($framework->workspaceRuntime())->toBeInstanceOf(WorkspaceRuntime::class)
         ->and($framework->devCommand())->not->toBeEmpty()
-        ->and($framework->devPorts())->not->toBeEmpty()
-        ->and(array_column($framework->devPorts(), 'port'))->not->toContain(8080);
+        ->and($framework->devPorts())->not->toBeEmpty();
 })->with(AppFramework::cases());
 
 test('every runtime offers versions, with a default among them', function (WorkspaceRuntime $runtime): void {
@@ -284,4 +282,30 @@ test('a local cluster that shares the computer\'s Docker gets the image pulled h
 
     Process::assertRan(fn ($process): bool => str_contains(is_array($process->command) ? implode(' ', $process->command) : (string) $process->command, "pull 'ghcr.io/luchavez-technologies/larakube-workspace/node:24'"));
     expect($seen['manifest'])->toContain('imagePullPolicy: IfNotPresent');
+});
+
+test('the workspace runs no editor web page: nothing is exposed but the app\'s dev ports, and no visitor is let in', function (): void {
+    $manifest = (new WorkspaceSpec)->manifest(['name' => 'api', 'repo' => 'https://github.com/acme/app', 'branch' => 'main', 'size' => 'small', 'gitName' => 'Dev', 'gitEmail' => 'dev@example.com', 'framework' => AppFramework::LARAVEL, 'runtime' => WorkspaceRuntime::PHP, 'runtimeVersion' => '8.4']);
+
+    expect($manifest)->toContain('ingress: []')
+        ->toContain('exec sleep infinity')
+        ->toContain('workspace-editor-setup')
+        ->not->toContain('8080')
+        ->not->toContain('PASSWORD')
+        ->not->toContain('code-server');
+});
+
+test('workspace:open without a terminal prints the app address and the editor command, then holds the tunnel', function (): void {
+    fakeWorkspaceCluster($seen, ['api']);
+
+    $this->artisan('workspace:open', ['--context' => 'orbstack', '--name' => 'api', '--json' => true, '--no-interaction' => true])
+        ->expectsOutputToContain('exec -it deploy/workspace -- fresh /home/coder/project')
+        ->doesntExpectOutputToContain('"url":"http:\/\/127.0.0.1:8080')
+        ->doesntExpectOutputToContain('Password')
+        ->assertExitCode(0);
+
+    $tunnel = collect($seen['commands'])->first(fn (string $c): bool => str_contains($c, 'port-forward svc/workspace'));
+
+    expect($tunnel)->not->toBeNull()
+        ->and($tunnel)->not->toContain(':8080');
 });

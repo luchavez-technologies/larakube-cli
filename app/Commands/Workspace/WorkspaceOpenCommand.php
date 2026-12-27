@@ -13,11 +13,13 @@ use App\Traits\TargetsWorkspaceServer;
 use Illuminate\Support\Facades\Process;
 use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
-use RuntimeException;
+use Symfony\Component\Process\Process as SymfonyProcess;
 
 /**
- * Reaches a workspace's editor through a tunnel from this computer to the pod, so
- * it never needs a public address. Runs until stopped (Ctrl+C).
+ * Opens a workspace's editor in this terminal and tunnels the app's dev ports to this
+ * computer, both through the cluster's own connection, so the workspace never needs
+ * a public address. Where there is no terminal to hand over (--json, a pipe) it
+ * prints the command that opens the editor and keeps the tunnel up until stopped.
  */
 class WorkspaceOpenCommand extends Command
 {
@@ -27,11 +29,10 @@ class WorkspaceOpenCommand extends Command
         {--stack= : The server the workspace is on}
         {--context= : A kube-context instead of a server}
         {--name= : The workspace to open}
-        {--port= : The local port for the editor. Omit to pick a free one}
         {--app-port=* : A local port for one of the app\'s dev ports, as local:remote (for example 8000:8000). Omit to use the app\'s own port numbers when they are free}
-        {--json : Print one JSON line with the address, then keep the tunnel open}';
+        {--json : Print one JSON line with the app addresses and the editor command, then keep the tunnel open}';
 
-    protected $description = 'Open a tunnel to a workspace editor and print its address';
+    protected $description = 'Open a workspace: its editor in this terminal, its app on this computer';
 
     public function handle(): int
     {
@@ -66,30 +67,36 @@ class WorkspaceOpenCommand extends Command
             return $this->failWith("Workspace '{$name}' is not running. Resume it first.");
         }
 
-        $port = (int) ($this->flag('port') ?: $this->freePort());
-        $url = "http://127.0.0.1:{$port}/";
-        $apps = $this->appForwards($framework, $port);
+        $apps = $this->appForwards($framework);
+        $editor = $kubectl->prefix()." -n {$namespace} exec -it deploy/workspace -- ".WorkspaceSpec::EDITOR_COMMAND;
+        $tunnel = $kubectl->prefix()." -n {$namespace} port-forward svc/workspace ".implode(' ', array_map(fn (array $app): string => "{$app['local']}:{$app['remote']}", $apps));
+        $attach = ! $this->flag('json') && $this->input->isInteractive() && SymfonyProcess::isTtySupported();
 
-        $this->laraKubeInfo("Editor: {$url}");
         foreach ($apps as $app) {
-            $this->line("  {$app['name']}: http://127.0.0.1:{$app['local']}/");
+            $this->laraKubeInfo("{$app['name']}: http://127.0.0.1:{$app['local']}/");
         }
-        $this->line('  Password: '.$kubectl->secretValue($namespace, WorkspaceSpec::SECRET, 'password'));
-        $this->line("  Start the app in the editor's terminal with: {$framework->devCommand()}");
-        $this->line('  Press Ctrl+C to close the tunnel.');
+        $this->line("  Start the app in the editor's terminal (Alt+`) with: {$framework->devCommand()}");
 
         if ($this->flag('json')) {
-            $this->jsonOutput(['success' => true, 'name' => $name, 'url' => $url, 'port' => $port, 'apps' => array_map(fn (array $app): array => $app + ['url' => "http://127.0.0.1:{$app['local']}/"], $apps)]);
+            $this->jsonOutput(['success' => true, 'name' => $name, 'editorCommand' => $editor, 'devCommand' => $framework->devCommand(), 'apps' => array_map(fn (array $app): array => $app + ['url' => "http://127.0.0.1:{$app['local']}/"], $apps)]);
         }
 
-        $forwards = implode(' ', [
-            "{$port}:8080",
-            ...array_map(fn (array $app): string => "{$app['local']}:{$app['remote']}", $apps),
-        ]);
+        if (! $attach) {
+            $this->line("  Open the editor from a terminal with: {$editor}");
+            $this->line('  Press Ctrl+C to close the tunnel.');
+            Process::forever()->run($tunnel);
 
-        Process::forever()->run($kubectl->prefix()." -n {$namespace} port-forward svc/workspace {$forwards}");
+            return 0;
+        }
 
-        return 0;
+        $this->line('  The editor opens here. Quit it (Ctrl+Q) to close the workspace and the tunnel.');
+        $forwarding = Process::forever()->quietly()->start($tunnel);
+
+        try {
+            return Process::forever()->tty()->run($editor)->exitCode() ?? 0;
+        } finally {
+            $forwarding->stop();
+        }
     }
 
     /**
@@ -98,7 +105,7 @@ class WorkspaceOpenCommand extends Command
      *
      * @return list<array{name: string, local: int, remote: int}>
      */
-    private function appForwards(AppFramework $framework, int $editorPort): array
+    private function appForwards(AppFramework $framework): array
     {
         $asked = [];
         foreach ((array) $this->flag('app-port') as $pair) {
@@ -107,7 +114,7 @@ class WorkspaceOpenCommand extends Command
             }
         }
 
-        $taken = [$editorPort];
+        $taken = [];
         $apps = [];
 
         foreach ($framework->devPorts() as $dev) {
@@ -134,15 +141,6 @@ class WorkspaceOpenCommand extends Command
         }
 
         return true;
-    }
-
-    private function freePort(): int
-    {
-        $socket = stream_socket_server('tcp://127.0.0.1:0') ?: throw new RuntimeException('No free local port.');
-        $port = (int) substr((string) strrchr((string) stream_socket_get_name($socket, false), ':'), 1);
-        fclose($socket);
-
-        return $port;
     }
 
     private function failWith(string $message, bool $reported = false): int

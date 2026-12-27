@@ -3,9 +3,11 @@
 namespace App\Support\Templates;
 
 use App\Http\Integrations\Registry\RegistryConnector;
+use App\Http\Integrations\Registry\Requests\GetManifestRequest;
 use App\Http\Integrations\Registry\Requests\HeadManifestRequest;
 use App\Http\Integrations\Registry\Requests\RegistryTokenRequest;
 use RuntimeException;
+use Saloon\Http\Response;
 
 class ImageDigestResolver
 {
@@ -114,16 +116,7 @@ class ImageDigestResolver
         $repo = $parsed['repo'];
         $tag = $parsed['tag'];
 
-        $connector = $this->connector ?? new RegistryConnector($host);
-        $response = $connector->send(new HeadManifestRequest($host, $repo, $tag));
-
-        if ($response->status() === 401) {
-            $challengeHeader = $this->normalizeHeader($response->header('WWW-Authenticate'));
-            $challenge = $this->parseBearerChallenge($challengeHeader);
-            $token = $this->fetchBearerToken($connector, $challenge['realm'], $challenge['service'], $challenge['scope']);
-
-            $response = $connector->send(new HeadManifestRequest($host, $repo, $tag, $token));
-        }
+        $response = $this->manifest(HeadManifestRequest::class, $host, $repo, $tag);
 
         if (! $response->successful()) {
             throw new RuntimeException("Registry {$host} returned HTTP {$response->status()} when resolving '{$reference}'.");
@@ -136,6 +129,42 @@ class ImageDigestResolver
         }
 
         return $digest;
+    }
+
+    /**
+     * How many bytes a machine of this architecture downloads to pull the image: the compressed size
+     * of its layers, as the registry lists them.
+     */
+    public function downloadSize(string $reference, string $architecture = 'amd64'): int
+    {
+        ['host' => $host, 'repo' => $repo, 'tag' => $tag] = $this->parse($reference);
+
+        $manifest = $this->manifestBody($host, $repo, $tag, $reference);
+
+        // A multi-platform tag lists one image per platform; the layers are in the one for this machine.
+        if (isset($manifest['manifests']) && is_array($manifest['manifests'])) {
+            $digest = null;
+            foreach ($manifest['manifests'] as $entry) {
+                $platform = is_array($entry) ? ($entry['platform'] ?? []) : [];
+                if (($platform['os'] ?? null) === 'linux' && ($platform['architecture'] ?? null) === $architecture) {
+                    $digest = (string) ($entry['digest'] ?? '');
+                    break;
+                }
+            }
+
+            if ($digest === null || preg_match(self::DIGEST_PATTERN, $digest) !== 1) {
+                throw new RuntimeException("'{$reference}' has no linux/{$architecture} image.");
+            }
+
+            $manifest = $this->manifestBody($host, $repo, $digest, $reference);
+        }
+
+        $layers = $manifest['layers'] ?? null;
+        if (! is_array($layers) || $layers === []) {
+            throw new RuntimeException("Registry {$host} listed no layers for '{$reference}'.");
+        }
+
+        return (int) array_sum(array_map(static fn (mixed $layer): int => is_array($layer) ? (int) ($layer['size'] ?? 0) : 0, $layers));
     }
 
     /**
@@ -153,6 +182,39 @@ class ImageDigestResolver
         $withTag = $hasExplicitTag ? $reference : "{$reference}:{$parsed['tag']}";
 
         return "{$withTag}@{$digest}";
+    }
+
+    /** @return array<string, mixed> */
+    private function manifestBody(string $host, string $repo, string $tagOrDigest, string $reference): array
+    {
+        $response = $this->manifest(GetManifestRequest::class, $host, $repo, $tagOrDigest);
+
+        if (! $response->successful()) {
+            throw new RuntimeException("Registry {$host} returned HTTP {$response->status()} when reading '{$reference}'.");
+        }
+
+        return (array) $response->json();
+    }
+
+    /**
+     * Ask the registry for a manifest, signing in for a pull token when it asks for one.
+     *
+     * @param  class-string<HeadManifestRequest>  $request
+     */
+    private function manifest(string $request, string $host, string $repo, string $tagOrDigest): Response
+    {
+        $connector = $this->connector ?? new RegistryConnector($host);
+        $response = $connector->send(new $request($host, $repo, $tagOrDigest));
+
+        if ($response->status() === 401) {
+            $challengeHeader = $this->normalizeHeader($response->header('WWW-Authenticate'));
+            $challenge = $this->parseBearerChallenge($challengeHeader);
+            $token = $this->fetchBearerToken($connector, $challenge['realm'], $challenge['service'], $challenge['scope']);
+
+            $response = $connector->send(new $request($host, $repo, $tagOrDigest, $token));
+        }
+
+        return $response;
     }
 
     /**

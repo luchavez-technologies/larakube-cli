@@ -50,7 +50,7 @@ class CloudAppPackageCommand extends Command
             $config->framework ??= $snapshot->framework;
 
             $example = Dotenv::parse($snapshot->files['.env.example'] ?? '');
-            $package = new AppPackage($config, ReleaseListing::fromFile((string) $this->option('release-file')), array_map(fn (?string $value): string => (string) $value, $example));
+            $package = new AppPackage($config, ReleaseListing::fromFile((string) $this->option('release-file')), array_map(fn (?string $value): string => (string) $value, $example), $snapshot->has('prisma/schema.prisma'));
             foreach ($package->files() as $path => $contents) {
                 $result['files'][] = ['path' => $path, 'contents' => $contents];
             }

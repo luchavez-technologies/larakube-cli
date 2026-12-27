@@ -12,6 +12,7 @@ use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\DeploymentStrategy;
 use App\Enums\LaravelFeature;
+use App\Services\Development\SourceBuild;
 use App\Services\Scaffolding\RustCrateFeatures;
 use App\Support\EnvKeyClassifier;
 use Illuminate\Support\Facades\View;
@@ -1328,6 +1329,41 @@ trait GeneratesProjectInfrastructure
     }
 
     /**
+     * Trust the ingress proxy in a Laravel Rust app, for the same reason as ensureTrustedProxies():
+     * the ingress ends TLS and forwards plain HTTP, so without it every absolute URL the app builds
+     * from the request (sign-in redirects, signed links) starts with http://.
+     */
+    protected function ensureRustTrustedProxies(ConfigData $config): void
+    {
+        $path = $config->getPath().'/src/app.rs';
+        if (! is_file($path) || $config->isLocked('src/app.rs')) {
+            return;
+        }
+
+        $content = (string) file_get_contents($path);
+
+        if (str_contains($content, 'trust_proxies')) {
+            return;
+        }
+
+        $pattern = '/^([ \t]*)\.with_middleware\(\|\s*(\w+)\s*,\s*\w+\s*\|\s*\{[ \t]*$/m';
+
+        if (preg_match($pattern, $content, $match) !== 1) {
+            $this->laraKubeWarn('Could not trust the ingress proxy automatically: src/app.rs has no recognisable with_middleware() block.');
+            $this->laraKubeLine('  <fg=gray>Add</> <fg=cyan>middleware.trust_proxies(["*"]);</> <fg=gray>inside it, or sign-in redirects will use http://.</>');
+
+            return;
+        }
+
+        $this->laraKubeInfo('Trusting the ingress proxy in src/app.rs...');
+
+        $indent = $match[1].'    ';
+        $injection = $match[0]."\n{$indent}// The ingress ends TLS; the pod itself receives plain HTTP.\n{$indent}{$match[2]}.trust_proxies([\"*\"]);";
+
+        file_put_contents($path, preg_replace_callback($pattern, fn (): string => $injection, $content, 1));
+    }
+
+    /**
      * Generate Bedrock's salts once per env file. Only a salt that is absent, empty or
      * still Bedrock's placeholder is written, so a re-run never logs anyone out; a cloud
      * env file's salt copied from .env is replaced, so environments never share cookies.
@@ -1394,6 +1430,7 @@ trait GeneratesProjectInfrastructure
         // and applyScopedDeploy() can `kustomize build overlays/{env}` directly.
         if ($config->framework?->isStaticSpa()) {
             $this->generateStaticSiteManifests($config);
+            $this->renderExtraServices($config);
 
             return;
         }
@@ -1404,12 +1441,14 @@ trait GeneratesProjectInfrastructure
         // dereferences the null getServerVariation() Next.js has no value for.
         if ($config->framework === AppFramework::NEXTJS) {
             $this->generateNextjsManifests($config);
+            $this->renderExtraServices($config);
 
             return;
         }
 
         if ($config->framework?->isServerApp()) {
             $this->generateServerAppManifests($config);
+            $this->renderExtraServices($config);
 
             return;
         }
@@ -1651,6 +1690,51 @@ trait GeneratesProjectInfrastructure
             if (in_array(LaravelFeature::TASK_SCHEDULING, $features, true)) {
                 $renderStub("overlays/$env/storage-emptydir-cronjob.yaml", $env, $config->getNamespace($env), 'k8s.overlays.production.storage-emptydir-cronjob');
                 $this->appendTargetedPatch($k8sPath, "overlays/$env", 'storage-emptydir-cronjob.yaml', 'CronJob', '^scheduler$');
+            }
+        }
+
+        $this->renderExtraServices($config);
+    }
+
+    /**
+     * Writes each extra service (ADR 0066) into every environment's overlay, and removes the file
+     * of a service that is no longer declared. Runs after the framework's own manifests, for every
+     * framework, because each overlay's kustomization is written fresh before it.
+     */
+    protected function renderExtraServices(ConfigData $config): void
+    {
+        $k8sPath = $config->getK8sPath();
+        $services = $config->getServices();
+
+        foreach ($config->getEnvironments() as $env) {
+            if (! is_file("$k8sPath/overlays/$env/kustomization.yaml")) {
+                continue;
+            }
+
+            $kept = [];
+            foreach ($services as $service) {
+                $file = "service-{$service->name}.yaml";
+                $kept[] = $file;
+                $content = view('k8s.service.workload', [
+                    'config' => $config,
+                    'service' => $service,
+                    'environment' => $env,
+                    'env' => $service->envFor($config, $env),
+                    'host' => $service->host($config, $env),
+                    // On one server Traefik issues the certificate itself; elsewhere the cluster's own issuer does.
+                    'issuesOwnCertificate' => $env !== 'local'
+                        && $config->getStrategy($env) === DeploymentStrategy::SINGLE_NODE
+                        && ! ($config->environments[$env]->offline ?? false),
+                ])->render();
+
+                $this->writeManagedManifest($config, "$k8sPath/overlays/$env/$file", ".infrastructure/k8s/overlays/$env/$file", $content);
+                $this->appendToKustomization($k8sPath, "overlays/$env", $file);
+            }
+
+            foreach (glob("$k8sPath/overlays/$env/service-*.yaml") ?: [] as $stale) {
+                if (! in_array(basename($stale), $kept, true) && ! $config->isLocked(".infrastructure/k8s/overlays/$env/".basename($stale))) {
+                    @unlink($stale);
+                }
             }
         }
     }
@@ -2137,6 +2221,7 @@ trait GeneratesProjectInfrastructure
 
             if ($config->framework === AppFramework::LARAVEL_RUST) {
                 $this->ensureRustCrateFeatures($config);
+                $this->ensureRustTrustedProxies($config);
             }
         }
 
@@ -2194,13 +2279,17 @@ trait GeneratesProjectInfrastructure
     {
         $framework = $config->framework ?? AppFramework::LARAVEL;
         $script = fn (string $name): string => trim($config->getPackageManager()->runScript($name).' '.$framework->rebuildScriptFlags());
+        // A framework that says how to compile is built once, by a pod of its own; otherwise each part runs the starter's own watcher.
+        $build = SourceBuild::for($framework->definition());
 
         $data += [
             'devImage' => $framework->developmentImage(),
             'devEnv' => $framework->developmentEnvironment(),
             'devCacheMounts' => $framework->developmentCacheMounts(),
             'devInstallCommand' => implode(' && ', array_filter([$framework->developmentSetupCommand(), $config->getPackageManager()->installCommand()])),
-            'devSchedulerCommand' => $framework->sourceConsoleCommand('schedule:run'),
+            'devSetupCommand' => $framework->developmentSetupCommand(),
+            'devBuilds' => $build !== null,
+            'devSchedulerCommand' => $build?->once('schedule:run') ?? $framework->sourceConsoleCommand('schedule:run'),
         ];
 
         $render('overlays/local/kustomization.yaml', 'k8s.server.dev.kustomization', $data);
@@ -2213,7 +2302,8 @@ trait GeneratesProjectInfrastructure
                     'name' => $framework->value,
                     // A compile error must not stop the watcher: it recovers on the next save.
                     // Not quiet, because this is the long first compile and its progress belongs in the logs.
-                    'command' => str_replace(' --quiet', '', (string) $framework->sourceConsoleCommand('migrate --force')).'; exec '.$script('dev:server'),
+                    'command' => $build?->runner(before: 'migrate --force')
+                        ?? str_replace(' --quiet', '', (string) $framework->sourceConsoleCommand('migrate --force')).'; exec '.$script('dev:server'),
                     'port' => $framework->containerPort(),
                     'path' => $framework->healthProbePath(),
                 ],
@@ -2224,6 +2314,15 @@ trait GeneratesProjectInfrastructure
                 ],
             ],
         ]);
+        // The compiler has its own pod: it shows by name, and restarting the app does not stop a compile.
+        if ($build !== null) {
+            $render('overlays/local/build-deployment.yaml', 'k8s.server.dev.deployment', $data + [
+                'name' => $data['webServiceName'].'-build',
+                'waitForWeb' => false,
+                'setupOnly' => true,
+                'containers' => [['name' => 'build', 'command' => $build->builder()]],
+            ]);
+        }
         $render('overlays/local/service.yaml', 'k8s.server.dev.network', $data + ['kind' => 'service']);
         $render('overlays/local/ingress.yaml', 'k8s.server.dev.network', $data + ['kind' => 'ingress']);
 
@@ -2231,7 +2330,7 @@ trait GeneratesProjectInfrastructure
             $render('overlays/local/worker-deployment.yaml', 'k8s.server.dev.deployment', $data + [
                 'name' => $data['workerName'],
                 'waitForWeb' => true,
-                'containers' => [['name' => 'worker', 'command' => 'exec '.$script('dev:queue')]],
+                'containers' => [['name' => 'worker', 'command' => $build?->runner('queue:work') ?? 'exec '.$script('dev:queue')]],
             ]);
         }
         if ($data['schedulerCommand'] !== null) {

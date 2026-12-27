@@ -14,6 +14,9 @@ use LogicException;
 
 enum AppFramework: string implements HasLabel, RequiresPhpExtensions
 {
+    /** Where the web server of a static site's image listens. It runs without root, so not on 80. */
+    public const int STATIC_SERVER_PORT = 8080;
+
     public function getLabel(): string
     {
         if ($framework = $this->definition()) {
@@ -577,6 +580,9 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         return match ($this) {
             self::LARAVEL_GO => ['requests' => ['cpu' => '25m', 'memory' => '32Mi'], 'limits' => ['cpu' => '500m', 'memory' => '256Mi']],
             self::LARAVEL_RUST => ['requests' => ['cpu' => '25m', 'memory' => '64Mi'], 'limits' => ['cpu' => '500m', 'memory' => '256Mi']],
+            self::NESTJS => ['requests' => ['cpu' => '50m', 'memory' => '128Mi'], 'limits' => ['cpu' => '500m', 'memory' => '512Mi']],
+            // A web server handing out files: the sizes the static manifests already use.
+            self::ASTRO, self::VITE, self::DOCUSAURUS => ['requests' => ['cpu' => '10m', 'memory' => '16Mi'], 'limits' => ['cpu' => '200m', 'memory' => '128Mi']],
             default => null,
         };
     }

@@ -44,6 +44,9 @@ trait AssemblesBundle
                 $dependencies[] = $image;
             }
         }
+        foreach ($config->getServices() as $service) {
+            $dependencies[] = $service->image;
+        }
 
         return [
             'app' => $config->getName().':latest',

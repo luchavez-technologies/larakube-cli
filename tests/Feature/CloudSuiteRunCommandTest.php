@@ -652,6 +652,70 @@ test('a rented space backup refuses a missing public key and actions it cannot h
 })->with([
     'no public key' => ['init', ['endpoint' => 'https://acct.r2.cloudflarestorage.com', 'bucket' => 'b', 'access_key' => 'k', 'secret_key' => 's'], 'public key is required'],
     'not a public key' => ['init', ['endpoint' => 'https://acct.r2.cloudflarestorage.com', 'bucket' => 'b', 'access_key' => 'k', 'secret_key' => 's', 'recipient' => 'age1nope'], 'not an age public key'],
-    'restore' => ['restore', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'database' => 'app'], 'for a rented space'],
+    'restore without a key' => ['restore', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'targets' => [['kind' => 'database', 'name' => 'app']]], 'secret key is required'],
+    'restore of nothing' => ['restore', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'identity' => 'AGE-SECRET-KEY-1'.str_repeat('Q', 58)], 'Choose what to restore'],
+    'restore of an unknown kind' => ['restore', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'identity' => 'AGE-SECRET-KEY-1'.str_repeat('Q', 58), 'targets' => [['kind' => 'server', 'name' => 'x']]], 'must be a database'],
+    'restore unconfirmed' => ['restore', ['backup_id' => '2026-12-01-031700'], 'explicit confirmation'],
     'prune' => ['prune', [], 'for a rented space'],
 ]);
+
+test('a rented space restore runs once per part with the key in a file, and leaves no key behind', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+        '*' => Process::result(output: ''),
+    ]);
+    $key = 'AGE-SECRET-KEY-1'.str_repeat('Q', 58);
+
+    $seen = [];
+    app(Kernel::class)->registerCommand(new class($seen) extends Command
+    {
+        protected $signature = 'backup:restore {environment=local} {--context=} {--guest=} {--identity=} {--backup=} {--database=} {--volume=} {--storage=} {--secret=} {--force}';
+
+        public function __construct(private array &$seen)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $file = (string) $this->option('identity');
+            $this->seen[] = array_filter([
+                'guest' => $this->option('guest'), 'backup' => $this->option('backup'), 'database' => $this->option('database'), 'secret' => $this->option('secret'),
+                'key' => trim((string) file_get_contents($file)), 'mode' => substr(sprintf('%o', fileperms($file)), -3), 'file' => $file,
+            ]);
+            $this->line('decrypting with '.trim((string) file_get_contents($file)));
+
+            return 0;
+        }
+    });
+    app(Kernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'backup:status {environment=local} {--context=} {--guest=} {--json}';
+
+        public function handle(): int
+        {
+            $this->line((string) json_encode(['success' => true, 'configured' => true]));
+
+            return 0;
+        }
+    });
+
+    $payloadPath = $directory->path('restore.json');
+    file_put_contents($payloadPath, json_encode([
+        'guest' => 'abc123', 'confirm' => true, 'backup_id' => '2026-12-01-031700', 'identity' => $key,
+        'targets' => [['kind' => 'database', 'name' => 'app_db'], ['kind' => 'keys', 'name' => 'app']],
+    ]));
+
+    $exit = Artisan::call('cloud:suite:run', ['suite' => 'backups', '--action' => 'restore', '--kubeconfig' => cloudSuiteKubeconfig($directory), '--payload-file' => $payloadPath, '--json' => true]);
+    $output = Artisan::output();
+
+    expect($exit)->toBe(0)
+        ->and($seen)->toHaveCount(2)
+        ->and($seen[0])->toMatchArray(['guest' => 'abc123', 'backup' => '2026-12-01-031700', 'database' => 'app_db', 'key' => $key, 'mode' => '600'])
+        ->and($seen[1])->toMatchArray(['secret' => 'app'])
+        ->and(file_exists($seen[0]['file']))->toBeFalse()
+        ->and($output)->not->toContain($key);
+});

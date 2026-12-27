@@ -108,3 +108,54 @@ test('a project with no bootstrap/app.php is left alone', function (): void {
 
     $dir->delete();
 });
+
+function rustTrustProxiesRun(string $appRs): string
+{
+    $dir = TemporaryDirectory::make();
+    @mkdir($dir->path().'/src', 0755, true);
+    file_put_contents($dir->path().'/src/app.rs', $appRs);
+
+    $config = new ConfigData;
+    $config->setPath($dir->path());
+
+    (new class
+    {
+        use GeneratesProjectInfrastructure;
+
+        public function run(ConfigData $config): void
+        {
+            $this->ensureRustTrustedProxies($config);
+        }
+    })->run($config);
+
+    $out = (string) file_get_contents($dir->path().'/src/app.rs');
+    $dir->delete();
+
+    return $out;
+}
+
+function rustAppSkeleton(string $body = ''): string
+{
+    return "pub fn create() -> Application {\n    Application::configure()\n        .with_middleware(|middleware, _| {\n{$body}"
+        ."            middleware.web(|web| {\n                web.append(example_middleware);\n            });\n        })\n        .create()\n}\n";
+}
+
+test('a Laravel Rust app trusts the ingress proxy, keeping the middleware it already has', function (): void {
+    $out = rustTrustProxiesRun(rustAppSkeleton());
+
+    expect($out)->toContain("        .with_middleware(|middleware, _| {\n            // The ingress ends TLS; the pod itself receives plain HTTP.\n            middleware.trust_proxies([\"*\"]);\n            middleware.web(|web| {")
+        ->and($out)->toContain('web.append(example_middleware);');
+});
+
+test('a Laravel Rust app that already trusts a proxy is left exactly as it is', function (): void {
+    $app = rustAppSkeleton("            middleware.trust_proxies([\"10.0.0.0/8\"]);\n");
+
+    expect(rustTrustProxiesRun($app))->toBe($app)
+        ->and(rustTrustProxiesRun(rustTrustProxiesRun(rustAppSkeleton())))->toBe(rustTrustProxiesRun(rustAppSkeleton()));
+});
+
+test('a Laravel Rust app with no recognisable middleware block is not rewritten', function (): void {
+    $app = "pub fn create() -> Application {\n    Application::configure().create()\n}\n";
+
+    expect(rustTrustProxiesRun($app))->toBe($app);
+});

@@ -174,6 +174,11 @@ final class AppLifecycleManager
 
         $rendered = $this->renderer->render($spec, $effectiveContext);
         $this->assertTraefikMiddlewaresSupported($kubectl, $spec, $rendered);
+        // In a rented space, a version larger than the space's plan is refused before any of it is applied.
+        $tooBig = app(GuestSpace::class)->whyTooBig($kubectl, $namespace, $rendered->documents, $spec->slug, $instance);
+        if ($tooBig !== null) {
+            throw new RuntimeException($tooBig);
+        }
         $progress('Applying its manifests...');
         $serverSide = $spec->isPlatformPackage() || strlen($rendered->yaml) > 200_000;
         $applyResult = $kubectl->apply($rendered->yaml, $namespace, serverSide: $serverSide);
