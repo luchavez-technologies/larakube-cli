@@ -118,6 +118,17 @@ final class CommonsAllocator
     }
 
     /**
+     * Whether the install would take the Commons browser: the app asks for one and nothing has bound it yet.
+     *
+     * @param  array<string, array<string, mixed>>  $bindings
+     * @param  array<string, mixed>  $inputs
+     */
+    public function wantsBrowser(AppSpec $spec, array $bindings, array $inputs = []): bool
+    {
+        return isset($this->wanted($spec, $bindings, $inputs)[OwnBrowser::KEY]);
+    }
+
+    /**
      * What the allocator will create on the Plex Commons for this install, in words, such as
      * ['database', 'Valkey']. Empty when the app needs nothing there.
      *

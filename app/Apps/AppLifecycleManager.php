@@ -37,6 +37,7 @@ final class AppLifecycleManager
         private readonly HostClaims $hostClaims = new HostClaims,
         private readonly ?InstalledDataApps $installedDataApps = null,
         private readonly PlexCommonsPackage $plexCommons = new PlexCommonsPackage,
+        private readonly OwnBrowser $ownBrowser = new OwnBrowser,
     ) {}
 
     /**
@@ -129,12 +130,20 @@ final class AppLifecycleManager
             );
         }
 
-        $needs = $this->commonsAllocator->needs($spec, $context->bindings, $effectiveInputs);
+        // In a rented space an app that needs a browser runs its own: renters never share the Commons one.
+        $requested = $context->bindings;
+        $rented = $context->guestToken !== null && $context->guestToken !== '';
+        if ($rented && (OwnBrowser::isBound($requested) || $this->commonsAllocator->wantsBrowser($spec, $requested, $effectiveInputs))) {
+            $progress('Setting up a browser of its own...');
+            $requested[OwnBrowser::KEY] = $this->ownBrowser->bind($kubectl, $spec, $instance, $namespace, $labels);
+        }
+
+        $needs = $this->commonsAllocator->needs($spec, $requested, $effectiveInputs);
         if ($needs !== []) {
             $progress('Creating its logins on Plex Commons ('.implode(', ', $needs).')...');
         }
         // Create the Commons database login and Redis index the app requires, after its credentials Secret exists.
-        $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $context->bindings, $context->environment === 'local', $effectiveInputs);
+        $bindings = $this->commonsAllocator->allocate($kubectl, $spec, $namespace, $instance, $requested, $context->environment === 'local', $effectiveInputs);
 
         // Write external backing service password Secrets without storing plaintext passwords in the ConfigMap.
         $cleanBindings = $this->syncExternalServiceSecrets($kubectl, $namespace, $spec, $instance, $bindings, $labels);

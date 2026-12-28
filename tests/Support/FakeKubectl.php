@@ -229,6 +229,9 @@ final class FakeKubectl
                 $key = $this->key($object);
                 if (($object['kind'] ?? '') === 'Job') {
                     $object['status'] = isset($this->failedJobs[$key]) ? ['failed' => 1] : ['succeeded' => 1];
+                } elseif (($object['kind'] ?? '') === 'Service' && ($object['spec']['type'] ?? 'ClusterIP') === 'ClusterIP') {
+                    // A cluster gives a Service an address, and keeps it for as long as the Service exists.
+                    $object['spec']['clusterIP'] ??= $this->objects[$key]['spec']['clusterIP'] ?? '10.43.0.'.(count($this->objects) % 250 + 2);
                 } elseif (in_array($object['kind'] ?? '', ['Deployment', 'StatefulSet'], true)) {
                     $replicas = (int) ($object['spec']['replicas'] ?? 1);
                     $object['status'] = ['replicas' => $replicas, 'readyReplicas' => $replicas];

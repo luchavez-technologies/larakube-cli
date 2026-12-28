@@ -31,7 +31,7 @@ enum RenderDriver: string implements PlexProvisionable
     public function getDockerImage(): string
     {
         return match ($this) {
-            self::HEADLESS_CHROME => 'docker.io/chromedp/headless-shell:151.0.7922.109',
+            self::HEADLESS_CHROME => 'docker.io/chromedp/headless-shell:160.0.8195.45',
         };
     }
 

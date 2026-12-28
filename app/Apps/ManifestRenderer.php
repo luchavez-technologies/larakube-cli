@@ -96,6 +96,10 @@ final class ManifestRenderer
         $documents = $this->ensureDeclaredPorts($documents, $spec, $context, $namespace, $labels);
         $documents = $this->ensureSetupJob($documents, $spec, $context, $namespace, $labels, $placeholders);
 
+        if (OwnBrowser::isBound($context->bindings)) {
+            array_push($documents, ...OwnBrowser::documents(OwnBrowser::name($spec, $context->instance), $namespace, $labels));
+        }
+
         $documents = array_map(fn (array $doc): array => $this->fitLabelValues($doc), $documents);
 
         $yamlParts = array_map(
