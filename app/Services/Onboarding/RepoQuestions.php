@@ -286,7 +286,7 @@ final class RepoQuestions
         };
         $missing = $this->missing($packages);
 
-        return $missing === [] ? null : 'Add '.implode(' and ', $missing).' to the app first.';
+        return $missing === [] ? null : 'Add '.implode(' and ', $missing).' to the app first: run "composer require '.implode(' ', $missing).'" in it, then push.';
     }
 
     /**

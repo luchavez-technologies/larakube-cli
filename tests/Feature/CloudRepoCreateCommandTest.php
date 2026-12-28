@@ -134,3 +134,58 @@ test('the new app never inherits this command\'s own Laravel settings', function
 
     expect($run['environments'][$installer])->toMatchArray(['APP_ENV' => false, 'APP_PACKAGES_CACHE' => false, 'LARAVEL_STORAGE_PATH' => false, 'CI' => '1']);
 });
+
+test('chosen features are added after the installer, the way larakube new adds them', function (): void {
+    $run = cloudRepoCreateRun(['--kit' => 'react', '--features' => 'horizon, reverb,scout'], appFiles: ['package.json', 'package-lock.json']);
+    $commands = $run['commands'];
+    $at = fn (string $start): int => (int) array_key_first(array_filter($commands, fn (string $command): bool => str_starts_with($command, $start)));
+
+    expect($run['code'])->toBe(0)
+        ->and($commands)->toContain("composer require 'laravel/horizon' 'laravel/reverb' 'laravel/scout' --with-all-dependencies --ignore-platform-reqs --no-interaction")
+        ->toContain('php artisan horizon:install --no-interaction', 'php artisan install:broadcasting --reverb --without-node --no-interaction')
+        ->toContain('npm install --save-dev laravel-echo pusher-js --ignore-scripts')
+        ->and($at('laravel new'))->toBeLessThan($at('composer require'))
+        ->and($at('composer require'))->toBeLessThan($at('php artisan horizon:install'))
+        ->and($at('npm install --save-dev'))->toBeLessThan($at('git -c safe.directory=* -c') ?: $at('git'))
+        // The new app's commands never look for a database or cache server, nor read this command's settings.
+        ->and($run['environments'][$at('php artisan horizon:install')])->toMatchArray(['REDIS_CLIENT' => 'null', 'DB_CONNECTION' => 'sqlite', 'BROADCAST_CONNECTION' => 'log', 'APP_ENV' => false]);
+});
+
+test('a feature the framework does not offer a new app is refused before anything runs', function (string $framework, string $features, string $message): void {
+    $run = cloudRepoCreateRun(['--framework' => $framework, '--features' => $features]);
+
+    expect($run['code'])->toBe(1)
+        ->and($run['result']['error'])->toContain($message)
+        ->and($run['commands'])->toBeEmpty();
+})->with([
+    'not a feature' => ['laravel', 'horizon,telescope', 'telescope is not a feature a new laravel app can start with'],
+    'a real feature the definition leaves out' => ['laravel', 'octane', 'octane is not a feature'],
+    'a framework with none' => ['laravel-go', 'horizon', 'A new laravel-go app has no features to start with.'],
+]);
+
+test('a feature that fails to install stops the job and nothing is pushed', function (): void {
+    $directory = TemporaryDirectory::make();
+    file_put_contents($directory->path('token.txt'), 'ghs_fake-token');
+    $commands = [];
+    Process::preventStrayProcesses();
+    Process::fake(function ($process) use (&$commands) {
+        $command = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
+        $commands[] = $command;
+        if (str_starts_with($command, 'laravel new')) {
+            mkdir($process->path.'/shop', 0700, true);
+        }
+
+        return str_starts_with($command, 'composer require') ? Process::result(errorOutput: 'Your requirements could not be resolved.', exitCode: 2) : Process::result(output: '');
+    });
+
+    $output = new BufferedOutput;
+    $code = Artisan::call('cloud:repo:create', [
+        '--framework' => 'laravel', '--name' => 'shop', '--repo' => 'acme/shop', '--token-file' => $directory->path('token.txt'),
+        '--author-name' => 'Sam Example', '--author-email' => 'sam@example.com', '--features' => 'horizon', '--json' => true,
+    ], $output);
+    $directory->delete();
+
+    expect($code)->toBe(1)
+        ->and($output->fetch())->toContain('A feature could not be added.', 'could not be resolved')
+        ->and(implode("\n", $commands))->not->toContain(' push ');
+});
