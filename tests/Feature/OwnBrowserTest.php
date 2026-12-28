@@ -110,8 +110,8 @@ test('in a rented space an app that needs a browser runs its own, and never asks
     $meta = (new AppSpecStore)->load(Kubectl::forContext('larakube-cloud-installer'), $namespace, $result['specConfigMap'])['meta'];
 
     expect($browser['spec']['template']['spec']['containers'][0]['resources'])->toBe([
-        'requests' => ['memory' => '256Mi', 'cpu' => '50m'],
-        'limits' => ['memory' => '512Mi', 'cpu' => '500m'],
+        'requests' => ['cpu' => '50m', 'memory' => '256Mi'],
+        'limits' => ['cpu' => '500m', 'memory' => '512Mi'],
     ])
         ->and($browser['spec']['template']['spec']['automountServiceAccountToken'])->toBeFalse()
         ->and(filter_var($ip, FILTER_VALIDATE_IP))->not->toBeFalse()

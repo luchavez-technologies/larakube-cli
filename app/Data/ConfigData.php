@@ -19,6 +19,7 @@ use App\Enums\OperatingSystem;
 use App\Enums\PackageManager;
 use App\Enums\PhpVersion;
 use App\Enums\RegistryProvider;
+use App\Enums\RenderDriver;
 use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\SharedClusterService;
@@ -100,6 +101,7 @@ class ConfigData extends Data
         public ?SearchDriver $scoutDriver = null,
         /** @var array<SearchDriver> */
         public array $scoutDrivers = [],
+        public ?RenderDriver $browser = null,
         public ?PackageManager $packageManager = null,
         public ?StorageDriver $objectStorage = null,
         /** @var array<StorageDriver> */
@@ -956,6 +958,19 @@ class ConfigData extends Data
             ?? new SecurityAuditData;
     }
 
+    /** The headless browser the project uses: its own pod, or the Commons one where an environment lists it under `plex`. */
+    public function getBrowser(): ?RenderDriver
+    {
+        return $this->browser;
+    }
+
+    public function setBrowser(?RenderDriver $browser): self
+    {
+        $this->browser = $browser;
+
+        return $this;
+    }
+
     public function getScoutDriver(): ?SearchDriver
     {
         return $this->scoutDriver;
@@ -1687,6 +1702,7 @@ class ConfigData extends Data
             ...$this->getCacheDrivers(),
             ...$this->getScoutDrivers(),
             ...$this->getObjectStorages(),
+            $this->browser,
             ...$this->getFeatures($environment),
         ]);
     }
@@ -2137,6 +2153,7 @@ class ConfigData extends Data
             ...$this->scoutDrivers,
             $this->objectStorage,
             ...$this->objectStorages,
+            $this->browser,
         ];
 
         foreach (array_filter($serviceDrivers) as $driver) {

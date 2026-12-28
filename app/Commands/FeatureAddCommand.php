@@ -12,6 +12,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
 use App\Enums\OperatingSystem;
 use App\Enums\PhpVersion;
+use App\Enums\RenderDriver;
 use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
@@ -392,6 +393,14 @@ class FeatureAddCommand extends Command
             $scout = SearchDriver::tryFrom($item);
             if ($scout) {
                 $this->addScoutDriver($scout, $config);
+                $addedCount++;
+
+                continue;
+            }
+
+            $browser = RenderDriver::fromFeature($item);
+            if ($browser) {
+                $this->addBrowser($browser, $config);
                 $addedCount++;
 
                 continue;

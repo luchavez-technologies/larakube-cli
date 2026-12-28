@@ -23,10 +23,6 @@ final class OwnBrowser
     /** The binding's `source` for a browser the install runs itself. */
     public const SOURCE = 'own';
 
-    public const MEMORY_REQUEST = '256Mi';
-
-    public const MEMORY_LIMIT = '512Mi';
-
     public static function name(AppSpec $spec, string $instance): string
     {
         return $spec->tokenName('browser', $instance);
@@ -102,10 +98,7 @@ final class OwnBrowser
                                 'image' => RenderDriver::HEADLESS_CHROME->getDockerImage(),
                                 'ports' => [['name' => 'cdp', 'containerPort' => $port]],
                                 'volumeMounts' => [['name' => 'dshm', 'mountPath' => '/dev/shm']],
-                                'resources' => [
-                                    'requests' => ['memory' => self::MEMORY_REQUEST, 'cpu' => '50m'],
-                                    'limits' => ['memory' => self::MEMORY_LIMIT, 'cpu' => '500m'],
-                                ],
+                                'resources' => RenderDriver::OWN_RESOURCES,
                                 'readinessProbe' => $probe + ['initialDelaySeconds' => 3, 'periodSeconds' => 10],
                                 'livenessProbe' => $probe + ['initialDelaySeconds' => 5, 'periodSeconds' => 20],
                             ]],

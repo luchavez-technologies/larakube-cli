@@ -4,6 +4,7 @@ namespace App\Commands\Plex;
 
 use App\Contracts\PlexProvisionable;
 use App\Data\ConfigData;
+use App\Enums\RenderDriver;
 use App\Enums\StorageDriver;
 use App\Services\Databases\DatabaseLogins;
 use App\Services\Kubectl;
@@ -21,6 +22,7 @@ use function Laravel\Prompts\multiselect;
 
 use Laravel\Prompts\Prompt;
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 
 class PlexJoinCommand extends Command
 {
@@ -96,6 +98,7 @@ class PlexJoinCommand extends Command
                     'cache' => 'redis',
                     'storage', 's3' => 'seaweedfs',
                     'search' => 'meilisearch',
+                    'browser' => 'headless-shell',
                     default => $normalized,
                 };
                 if (in_array($normalized, $services, true)) {
@@ -433,6 +436,7 @@ class PlexJoinCommand extends Command
             ...$config->getCacheDrivers(),
             $config->getScoutDriver(),
             $config->getObjectStorage(),
+            $config->getBrowser(),
         ]);
 
         foreach ($drivers as $driver) {
@@ -520,6 +524,16 @@ class PlexJoinCommand extends Command
                 (string) $values['DB_HOST'],
                 (string) $values['DB_DATABASE'],
             ) ?? '';
+        }
+
+        // Chrome answers only requests addressed to an IP address, so the app gets the Commons Service's.
+        $browser = $config->getBrowser();
+        if ($browser !== null && in_array($browser->value, $services, true)) {
+            $ip = $this->plex()->serviceClusterIp($browser->value);
+            if ($ip === null) {
+                throw new RuntimeException('The Plex Commons has no headless browser to share yet. Run `larakube plex:init` again, then join.');
+            }
+            $values += RenderDriver::connection($ip, $browser->port());
         }
 
         // Not just omitted from what's WRITTEN — actively stripped from what's

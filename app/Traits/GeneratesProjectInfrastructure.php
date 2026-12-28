@@ -1753,6 +1753,7 @@ trait GeneratesProjectInfrastructure
 
         $apiVersionFor = fn (string $kind): string => match ($kind) {
             'Service' => 'v1',
+            'NetworkPolicy' => 'networking.k8s.io/v1',
             default => 'apps/v1',
         };
 
