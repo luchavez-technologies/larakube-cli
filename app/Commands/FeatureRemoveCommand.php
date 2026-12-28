@@ -7,6 +7,7 @@ use App\Enums\Blueprint;
 use App\Enums\CacheDriver;
 use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
+use App\Enums\RenderDriver;
 use App\Enums\SearchDriver;
 use App\Enums\StorageDriver;
 use App\Traits\GeneratesProjectInfrastructure;
@@ -219,6 +220,12 @@ class FeatureRemoveCommand extends Command
             $storage = StorageDriver::tryFrom($item);
             if ($storage) {
                 $this->removeStorage($storage, $config);
+
+                continue;
+            }
+
+            if (RenderDriver::fromFeature($item)) {
+                $this->removeBrowser($config);
 
                 continue;
             }

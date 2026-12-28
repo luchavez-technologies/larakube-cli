@@ -72,64 +72,11 @@ class BackupRestoreCommand extends Command
     {
         $this->renderHeader();
 
-        $kubectl = Kubectl::forContext($this->resolveToolContext(
-            (string) $this->argument('environment'),
-            (string) $this->option('context') ?: null,
-        ))->prefix();
-        $this->guest = (string) $this->option('guest') !== '' ? GuestSpace::validateToken((string) $this->option('guest')) : null;
-        $config = $this->guest !== null
-            ? app(GuestBackup::class)->readConfig($kubectl, $this->guest)
-            : $this->resolveRestoreConfig($kubectl);
-
-        if ($config === null && $this->guest !== null) {
-            $this->laraKubeError('No backup destination configured for '.GuestSpace::namespace($this->guest).'.');
-
+        $opened = $this->openBackup();
+        if ($opened === null) {
             return 1;
         }
-
-        if ($config === null) {
-            $this->laraKubeError('No backup destination available.');
-            $this->newLine();
-            $this->line('  <fg=gray>Either run `larakube backup:init` on a live cluster, or — if the cluster');
-            $this->line('  is gone, which is what this command is for — pass the destination directly:</>');
-            $this->newLine();
-            $this->line('  <fg=blue>larakube backup:restore --recovery-file=~/.larakube/backup-recovery.txt</>');
-            $this->newLine();
-            $this->line('  <fg=gray>Or pass --endpoint= --bucket= --access-key= with LARAKUBE_BACKUP_SECRET_KEY');
-            $this->line('  and LARAKUBE_BACKUP_PASSPHRASE in the environment. Credentials are on the');
-            $this->line('  recovery card `backup:init` wrote to ~/.larakube/backup-recovery.txt.</>');
-            $this->newLine();
-
-            return 1;
-        }
-
-        $stamp = (string) ($this->option('backup') ?: $this->latestCompleteRun($config));
-
-        if ($stamp === '') {
-            $this->laraKubeError('No completed backups found at the destination.');
-            $this->line('  <fg=gray>A run that died mid-upload writes no manifest and is never');
-            $this->line('  offered for restore. Check</> <fg=blue>larakube backup:list</><fg=gray>.</>');
-
-            return 1;
-        }
-
-        // The manifest alone, not the data. This is the whole point of the
-        // per-item layout: the picker is built from a few hundred bytes, so
-        // restoring a 39KB database no longer downloads 55MB first.
-        $manifest = null;
-        $this->withSpin("Reading the manifest for {$stamp}...", function () use ($config, $stamp, &$manifest): void {
-            $manifest = $this->fetchManifest($config, $stamp);
-        });
-
-        if ($manifest === null) {
-            $this->laraKubeError("No readable manifest for '{$stamp}' — that backup did not finish.");
-
-            return 1;
-        }
-
-        if (($manifest['encryption'] ?? '') === 'age' && ! $this->prepareIdentity()) {
-            return 1;
-        }
+        [$kubectl, $config, $stamp, $manifest] = $opened;
 
         $items = $manifest['items'];
         $dbs = array_values(array_filter($items, fn (array $i) => $i['kind'] === 'database'));
@@ -213,6 +160,75 @@ class BackupRestoreCommand extends Command
         $this->forgetIdentity();
 
         return $exit;
+    }
+
+    /**
+     * Finds the backup this run is about and reads its manifest, saying why when it can't.
+     *
+     * @return array{0: string, 1: array<string, string>, 2: string, 3: array<string, mixed>}|null
+     */
+    protected function openBackup(): ?array
+    {
+        $kubectl = Kubectl::forContext($this->resolveToolContext(
+            (string) $this->argument('environment'),
+            (string) $this->option('context') ?: null,
+        ))->prefix();
+        $this->guest = (string) $this->option('guest') !== '' ? GuestSpace::validateToken((string) $this->option('guest')) : null;
+        $config = $this->guest !== null
+            ? app(GuestBackup::class)->readConfig($kubectl, $this->guest)
+            : $this->resolveRestoreConfig($kubectl);
+
+        if ($config === null && $this->guest !== null) {
+            $this->laraKubeError('No backup destination configured for '.GuestSpace::namespace($this->guest).'.');
+
+            return null;
+        }
+
+        if ($config === null) {
+            $this->laraKubeError('No backup destination available.');
+            $this->newLine();
+            $this->line('  <fg=gray>Either run `larakube backup:init` on a live cluster, or — if the cluster');
+            $this->line('  is gone, which is what this command is for — pass the destination directly:</>');
+            $this->newLine();
+            $this->line('  <fg=blue>larakube backup:restore --recovery-file=~/.larakube/backup-recovery.txt</>');
+            $this->newLine();
+            $this->line('  <fg=gray>Or pass --endpoint= --bucket= --access-key= with LARAKUBE_BACKUP_SECRET_KEY');
+            $this->line('  and LARAKUBE_BACKUP_PASSPHRASE in the environment. Credentials are on the');
+            $this->line('  recovery card `backup:init` wrote to ~/.larakube/backup-recovery.txt.</>');
+            $this->newLine();
+
+            return null;
+        }
+
+        $stamp = (string) ($this->option('backup') ?: $this->latestCompleteRun($config));
+
+        if ($stamp === '') {
+            $this->laraKubeError('No completed backups found at the destination.');
+            $this->line('  <fg=gray>A run that died mid-upload writes no manifest and is never');
+            $this->line('  offered for restore. Check</> <fg=blue>larakube backup:list</><fg=gray>.</>');
+
+            return null;
+        }
+
+        // The manifest alone, not the data. This is the whole point of the
+        // per-item layout: the picker is built from a few hundred bytes, so
+        // restoring a 39KB database no longer downloads 55MB first.
+        $manifest = null;
+        $this->withSpin("Reading the manifest for {$stamp}...", function () use ($config, $stamp, &$manifest): void {
+            $manifest = $this->fetchManifest($config, $stamp);
+        });
+
+        if ($manifest === null) {
+            $this->laraKubeError("No readable manifest for '{$stamp}' — that backup did not finish.");
+
+            return null;
+        }
+
+        if (($manifest['encryption'] ?? '') === 'age' && ! $this->prepareIdentity()) {
+            return null;
+        }
+
+        return [$kubectl, $config, $stamp, $manifest];
     }
 
     /**

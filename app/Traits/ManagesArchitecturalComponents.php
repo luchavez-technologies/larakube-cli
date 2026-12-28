@@ -10,6 +10,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\LaravelFeature;
 use App\Enums\OperatingSystem;
 use App\Enums\PhpVersion;
+use App\Enums\RenderDriver;
 use App\Enums\SearchDriver;
 use App\Enums\ServerVariation;
 use App\Enums\StorageDriver;
@@ -169,6 +170,38 @@ trait ManagesArchitecturalComponents
 
         $this->saveProjectConfig($projectPath, $config);
         $this->installComponent($config, $storage);
+    }
+
+    /** Gives the project a headless browser of its own. An environment takes the Plex Commons one instead once it lists it under `plex`. */
+    protected function addBrowser(RenderDriver $browser, ConfigData $config, bool $skipConfirm = false): void
+    {
+        if ($config->getBrowser() === $browser) {
+            $this->laraKubeInfo('The project already has a headless browser. Skipping...');
+
+            return;
+        }
+
+        $this->laraKubeInfo('Previewing Addition: Headless browser');
+        if ($this->option('dry-run')) {
+            return;
+        }
+        if (! $skipConfirm && ! $this->option('no-interaction') && ! confirm('Add a headless browser to the project?', true)) {
+            return;
+        }
+
+        $config->setBrowser($browser);
+        // Where local takes the Commons browser, joining wrote its address; the project's own would overwrite it.
+        if (! $config->isPlexBacked($browser, 'local')) {
+            $this->syncEnvFile($config->getPath(), $browser->getEnvironmentVariables($config));
+        }
+        $this->saveProjectConfig($config->getPath(), $config);
+        $this->orchestrateProjectScaffolding($config, false, false);
+    }
+
+    protected function removeBrowser(ConfigData $config): void
+    {
+        $config->setBrowser(null);
+        @unlink($config->getK8sPath().'/'.RenderDriver::HEADLESS_CHROME->getWorkloadYamlDestination());
     }
 
     protected function addScoutDriver(SearchDriver $scout, ConfigData $config, bool $skipConfirm = false): void

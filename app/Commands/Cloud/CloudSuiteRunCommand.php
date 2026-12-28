@@ -37,14 +37,14 @@ class CloudSuiteRunCommand extends Command
 
     /** @var array<string, list<string>> */
     public const ACTIONS = [
-        'backups' => ['status', 'init', 'schedule', 'unschedule', 'run', 'check', 'restore', 'prune-preview', 'prune'],
+        'backups' => ['status', 'init', 'schedule', 'unschedule', 'run', 'check', 'restore', 'restore-app', 'prune-preview', 'prune'],
         'mail' => ['status', 'create-account', 'reset-password', 'delete-account', 'sync-sso', 'add-domain', 'remove-domain', 'configure-relay', 'send-test', 'check-dns', 'restart'],
         'sso' => ['status', 'wire', 'unwire', 'grant', 'revoke', 'create-user', 'reset-password', 'create-org', 'org-grant', 'delete-org', 'prune'],
         'openbao' => ['status', 'seal', 'unseal', 'rotate', 'wire', 'unwire', 'grant', 'revoke'],
     ];
 
     /** The backups actions LaraKube Cloud may run for one rented space. */
-    private const array GUEST_BACKUP_ACTIONS = ['status', 'init', 'schedule', 'unschedule', 'run', 'restore'];
+    private const array GUEST_BACKUP_ACTIONS = ['status', 'init', 'schedule', 'unschedule', 'run', 'restore', 'restore-app'];
 
     protected $signature = 'cloud:suite:run
         {suite : Suite name (backups|mail|sso|openbao)}
@@ -302,6 +302,11 @@ class CloudSuiteRunCommand extends Command
                 throw new InvalidArgumentException('Restoring a backup requires explicit confirmation.');
             }
             [$ok, $error] = $this->restoreGuestBackup($context, $guest, $payload, $output);
+        } elseif ($action === 'restore-app') {
+            if (($payload['confirm'] ?? false) !== true) {
+                throw new InvalidArgumentException('Restoring a backup requires explicit confirmation.');
+            }
+            [$ok, $error] = $this->restoreAppFromBackup($context, $guest, $payload, $output);
         } elseif ($action === 'restore') {
             if (($payload['confirm'] ?? false) !== true) {
                 throw new InvalidArgumentException('Restoring a backup requires explicit confirmation.');
@@ -414,6 +419,51 @@ class CloudSuiteRunCommand extends Command
         }
 
         return [true, null];
+    }
+
+    /**
+     * Fills an installed app from a backup of that app, taken on this server or another one.
+     * For a rented space the secret key is handled as in restoreGuestBackup().
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{0: bool, 1: string|null}
+     */
+    private function restoreAppFromBackup(string $context, string $guest, array $payload, MaskedLogOutput $output): array
+    {
+        $args = [
+            'environment' => 'production',
+            '--context' => $context,
+            '--backup' => $this->requireBackupId($payload['backup_id'] ?? null),
+            '--app' => $this->requireTargetName(trim((string) ($payload['app'] ?? '')), 'app'),
+            '--from' => $this->requireTargetName(trim((string) ($payload['from'] ?? '')), 'install'),
+            '--into' => $this->requireTargetName(trim((string) ($payload['into'] ?? '')), 'install'),
+            '--force' => true,
+            '--no-interaction' => true,
+        ];
+
+        $file = null;
+        if ($guest !== '') {
+            $identity = trim((string) ($payload['identity'] ?? ''));
+            if (preg_match('/^AGE-SECRET-KEY-1[A-Z0-9]{20,100}$/', $identity) !== 1) {
+                throw new InvalidArgumentException('The backup secret key is required, and this is not one.');
+            }
+            $output->redact($identity);
+
+            $file = (string) tempnam(sys_get_temp_dir(), 'restore-key-');
+            chmod($file, 0600);
+            file_put_contents($file, $identity."\n");
+            $args += ['--guest' => $guest, '--identity' => $file];
+        }
+
+        try {
+            $exit = $this->runSubcommand('backup:restore-app', $args, $output);
+        } finally {
+            if ($file !== null) {
+                @unlink($file);
+            }
+        }
+
+        return $exit === 0 ? [true, null] : [false, $this->lastLines($output->fetch(), 'Restoring the app from the backup failed.')];
     }
 
     /**

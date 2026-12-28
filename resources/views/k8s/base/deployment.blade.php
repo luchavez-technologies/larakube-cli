@@ -74,6 +74,13 @@ spec:
             - name: AUTORUN_LARAVEL_MIGRATION
               value: "true"
 @endif
+@if($config->getServerVariation() === \App\Enums\ServerVariation::FRANKENPHP)
+            # Octane's state file stays in the pod. In the shared storage volume, a pod that
+            # stops deletes the file the pod replacing it wrote, and octane:reload then
+            # reports that the server is not running.
+            - name: OCTANE_STATE_FILE
+              value: /tmp/octane-server-state.json
+@endif
 @if($config->isSystem())
             - name: LARAKUBE_HOST_WORKSPACE
               value: {{ $workspacePath }}

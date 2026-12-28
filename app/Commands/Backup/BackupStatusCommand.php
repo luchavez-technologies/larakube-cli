@@ -27,6 +27,9 @@ class BackupStatusCommand extends Command
 {
     use DeploysClusterTool, EmitsJsonOutput, InteractsWithBackup, InteractsWithClusterContext, LaraKubeOutput, ReadsCommandOptions;
 
+    /** How many of the newest backups have their manifest read for the apps they hold; each is one small download. */
+    private const int APPS_READ_FOR = 15;
+
     protected $signature = 'backup:status
         {environment=local : Environment whose backup state to read}
         {--guest= : Guest token of a rented space: show the backup of that space}
@@ -126,7 +129,7 @@ class BackupStatusCommand extends Command
      * without it reports `available: false` rather than claiming there are none.
      *
      * @param  array<string, string>  $config
-     * @return array{available: bool, count: int, incomplete: int, last: ?array{id: string, taken: string, bytes: int, items: int}, entries: list<array{id: string, taken: string, bytes: int, items: int}>}
+     * @return array{available: bool, count: int, incomplete: int, last: ?array{id: string, taken: string, bytes: int, items: int}, entries: list<array<string, mixed>>}
      */
     protected function backupsAt(array $config): array
     {
@@ -145,7 +148,11 @@ class BackupStatusCommand extends Command
             'incomplete' => count($runs) - count($complete),
             'last' => $last === null ? null : $entry($last),
             // Newest first, so one call answers both "when was the last backup" and "what is kept".
-            'entries' => array_values(array_map($entry, array_reverse($complete, true))),
+            'entries' => array_values(array_map(
+                fn (array $run, int $position): array => $entry($run) + ['apps' => $position < self::APPS_READ_FOR ? $this->appsIn($config, $run['stamp']) : null],
+                array_values(array_reverse($complete, true)),
+                array_keys(array_values($complete)),
+            )),
         ];
     }
 
@@ -205,6 +212,32 @@ class BackupStatusCommand extends Command
 
             return $names;
         }, $contents);
+    }
+
+    /**
+     * The installed apps one backup holds, read from its manifest: which app, the install it was
+     * taken from, and how many items. Empty for a backup taken before items named their app.
+     *
+     * @param  array<string, string>  $config
+     * @return list<array{app: string, instance: string, items: int}>
+     */
+    private function appsIn(array $config, string $stamp): array
+    {
+        $apps = [];
+
+        foreach ((array) ($this->fetchManifest($config, $stamp)['items'] ?? []) as $item) {
+            if (! is_array($item) || ! isset($item['app'], $item['instance'])) {
+                continue;
+            }
+
+            $key = "{$item['app']}/{$item['instance']}";
+            $apps[$key] ??= ['app' => (string) $item['app'], 'instance' => (string) $item['instance'], 'items' => 0];
+            $apps[$key]['items']++;
+        }
+
+        ksort($apps);
+
+        return array_values($apps);
     }
 
     /** @param  array<string, mixed>  $status */

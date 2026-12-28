@@ -48,6 +48,11 @@ function renterBackupReader(): object
             return $this->backupSecretTargets('kubectl --context kiri');
         }
 
+        public function owners(): array
+        {
+            return $this->backupItemOwners('kubectl --context kiri');
+        }
+
         public function skippedDatabases(): array
         {
             return $this->renterBackedUpDatabases('kubectl --context kiri');
@@ -78,4 +83,12 @@ test('with no renter backing up, the server backup covers every space', function
 
     expect($reader->secrets())->toHaveCount(3)
         ->and($reader->skippedDatabases())->toBe([]);
+});
+
+test('each backed-up item names the app it belongs to and what it is to that app', function (): void {
+    $owners = renterBackupReader()->owners();
+
+    expect($owners['database:flow_own'])->toBe(['app' => 'flow', 'instance' => 'flow-own', 'namespace' => 'larakube-guest-own', 'role' => 'postgres'])
+        ->and(collect($owners)->filter(fn (array $o, string $item): bool => str_starts_with($item, 'secret:') && $o['instance'] === 'flow-own')->pluck('role')->all())->toBe(['keys'])
+        ->and($owners['database:flow_host']['instance'])->toBe('flow-host');
 });

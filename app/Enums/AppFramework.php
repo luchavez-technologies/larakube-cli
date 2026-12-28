@@ -24,7 +24,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => 'WordPress (Bedrock)',
             self::NEXTJS => 'Next.js',
             self::DJANGO => 'Django',
             self::FASTAPI => 'FastAPI',
@@ -46,7 +45,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => 'Modern WordPress with Composer and 12-factor configuration.',
             self::NEXTJS => 'A React app with server rendering and API routes.',
             self::DJANGO => 'High-level Python web framework with batteries included.',
             self::FASTAPI => 'Modern, fast (high-performance) Python API framework.',
@@ -68,7 +66,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => 'cms',
             self::VITE, self::ASTRO => 'frontend',
             self::DOCUSAURUS => 'docs',
             default => 'fullstack',
@@ -83,7 +80,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => 'PHP',
             self::NEXTJS, self::VITE => 'React',
             self::DJANGO, self::FASTAPI => 'Python',
             self::NESTJS, self::ADONISJS => 'Node',
@@ -130,7 +126,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function joinsCommons(): bool
     {
         return $this->definition()?->has('joins_commons')
-            ?? in_array($this, [self::WORDPRESS, self::NEXTJS], true);
+            ?? $this === self::NEXTJS;
     }
 
     public function isLaravel(): bool
@@ -277,7 +273,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Offered in the CLI but kept out of pickers, for now. */
     public function isHidden(): bool
     {
-        return $this->definition()?->has('hidden') ?? $this === self::WORDPRESS;
+        return $this->definition()?->has('hidden') ?? false;
     }
 
     public function comingSoon(): bool
@@ -307,10 +303,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => [
-                DatabaseDriver::MYSQL,
-                DatabaseDriver::MARIADB,
-            ],
             self::ASTRO, self::VITE, self::DOCUSAURUS => [],
             default => [
                 DatabaseDriver::POSTGRESQL,
@@ -367,8 +359,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            // Bedrock serves WordPress core from web/wp; no database needed to answer.
-            self::WORDPRESS => '/wp/wp-includes/version.php',
             self::NEXTJS => '/api/health',
             self::SPRINGBOOT => '/actuator/health',
             self::DJANGO, self::FASTAPI, self::DOTNET, self::NESTJS, self::ADONISJS => '/healthz',
@@ -385,7 +375,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     public function isDeployable(): bool
     {
         return $this->definition()?->has('deployable') ?? in_array($this, [
-            self::WORDPRESS,
             self::NEXTJS, self::NESTJS,
             self::SPRINGBOOT, self::DOTNET,
             self::ASTRO, self::VITE, self::DOCUSAURUS,
@@ -448,7 +437,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => WorkspaceRuntime::PHP,
             self::NEXTJS, self::NESTJS, self::ADONISJS, self::ASTRO, self::VITE, self::DOCUSAURUS => WorkspaceRuntime::NODE,
             self::DJANGO, self::FASTAPI => WorkspaceRuntime::PYTHON,
             self::SPRINGBOOT => WorkspaceRuntime::JAVA,
@@ -470,7 +458,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS, self::DJANGO, self::FASTAPI => [['name' => 'App', 'port' => 8000]],
+            self::DJANGO, self::FASTAPI => [['name' => 'App', 'port' => 8000]],
             self::NEXTJS, self::NESTJS, self::DOCUSAURUS => [['name' => 'App', 'port' => 3000]],
             self::ADONISJS => [['name' => 'App', 'port' => 3333]],
             self::ASTRO => [['name' => 'App', 'port' => 4321]],
@@ -489,7 +477,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => 'php -S 0.0.0.0:8000 -t web',
             self::NEXTJS, self::ASTRO, self::VITE => 'npm run dev',
             self::NESTJS => 'npm run start:dev',
             self::ADONISJS => 'node ace serve --hmr',
@@ -553,7 +540,7 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
     /** Whether components may add composer packages, artisan commands or Laravel JS. */
     public function isPhp(): bool
     {
-        return in_array($this, [self::LARAVEL, self::STATAMIC, self::WORDPRESS], true);
+        return $this->definition()?->workspaceRuntime === WorkspaceRuntime::PHP->value;
     }
 
     /**
@@ -734,7 +721,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => 'wp',
             self::NEXTJS, self::NESTJS => 'node',
             self::ADONISJS => 'node ace',
             self::DJANGO => 'python manage.py',
@@ -837,10 +823,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         }
 
         return match ($this) {
-            self::WORDPRESS => [
-                ['composer.json'],
-                ['wp-config.php'],
-            ],
             self::NEXTJS => [
                 ['next.config.js'],
                 ['next.config.mjs'],
@@ -880,20 +862,6 @@ enum AppFramework: string implements HasLabel, RequiresPhpExtensions
         foreach (self::cases() as $case) {
             if ($case->definition()?->matches($projectPath)) {
                 return $case;
-            }
-        }
-
-        // WordPress: wp-config.php OR composer.json containing roots/bedrock
-        if (file_exists("$projectPath/wp-config.php")) {
-            return self::WORDPRESS;
-        }
-        if (file_exists("$projectPath/composer.json")) {
-            $composer = (string) file_get_contents("$projectPath/composer.json");
-            $data = json_decode($composer, true) ?? [];
-            $requires = array_merge($data['require'] ?? [], $data['require-dev'] ?? []);
-
-            if (isset($requires['roots/bedrock']) || str_contains($composer, 'roots/bedrock')) {
-                return self::WORDPRESS;
             }
         }
 

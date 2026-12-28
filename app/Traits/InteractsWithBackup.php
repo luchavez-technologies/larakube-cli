@@ -248,6 +248,57 @@ trait InteractsWithBackup
         return array_values(array_unique($databases));
     }
 
+    /**
+     * Which installed app each backed-up item belongs to, keyed "<kind>:<name>".
+     *
+     * `role` is what the item is to its app, in the app's own terms: the binding a database or
+     * bucket came from, a volume's claim in the package, or `keys`. Names differ from one install
+     * to the next, roles don't, so a restore into another install matches items by role.
+     *
+     * @return array<string, array{app: string, instance: string, namespace: string, role: string}>
+     */
+    protected function backupItemOwners(string $kubectl): array
+    {
+        $owners = [];
+
+        foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
+            $owner = ['app' => $app->slug(), 'instance' => $app->instance(), 'namespace' => $app->namespace()];
+
+            foreach ($app->bindings() as $key => $binding) {
+                if (! is_array($binding) || ($binding['source'] ?? 'commons') !== 'commons') {
+                    continue;
+                }
+
+                if (isset($binding['database'], $binding['password_secret_name'])) {
+                    $owners['database:'.$binding['database']] = $owner + ['role' => (string) $key];
+                }
+
+                $buckets = array_values(array_unique(array_filter(array_map('strval', (array) ($binding['buckets'] ?? [$binding['bucket'] ?? ''])))));
+                foreach ($buckets as $index => $bucket) {
+                    $owners["bucket:{$bucket}"] = $owner + ['role' => "{$key}#{$index}"];
+                }
+            }
+
+            $spec = $app->appSpec();
+            if ($spec === null) {
+                continue;
+            }
+
+            foreach ((array) ($spec->backup['volumes'] ?? []) as $volume) {
+                $claim = is_array($volume) ? (string) ($volume['claim'] ?? '') : '';
+                if ($claim !== '' && ($volume['rebuildable'] ?? false) !== true) {
+                    $owners['volume:'.$spec->tokenName($claim, $app->instance())] = $owner + ['role' => $claim];
+                }
+            }
+
+            if ($spec->secrets !== []) {
+                $owners['secret:'.$spec->credentialsSecretName($app->instance())] = $owner + ['role' => 'keys'];
+            }
+        }
+
+        return $owners;
+    }
+
     /** @return list<InstalledApp> */
     protected function installedDataAppsForBackup(string $kubectl): array
     {

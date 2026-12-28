@@ -9,7 +9,7 @@ use App\Enums\SearchDriver;
 use BackedEnum;
 
 /**
- * What a project's database, cache, object storage and search are, where they
+ * What a project's database, cache, object storage, search and headless browser are, where they
  * run, and how the app reaches them, read from its blueprint and the .env of
  * that environment. Secrets are left out unless asked for.
  */
@@ -29,6 +29,7 @@ final class BackingServices
             $this->service('cache', 'Cache & queues', $cache, $config, $environment, $this->cacheDetails($cache, $env), $reveal, $env),
             $this->service('storage', 'Object storage', $config->getObjectStorage(), $config, $environment, $this->storageDetails($env), $reveal, $env),
             $this->service('search', 'Search', $config->getScoutDriver(), $config, $environment, $this->searchDetails($config->getScoutDriver(), $env), $reveal, $env),
+            $this->service('browser', 'Headless browser', $config->getBrowser(), $config, $environment, [['Address', 'BROWSER_URL']], $reveal, $env),
         ];
     }
 

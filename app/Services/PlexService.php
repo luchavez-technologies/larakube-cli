@@ -1044,6 +1044,7 @@ final class PlexService
             ...$config->getCacheDrivers(),
             $config->getScoutDriver(),
             $config->getObjectStorage(),
+            $config->getBrowser(),
         ]);
 
         $services = [];

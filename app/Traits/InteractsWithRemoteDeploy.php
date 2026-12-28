@@ -9,6 +9,7 @@ use App\Enums\LaravelFeature;
 use App\Enums\RegistryProvider;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Services\Project\ProjectBrowser;
 use App\Support\EnvKeyClassifier;
 use App\Support\SshKeyPath;
 use Illuminate\Support\Facades\Process;
@@ -902,7 +903,7 @@ trait InteractsWithRemoteDeploy
             ? Kubectl::forKubeconfig($kubeconfigPath)
             : Kubectl::forContext((string) $context);
 
-        $this->putLaravelEnv($kube, $namespace, $public, $secret, $config);
+        $this->putLaravelEnv($kube, $namespace, ProjectBrowser::withAddress($kube, $config, $namespace, $environment, $public), $secret, $config);
     }
 
     /**

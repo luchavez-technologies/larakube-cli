@@ -50,13 +50,14 @@ class GuestBackup
      *     buckets: list<array{name: string, endpoint: string, secret: string}>,
      *     volumes: list<array{name: string, deployment: string, kind: string, claim: string, mountPath: string, subPath: string, paths: list<string>, sqlite: list<string>}>,
      *     secrets: list<array{name: string}>,
-     *     unreachable: list<string>
+     *     unreachable: list<string>,
+     *     owners: array<string, array{app: string, instance: string, role: string}>
      * }
      */
     public function plan(string $kubectl, string $token): array
     {
         $namespace = GuestSpace::namespace($token);
-        $plan = ['databases' => [], 'buckets' => [], 'volumes' => [], 'secrets' => [], 'unreachable' => []];
+        $plan = ['databases' => [], 'buckets' => [], 'volumes' => [], 'secrets' => [], 'unreachable' => [], 'owners' => []];
 
         foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
             if ($app->namespace() !== $namespace) {
@@ -132,6 +133,12 @@ class GuestBackup
         foreach ($this->backupSecretTargets($kubectl) as $secret) {
             if ($secret['namespace'] === $namespace) {
                 $plan['secrets'][] = ['name' => $secret['name']];
+            }
+        }
+
+        foreach ($this->backupItemOwners($kubectl) as $item => $owner) {
+            if ($owner['namespace'] === $namespace) {
+                $plan['owners'][$item] = ['app' => $owner['app'], 'instance' => $owner['instance'], 'role' => $owner['role']];
             }
         }
 
@@ -457,7 +464,7 @@ class GuestBackup
             ['name' => 'RECIPIENT', 'valueFrom' => ['secretKeyRef' => ['name' => self::CONFIG_SECRET, 'key' => 'recipient']]],
         ]);
 
-        $upload = $this->step('upload', BackupTools::IMAGE, $this->uploadScript($token, $pruneAfterDays), [$work], [
+        $upload = $this->step('upload', BackupTools::IMAGE, $this->uploadScript($token, $pruneAfterDays, (array) ($plan['owners'] ?? [])), [$work], [
             ...array_map(fn (array $pair): array => ['name' => $pair[0], 'valueFrom' => ['secretKeyRef' => ['name' => self::CONFIG_SECRET, 'key' => $pair[1]]]], [
                 ['ENDPOINT', 'endpoint'], ['BUCKET', 'bucket'], ['AWS_ACCESS_KEY_ID', 'access-key'], ['AWS_SECRET_ACCESS_KEY', 'secret-key'], ['AWS_DEFAULT_REGION', 'region'],
             ]),
@@ -526,7 +533,32 @@ class GuestBackup
         ]);
     }
 
-    private function uploadScript(string $token, int $pruneAfterDays): string
+    /**
+     * Shell that sets OWNER to the JSON fields naming the app an item belongs to, or to nothing.
+     *
+     * @param  array<string, array{app: string, instance: string, role: string}>  $owners  from plan()
+     * @return list<string>
+     */
+    private function ownerLookup(array $owners): array
+    {
+        $safe = fn (string $value): bool => preg_match('/^[A-Za-z0-9._#-]+$/', $value) === 1;
+        $lines = ['  OWNER=""', '  case "$KIND:$NAME" in'];
+
+        foreach ($owners as $item => $owner) {
+            if (! $safe(str_replace(':', '', (string) $item)) || ! $safe($owner['app']) || ! $safe($owner['instance']) || ! $safe($owner['role'])) {
+                continue;
+            }
+
+            $lines[] = "    '{$item}') OWNER=',\"app\":\"{$owner['app']}\",\"instance\":\"{$owner['instance']}\",\"role\":\"{$owner['role']}\"' ;;";
+        }
+
+        $lines[] = '  esac';
+
+        return count($lines) === 3 ? ['  OWNER=""'] : $lines;
+    }
+
+    /** @param  array<string, array{app: string, instance: string, role: string}>  $owners */
+    private function uploadScript(string $token, int $pruneAfterDays, array $owners = []): string
     {
         $lines = [
             'set -eu',
@@ -545,7 +577,8 @@ class GuestBackup
             '    *) continue ;;',
             '  esac',
             '  aws --endpoint-url "$ENDPOINT" --no-progress s3 cp "$f" "s3://$BUCKET/$PREFIX/$f"',
-            '  ITEMS="$ITEMS{\"kind\":\"$KIND\",\"name\":\"$NAME\",\"object\":\"$f\",\"bytes\":$(stat -c%s "$f")},"',
+            ...$this->ownerLookup($owners),
+            '  ITEMS="$ITEMS{\"kind\":\"$KIND\",\"name\":\"$NAME\",\"object\":\"$f\",\"bytes\":$(stat -c%s "$f")$OWNER},"',
             'done',
             'MISSED=""',
             'while IFS= read -r m; do if [ -n "$m" ]; then MISSED="$MISSED\"$m\","; fi; done < MISSING',

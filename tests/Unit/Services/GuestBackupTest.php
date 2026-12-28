@@ -22,6 +22,11 @@ function guestBackupPlan(): array
         ],
         'secrets' => [['name' => 'n8n-flow-abc-credentials']],
         'unreachable' => ['volume stopped-app-data'],
+        'owners' => [
+            'database:n8n_flow_abc' => ['app' => 'n8n', 'instance' => 'flow-abc', 'role' => 'postgres'],
+            'volume:n8n-data-flow-abc' => ['app' => 'n8n', 'instance' => 'flow-abc', 'role' => 'n8n-data'],
+            'secret:bad\'name' => ['app' => 'n8n', 'instance' => 'flow-abc', 'role' => 'keys'],
+        ],
     ];
 }
 
@@ -113,4 +118,15 @@ test('renter backup pods run under the backup class, which is made before any po
     (new GuestBackup)->apply('kubectl --context kiri', $job);
 
     expect($applied)->toBe(['class', 'job']);
+});
+
+test('a renter backup records which app each item belongs to', function (): void {
+    $upload = (new GuestBackup)->job('abc123', guestBackupPlan(), 'backup-now')['spec']['template']['spec']['containers'][0]['command'][2];
+
+    expect($upload)->toContain(<<<'SH'
+    'database:n8n_flow_abc') OWNER=',"app":"n8n","instance":"flow-abc","role":"postgres"' ;;
+SH)
+        ->toContain("'volume:n8n-data-flow-abc') OWNER=")
+        ->toContain('$(stat -c%s "$f")$OWNER},')
+        ->not->toContain("bad'name");
 });

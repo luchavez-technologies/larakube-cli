@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Laravel PHP and Statamic are read from larakube/frameworks (ADR 0061): the enum answers with their
+ * Laravel PHP, Statamic and WordPress are read from larakube/frameworks (ADR 0061): the enum answers with their
  * definitions, and Dockerfile.php is rendered from the package's template.
  */
 
@@ -90,3 +90,33 @@ test('Dockerfile.php is rendered from the package for every PHP framework', func
     'WordPress' => [['framework' => 'wordpress', 'serverVariation' => 'fpm-nginx'], ['mkdir -p web/app/uploads'], ['FROM base AS assets']],
     'a Debian image' => [['os' => 'debian'], ['apt-get update && apt-get install -y --no-install-recommends nodejs npm && rm -rf'], ['&amp;']],
 ]);
+
+test('WordPress answers from its definition in the package', function (): void {
+    $wordpress = AppFramework::WORDPRESS;
+
+    expect($wordpress->definition())->not->toBeNull()
+        ->and($wordpress->getLabel())->toBe('WordPress (Bedrock)')
+        ->and($wordpress->category())->toBe('cms')
+        ->and($wordpress->tech())->toBe('PHP')
+        ->and($wordpress->scaffoldCommand())->toBe('wordpress:new')
+        ->and($wordpress->isHidden())->toBeTrue()
+        ->and($wordpress->isPhp())->toBeTrue()
+        ->and($wordpress->isLaravelApp())->toBeFalse()
+        ->and($wordpress->joinsCommons())->toBeTrue()
+        ->and($wordpress->isDeployable())->toBeTrue()
+        ->and($wordpress->supportedDatabaseDrivers())->toBe([DatabaseDriver::MYSQL, DatabaseDriver::MARIADB])
+        ->and($wordpress->supportedCacheDrivers())->toBe([CacheDriver::REDIS, CacheDriver::MEMCACHED])
+        ->and($wordpress->healthProbePath())->toBe('/wp/wp-includes/version.php')
+        ->and($wordpress->proxyCommand())->toBe('wp')
+        ->and($wordpress->devCommand())->toBe('php -S 0.0.0.0:8000 -t web')
+        ->and($wordpress->workspaceRuntime())->toBe(WorkspaceRuntime::PHP)
+        ->and($wordpress->dockerfileView())->toBe(AppFramework::LARAVEL->dockerfileView());
+});
+
+test('only PHP frameworks from the package count as PHP', function (): void {
+    expect(AppFramework::LARAVEL->isPhp())->toBeTrue()
+        ->and(AppFramework::STATAMIC->isPhp())->toBeTrue()
+        ->and(AppFramework::LARAVEL_GO->isPhp())->toBeFalse()
+        ->and(AppFramework::LARAVEL_RUST->isPhp())->toBeFalse()
+        ->and(AppFramework::NEXTJS->isPhp())->toBeFalse();
+});

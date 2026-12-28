@@ -37,3 +37,9 @@ test('server variation reload commands', function (): void {
         ->and(ServerVariation::FPM_NGINX->getReloadCommand())->toBeNull()
         ->and(ServerVariation::FPM_APACHE->getReloadCommand())->toBeNull();
 });
+
+it('keeps Octane\'s state file inside the web pod, so a pod that stops cannot delete the next one\'s', function (): void {
+    $template = (string) file_get_contents(resource_path('views/k8s/base/deployment.blade.php'));
+
+    expect($template)->toContain("- name: OCTANE_STATE_FILE\n              value: /tmp/octane-server-state.json");
+});

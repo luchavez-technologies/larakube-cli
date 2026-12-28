@@ -8,6 +8,7 @@ use App\Enums\DatabaseDriver;
 use App\Enums\SearchDriver;
 use App\Enums\StorageDriver;
 use App\Services\Kubectl;
+use App\Services\Project\ProjectBrowser;
 use App\Services\Redis\RedisLogins;
 use App\Support\EnvKeyClassifier;
 use App\Traits\CollectsReminders;
@@ -510,6 +511,7 @@ class UpCommand extends Command
                 }
 
                 // Values go on stdin, never in argv.
+                $public = ProjectBrowser::withAddress(Kubectl::current(), $config, $namespace, $environment, $public);
                 $configName = $config->getConfigMapName();
                 $secretName = $config->getSecretName();
                 if ($public !== []) {
