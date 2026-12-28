@@ -31,10 +31,9 @@ final class PhpDockerfile
         ])->render();
     }
 
-    /** WordPress has no definition of its own yet, and is built from the same template as Laravel. */
     private static function view(AppFramework $framework): string
     {
-        return ($framework->definition() ?? AppFramework::LARAVEL->definition())?->dockerfileView()
+        return $framework->definition()?->dockerfileView()
             ?? throw new LogicException('larakube/frameworks has no Dockerfile template for PHP apps.');
     }
 }

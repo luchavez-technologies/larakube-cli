@@ -17,7 +17,7 @@ Two shapes were weighed:
 2. **`AppFramework` reads a moved framework through `definition()`.** Each method returns the definition's answer first; the match arms that remain belong to frameworks not yet moved. Logic that is more than data (crate features, scaffolding questions) stays in the CLI and keys off the enum case.
 3. **Each framework moves whole:** its enum arms, Dockerfile view and data go in one change, with no copy left in the CLI.
 4. **Laravel Rust moves first,** as the spike that proves the package works in the CLI, its phar build and Cloud.
-   Laravel Go, then Laravel PHP and Statamic, followed. In the package now: Laravel, Laravel Go, Laravel Rust, Statamic. Still in `AppFramework`: WordPress, Next.js, NestJS, AdonisJS, Django, FastAPI, Spring Boot, .NET, Astro, Vite, Docusaurus.
+   Laravel Go, then Laravel PHP and Statamic, followed. In the package now: Laravel, Laravel Go, Laravel Rust, Statamic, WordPress. Still in `AppFramework`: Next.js, NestJS, AdonisJS, Django, FastAPI, Spring Boot, .NET, Astro, Vite, Docusaurus.
 5. **ADR 0042 still holds:** `publicEnvPrefixes()` reads the definition, and the one classifier stays the only reader of prefixes.
 7. **New framework work goes into the package.** A framework still in `AppFramework` moves before it gains anything new; nothing is added to the enum's match arms.
 8. **A template takes plain values.** The PHP Dockerfile is rendered from what `PhpDockerfile` passes it (PHP version, server, extensions, and so on), so the package never names a class of the CLI. A framework built the same way as another names it in `deploy.dockerfile`: Statamic is built from Laravel's template, and WordPress, which has not moved yet, is rendered from it by the CLI.
