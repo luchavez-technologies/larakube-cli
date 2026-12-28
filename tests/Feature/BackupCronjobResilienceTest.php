@@ -7,9 +7,10 @@ use Symfony\Component\Yaml\Yaml;
  * a rename leaves behind, since the CronJob freezes these names at
  * `backup:schedule` time.
  */
-function backupCronjobResilienceManifest(): string
+function backupCronjobResilienceManifest(int $pruneAfterDays = 0): string
 {
     return view('k8s.backup.cronjob', [
+        'pruneAfterDays' => $pruneAfterDays,
         'schedule' => '17 3 * * *',
         'timezone' => 'UTC',
         'volumes' => [
@@ -24,12 +25,12 @@ function backupCronjobResilienceManifest(): string
 }
 
 /** @return array<string, string> container/initContainer name => its script */
-function backupCronjobScripts(): array
+function backupCronjobScripts(int $pruneAfterDays = 0): array
 {
     // The manifest ships the ServiceAccount and RBAC alongside the CronJob.
     $cronjob = null;
 
-    foreach (preg_split('/^---$/m', backupCronjobResilienceManifest()) as $document) {
+    foreach (preg_split('/^---$/m', backupCronjobResilienceManifest($pruneAfterDays)) as $document) {
         $parsed = Yaml::parse($document);
 
         if (($parsed['kind'] ?? null) === 'CronJob') {
@@ -92,4 +93,11 @@ test('every generated script is valid shell', function (): void {
 
         expect($exit)->toBe(0, "{$name} is not valid shell:\n".implode("\n", $output));
     }
+});
+
+test('pruning works out its cutoff with arithmetic, since the tools image cannot read "N days ago"', function (): void {
+    $upload = backupCronjobScripts(7)['upload'];
+
+    expect($upload)->toContain('CUTOFF_EPOCH=$(( $(date -u +%s) - 7 * 86400 ))')
+        ->not->toContain(' days" +%s');
 });

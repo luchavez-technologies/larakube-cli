@@ -86,7 +86,7 @@ test('the renter schedule keeps its pruning on the CronJob', function (): void {
         ->and($cron['metadata']['annotations']['larakube.app/prune-after-days'])->toBe('14')
         ->and($cron['spec']['timeZone'])->toBe('Asia/Manila')
         ->and($cron['spec']['concurrencyPolicy'])->toBe('Forbid')
-        ->and($cron['spec']['jobTemplate']['spec']['template']['spec']['containers'][0]['command'][2])->toContain('-14 days');
+        ->and($cron['spec']['jobTemplate']['spec']['template']['spec']['containers'][0]['command'][2])->toContain('- 14 * 86400 ))');
 });
 
 test('nothing is refreshed for a renter with no schedule', function (): void {
@@ -129,4 +129,11 @@ SH)
         ->toContain("'volume:n8n-data-flow-abc') OWNER=")
         ->toContain('$(stat -c%s "$f")$OWNER},')
         ->not->toContain("bad'name");
+});
+
+test('pruning works out its cutoff without asking date for "N days ago", which the tools image cannot read', function (): void {
+    $upload = (new GuestBackup)->cronJob('abc123', guestBackupPlan(), '17 3 * * *', 'UTC', 7)['spec']['jobTemplate']['spec']['template']['spec']['containers'][0]['command'][2];
+
+    expect($upload)->toContain('CUTOFF=$(( $(date -u +%s) - 7 * 86400 ))')
+        ->not->toContain(' days"');
 });

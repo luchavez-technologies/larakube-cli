@@ -591,7 +591,8 @@ class GuestBackup
         if ($pruneAfterDays > 0) {
             array_push($lines,
                 // Only after this run's own manifest is uploaded, so a failed run never prunes.
-                'CUTOFF=$(date -u -d "-'.$pruneAfterDays.' days" +%s)',
+                // Plain arithmetic: the image's date (BusyBox) reads no "N days ago".
+                'CUTOFF=$(( $(date -u +%s) - '.$pruneAfterDays.' * 86400 ))',
                 'PREFIXES=$(aws --endpoint-url "$ENDPOINT" --no-progress s3api list-objects-v2 --bucket "$BUCKET" --prefix "'.GuestSpace::namespace($token).'/" --delimiter "/" --query "CommonPrefixes[].Prefix" --output text 2>/dev/null || true)',
                 '[ "$PREFIXES" = "None" ] && PREFIXES=""',
                 'for p in $PREFIXES; do',
