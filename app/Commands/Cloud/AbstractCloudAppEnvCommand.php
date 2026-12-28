@@ -14,19 +14,21 @@ use App\Traits\InstallsForLaraKubeCloud;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ManagesToolCustomEnv;
 use App\Traits\RunsKubectlSteps;
+use LaraKube\AppSchema\AppSpec;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
 
 /**
- * Shared by `cloud:apps:env` and `cloud:apps:env:set`: finds an installed app and where its own
- * settings live (the custom env `tool:env` manages), on the cluster a short-lived kubeconfig names.
+ * Shared by the `cloud:apps:env` and `cloud:apps:address` commands and `cloud:apps:move`: finds an
+ * app installed from a package, its record, and where its own settings live (the custom env
+ * `tool:env` manages), on the cluster a short-lived kubeconfig names.
  */
 abstract class AbstractCloudAppEnvCommand extends Command
 {
     use EmitsJsonOutput, FindsAppDeployments, InstallsForLaraKubeCloud, LaraKubeOutput, ManagesToolCustomEnv, RunsKubectlSteps;
 
     /**
-     * @return array{cluster: Kubectl, domain: string, guest: string, namespace: string, app: InstalledApp, labels: array<string, string>}
+     * @return array{cluster: Kubectl, domain: string, guest: string, namespace: string, app: InstalledApp, row: array<string, mixed>, spec: AppSpec, meta: array<string, mixed>, labels: array<string, string>}
      */
     protected function target(): array
     {
@@ -49,7 +51,7 @@ abstract class AbstractCloudAppEnvCommand extends Command
         $specConfigMap = is_string($row['spec_configmap'] ?? null) ? (string) $row['spec_configmap'] : '';
         $loaded = $specConfigMap !== '' ? app(AppSpecStore::class)->load($cluster, $namespace, $specConfigMap) : null;
         if ($loaded === null) {
-            throw new RuntimeException('This app was not installed from a package, so its settings can\'t be changed here.');
+            throw new RuntimeException('This app was not installed from a package, so it can\'t be changed here.');
         }
 
         $app = InstalledApp::fromDataApp($loaded['spec'], $row, $loaded['meta']);
@@ -60,6 +62,9 @@ abstract class AbstractCloudAppEnvCommand extends Command
             'guest' => $guest,
             'namespace' => $namespace,
             'app' => $app,
+            'row' => $row,
+            'spec' => $loaded['spec'],
+            'meta' => $loaded['meta'],
             'labels' => array_filter([
                 Labels::MANAGED_BY => 'larakube',
                 Labels::TOOL => $app->slug(),

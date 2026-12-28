@@ -282,6 +282,16 @@ final class FakeKubectl
             });
         }
 
+        // `get KIND NAME -n NS -o json`
+        $name = $args[2] ?? '';
+        if ($name !== '' && ! str_starts_with($name, '-') && $output === 'json') {
+            $object = collect($this->objects)->first(fn (array $object): bool => in_array(strtolower($target), [strtolower((string) $object['kind']), strtolower((string) $object['kind']).'s'], true)
+                && $object['metadata']['name'] === $name
+                && $object['metadata']['namespace'] === $namespace);
+
+            return Process::result(output: $object === null ? '' : (string) json_encode($object));
+        }
+
         // `get KIND -n NS [-l k=v] -o json`, or every namespace with `--all-namespaces` / `-A`
         $selector = $this->option($args, '-l');
         $allNamespaces = in_array('--all-namespaces', $args, true) || in_array('-A', $args, true);

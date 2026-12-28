@@ -7,7 +7,6 @@ use App\Services\GuestSpace;
 use App\Services\Kubectl;
 use App\Services\ToolRegistry;
 use App\Support\Console\MaskedLogOutput;
-use App\Support\Labels;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InstallsForLaraKubeCloud;
 use App\Traits\LaraKubeOutput;
@@ -94,9 +93,10 @@ class CloudAppsUpdateCommand extends Command
                 $result['error'] = $this->lastLines($output->fetch(), 'The update did not finish.');
             } else {
                 $result['applied'] = true;
-                $started = $this->started($context, $installed['namespace'], $app, $installed['instance']);
-                $result['success'] = $started === null;
-                $result['error'] = $started;
+                $stuck = $this->partNotStarted(Kubectl::forContext($context), $installed['namespace'], $app, $installed['instance'], self::START_TIMEOUT_SECONDS);
+                $result['success'] = $stuck === null;
+                $result['error'] = $stuck === null ? null : "The new version was applied, but {$stuck} didn't start within ".intdiv(self::START_TIMEOUT_SECONDS, 60).' minutes. '
+                    .'Kubernetes keeps the old pods running until new ones are ready, unless the app replaces them first.';
                 // The new version's parts may be a different size.
                 $space->refreshAllowance(Kubectl::forContext($context), $installed['namespace']);
             }
@@ -133,26 +133,5 @@ class CloudAppsUpdateCommand extends Command
         }
 
         throw new InvalidArgumentException("{$app} isn't installed at {$domain} on this server.");
-    }
-
-    /** Null once every Deployment of the install runs the new version, else why not. */
-    private function started(string $context, string $namespace, string $app, string $instance): ?string
-    {
-        $cluster = Kubectl::forContext($context);
-        $labels = array_filter([Labels::TOOL => $app, Labels::INSTANCE => $instance], static fn (string $value): bool => $value !== '');
-
-        foreach ($cluster->list('deployment', $namespace, $labels) as $deployment) {
-            $name = (string) ($deployment['metadata']['name'] ?? '');
-            if ($name === '' || (int) ($deployment['spec']['replicas'] ?? 1) === 0) {
-                continue;
-            }
-
-            if (! $cluster->rolloutStatus($namespace, $name, self::START_TIMEOUT_SECONDS)->ok) {
-                return "The new version was applied, but {$name} didn't start within ".intdiv(self::START_TIMEOUT_SECONDS, 60).' minutes. '
-                    .'Kubernetes keeps the old pods running until new ones are ready, unless the app replaces them first.';
-            }
-        }
-
-        return null;
     }
 }

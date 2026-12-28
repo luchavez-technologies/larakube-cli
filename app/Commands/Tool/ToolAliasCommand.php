@@ -2,15 +2,21 @@
 
 namespace App\Commands\Tool;
 
+use App\Apps\AppLifecycleManager;
+use App\Apps\AppSpecStore;
+use App\Apps\RenderContext;
 use App\Enums\ClusterTool;
 use App\Services\Kubectl;
+use App\Services\ToolRegistry;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithSso;
 use App\Traits\InteractsWithToolRegistry;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesToolHost;
+use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 
 class ToolAliasCommand extends Command
 {
@@ -31,18 +37,16 @@ class ToolAliasCommand extends Command
 
         $toolSlug = (string) $this->argument('tool');
         $tool = ClusterTool::tryFrom($toolSlug);
-        if ($tool === null) {
-            $this->laraKubeError("Unknown tool '{$toolSlug}'.");
-
-            return 1;
-        }
-
         $aliasDomain = $this->sanitizeDomainInput((string) ($this->option('alias') ?: ''));
 
         if ($aliasDomain === '') {
             $this->laraKubeError('A valid alias domain is required — pass --alias=send.example.com.');
 
             return 1;
+        }
+
+        if ($tool === null) {
+            return $this->aliasDataApp($toolSlug, $aliasDomain);
         }
 
         $targetDomain = (string) ($this->option('domain') ?: '');
@@ -112,6 +116,64 @@ class ToolAliasCommand extends Command
             $this->line('  <fg=gray>Alias Hosts:</>  <fg=cyan>'.implode(', ', array_map(fn ($h) => "https://{$h}", $aliasHosts)).'</>');
         }
         $this->newLine();
+
+        return 0;
+    }
+
+    /**
+     * An app installed from a package keeps its extra addresses in its own record, and only its
+     * Ingresses are applied again.
+     */
+    private function aliasDataApp(string $slug, string $aliasDomain): int
+    {
+        $contextName = (string) ($this->option('context') ?: '');
+        $cluster = Kubectl::forContext($contextName !== '' ? $contextName : null);
+        $entries = ToolRegistry::on($cluster)->entriesBySlug($slug);
+        $domain = strtolower(trim((string) ($this->option('domain') ?: '')));
+
+        $rows = $domain === ''
+            ? $entries
+            : array_values(array_filter($entries, static fn (array $entry): bool => ($entry['host'] ?? null) === $domain || ($entry['instance'] ?? null) === $domain));
+        if (count($rows) !== 1) {
+            $this->laraKubeError(match (true) {
+                $entries === [] => "Unknown tool '{$slug}'.",
+                $rows === [] => "Tool '{$slug}' does not match domain '{$domain}'.",
+                default => "Multiple instances of '{$slug}' exist; pass --domain=<host>.",
+            });
+
+            return 1;
+        }
+
+        $row = $rows[0];
+        $specConfigMap = (string) ($row['spec_configmap'] ?? '');
+        $loaded = $specConfigMap !== ''
+            ? app(AppSpecStore::class)->load($cluster, (string) ($row['namespace'] ?? "larakube-{$slug}"), $specConfigMap)
+            : null;
+        if ($loaded === null) {
+            $this->laraKubeError("The record of '{$slug}' could not be read, so its addresses can't be changed.");
+
+            return 1;
+        }
+
+        $current = RenderContext::savedAliasHosts($row, $loaded['meta']);
+        $wanted = $this->option('remove')
+            ? array_values(array_filter($current, static fn (string $host): bool => $host !== $aliasDomain))
+            : [...$current, $aliasDomain];
+        $local = $contextName !== '' ? $this->isLocalContextName($contextName) : $this->isLocalContext();
+
+        try {
+            $aliasHosts = app(AppLifecycleManager::class)->setExtraAddresses($cluster, $loaded['spec'], $loaded['meta'], $row, $local ? 'local' : 'production', $wanted);
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            $this->laraKubeError($e->getMessage());
+
+            return 1;
+        }
+
+        $this->laraKubeInfo("✅ Ingress updated for {$loaded['spec']->name}. Traefik will issue/refresh ACME TLS certs automatically.");
+        $this->line('  <fg=gray>Primary Host:</> <fg=blue>https://'.($row['host'] ?? '').'</>');
+        if ($aliasHosts !== []) {
+            $this->line('  <fg=gray>Alias Hosts:</>  <fg=cyan>'.implode(', ', array_map(fn ($h) => "https://{$h}", $aliasHosts)).'</>');
+        }
 
         return 0;
     }

@@ -4,7 +4,6 @@ namespace App\Commands\Tool;
 
 use App\Apps\AppLifecycleManager;
 use App\Apps\AppSpecStore;
-use App\Apps\RenderContext;
 use App\Enums\ClusterTool;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
@@ -14,11 +13,13 @@ use App\Traits\InteractsWithClusterContext;
 use App\Traits\InteractsWithToolRegistry;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ResolvesToolHost;
+use InvalidArgumentException;
 
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\text;
 
 use LaravelZero\Framework\Commands\Command;
+use RuntimeException;
 
 /**
  * Re-point which host currently serves an already-installed Cluster Tool,
@@ -47,6 +48,7 @@ class ToolRebindCommand extends Command
         {--context= : Target a specific kube-context}
         {--wire-sso : Automatically re-wire Zitadel SSO to the new domain if the tool is SSO-capable}
         {--no-wire-sso : Do not re-wire Zitadel SSO}
+        {--keep-old : For an app installed from a package: keep answering on the old host as an extra address}
         {--force : Skip the confirmation prompt; required together with --to when non-interactive}';
 
     protected $description = "Re-point an already-installed Cluster Tool's live host without changing its resource identity";
@@ -312,23 +314,13 @@ class ToolRebindCommand extends Command
         }
 
         if ($loaded !== null) {
-            $spec = $loaded['spec'];
-            $meta = $loaded['meta'];
-            app(AppLifecycleManager::class)->install(
-                kubectl: $cluster,
-                spec: $spec,
-                context: new RenderContext(
-                    host: $newHost,
-                    instance: $instance,
-                    environment: $env,
-                    inputs: is_array($meta['inputs'] ?? null) ? $meta['inputs'] : [],
-                    bindings: is_array($meta['bindings'] ?? null) ? $meta['bindings'] : [],
-                    aliasHosts: (array) ($row['aliases'] ?? []),
-                    guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
-                    includeDigests: false,
-                ),
-                requireDigests: false,
-            );
+            try {
+                app(AppLifecycleManager::class)->moveToAddress($cluster, $loaded['spec'], $loaded['meta'], $row, $env, $newHost, (bool) $this->option('keep-old'));
+            } catch (InvalidArgumentException|RuntimeException $e) {
+                $this->laraKubeError($e->getMessage());
+
+                return 1;
+            }
         } else {
             ToolRegistry::on($kubectl)->registerSlug($slug, ['host' => $newHost], $instance);
         }
