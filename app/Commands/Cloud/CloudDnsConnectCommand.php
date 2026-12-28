@@ -25,7 +25,7 @@ class CloudDnsConnectCommand extends Command
 
     protected $signature = 'cloud:dns:connect
         {--kubeconfig= : Kubeconfig with a short-lived token for this cluster}
-        {--payload-file= : Path to JSON file with {provider, group, token, enable_tls}}
+        {--payload-file= : Path to JSON file with {provider, group, token, enable_tls, zones}}
         {--release= : Pin a specific external-dns package release version}
         {--json : Emit one machine-readable JSON result on stdout}';
 
@@ -89,6 +89,12 @@ class CloudDnsConnectCommand extends Command
                 $dnsArgs['--release'] = $release;
             }
 
+            // No zones named means every zone the token can see, as dns:init itself does.
+            $zones = $this->zonesFrom($payload['zones'] ?? []);
+            if ($zones !== []) {
+                $dnsArgs['--zone'] = $zones;
+            }
+
             $dnsOutput = new MaskedLogOutput($this->output);
             $dnsExit = $this->runCloudSubcommand('dns:init', $dnsArgs, $dnsOutput);
 
@@ -136,6 +142,29 @@ class CloudDnsConnectCommand extends Command
         }
 
         return $this->emitAndReturn($result, $json);
+    }
+
+    /**
+     * The zones the payload narrows this connection to.
+     *
+     * @return list<string>
+     */
+    private function zonesFrom(mixed $given): array
+    {
+        if (! is_array($given)) {
+            throw new InvalidArgumentException('Pass the zones in the payload as a list of domain names.');
+        }
+
+        $zones = [];
+        foreach ($given as $zone) {
+            $zone = is_string($zone) ? strtolower(rtrim(trim($zone), '.')) : '';
+            if (preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $zone) !== 1) {
+                throw new InvalidArgumentException('Pass the zones in the payload as a list of domain names.');
+            }
+            $zones[] = $zone;
+        }
+
+        return array_values(array_unique($zones));
     }
 
     /**
