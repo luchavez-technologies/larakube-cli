@@ -353,3 +353,49 @@ test('cloud:dns:tls configures tls:init with optional payload token and restores
         ->and($result['success'])->toBeTrue()
         ->and($result['tls_ready'])->toBeTrue();
 });
+
+test('cloud:dns:connect narrows dns:init to the zones the payload names, and refuses anything that is not a domain', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+        '*get deployments -n larakube-shared*' => Process::result(output: json_encode(['items' => []])),
+    ]);
+
+    $seenZones = null;
+    app(Kernel::class)->registerCommand(new class($seenZones) extends Command
+    {
+        protected $signature = 'dns:init {environment?} {--context=} {--provider=} {--group=} {--zone=*} {--release=} {--force}';
+
+        /** @param list<string>|null $seenZones */
+        public function __construct(private ?array &$seenZones)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $this->seenZones = (array) $this->option('zone');
+
+            return 0;
+        }
+    });
+
+    $payloadPath = $directory->path('dns.json');
+    $payload = ['provider' => 'cloudflare', 'group' => 'primary', 'token' => 'cf-secret-token-123', 'enable_tls' => false];
+
+    file_put_contents($payloadPath, json_encode([...$payload, 'zones' => ['Example.com.', 'example.org', 'example.com']]));
+    $exit = Artisan::call('cloud:dns:connect', ['--kubeconfig' => cloudDnsKubeconfig($directory), '--payload-file' => $payloadPath, '--json' => true]);
+
+    expect($exit)->toBe(0)
+        ->and($seenZones)->toBe(['example.com', 'example.org']);
+
+    $seenZones = null;
+    file_put_contents($payloadPath, json_encode([...$payload, 'zones' => ['example.com --force']]));
+    $exit = Artisan::call('cloud:dns:connect', ['--kubeconfig' => cloudDnsKubeconfig($directory), '--payload-file' => $payloadPath, '--json' => true]);
+
+    expect($exit)->toBe(1)
+        ->and($seenZones)->toBeNull()
+        ->and(cloudDnsResult(Artisan::output())['error'])->toContain('list of domain names');
+});
