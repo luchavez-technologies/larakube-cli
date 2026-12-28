@@ -33,7 +33,7 @@ manifests:
   - file: manifests/shared.yaml
 YAML);
 
-    return InstalledApp::fromDataApp($spec, ['tool' => 'flow', 'instance' => $instance, 'namespace' => 'larakube-guest-abc123', 'source' => 'data'], [
+    return InstalledApp::fromDataApp($spec, ['tool' => 'flow', 'instance' => $instance, 'host' => "{$instance}.apps.example.com", 'namespace' => 'larakube-guest-abc123', 'source' => 'data'], [
         'bindings' => $withDatabase ? ['postgres' => ['source' => 'commons', 'database' => str_replace('-', '_', $instance), 'password_secret_name' => "{$instance}-database"]] : [],
     ]);
 }
@@ -159,4 +159,14 @@ test('a backup that does not say which app owns what is refused', function (): v
     $this->artisan(restoreAppArgs('flow-new'))
         ->assertExitCode(1)
         ->expectsOutputToContain('Take a new backup');
+});
+
+test('the receiving install can be named by its address', function (): void {
+    Process::fake(restoreAppFakes(restoreAppManifest()));
+    $seen = new stdClass;
+    restoreAppCommand([restoreAppInstall('flow-new')], $seen);
+
+    $this->artisan(restoreAppArgs('flow-new.apps.example.com'))->assertExitCode(0);
+
+    expect(array_column($seen->picked, 'name'))->toContain('flow_new');
 });

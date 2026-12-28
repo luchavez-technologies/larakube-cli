@@ -29,7 +29,7 @@ class BackupRestoreAppCommand extends BackupRestoreCommand
         {environment=local : Environment whose cluster to restore into}
         {--app=       : The app, by the name its package uses (e.g. n8n)}
         {--from=      : The install the backup was taken from, as the backup names it}
-        {--into=      : The install of the app on this server that receives the data}
+        {--into=      : The install of the app on this server that receives the data, by name or by its address}
         {--backup=    : Which backup to use, e.g. 2026-08-08-031116 (defaults to the most recent complete one)}
         {--endpoint=  : Destination endpoint. Use when the cluster the backup came from is gone.}
         {--bucket=    : Destination bucket. Use when the cluster the backup came from is gone.}
@@ -74,6 +74,13 @@ class BackupRestoreAppCommand extends BackupRestoreCommand
 
         $from = $this->flagOrPrompt('from', fn () => select("Which install of {$app} in the backup?", $installs), 'the install the backup was taken from', $installs[0]);
         $into = $this->flagOrPrompt('into', fn () => text("Which install of {$app} on this server receives it?", default: $from), 'the install that receives the data', $from);
+
+        // An install can be named by its address too, which is how LaraKube Cloud knows it.
+        foreach ($this->installedDataAppsForBackup($kubectl) as $installed) {
+            if ($installed->slug() === $app && $installed->host() === $into) {
+                $into = $installed->instance();
+            }
+        }
 
         $source = array_values(array_filter($owned, fn (array $i): bool => $i['app'] === $app && $i['instance'] === $from));
         if ($source === []) {
