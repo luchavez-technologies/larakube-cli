@@ -40,6 +40,51 @@ final readonly class RenderContext
         public array $secretChecksums = [],
     ) {}
 
+    /**
+     * The context an install was last applied with, rebuilt from its registry row and saved record.
+     *
+     * @param  array<string, mixed>  $row
+     * @param  array<string, mixed>  $meta
+     */
+    public static function forInstall(AppSpec $spec, array $row, array $meta, string $environment, ?string $host = null): self
+    {
+        $inputs = array_merge($spec->defaultInputs(), is_array($meta['inputs'] ?? null) ? $meta['inputs'] : []);
+
+        return new self(
+            host: $host ?? (string) ($row['host'] ?? ''),
+            instance: (string) ($row['instance'] ?? ''),
+            environment: $environment,
+            inputs: $inputs,
+            bindings: is_array($meta['bindings'] ?? null) ? $meta['bindings'] : [],
+            aliasHosts: self::savedAliasHosts($row, $meta),
+            vpnOnly: (bool) ($inputs['vpn_only'] ?? false),
+            proxied: (bool) ($inputs['proxied'] ?? false),
+            guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
+            clusterType: is_string($meta['clusterType'] ?? null) && $meta['clusterType'] !== '' ? $meta['clusterType'] : 'vps',
+            cloudProvider: is_string($meta['cloudProvider'] ?? null) && $meta['cloudProvider'] !== '' ? $meta['cloudProvider'] : null,
+        );
+    }
+
+    /**
+     * An install's extra addresses: from its own record, else from the registry.
+     *
+     * @param  array<string, mixed>  $row
+     * @param  array<string, mixed>  $meta
+     * @return list<string>
+     */
+    public static function savedAliasHosts(array $row, array $meta): array
+    {
+        $saved = is_array($meta['aliasHosts'] ?? null) ? $meta['aliasHosts'] : ($row['aliases'] ?? []);
+
+        return array_values(array_filter((array) $saved, static fn (mixed $host): bool => is_string($host) && $host !== ''));
+    }
+
+    /** @param  list<string>  $aliasHosts */
+    public function withAliasHosts(array $aliasHosts): self
+    {
+        return new self(...[...get_object_vars($this), 'aliasHosts' => $aliasHosts]);
+    }
+
     public function isLocal(): bool
     {
         return $this->environment === 'local';

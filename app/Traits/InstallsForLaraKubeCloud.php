@@ -4,7 +4,9 @@ namespace App\Traits;
 
 use App\Facades\State;
 use App\Services\GuestSpace;
+use App\Services\Kubectl;
 use App\Support\Console\MaskedLogOutput;
+use App\Support\Labels;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
@@ -175,5 +177,24 @@ trait InstallsForLaraKubeCloud
         $decoded = json_decode($raw, true);
 
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /** The first running part of an install that did not come up in time after a change, or null when all did. */
+    protected function partNotStarted(Kubectl $cluster, string $namespace, string $app, string $instance, int $timeoutSeconds): ?string
+    {
+        $labels = array_filter([Labels::TOOL => $app, Labels::INSTANCE => $instance], static fn (string $value): bool => $value !== '');
+
+        foreach ($cluster->list('deployment', $namespace, $labels) as $deployment) {
+            $name = (string) ($deployment['metadata']['name'] ?? '');
+            if ($name === '' || (int) ($deployment['spec']['replicas'] ?? 1) === 0) {
+                continue;
+            }
+
+            if (! $cluster->rolloutStatus($namespace, $name, $timeoutSeconds)->ok) {
+                return $name;
+            }
+        }
+
+        return null;
     }
 }

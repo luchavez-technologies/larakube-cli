@@ -25,6 +25,8 @@ use Throwable;
  */
 final class AppLifecycleManager
 {
+    public const int MAX_EXTRA_ADDRESSES = 5;
+
     public function __construct(
         private readonly AppSchema $schema = new AppSchema,
         private readonly ManifestRenderer $renderer = new ManifestRenderer,
@@ -55,6 +57,7 @@ final class AppLifecycleManager
         ?Closure $progress = null,
         bool $verifyPlatformHealth = true,
         bool $register = true,
+        ?array $aliasHosts = null,
     ): array {
         $progress ??= static function (string $step): void {};
         $validation = $this->schema->validate($spec, community: $community, requireDigests: $requireDigests);
@@ -71,6 +74,12 @@ final class AppLifecycleManager
         $previousRefs = is_array($previous['meta']['appliedResources'] ?? null)
             ? $previous['meta']['appliedResources']
             : [];
+
+        // An update keeps the extra addresses the install already answers on, unless told which to have.
+        $aliasHosts ??= $context->aliasHosts !== []
+            ? $context->aliasHosts
+            : RenderContext::savedAliasHosts([], is_array($previous['meta'] ?? null) ? $previous['meta'] : []);
+        $context = $context->withAliasHosts($this->extraAddresses($aliasHosts, $context->host));
 
         // Before anything is created: a host another app or project serves stops the install.
         $this->hostClaims->assertFree($kubectl, $spec, $instance, [
@@ -213,6 +222,7 @@ final class AppLifecycleManager
             'bindings' => $cleanBindings,
             'clusterType' => $context->clusterType,
             'cloudProvider' => $context->cloudProvider,
+            'aliasHosts' => $context->aliasHosts,
             'appliedResources' => $appliedRefs,
         ] + array_filter([
             // Set by app:takeover: the install's own CI updates it from its package (ADR 0060).
@@ -227,6 +237,7 @@ final class AppLifecycleManager
             'source' => 'data',
             'version' => $spec->version,
             'spec_configmap' => $specCmName,
+            'aliases' => $context->aliasHosts,
         ];
         if ($spec->appVersion !== null) {
             $registryMeta['app_version'] = $spec->appVersion;
@@ -267,6 +278,85 @@ final class AppLifecycleManager
             'prunedResources' => array_map(static fn (ResourceRef $ref): string => $ref->ref(), $prunedRefs),
             'ports' => $spec->firewallPortSpecs(),
         ];
+    }
+
+    /**
+     * Sets the extra addresses an install answers on, beside its main one. Only its Ingresses are
+     * applied again, so no part of the app restarts.
+     *
+     * @param  array<string, mixed>  $meta
+     * @param  array<string, mixed>  $row
+     * @param  list<string>  $aliasHosts
+     * @return list<string> the extra addresses the install now has
+     */
+    public function setExtraAddresses(Kubectl $kubectl, AppSpec $spec, array $meta, array $row, string $environment, array $aliasHosts): array
+    {
+        $host = (string) ($row['host'] ?? '');
+        $instance = (string) ($row['instance'] ?? '');
+        $context = RenderContext::forInstall($spec, $row, $meta, $environment);
+        $namespace = is_string($row['namespace'] ?? null) && $row['namespace'] !== ''
+            ? (string) $row['namespace']
+            : AppNamespace::for($spec, $context->guestToken);
+        $aliasHosts = $this->extraAddresses($aliasHosts, $host);
+
+        $this->hostClaims->assertFree($kubectl, $spec, $instance, $aliasHosts);
+
+        $ingresses = array_values(array_filter(
+            $this->renderer->render($spec, $context->withAliasHosts($aliasHosts))->documents,
+            static fn (array $document): bool => ($document['kind'] ?? '') === 'Ingress',
+        ));
+        $served = [];
+        foreach ($ingresses as $ingress) {
+            foreach ((array) ($ingress['spec']['rules'] ?? []) as $rule) {
+                $served[] = strtolower((string) ($rule['host'] ?? ''));
+            }
+        }
+        if (array_diff($aliasHosts, $served) !== []) {
+            throw new RuntimeException("{$spec->name} sets up its own address, so it can't answer on another one.");
+        }
+
+        foreach ($ingresses as $ingress) {
+            $applied = $kubectl->apply(json_encode($ingress) ?: '', $namespace);
+            if (! $applied->ok) {
+                throw new RuntimeException("The addresses of {$spec->name} could not be changed: {$applied->error}");
+            }
+        }
+
+        $this->specStore->save($kubectl, $namespace, $spec, $instance, ['aliasHosts' => $aliasHosts] + $meta, $this->labels($spec, $instance));
+        if (ToolRegistry::on($kubectl)->hasSlug($spec->slug, $instance)) {
+            ToolRegistry::on($kubectl)->registerSlug($spec->slug, ['aliases' => $aliasHosts], $instance);
+        }
+
+        return $aliasHosts;
+    }
+
+    /**
+     * Moves an install to a new main address. Its parts, data and logins keep their names; the app
+     * is applied again so what it reads about its own address is right.
+     *
+     * @param  array<string, mixed>  $meta
+     * @param  array<string, mixed>  $row
+     * @return array{host: string, aliasHosts: list<string>}
+     */
+    public function moveToAddress(Kubectl $kubectl, AppSpec $spec, array $meta, array $row, string $environment, string $newHost, bool $keepOld = false, ?Closure $progress = null): array
+    {
+        $oldHost = (string) ($row['host'] ?? '');
+        $aliasHosts = array_filter(RenderContext::savedAliasHosts($row, $meta), static fn (string $host): bool => $host !== $newHost);
+        if ($keepOld && $oldHost !== '') {
+            $aliasHosts[] = $oldHost;
+        }
+        $aliasHosts = $this->extraAddresses(array_values($aliasHosts), $newHost);
+
+        $this->install(
+            kubectl: $kubectl,
+            spec: $spec,
+            context: RenderContext::forInstall($spec, $row, $meta, $environment, $newHost),
+            requireDigests: false,
+            progress: $progress,
+            aliasHosts: $aliasHosts,
+        );
+
+        return ['host' => $newHost, 'aliasHosts' => $aliasHosts];
     }
 
     /**
@@ -596,6 +686,24 @@ final class AppLifecycleManager
     {
         $kubectl->delete(new ResourceRef('Secret', $spec->tokenName($capability, $instance), $namespace));
         $this->restartComponents($kubectl, $spec, $instance, $namespace);
+    }
+
+    /**
+     * @param  list<string>  $aliasHosts
+     * @return list<string> tidied, without the main address
+     */
+    private function extraAddresses(array $aliasHosts, string $host): array
+    {
+        $aliasHosts = array_values(array_unique(array_filter(
+            array_map(static fn (string $alias): string => strtolower(trim($alias)), $aliasHosts),
+            static fn (string $alias): bool => $alias !== '' && $alias !== strtolower($host),
+        )));
+
+        if (count($aliasHosts) > self::MAX_EXTRA_ADDRESSES) {
+            throw new RuntimeException('An app can have '.self::MAX_EXTRA_ADDRESSES.' extra addresses at most. Remove one first.');
+        }
+
+        return $aliasHosts;
     }
 
     /**
