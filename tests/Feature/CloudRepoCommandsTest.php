@@ -80,7 +80,7 @@ test('packages in composer.json turn their features on, and a missing one says w
         ->and($questions['server']['value'])->toBe('frankenphp')
         // FrankenPHP rules SQLite out, so it can't be the filled-in answer.
         ->and($questions['database']['value'])->toBe('mysql')
-        ->and($features['reverb']['unavailable'])->toContain('laravel/reverb')
+        ->and($features['reverb']['unavailable'])->toContain('composer require laravel/reverb')
         ->and($features)->not->toHaveKeys(['octane', 'boost', 'mcp', 'ai', 'meet']);
 });
 

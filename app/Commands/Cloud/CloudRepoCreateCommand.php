@@ -2,6 +2,8 @@
 
 namespace App\Commands\Cloud;
 
+use App\Data\ConfigData;
+use App\Enums\LaravelFeature;
 use App\Enums\PackageManager;
 use App\Services\Scaffolding\InstallerCommand;
 use App\Traits\EmitsJsonOutput;
@@ -42,6 +44,7 @@ class CloudRepoCreateCommand extends Command
         {--framework= : A framework whose installer is in a builder image, such as laravel or statamic}
         {--name= : The app\'s name, which is also its folder}
         {--kit= : A starter kit the installer offers; vendor/package for Statamic}
+        {--features= : What the app starts with besides the installer choices, as names with commas between them}
         {--repo= : The empty GitHub repo to push to, as owner/name}
         {--branch=main : The branch to push}
         {--token-file= : A file holding a GitHub token that may push to the repo}
@@ -85,6 +88,7 @@ class CloudRepoCreateCommand extends Command
                 throw new InvalidArgumentException('Pass --token-file with a GitHub token that may push to the repo.');
             }
 
+            $features = $this->features($framework);
             $this->requireInstaller($installer);
 
             $this->laraKubeInfo('Making the app with its official installer. This takes a few minutes...');
@@ -100,6 +104,7 @@ class CloudRepoCreateCommand extends Command
                 throw new RuntimeException('The installer did not make the app. '.$this->lastLines($made->output().$made->errorOutput()));
             }
 
+            $this->installFeatures($app, $name, $features);
             $this->installBrowserPackages($app);
             $this->laraKubeInfo("Putting the app in {$repo}...");
 
@@ -158,6 +163,77 @@ class CloudRepoCreateCommand extends Command
         $language = ltrim($definition->laravelCliFlag, '-');
 
         return InstallerCommand::laravel($name, $language, InstallerCommand::laravelFlags($language, $kit === null ? null : "--{$kit}", installsNode: true));
+    }
+
+    /**
+     * The features asked for, each one that the framework's definition offers a new app.
+     *
+     * @return list<LaravelFeature>
+     */
+    private function features(string $framework): array
+    {
+        $asked = array_values(array_unique(array_filter(array_map(trim(...), explode(',', (string) $this->option('features'))))));
+        $offered = app(Frameworks::class)->find($framework)->features ?? [];
+        $features = [];
+
+        foreach ($asked as $name) {
+            $feature = LaravelFeature::tryFrom($name);
+            if (! array_key_exists($name, $offered) || $feature === null) {
+                throw new InvalidArgumentException($offered === []
+                    ? "A new {$framework} app has no features to start with."
+                    : "{$name} is not a feature a new {$framework} app can start with. Choose from: ".implode(', ', array_keys($offered)).'.');
+            }
+            $features[] = $feature;
+        }
+
+        return $features;
+    }
+
+    /**
+     * Adds the chosen features to the new app, as `larakube new` does after the installer: their
+     * packages, then each one's own install command, then the browser packages they need.
+     *
+     * @param  list<LaravelFeature>  $features
+     */
+    private function installFeatures(string $app, string $name, array $features): void
+    {
+        if ($features === []) {
+            return;
+        }
+
+        $this->laraKubeInfo('Adding '.implode(', ', array_map(fn (LaravelFeature $feature): string => $feature->getLabel(), $features)).'...');
+        $config = new ConfigData(name: $name, path: $app);
+        $packages = array_values(array_unique(array_merge(...array_map(fn (LaravelFeature $feature): array => $feature->getComposerDependencies($config), $features))));
+
+        $steps = [];
+        if ($packages !== []) {
+            $steps[] = 'composer require '.implode(' ', array_map(escapeshellarg(...), $packages)).' --with-all-dependencies --ignore-platform-reqs --no-interaction';
+        }
+        foreach ($features as $feature) {
+            foreach ($feature->getArtisanCommands($config) as $command) {
+                $steps[] = "php artisan {$command} --no-interaction";
+            }
+        }
+        array_walk($steps, fn (string $step) => $this->featureStep($app, $step));
+
+        // Asked last: a feature chooses its browser packages from what the app holds by then.
+        foreach ($features as $feature) {
+            foreach ($feature->getJsDependencies($config) as $step) {
+                $this->featureStep($app, $step);
+            }
+        }
+    }
+
+    private function featureStep(string $app, string $step): void
+    {
+        // The app has no database, cache or live-updates server here; its own commands must not look for one.
+        $ran = Process::path($app)->timeout(900)
+            ->env(['COMPOSER_ALLOW_SUPERUSER' => '1', 'CI' => '1', 'REDIS_CLIENT' => 'null', 'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'DB_CONNECTION' => 'sqlite', 'BROADCAST_CONNECTION' => 'log', ...self::OWN_SETTINGS])
+            ->run($step, $this->progress(...));
+
+        if (! $ran->successful()) {
+            throw new RuntimeException('A feature could not be added. '.$this->lastLines($ran->output().$ran->errorOutput()));
+        }
     }
 
     /**
