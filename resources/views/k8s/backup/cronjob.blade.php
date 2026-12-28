@@ -386,7 +386,8 @@ spec:
                   # GFS (daily/weekly/monthly) policy is `backup:prune`, run
                   # separately by choice, not folded in here.
                   echo "› pruning backups older than {{ $pruneAfterDays }}d"
-                  CUTOFF_EPOCH=$(date -u -d "-{{ $pruneAfterDays }} days" +%s)
+                  # Plain arithmetic: the image's date (BusyBox) reads no "N days ago".
+                  CUTOFF_EPOCH=$(( $(date -u +%s) - {{ (int) $pruneAfterDays }} * 86400 ))
                   PREFIXES=$(aws --endpoint-url "$ENDPOINT" --no-progress s3api list-objects-v2 \
                     --bucket "$BUCKET" --prefix "larakube/" --delimiter "/" \
                     --query 'CommonPrefixes[].Prefix' --output text 2>/dev/null || true)
