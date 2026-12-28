@@ -36,6 +36,11 @@ test('backup:status --json reports the destination, schedule and latest backup, 
     Process::fake(backupStatusFakes([
         '*get cronjob larakube-backup*' => Process::result(output: $cronjob),
         'command -v aws' => Process::result(output: '/usr/local/bin/aws'),
+        '*s3 cp*2026-10-01-030000/manifest.json*' => Process::result(output: (string) json_encode(['version' => 1, 'items' => [
+            ['kind' => 'database', 'name' => 'shop', 'object' => 'db-shop.sql.gz.age', 'bytes' => 300, 'app' => 'shop', 'instance' => 'shop-main', 'role' => 'postgres'],
+            ['kind' => 'secret', 'name' => 'shop', 'object' => 'sec-shop.json.age', 'bytes' => 300, 'app' => 'shop', 'instance' => 'shop-main', 'role' => 'keys'],
+            ['kind' => 'bucket', 'name' => 'media', 'object' => 'bkt-media.tar.gz.age', 'bytes' => 300],
+        ]])),
         '*s3 ls*' => Process::result(output: implode("\n", [
             '2026-10-01 03:09:00      100 larakube/2026-10-01-030000/manifest.json',
             '2026-10-01 03:08:00     5000 larakube/2026-10-01-030000/postgres.dump.enc',
@@ -60,6 +65,8 @@ test('backup:status --json reports the destination, schedule and latest backup, 
         ->and($payload['backups'])->toMatchArray(['available' => true, 'count' => 2, 'incomplete' => 1])
         ->and($payload['backups']['last'])->toMatchArray(['id' => '2026-10-02-030000', 'taken' => '2026-10-02 03:09:00', 'bytes' => 16100, 'items' => 2])
         ->and($payload['backups']['entries'][1]['contents'])->toBe(['databases' => ['shop'], 'volumes' => ['shop-data'], 'storage' => ['media'], 'keys' => ['shop']])
+        ->and($payload['backups']['entries'][1]['apps'])->toBe([['app' => 'shop', 'instance' => 'shop-main', 'items' => 2]])
+        ->and($payload['backups']['entries'][0]['apps'])->toBe([])
         ->and(array_column($payload['backups']['entries'], 'id'))->toBe(['2026-10-02-030000', '2026-10-01-030000'])
         ->and($raw)->not->toContain('AK-SECRET')
         ->and($raw)->not->toContain('SK-SECRET')
