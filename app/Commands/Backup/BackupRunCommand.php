@@ -214,6 +214,7 @@ class BackupRunCommand extends Command
         $prefix = $this->backupRunPrefix($stamp);
         $items = [];
         $total = 0;
+        $owners = $this->backupItemOwners($kubectl);
 
         foreach ($this->producedItems($work) as $item) {
             $sealed = "{$work}/{$item['object']}";
@@ -238,11 +239,13 @@ class BackupRunCommand extends Command
 
             $bytes = $this->sizeOf($sealed);
             $total += $bytes;
+            $owner = $owners["{$item['kind']}:{$item['name']}"] ?? null;
             $items[] = [
                 'kind' => $item['kind'],
                 'name' => $item['name'],
                 'object' => $item['object'],
                 'bytes' => $bytes,
+                ...($owner === null ? [] : ['app' => $owner['app'], 'instance' => $owner['instance'], 'role' => $owner['role']]),
             ];
         }
 

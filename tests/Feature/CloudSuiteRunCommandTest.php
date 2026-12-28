@@ -656,6 +656,9 @@ test('a rented space backup refuses a missing public key and actions it cannot h
     'restore of nothing' => ['restore', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'identity' => 'AGE-SECRET-KEY-1'.str_repeat('Q', 58)], 'Choose what to restore'],
     'restore of an unknown kind' => ['restore', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'identity' => 'AGE-SECRET-KEY-1'.str_repeat('Q', 58), 'targets' => [['kind' => 'server', 'name' => 'x']]], 'must be a database'],
     'restore unconfirmed' => ['restore', ['backup_id' => '2026-12-01-031700'], 'explicit confirmation'],
+    'app restore unconfirmed' => ['restore-app', ['backup_id' => '2026-12-01-031700'], 'explicit confirmation'],
+    'app restore without a key' => ['restore-app', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'app' => 'n8n', 'from' => 'flow-old', 'into' => 'flow-new'], 'secret key is required'],
+    'app restore into a bad name' => ['restore-app', ['confirm' => true, 'backup_id' => '2026-12-01-031700', 'app' => 'n8n', 'from' => 'flow-old', 'into' => 'x; rm'], 'Invalid install target name'],
     'prune' => ['prune', [], 'for a rented space'],
 ]);
 
@@ -716,6 +719,65 @@ test('a rented space restore runs once per part with the key in a file, and leav
         ->and($seen)->toHaveCount(2)
         ->and($seen[0])->toMatchArray(['guest' => 'abc123', 'backup' => '2026-12-01-031700', 'database' => 'app_db', 'key' => $key, 'mode' => '600'])
         ->and($seen[1])->toMatchArray(['secret' => 'app'])
+        ->and(file_exists($seen[0]['file']))->toBeFalse()
+        ->and($output)->not->toContain($key);
+});
+
+test('a rented space app restore passes the app and both installs through, with the key in a file it removes', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+        '*' => Process::result(output: ''),
+    ]);
+    $key = 'AGE-SECRET-KEY-1'.str_repeat('Q', 58);
+
+    $seen = [];
+    app(Kernel::class)->registerCommand(new class($seen) extends Command
+    {
+        protected $signature = 'backup:restore-app {environment=local} {--context=} {--guest=} {--identity=} {--backup=} {--app=} {--from=} {--into=} {--force}';
+
+        public function __construct(private array &$seen)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $file = (string) $this->option('identity');
+            $this->seen[] = [
+                'guest' => $this->option('guest'), 'backup' => $this->option('backup'), 'app' => $this->option('app'), 'from' => $this->option('from'), 'into' => $this->option('into'),
+                'force' => $this->option('force'), 'key' => trim((string) file_get_contents($file)), 'mode' => substr(sprintf('%o', fileperms($file)), -3), 'file' => $file,
+            ];
+            $this->line('decrypting with '.trim((string) file_get_contents($file)));
+
+            return 0;
+        }
+    });
+    app(Kernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'backup:status {environment=local} {--context=} {--guest=} {--json}';
+
+        public function handle(): int
+        {
+            $this->line((string) json_encode(['success' => true, 'configured' => true]));
+
+            return 0;
+        }
+    });
+
+    $payloadPath = $directory->path('restore-app.json');
+    file_put_contents($payloadPath, json_encode([
+        'guest' => 'abc123', 'confirm' => true, 'backup_id' => '2026-12-01-031700', 'identity' => $key, 'app' => 'n8n', 'from' => 'flow-old', 'into' => 'flow-new',
+    ]));
+
+    $exit = Artisan::call('cloud:suite:run', ['suite' => 'backups', '--action' => 'restore-app', '--kubeconfig' => cloudSuiteKubeconfig($directory), '--payload-file' => $payloadPath, '--json' => true]);
+    $output = Artisan::output();
+
+    expect($exit)->toBe(0)
+        ->and($seen)->toHaveCount(1)
+        ->and($seen[0])->toMatchArray(['guest' => 'abc123', 'backup' => '2026-12-01-031700', 'app' => 'n8n', 'from' => 'flow-old', 'into' => 'flow-new', 'force' => true, 'key' => $key, 'mode' => '600'])
         ->and(file_exists($seen[0]['file']))->toBeFalse()
         ->and($output)->not->toContain($key);
 });
