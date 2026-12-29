@@ -65,7 +65,8 @@ test('failed Postgres replay drops only the shadow DB and never renames or drops
     file_put_contents($dump, "CREATE TABLE items (id int);\n");
 
     $executed = [];
-    $restorer = new DatabaseRestorer(function (array $cmd, ?string $stdin) use (&$executed): array {
+    $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$executed): array {
+        $stdin = is_resource($stdin) ? stream_get_contents($stdin) : $stdin;
         $executed[] = ['cmd' => $cmd, 'stdin' => $stdin];
         $joined = implode(' ', $cmd);
 
@@ -125,4 +126,44 @@ test('failed MySQL import drops shadow DBs and never drops or renames live table
         ->not->toContain('RENAME TABLE')
         ->not->toContain('DROP DATABASE IF EXISTS `app_prod`')
         ->toContain('DROP DATABASE IF EXISTS `app_prod__lk_restore_');
+});
+
+it('replays a large Postgres dump from a file, never holding it in memory', function (): void {
+    $dump = tempnam(sys_get_temp_dir(), 'lk-big-').'.sql.gz';
+    $out = gzopen($dump, 'wb');
+    gzwrite($out, "CREATE TABLE public.events (id text, payload text);\nCOPY public.events (id, payload) FROM stdin;\n");
+    $row = str_repeat('x', 200);
+    for ($i = 0; $i < 60000; $i++) {
+        gzwrite($out, "{$i}\t{$row}\n");
+    }
+    gzwrite($out, "1\t".str_repeat('y', 2_000_000)."\n\\.\n");
+    gzclose($out);
+
+    $replayed = ['bytes' => 0, 'lines' => 0, 'first' => '', 'last' => '', 'wasFile' => false];
+    $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$replayed): array {
+        if (is_resource($stdin)) {
+            $replayed['wasFile'] = true;
+            while (($line = fgets($stdin)) !== false) {
+                $replayed['bytes'] += strlen($line);
+                $replayed['lines']++;
+                $replayed['first'] = $replayed['first'] === '' ? trim($line) : $replayed['first'];
+                $replayed['last'] = trim($line);
+            }
+        }
+
+        return ['ok' => true, 'output' => in_array('-tAc', $cmd, true) ? '0' : '', 'error' => ''];
+    });
+
+    $before = memory_get_peak_usage();
+    $ok = $restorer->restorePostgres('app_db', $dump);
+    $grew = memory_get_peak_usage() - $before;
+    @unlink($dump);
+
+    expect($ok)->toBeTrue()
+        ->and($replayed['wasFile'])->toBeTrue()
+        ->and($replayed['first'])->toBe('SET ROLE "app_db";')
+        ->and($replayed['last'])->toBe('RESET ROLE;')
+        ->and($replayed['lines'])->toBe(60006)
+        ->and($replayed['bytes'])->toBeGreaterThan(14_000_000)
+        ->and($grew)->toBeLessThan(10 * 1024 * 1024);
 });
