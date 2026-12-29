@@ -49,14 +49,17 @@ function cloudTransferStub(object $seen, int $exit, array $steps, string $last =
     });
 }
 
-function cloudTransferFakes(): void
+function cloudTransferFakes(?object $seen = null): void
 {
     Process::preventStrayProcesses();
-    Process::fake(function ($process) {
+    Process::fake(function ($process) use ($seen) {
         $cmd = is_array($process->command) ? implode(' ', $process->command) : (string) $process->command;
 
         if (str_contains($cmd, 'jsonpath={.current-context}')) {
             preg_match('/--kubeconfig (\S+)/', $cmd, $m);
+            if ($seen !== null && str_contains($m[1], 'larakube-moving-from-')) {
+                $seen->fromFile = $m[1];
+            }
 
             return Process::result(output: (string) Yaml::parse((string) file_get_contents($m[1]))['current-context']);
         }
@@ -77,20 +80,25 @@ test('cloud:apps:transfer gives each server a context of its own, though both ku
     $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
     $to = cloudTransferKubeconfig($directory, 'to.kubeconfig', 'https://203.0.113.20:6443');
     $from = cloudTransferKubeconfig($directory, 'from.kubeconfig', 'https://203.0.113.10:6443');
-    cloudTransferFakes();
     $seen = new stdClass;
+    cloudTransferFakes($seen);
     cloudTransferStub($seen, 0, ['checking', 'copying', 'pausing', 'filling', 'address']);
 
+    // The folder the kubeconfigs arrive in is read-only in a real job.
+    chmod($directory->path(), 0500);
     $out = new BufferedOutput;
     $exit = Artisan::call('cloud:apps:transfer', ['--kubeconfig' => $to, '--from-kubeconfig' => $from, '--app' => 'flow', '--domain' => 'FLOW.example.com', '--json' => true], $out);
+    chmod($directory->path(), 0700);
 
-    $renamed = Yaml::parse((string) file_get_contents("{$from}.moving-from"));
+    $copy = $seen->fromFile;
+    $renamed = Yaml::parse((string) file_get_contents($copy));
 
     expect($exit)->toBe(0)
         ->and($seen->options)->toBe(['app' => 'flow', 'domain' => 'flow.example.com', 'from-context' => 'larakube-cloud-installer-moving-from', 'context' => 'larakube-cloud-installer', 'force' => true])
         ->and($renamed['contexts'][0]['context'])->toBe(['cluster' => 'server-moving-from', 'user' => 'installer-moving-from'])
         ->and($renamed['clusters'][0])->toBe(['name' => 'server-moving-from', 'cluster' => ['server' => 'https://203.0.113.10:6443']])
-        ->and(substr(sprintf('%o', fileperms("{$from}.moving-from")), -3))->toBe('600')
+        ->and(substr(sprintf('%o', fileperms($copy)), -3))->toBe('600')
+        ->and(dirname($copy))->not->toBe($directory->path())
         ->and(cloudTransferResult($out->fetch()))->toBe(['success' => true, 'app' => 'flow', 'host' => 'flow.example.com', 'step' => 'address', 'error' => null]);
 });
 
