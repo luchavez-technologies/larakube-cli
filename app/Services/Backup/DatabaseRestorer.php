@@ -27,7 +27,7 @@ final class DatabaseRestorer
 
     public static function forPod(string $kubectl, string $namespace, string $target, ?string $container = null): self
     {
-        return new self(function (array $command, ?string $stdin = null) use ($kubectl, $namespace, $target, $container): array {
+        return new self(function (array $command, mixed $stdin = null) use ($kubectl, $namespace, $target, $container): array {
             $args = ['exec'];
             if ($stdin !== null) {
                 $args[] = '-i';
@@ -58,7 +58,7 @@ final class DatabaseRestorer
 
     public static function forDockerContainer(string $docker, string $containerId): self
     {
-        return new self(function (array $command, ?string $stdin = null) use ($docker, $containerId): array {
+        return new self(function (array $command, mixed $stdin = null) use ($docker, $containerId): array {
             $args = [$docker, 'exec'];
             if ($stdin !== null) {
                 $args[] = '-i';
@@ -128,8 +128,7 @@ final class DatabaseRestorer
      */
     public function restorePostgres(string $database, string $dumpPath, array $options = []): bool
     {
-        $sql = $this->readDump($dumpPath);
-        if ($sql === null) {
+        if (! $this->dumpHasContent($dumpPath)) {
             return $this->fail("Dump file is missing or empty: {$dumpPath}");
         }
 
@@ -138,7 +137,7 @@ final class DatabaseRestorer
         $shadow = self::shadowName($database, 'lk_restore', $suffix);
         $old = self::shadowName($database, 'lk_old', $suffix);
 
-        [$detectedSchemas, $detectedExtensions] = $this->detectPostgresExtensions($sql);
+        [$detectedSchemas, $detectedExtensions] = $this->detectPostgresExtensions($this->dumpLines($dumpPath));
 
         $extensions = [];
         foreach (array_merge($options['extensions'] ?? [], $detectedExtensions) as $ext) {
@@ -189,15 +188,27 @@ final class DatabaseRestorer
             return $this->fail("Failed to prepare schemas/extensions in shadow DB {$shadow}: {$prepRes['error']}");
         }
 
-        // 3. Filter only matching pre-created extension schemas and extensions from dump stream.
-        $filtered = $this->filterPostgresDumpStream(
-            $sql,
-            $extensionSchemas,
-            array_keys($extensions),
-        );
-        $replaySql = 'SET ROLE '.$this->pgIdent($ownerRole).";\n".$filtered."\nRESET ROLE;\n";
+        // 3. Replay the dump, one line at a time through a file, so a large dump is never held in
+        //    memory. Schemas and extensions made above are left out of it.
+        $replay = tmpfile();
+        if ($replay === false) {
+            $dropShadow();
 
-        $replayRes = $this->runPsql($shadow, $replaySql, singleTransaction: true);
+            return $this->fail('Could not open a temporary file to replay the dump from.');
+        }
+        $schemaMap = array_flip(array_map('strtolower', $extensionSchemas));
+        $extMap = array_flip(array_map('strtolower', array_keys($extensions)));
+        fwrite($replay, 'SET ROLE '.$this->pgIdent($ownerRole).";\n");
+        foreach ($this->dumpLines($dumpPath) as $line) {
+            if ($this->keepsPostgresLine($line, $schemaMap, $extMap)) {
+                fwrite($replay, $line."\n");
+            }
+        }
+        fwrite($replay, "RESET ROLE;\n");
+        rewind($replay);
+
+        $replayRes = $this->runPsql($shadow, $replay, singleTransaction: true);
+        fclose($replay);
         if (! $replayRes['ok']) {
             $dropShadow();
 
@@ -518,32 +529,11 @@ SQL;
         $schemaMap = array_flip(array_map('strtolower', $preCreatedSchemas));
         $extMap = array_flip(array_map('strtolower', $preCreatedExtensions));
 
-        $lines = preg_split("/\r?\n/", $sql) ?: [];
         $kept = [];
-
-        foreach ($lines as $line) {
-            if (preg_match('/^\s*CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s*;\s*$/i', $line, $m)) {
-                $name = strtolower($m[1] !== '' ? $m[1] : $m[2]);
-                if (isset($schemaMap[$name])) {
-                    continue;
-                }
+        foreach (preg_split("/\r?\n/", $sql) ?: [] as $line) {
+            if ($this->keepsPostgresLine($line, $schemaMap, $extMap)) {
+                $kept[] = $line;
             }
-
-            if (preg_match('/^\s*CREATE\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$-]*))\b.*;\s*$/i', $line, $m)) {
-                $ext = strtolower($m[1] !== '' ? $m[1] : $m[2]);
-                if (isset($extMap[$ext])) {
-                    continue;
-                }
-            }
-
-            if (preg_match('/^\s*COMMENT\s+ON\s+EXTENSION\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$-]*))\s+IS\s+.*;\s*$/i', $line, $m)) {
-                $ext = strtolower($m[1] !== '' ? $m[1] : $m[2]);
-                if (isset($extMap[$ext])) {
-                    continue;
-                }
-            }
-
-            $kept[] = $line;
         }
 
         return implode("\n", $kept);
@@ -565,14 +555,48 @@ SQL;
     }
 
     /**
+     * Whether a line of a dump is replayed: all of them, except the making of a schema or an
+     * extension that already exists in the database being filled.
+     *
+     * @param  array<string, int>  $schemaMap
+     * @param  array<string, int>  $extMap
+     */
+    private function keepsPostgresLine(string $line, array $schemaMap, array $extMap): bool
+    {
+        if (preg_match('/^\s*CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s*;\s*$/i', $line, $m)) {
+            $name = strtolower($m[1] !== '' ? $m[1] : $m[2]);
+            if (isset($schemaMap[$name])) {
+                return false;
+            }
+        }
+
+        if (preg_match('/^\s*CREATE\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$-]*))\b.*;\s*$/i', $line, $m)) {
+            $ext = strtolower($m[1] !== '' ? $m[1] : $m[2]);
+            if (isset($extMap[$ext])) {
+                return false;
+            }
+        }
+
+        if (preg_match('/^\s*COMMENT\s+ON\s+EXTENSION\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$-]*))\s+IS\s+.*;\s*$/i', $line, $m)) {
+            $ext = strtolower($m[1] !== '' ? $m[1] : $m[2]);
+            if (isset($extMap[$ext])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  iterable<string>  $lines
      * @return array{0: list<string>, 1: list<array{name: string, schema: string}>}
      */
-    private function detectPostgresExtensions(string $sql): array
+    private function detectPostgresExtensions(iterable $lines): array
     {
         $schemas = [];
         $extensions = [];
 
-        foreach (preg_split("/\r?\n/", $sql) ?: [] as $line) {
+        foreach ($lines as $line) {
             if (preg_match('/^\s*CREATE\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$-]*))(?:\s+WITH\s+SCHEMA\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*)))?/i', $line, $m)) {
                 $name = $m[1] !== '' ? $m[1] : $m[2];
                 $schema = ($m[3] ?? '') !== '' ? $m[3] : (($m[4] ?? '') !== '' ? $m[4] : 'public');
@@ -586,8 +610,11 @@ SQL;
         return [array_values(array_unique($schemas)), $extensions];
     }
 
-    /** @return array{ok: bool, output: string, error: string} */
-    private function runPsql(string $database, string $sql, bool $singleTransaction = false, bool $tuplesOnly = false): array
+    /**
+     * @param  string|resource  $sql  the statements, or an open file of them
+     * @return array{ok: bool, output: string, error: string}
+     */
+    private function runPsql(string $database, mixed $sql, bool $singleTransaction = false, bool $tuplesOnly = false): array
     {
         $cmd = ['psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'];
         if ($singleTransaction) {
@@ -745,6 +772,49 @@ SQL;
             '\\t' => "\t",
             '\\\\' => '\\',
         ]);
+    }
+
+    /** Whether the dump file exists and holds more than blank lines. */
+    private function dumpHasContent(string $dumpPath): bool
+    {
+        if (! is_file($dumpPath) || filesize($dumpPath) === 0) {
+            return false;
+        }
+
+        foreach ($this->dumpLines($dumpPath) as $line) {
+            if (trim($line) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The lines of a dump, plain or gzipped, read one at a time and without their line ending.
+     *
+     * @return iterable<string>
+     */
+    private function dumpLines(string $dumpPath): iterable
+    {
+        $handle = @gzopen($dumpPath, 'rb');
+        if ($handle === false) {
+            return;
+        }
+
+        try {
+            $line = '';
+            while (($part = gzgets($handle, 1 << 20)) !== false) {
+                $line .= $part;
+                if (! str_ends_with($part, "\n") && ! gzeof($handle)) {
+                    continue;
+                }
+                yield rtrim($line, "\r\n");
+                $line = '';
+            }
+        } finally {
+            gzclose($handle);
+        }
     }
 
     private function readDump(string $dumpPath): ?string
