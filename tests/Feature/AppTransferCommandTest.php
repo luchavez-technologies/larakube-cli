@@ -8,7 +8,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Process;
 use LaraKube\AppSchema\AppSpec;
 
-function transferInstall(string $instance, bool $withDatabase = true): InstalledApp
+function transferInstall(string $instance, bool $withDatabase = true, bool $loginInKeys = false): InstalledApp
 {
     $spec = AppSpec::fromYaml(<<<'YAML'
 schema: 1
@@ -40,7 +40,9 @@ manifests:
 YAML);
 
     return InstalledApp::fromDataApp($spec, ['tool' => 'flow', 'instance' => $instance, 'host' => 'flow.example.com', 'namespace' => 'larakube-flow', 'source' => 'data'], [
-        'bindings' => $withDatabase ? ['postgres' => ['source' => 'commons', 'database' => str_replace('-', '_', $instance), 'password_secret_name' => "{$instance}-database"]] : [],
+        'bindings' => $withDatabase ? ['postgres' => ['source' => 'commons', 'database' => str_replace('-', '_', $instance)] + ($loginInKeys
+            ? ['password_secret_name' => $spec->credentialsSecretName($instance), 'password_secret_key' => 'db-password']
+            : ['password_secret_name' => "{$instance}-database"])] : [],
     ]);
 }
 
@@ -54,6 +56,8 @@ YAML);
 function transferCommand(array $onOld, array $onNew, object $seen, array $unreadable = []): void
 {
     $seen->events = [];
+    $seen->filled = [];
+    $seen->onNew ??= [];
     app(Kernel::class)->registerCommand(new class($onOld, $onNew, $seen, $unreadable) extends AppTransferCommand
     {
         public function __construct(private array $onOld, private array $onNew, private object $seen, private array $unreadable)
@@ -98,7 +102,7 @@ function transferCommand(array $onOld, array $onNew, object $seen, array $unread
             foreach ($secrets as $secret) {
                 // The old copy was never given hidden settings of its own.
                 if (! str_contains($secret['name'], '-custom-')) {
-                    touch("{$work}/sec-{$secret['name']}.json");
+                    file_put_contents("{$work}/sec-{$secret['name']}.json", json_encode(['data' => ['encryption-key' => 'old-key', 'db-password' => 'old-login']]));
                 }
             }
         }
@@ -113,8 +117,14 @@ function transferCommand(array $onOld, array $onNew, object $seen, array $unread
         protected function restoreSecret(string $kubectl, string $work, string $name): bool
         {
             $this->seen->events[] = "fill secret {$name}".(is_file("{$work}/sec-{$name}.json") ? '' : ' (no file)');
+            $this->seen->filled[$name] = json_decode((string) @file_get_contents("{$work}/sec-{$name}.json"), true)['data'] ?? null;
 
             return true;
+        }
+
+        protected function secretData(string $kubectl, string $namespace, string $name): array
+        {
+            return $this->seen->onNew[$name] ?? [];
         }
 
         protected function restoreDatabase(string $kubectl, string $work, string $database): bool
@@ -148,6 +158,29 @@ function transferIngressFakes(): array
         '*' => Process::result(output: ''),
     ];
 }
+
+test('a database login the new server gave the new copy is kept when its keys are filled', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    $new = transferInstall('flow-new', loginInKeys: true);
+    $keys = $new->appSpec()->credentialsSecretName('flow-new');
+    $seen->onNew = [$keys => ['encryption-key' => 'new-key', 'db-password' => 'new-login']];
+    transferCommand([transferInstall('flow-old', loginInKeys: true)], [$new], $seen);
+
+    $this->artisan(transferArgs())->assertExitCode(0);
+
+    expect($seen->filled[$keys])->toBe(['encryption-key' => 'old-key', 'db-password' => 'new-login']);
+});
+
+test('a move stops before filling anything when the new copy\'s database login can\'t be read', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old', loginInKeys: true)], [transferInstall('flow-new', loginInKeys: true)], $seen);
+
+    $this->artisan(transferArgs())->expectsOutputToContain('database login')->assertExitCode(1);
+
+    expect($seen->events)->toBe(['tool:pause on old-box']);
+});
 
 test('an app moves to its install on another server: read, pause the old one, fill keys first, then the address', function (): void {
     Process::fake(transferIngressFakes());

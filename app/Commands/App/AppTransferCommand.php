@@ -154,6 +154,9 @@ class AppTransferCommand extends BackupRestoreCommand
             $this->step('filling', 'Filling the copy on the new server...');
             $result['step'] = 'filling';
             $picked = $this->renameForTarget($work, $items, $places);
+            if (! $this->keepNewLogins($new, $target, $work, $picked)) {
+                return $this->stop($result, 'Could not read the new copy\'s own database login, so nothing was filled. The old copy is paused with its data intact; run the move again, or resume it.', $work);
+            }
             foreach ($picked as $item) {
                 $ok = match ($item['kind']) {
                     'secret' => $this->restoreSecret($new, $work, $item['name']),
@@ -213,6 +216,19 @@ class AppTransferCommand extends BackupRestoreCommand
             '--domain' => $domain,
             '--no-interaction' => true,
         ], $this->output) === 0;
+    }
+
+    /**
+     * A Secret's data as the cluster holds it, still encoded. Never printed.
+     *
+     * @return array<string, string>
+     */
+    protected function secretData(string $kubectl, string $namespace, string $name): array
+    {
+        $result = Process::timeout(60)->run("{$kubectl} get secret ".escapeshellarg($name).' -n '.escapeshellarg($namespace).' -o json');
+        $data = $result->successful() ? (json_decode($result->output(), true)['data'] ?? null) : null;
+
+        return is_array($data) ? array_filter($data, is_string(...)) : [];
     }
 
     /** A step line for people, and a marked one a caller can follow the move by. */
@@ -301,6 +317,43 @@ class AppTransferCommand extends BackupRestoreCommand
         usort($picked, fn (array $a, array $b): int => $order[$a['kind']] <=> $order[$b['kind']]);
 
         return $picked;
+    }
+
+    /**
+     * A login the new server's shared database gave the new copy stays the new copy's: the old
+     * server's password for it means nothing here. Where such a password sits in a Secret that is
+     * about to be filled from the old copy, the new copy's value is written into what is filled.
+     *
+     * @param  list<array{kind: string, name: string}>  $picked
+     */
+    private function keepNewLogins(string $kubectl, InstalledApp $target, string $work, array $picked): bool
+    {
+        $filled = array_column(array_filter($picked, fn (array $item): bool => $item['kind'] === 'secret'), 'name');
+
+        $keep = [];
+        foreach ($target->bindings() as $binding) {
+            $secret = is_array($binding) ? (string) ($binding['password_secret_name'] ?? '') : '';
+            if ($secret !== '' && in_array($secret, $filled, true)) {
+                $keep[$secret][] = (string) ($binding['password_secret_key'] ?? 'db-password');
+            }
+        }
+
+        foreach ($keep as $secret => $keys) {
+            $path = "{$work}/sec-{$secret}.json";
+            $saved = json_decode((string) file_get_contents($path), true);
+            $current = $this->secretData($kubectl, $target->namespace(), $secret);
+            if (! is_array($saved) || ! is_array($saved['data'] ?? null) || array_diff($keys, array_keys($current)) !== []) {
+                return false;
+            }
+
+            foreach ($keys as $key) {
+                $saved['data'][$key] = $current[$key];
+            }
+            file_put_contents($path, json_encode($saved, JSON_THROW_ON_ERROR));
+            chmod($path, 0600);
+        }
+
+        return true;
     }
 
     /**
