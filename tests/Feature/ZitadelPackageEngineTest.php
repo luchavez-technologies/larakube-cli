@@ -3,16 +3,16 @@
 use App\Apps\AppSecretGenerator;
 use App\Apps\Commons\CommonsRequest;
 use App\Apps\Commons\DatabaseHandler;
+use App\Apps\InstalledApp;
 use App\Apps\ManifestRenderer;
 use App\Apps\RenderContext;
-use App\Data\ToolInstance;
-use App\Enums\ClusterTool;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use App\Traits\InteractsWithSso;
 use Illuminate\Support\Facades\Process;
 use LaraKube\AppSchema\AppSpec;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Support\FakeToolRegistry;
 
 test('AppSecretGenerator generates complex passwords when complex is true and regenerates non-complex stored ones', function (): void {
     Process::preventStrayProcesses();
@@ -131,12 +131,48 @@ test('Cloud zitadel data package renders cleanly with ManifestRenderer', functio
         ->toContain('zitadel-auth-credentials');
 });
 
-test('InteractsWithSso::readSsoSecret falls back to data-app credentials Secret', function (): void {
+test('the installed sign-on app is the data app that provides oidc_provider, and its credentials Secret is the one read', function (): void {
+    FakeToolRegistry::install([
+        ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+        ssoRegistryRow(),
+    ]);
     Process::preventStrayProcesses();
     Process::fake([
-        '*get secret*zitadel-secrets-auth*' => Process::result(exitCode: 1),
-        '*get secret*zitadel-credentials-auth*' => Process::result(output: base64_encode('pat-from-data-app')),
+        ...ssoSpecFakes(),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('pat-from-data-app')),
     ]);
+
+    $probe = new class
+    {
+        use InteractsWithSso;
+
+        public function installed(string $kubectl): ?InstalledApp
+        {
+            return $this->installedSso($kubectl);
+        }
+
+        public function read(string $kubectl, string $ns, string $key): ?string
+        {
+            return $this->readSsoSecret($kubectl, $ns, $key);
+        }
+    };
+
+    $sso = $probe->installed('kubectl --context test-ctx');
+
+    expect($sso?->slug())->toBe('zitadel')
+        ->and($sso?->instance())->toBe('sso-example-com')
+        ->and($probe->read('kubectl --context test-ctx', 'larakube-sso', 'machine-pat'))->toBe('pat-from-data-app');
+
+    Process::assertRan(fn ($process): bool => str_contains((string) $process->command, 'get secret zitadel-credentials-sso-example-com')
+        && str_contains((string) $process->command, 'larakube-sso'));
+});
+
+test('no sign-on app is installed when no data app provides oidc_provider, so no credentials are read', function (): void {
+    FakeToolRegistry::install([
+        ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com'],
+    ]);
+    Process::preventStrayProcesses();
+    Process::fake();
 
     $probe = new class
     {
@@ -144,11 +180,10 @@ test('InteractsWithSso::readSsoSecret falls back to data-app credentials Secret'
 
         public function read(string $kubectl, string $ns, string $key): ?string
         {
-            $this->ssoNamesOverride = ToolInstance::forInstance(ClusterTool::ZITADEL, 'auth');
-
             return $this->readSsoSecret($kubectl, $ns, $key);
         }
     };
 
-    expect($probe->read('kubectl --context test-ctx', 'larakube-sso', 'machine-pat'))->toBe('pat-from-data-app');
+    expect($probe->read('kubectl --context test-ctx', 'larakube-sso', 'machine-pat'))->toBeNull();
+    Process::assertNothingRan();
 });

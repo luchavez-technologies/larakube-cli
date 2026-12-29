@@ -31,7 +31,6 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'k8s.traefik-dashboard',
             self::CONSOLE => 'k8s.console-ingress',
             self::SECRETS => 'k8s.openbao.ingress',
-            self::SSO => 'k8s.zitadel.ingress',
         };
     }
 
@@ -92,7 +91,7 @@ enum SharedClusterService: string
     public function isLocalOnly(): bool
     {
         return match ($this) {
-            self::SECRETS, self::SSO => false,
+            self::SECRETS => false,
             default => true,
         };
     }
@@ -111,7 +110,6 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'Traefik dashboard',
             self::CONSOLE => 'LaraKube Console',
             self::SECRETS => 'OpenBao',
-            self::SSO => 'Zitadel',
         };
     }
 
@@ -132,8 +130,6 @@ enum SharedClusterService: string
             self::CONSOLE => 'namespace larakube-system',
             // By label: OpenBao's Deployment is named per instance.
             self::SECRETS => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::OPENBAO).' -n larakube-secrets',
-            // By label: Zitadel's Deployment is named per instance.
-            self::SSO => 'deployment -l '.\App\Support\Labels::toolSelector(ClusterTool::ZITADEL, 'zitadel').' -n larakube-sso',
         };
     }
 
@@ -205,7 +201,6 @@ enum SharedClusterService: string
             self::TRAEFIK_DASHBOARD => 'Refreshing Traefik dashboard ingress...',
             self::CONSOLE => 'Refreshing LaraKube Console ingress...',
             self::SECRETS => 'Refreshing OpenBao ingress...',
-            self::SSO => 'Refreshing Zitadel (SSO) ingress...',
         };
     }
 
@@ -221,5 +216,4 @@ enum SharedClusterService: string
     case TRAEFIK_DASHBOARD = 'traefik-dashboard';
     case CONSOLE = 'console';
     case SECRETS = 'secrets';
-    case SSO = 'sso';
 }

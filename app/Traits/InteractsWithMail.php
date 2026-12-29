@@ -261,10 +261,6 @@ trait InteractsWithMail
      */
     protected function isToolInstalledForMail(string $kubectl, ClusterTool $tool, ?string $instance = null): bool
     {
-        if ($tool === ClusterTool::ZITADEL) {
-            return $this->isSsoInstalled($kubectl, $this->ssoNamespace());
-        }
-
         $instance ??= $this->resolveWireInstance($kubectl, $tool);
 
         // Resolve the live engine BEFORE checking existence — a tool whose

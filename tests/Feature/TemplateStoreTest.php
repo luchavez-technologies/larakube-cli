@@ -5,6 +5,7 @@ use App\Http\Integrations\LaraKubeCloud\Requests\LatestRelease;
 use App\Http\Integrations\LaraKubeCloud\Requests\SigningKeys;
 use App\Services\TemplateStore;
 use App\Support\Templates\CanonicalJson;
+use App\Support\Templates\TemplateApp;
 use App\Support\Templates\TrustedKeys;
 use Illuminate\Support\Facades\View;
 use Saloon\Http\Faking\MockClient;
@@ -255,8 +256,8 @@ test('download refuses a signed manifest belonging to another app', function ():
             SigningKeys::class => MockResponse::make(['keys' => []]),
         ]);
 
-        expect(fn (): array => $store->download(ClusterTool::ZITADEL))
-            ->toThrow(RuntimeException::class, "Manifest app 'openbao' does not match requested tool 'zitadel'")
+        expect(fn (): array => $store->download(TemplateApp::find('plex')))
+            ->toThrow(RuntimeException::class, "Manifest app 'openbao' does not match requested tool 'plex'")
             ->and("{$home}/.larakube/templates/lock.json")->not->toBeFile();
     });
 });

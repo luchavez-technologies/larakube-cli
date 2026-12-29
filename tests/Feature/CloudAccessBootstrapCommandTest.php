@@ -43,7 +43,7 @@ test('cloud:access:bootstrap creates read-only access, optional Tier 3 installer
         ])),
         '*get deployments,statefulsets*' => Process::result(output: json_encode([
             'items' => [
-                ['metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel', 'labels' => ['app.kubernetes.io/component' => 'zitadel']]],
+                ['metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel', 'labels' => [App\Support\Labels::TOOL => 'zitadel']]],
                 ['metadata' => ['namespace' => 'larakube-secrets', 'name' => 'openbao', 'labels' => []]],
                 ['metadata' => ['namespace' => 'larakube-plex', 'name' => 'postgres', 'labels' => []]],
             ],
@@ -51,7 +51,7 @@ test('cloud:access:bootstrap creates read-only access, optional Tier 3 installer
         '*get ingresses*' => Process::result(output: json_encode([
             'items' => [
                 [
-                    'metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel', 'labels' => ['app.kubernetes.io/component' => 'zitadel']],
+                    'metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel', 'labels' => [App\Support\Labels::TOOL => 'zitadel']],
                     'spec' => ['rules' => [['host' => 'sso.example.com']]],
                 ],
                 [

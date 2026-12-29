@@ -13,6 +13,11 @@ use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 use Tests\Support\FakeToolRegistry;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 afterEach(function (): void {
     MockClient::destroyGlobal();
 });
@@ -44,7 +49,7 @@ test('sso:status --json correctly reports wired tools and ignores unwired ones',
 
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*openbao-sso*' => Process::result(output: base64_encode('cid-openbao')),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -82,7 +87,7 @@ test('sso:status --json grants excludes secrets-* keys and resolves real emails'
 
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*openbao-sso*' => Process::result(output: base64_encode('cid-openbao')),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -147,7 +152,7 @@ test('sso:status --json orphanedProjects never calls a delete method', function 
 
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*openbao-sso*' => Process::result(output: base64_encode('cid-openbao')),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -180,7 +185,7 @@ test('sso:status executes exact expected API calls without per-tool or per-user 
 
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*openbao-sso*' => Process::result(output: base64_encode('cid-openbao')),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -220,7 +225,7 @@ test('sso:status non-json renders formatted tables when installed', function ():
 
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*openbao-sso*' => Process::result(output: base64_encode('cid-openbao')),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),

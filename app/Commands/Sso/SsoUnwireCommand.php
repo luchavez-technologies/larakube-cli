@@ -8,7 +8,6 @@ use App\Data\ConfigData;
 use App\Data\GlobalConfigData;
 use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
-use App\Enums\SecretKind;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\InteractsWithClusterContext;
@@ -193,10 +192,6 @@ class SsoUnwireCommand extends Command
 
     protected function unwire(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $pat, ?string $toolHost, string $instance): int
     {
-        if ($tool->usesForwardAuth()) {
-            return $this->unwireForwardAuth($tool, $schema, $kubectl, $ssoNs, $ssoHost, $pat);
-        }
-
         $appSecret = $this->ssoAppSecretName($tool, $instance);
         $projectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
         $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
@@ -244,53 +239,6 @@ class SsoUnwireCommand extends Command
         return 0;
     }
 
-    protected function unwireForwardAuth(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $pat): int
-    {
-        $env = (string) $this->argument('environment');
-        $projectPath = getcwd();
-        $config = file_exists($projectPath.'/'.ConfigData::CONFIG_FILE)
-            ? ConfigData::loadFromFile($projectPath)
-            : null;
-        $toolHost = $this->targetHost($tool, $env, $config, $kubectl);
-
-        $ok = true;
-        if ($toolHost !== null) {
-            $ok = $this->applyToolIngress($kubectl, $tool, $toolHost, false, $env === 'local');
-        }
-
-        Process::run("{$kubectl} delete middleware sso-forwardauth -n {$schema['namespace']} --ignore-not-found");
-
-        $sso = $this->ssoNames($kubectl);
-        if ($sso !== null && $this->gatedForwardAuthTools($kubectl, $tool) === []) {
-            $this->withSpin('No gated tools left — removing the shared SSO proxy...', function () use ($kubectl, $sso, $ssoNs, $ssoHost, $pat): void {
-                $appSecret = $this->ssoAppSecretName(ClusterTool::ZITADEL, $sso->instance, 'proxy');
-                $projectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
-                $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
-                if ($projectId !== null && $appId !== null) {
-                    $this->zitadelDeleteOidcApp($ssoHost, $pat, $projectId, $appId);
-                }
-
-                $ns = 'larakube-shared';
-                $proxy = $sso->deployment('proxy');
-                Process::run("{$kubectl} delete ingress {$proxy} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete service {$proxy} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete deployment {$proxy} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete secret {$sso->secret(SecretKind::CREDENTIALS, 'proxy')} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete secret {$appSecret} -n {$ssoNs} --ignore-not-found");
-            });
-        }
-
-        if (! $ok) {
-            $this->laraKubeError("Failed to unwire {$tool->getLabel()} from Zitadel.");
-
-            return 1;
-        }
-
-        $this->laraKubeInfo("✅ {$tool->getLabel()} is no longer gated behind SSO.");
-
-        return 0;
-    }
-
     protected function targetHost(ClusterTool $tool, string $env, ?ConfigData $config, ?string $kubectl = null): ?string
     {
         $service = $tool->service();
@@ -312,30 +260,6 @@ class SsoUnwireCommand extends Command
         }
 
         return $config?->getEnvironment($env)?->hosts[$service->value] ?? null;
-    }
-
-    protected function gatedForwardAuthTools(string $kubectl, ?ClusterTool $exclude = null): array
-    {
-        $gated = [];
-        foreach (ClusterTool::cases() as $candidate) {
-            if ($exclude !== null && $candidate === $exclude) {
-                continue;
-            }
-            if (! $candidate->usesForwardAuth()) {
-                continue;
-            }
-
-            $annotations = Process::run(
-                "{$kubectl} get ingress {$candidate->value} -n {$candidate->namespace()} "
-                .'-o jsonpath='.escapeshellarg('{.metadata.annotations}').' --ignore-not-found',
-            )->output();
-
-            if (str_contains($annotations, 'sso-forwardauth')) {
-                $gated[] = $candidate->value;
-            }
-        }
-
-        return $gated;
     }
 
     protected function applyToolIngress(string $kubectl, ClusterTool $tool, string $host, bool $ssoWired, bool $isLocal): bool

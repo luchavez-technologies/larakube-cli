@@ -4,8 +4,6 @@ use App\Apps\Commons\DatabaseHandler;
 use App\Apps\Commons\RedisHandler;
 use App\Apps\Commons\StorageHandler;
 use App\Apps\CommonsAllocator;
-use App\Data\ToolInstance;
-use App\Enums\ClusterTool;
 use App\Enums\DatabaseDriver;
 use App\Enums\StorageDriver;
 use App\Services\Databases\DatabaseLogin;
@@ -343,16 +341,6 @@ test('a kind of Commons service this CLI cannot give yet stops a required instal
         ->toThrow(RuntimeException::class, "needs search from the Plex Commons, which this LaraKube CLI can't give apps yet")
         ->and($allocator->allocate(Kubectl::forContext('larakube-test'), commonsAllocatorSpec("  search:\n    source: commons\n    optional: true"), 'larakube-shared', 'x', [], false))->toBeEmpty();
 });
-
-test('a data install names its Commons tenant exactly as the built-in command does', function (string $slug, string $host): void {
-    $tool = ClusterTool::from($slug);
-    $names = ToolInstance::forHost($tool, $host);
-    $tenant = commonsAllocatorSpec("  postgres:\n    source: commons", $slug)->commonsTenant($names->instance);
-
-    expect($names->commonsDatabases())->toBe([$tenant]);
-})->with([
-    ['zitadel', 'sso.example.com'],
-]);
 
 test('a requirement whose when the inputs turn off gets no Commons login, as for an app installed on SQLite', function (): void {
     commonsAllocatorFakeCommons(['postgres']);

@@ -54,7 +54,7 @@ class MailSyncSsoCommand extends Command
         $ssoNs = $this->ssoNamespace();
 
         if (! $this->isSsoInstalled($ssoKubectl, $ssoNs)) {
-            $this->laraKubeError('Zitadel SSO is not installed. Run `larakube tool:init --tool=zitadel` first.');
+            $this->laraKubeError('Zitadel SSO is not installed. Install Zitadel from the app store first.');
 
             return 1;
         }
@@ -63,7 +63,7 @@ class MailSyncSsoCommand extends Command
         $pat = $this->readSsoSecret($ssoKubectl, $ssoNs, 'machine-pat');
 
         if ($ssoHost === null || $pat === null) {
-            $this->laraKubeError('Could not read Zitadel automation token. Re-run `larakube tool:init --tool=zitadel`.');
+            $this->laraKubeError('Could not read Zitadel automation token. Check that Zitadel has finished starting.');
 
             return 1;
         }

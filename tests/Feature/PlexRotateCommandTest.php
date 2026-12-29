@@ -198,65 +198,6 @@ test('plex:rotate falls back to ALTER ROLE for a tenant with no OpenBao static r
     Saloon::assertNotSent(fn ($request) => str_contains($request->resolveEndpoint(), '/database/rotate-role/tenant-demo-production'));
 });
 
-test('plex:rotate finds a cluster-tool tenant under the BARE role name, never the "tenant-" prefix', function (): void {
-    openBaoRegistered();
-    // Regression guard for a real bug found live 2026-08-02 checking
-    // production: cluster tools (secrets:wire, RecordInit, SignInit, …)
-    // register their static role under the bare tenant name, not "tenant-"
-    // prefixed like plex:join's Application Tenants. Confirmed on the actual
-    // droplet: GET .../static-roles/tenant-stalwart_record_example_com → 404, GET
-    // .../static-roles/stalwart_record_example_com → 200. Checking only the prefixed name
-    // and treating a miss as "not wired" would send an ALREADY OpenBao-wired
-    // cluster tool through the legacy ALTER ROLE path — corrupting it.
-    //
-    // The tenant carries the instance, so it resolves to RECORD AND to that
-    // instance's own Deployment and credentials Secret, not a bare name.
-    Process::fake([
-        '*get configmap plex-commons*' => Process::result(
-            output: (string) json_encode(['version' => 1, 'services' => ['postgres' => ['enabled' => true]]]),
-        ),
-        '*get configmap plex-registry*' => Process::result(
-            output: (string) json_encode(['tenants' => ['zitadel_sso_example_com' => ['db' => 'zitadel_sso_example_com', 'db_service' => 'postgres']]]),
-        ),
-        '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
-        '*port-forward*' => Process::result(output: ''),
-        '*exec *' => Process::result(output: 'ALTER ROLE'),
-        '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com'),
-        '*rollout restart*' => Process::result(output: 'restarted'),
-        '*].status}*' => Process::result(output: 'True'),
-        '*].reason}*' => Process::result(output: 'SecretSynced'),
-        '*refreshTime}*' => Process::sequence([
-            Process::result(output: ''),
-            Process::result(output: '2026-08-02T00:00:00Z'),
-        ]),
-        '*' => Process::result(output: ''),
-    ]);
-
-    $requests = [];
-    $responder = plexRotateOpenBaoResponder($requests, [
-        ['/database/static-roles/tenant-zitadel_sso_example_com', ['errors' => ['no role found']], 404],
-        ['/database/static-roles/zitadel_sso_example_com', ['data' => ['db_name' => 'plex-postgres']], 200],
-    ]);
-    Saloon::fake([
-        RawBodyRequest::class => $responder,
-        RawRequest::class => $responder,
-    ]);
-
-    $this->artisan('plex:rotate local --only=db --tenant=zitadel_sso_example_com --force')
-        ->assertExitCode(0)
-        ->expectsOutputToContain('rotated via OpenBao and restarted in larakube-sso');
-
-    $methodsAndUrls = collect($requests)->map(fn ($r) => $r[0].' '.$r[1]);
-
-    expect($methodsAndUrls->contains(fn ($s) => str_contains($s, 'GET') && str_contains($s, '/database/static-roles/tenant-zitadel_sso_example_com')))->toBeTrue()
-        ->and($methodsAndUrls->contains(fn ($s) => str_contains($s, 'GET') && str_contains($s, '/database/static-roles/zitadel_sso_example_com') && ! str_contains($s, 'tenant-')))->toBeTrue()
-        ->and($methodsAndUrls->contains(fn ($s) => str_contains($s, 'POST') && str_contains($s, '/database/rotate-role/zitadel_sso_example_com') && ! str_contains($s, 'tenant-')))->toBeTrue();
-
-    Process::assertNotRan(fn ($process) => str_contains($process->command, 'exec ')
-        && str_contains($process->command, 'ALTER ROLE'));
-    Process::assertRan(fn ($process) => str_contains($process->command, 'rollout restart deployment/zitadel-sso-example-com -n larakube-sso'));
-});
-
 test('the per-tenant cluster secret key is namespaced so two tenants never collide', function (): void {
     openBaoRegistered();
     $a = CommonsSecret::TENANT_DB->clusterSecretKey('shop-production');

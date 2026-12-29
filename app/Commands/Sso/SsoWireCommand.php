@@ -25,7 +25,6 @@ use App\Traits\ResolvesToolEngine;
 use App\Traits\ResolvesToolHost;
 use App\Traits\SyncsClusterSecrets;
 use Illuminate\Support\Facades\Process;
-use Illuminate\Support\Str;
 
 use function Laravel\Prompts\confirm;
 
@@ -111,7 +110,7 @@ class SsoWireCommand extends Command
         }
 
         if (! $this->isSsoInstalled($kubectl, $ssoNs)) {
-            $this->laraKubeError('Zitadel is not installed. Run `larakube tool:init --tool=zitadel` first.');
+            $this->laraKubeError('Zitadel is not installed. Install Zitadel from the app store first.');
 
             return 1;
         }
@@ -125,7 +124,7 @@ class SsoWireCommand extends Command
 
         $pat = $this->readSsoSecret($kubectl, $ssoNs, 'machine-pat');
         if ($pat === null) {
-            $this->laraKubeError('Could not reach Zitadel\'s automation credentials — re-run `larakube tool:init --tool=zitadel` to recapture them.');
+            $this->laraKubeError('Could not reach Zitadel\'s automation credentials — check that Zitadel has finished starting.');
 
             return 1;
         }
@@ -162,14 +161,14 @@ class SsoWireCommand extends Command
         }
 
         if (! $this->isSsoInstalled($kubectl, $ssoNs)) {
-            $this->laraKubeError('Zitadel is not installed. Run `larakube tool:init --tool=zitadel` first.');
+            $this->laraKubeError('Zitadel is not installed. Install Zitadel from the app store first.');
 
             return 1;
         }
         $ssoHost = $this->resolveSsoHostReadOnly($env, $config, $kubectl);
         $pat = $this->readSsoSecret($kubectl, $ssoNs, 'machine-pat');
         if ($ssoHost === null || $pat === null) {
-            $this->laraKubeError('Could not reach Zitadel\'s host or automation credentials — re-run `larakube tool:init --tool=zitadel` to recapture them.');
+            $this->laraKubeError('Could not reach Zitadel\'s host or automation credentials — check that Zitadel has finished starting.');
 
             return 1;
         }
@@ -271,12 +270,6 @@ class SsoWireCommand extends Command
 
     protected function wire(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $toolHost, string $pat, string $env, ?string $engine, string $instance): int
     {
-        // ForwardAuth tools have no native OIDC to configure — gating happens at
-        // the ingress, so they never get a per-tool Zitadel app or env vars.
-        if ($tool->usesForwardAuth()) {
-            return $this->wireForwardAuth($tool, $schema, $kubectl, $ssoNs, $ssoHost, $toolHost, $pat, $env, $instance);
-        }
-
         $appSecret = $this->ssoAppSecretName($tool, $instance);
         $clientId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-id');
         $clientSecret = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-secret');
@@ -523,10 +516,6 @@ class SsoWireCommand extends Command
 
     protected function unwire(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $pat, string $instance): int
     {
-        if ($tool->usesForwardAuth()) {
-            return $this->unwireForwardAuth($tool, $schema, $kubectl, $ssoNs, $ssoHost, $pat);
-        }
-
         $appSecret = $this->ssoAppSecretName($tool, $instance);
         $projectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
         $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
@@ -576,296 +565,6 @@ class SsoWireCommand extends Command
         $this->laraKubeInfo("✅ {$tool->getLabel()} no longer uses Zitadel SSO.");
 
         return 0;
-    }
-
-    /** Namespace that hosts the one shared OAuth2-Proxy. */
-    protected function proxyNamespace(): string
-    {
-        return 'larakube-shared';
-    }
-
-    /**
-     * Gate a tool that has no native OIDC behind the SHARED OAuth2-Proxy, using
-     * a Traefik ForwardAuth middleware on its Ingress.
-     *
-     * One proxy + one Zitadel app serve every gated tool: the callback lives on
-     * a dedicated auth host, so adding a tool never touches Zitadel again.
-     * See docs/decisions/0006-centralized-forwardauth-sso.md.
-     *
-     * @param  array{deployment: string, namespace: string, secret: string, vars: array<string, string>, redirect_path: string}  $schema
-     */
-    protected function wireForwardAuth(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $toolHost, string $pat, string $env, ?string $instance = null): int
-    {
-        $apex = $this->apexDomain($ssoHost);
-        if ($apex === null) {
-            $this->laraKubeError("Cannot derive a base domain from '{$ssoHost}' — ForwardAuth SSO needs a real domain.");
-
-            return 1;
-        }
-
-        $sso = $this->ssoNames($kubectl);
-        if ($sso === null) {
-            $this->laraKubeError('Zitadel is not registered on this cluster — run `larakube tool:list '.$env.' --refresh`, then try again.');
-
-            return 1;
-        }
-
-        $proxy = $sso->deployment('proxy');
-        $proxySecret = $sso->secret(SecretKind::CREDENTIALS, 'proxy');
-
-        $authHost = "auth.{$apex}";
-        // Cookies cannot be scoped to a single-label TLD (e.g. `.test`), so a
-        // local *.test cluster can't share the session across hosts.
-        $cookieDomain = str_contains($apex, '.') ? ".{$apex}" : null;
-        if ($cookieDomain === null) {
-            $this->laraKubeWarn("'{$apex}' is a single-label domain — the SSO session can't be shared across hosts, so login may loop locally.");
-        }
-
-        // Traefik ignores Middleware objects unless its CRDs are installed and
-        // --providers.kubernetescrd is on. Fail loudly here instead of leaving a
-        // registered Zitadel app and a running proxy that gate nothing.
-        if (! $this->traefikMiddlewareCrdExists($kubectl)) {
-            $this->laraKubeError('Traefik has no Middleware CRD on this cluster — ForwardAuth SSO cannot be attached.');
-            $this->newLine();
-            $this->line('  <fg=gray>LaraKube now ships the Traefik CRDs. Re-provision Traefik (</><fg=blue>larakube heal '.$env.'</><fg=gray>), then re-run this command.</>');
-            $this->newLine();
-
-            return 1;
-        }
-
-        // Mirrors wire()'s native-OIDC RBAC gating (see requiresRbacGating()) —
-        // without this, --email-domain=* on the shared proxy below admits any
-        // authenticated Zitadel user regardless of org, same class of gap
-        // that let a partner org read internal Outline docs (2026-08-20).
-        $rbacRole = null;
-        if ($tool->requiresRbacGating()) {
-            $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $tool->rbacProjectName($instance));
-            if ($projectId === null || ! $this->ensureRbacGating($ssoHost, $pat, $projectId, $tool->getLabel(), $tool->rbacRoles(), $tool->value, $instance !== null ? $toolHost : null)) {
-                $this->laraKubeError(
-                    "Could not set up role-gated access for {$tool->getLabel()} — the claim-flattening Action, ".
-                    'project roles, or role assertion failed to apply. Gating the shared SSO proxy without '.
-                    'confirmed authorization would risk denying every login, so this stops here.',
-                );
-
-                return 1;
-            }
-            $rbacRole = array_key_first($tool->rbacRoles());
-        }
-
-        $app = $this->ensureProxyOidcApp($kubectl, $ssoNs, $ssoHost, $authHost, $pat, $env, $this->ssoAppSecretName(ClusterTool::ZITADEL, $sso->instance, 'proxy'), $sso->labels());
-        if ($app === null) {
-            return 1;
-        }
-
-        // Stable across re-wires: regenerating this would sign every user out.
-        // Length is re-validated because oauth2-proxy needs EXACTLY 16/24/32
-        // bytes for its AES cipher and only auto-decodes base64url — plain
-        // base64_encode(random_bytes(32)) yields 44 chars and crashloops the pod
-        // ("cookie_secret must be 16, 24, or 32 bytes"). A rotten cached value
-        // would otherwise be reused forever, so regenerate instead of trusting it.
-        $cookieSecret = $this->readClusterSecretKey($kubectl, $this->proxyNamespace(), $proxySecret, 'OAUTH2_PROXY_COOKIE_SECRET');
-        if ($cookieSecret === null || ! in_array(strlen($cookieSecret), [16, 24, 32], true)) {
-            $cookieSecret = Str::random(32);
-        }
-
-        $ok = true;
-        $this->withSpin('Deploying the shared SSO proxy...', function () use ($kubectl, $sso, $proxy, $ssoHost, $authHost, $app, $cookieSecret, $cookieDomain, $env, $rbacRole, &$ok) {
-            $ok = $this->applyManifest($kubectl, view('k8s.zitadel.proxy', [
-                'namespace' => $this->proxyNamespace(),
-                'names' => $sso,
-                'ssoHost' => $ssoHost,
-                'authHost' => $authHost,
-                'clientId' => $app['clientId'],
-                'clientSecret' => $app['clientSecret'],
-                'cookieSecret' => $cookieSecret,
-                'cookieDomain' => $cookieDomain,
-                'isLocal' => $env === 'local',
-                'proxied' => $this->ingressIsProxied($kubectl, $proxy, $this->proxyNamespace()),
-                // sso-proxy is ONE shared pod across every ForwardAuth-gated
-                // tool (ADR 0006) — this only stays correct while RECORD is
-                // the sole ForwardAuth tool, which is true today. A second
-                // ForwardAuth tool with a DIFFERENT role would silently
-                // overwrite this on its own wire, since oauth2-proxy's
-                // legacy single-provider mode has no per-route group scoping.
-                // Needs real per-tool group scoping before that happens.
-                'rbacRole' => $rbacRole,
-                'secretChecksum' => substr(hash('sha256', $app['clientId'].$app['clientSecret'].$cookieSecret.($rbacRole ?? '')), 0, 16),
-            ])->render(), 'sso-proxy');
-
-            // task() only marks a step failed on an explicit false — without
-            // this a failed apply still rendered a green tick.
-            return $ok;
-        });
-
-        if ($ok) {
-            $this->withSpin("Attaching the ForwardAuth middleware to {$tool->getLabel()}...", function () use ($kubectl, $schema, $proxy, &$ok) {
-                $ok = $this->applyManifest($kubectl, view('k8s.zitadel.forwardauth-middleware', [
-                    'namespace' => $schema['namespace'],
-                    'proxyService' => $proxy,
-                    'proxyNamespace' => $this->proxyNamespace(),
-                ])->render(), 'sso-forwardauth');
-
-                return $ok;
-            });
-        }
-
-        if ($ok) {
-            $ok = $this->applyToolIngress($kubectl, $tool, $toolHost, true, $env === 'local');
-        }
-
-        if (! $ok) {
-            $this->laraKubeError("Failed to gate {$tool->getLabel()} behind the SSO proxy.");
-
-            return 1;
-        }
-
-        Process::run("{$kubectl} rollout status deployment/{$proxy} -n {$this->proxyNamespace()} --timeout=120s");
-
-        $this->laraKubeInfo("✅ {$tool->getLabel()} is gated behind Zitadel SSO.");
-        $this->newLine();
-        $this->line("  <fg=gray>Auth host:</>  <fg=blue>https://{$authHost}</> <fg=gray>— must resolve to this cluster (DNS).</>");
-        $this->line("  <fg=gray>Gated URL:</>  <fg=blue>https://{$toolHost}</>");
-        $this->newLine();
-        if ($rbacRole !== null) {
-            $this->line('  <fg=yellow>⚠ Role-gated tool — login is denied until you grant a role:</>');
-            $this->line("    <fg=blue>{$rbacRole}</> — {$tool->rbacRoles()[$rbacRole]}");
-            $this->line("  <fg=gray>larakube sso:grant --tool={$tool->value} --role={$rbacRole} --email=<user></>");
-            $this->line("  <fg=gray>Nobody, including you, can reach {$tool->getLabel()} until then — its own non-SSO admin access (if any) is unaffected.</>");
-        } else {
-            $this->line('  <fg=yellow>Note:</> this is an access gate, not an app login — anyone with a Zitadel');
-            $this->line("  <fg=gray>      </> account can reach it, and {$tool->productName()} keeps its own accounts.");
-        }
-        $this->newLine();
-
-        return 0;
-    }
-
-    /**
-     * @param  array{deployment: string, namespace: string, secret: string, vars: array<string, string>, redirect_path: string}  $schema
-     */
-    protected function unwireForwardAuth(ClusterTool $tool, array $schema, string $kubectl, string $ssoNs, string $ssoHost, string $pat): int
-    {
-        $env = (string) $this->argument('environment');
-        $projectPath = getcwd();
-        $config = file_exists($projectPath.'/'.ConfigData::CONFIG_FILE)
-            ? ConfigData::loadFromFile($projectPath)
-            : null;
-        $toolHost = $this->targetHost($tool, $env, $config, $kubectl);
-
-        $ok = true;
-        if ($toolHost !== null) {
-            $ok = $this->applyToolIngress($kubectl, $tool, $toolHost, false, $env === 'local');
-        }
-
-        Process::run("{$kubectl} delete middleware sso-forwardauth -n {$schema['namespace']} --ignore-not-found");
-
-        // The proxy is SHARED — only tear it down once nothing else is gated.
-        $sso = $this->ssoNames($kubectl);
-        if ($sso !== null && $this->gatedForwardAuthTools($kubectl, $tool) === []) {
-            $this->withSpin('No gated tools left — removing the shared SSO proxy...', function () use ($kubectl, $sso, $ssoNs, $ssoHost, $pat): void {
-                $appSecret = $this->ssoAppSecretName(ClusterTool::ZITADEL, $sso->instance, 'proxy');
-                $projectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
-                $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
-                if ($projectId !== null && $appId !== null) {
-                    $this->zitadelDeleteOidcApp($ssoHost, $pat, $projectId, $appId);
-                }
-
-                $ns = $this->proxyNamespace();
-                $proxy = $sso->deployment('proxy');
-                Process::run("{$kubectl} delete ingress {$proxy} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete service {$proxy} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete deployment {$proxy} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete secret {$sso->secret(SecretKind::CREDENTIALS, 'proxy')} -n {$ns} --ignore-not-found");
-                Process::run("{$kubectl} delete secret {$appSecret} -n {$ssoNs} --ignore-not-found");
-            });
-        }
-
-        if (! $ok) {
-            $this->laraKubeError("Failed to unwire {$tool->getLabel()} from Zitadel.");
-
-            return 1;
-        }
-
-        $this->laraKubeInfo("✅ {$tool->getLabel()} is no longer gated behind Zitadel SSO.");
-
-        return 0;
-    }
-
-    /**
-     * Register (or reuse) the ONE OIDC app that backs the shared proxy. Its
-     * redirect URI is the fixed auth host, so it never needs updating.
-     *
-     * @return array{clientId: string, clientSecret: string}|null
-     */
-    protected function ensureProxyOidcApp(string $kubectl, string $ssoNs, string $ssoHost, string $authHost, string $pat, string $env, string $appSecret, array $labels = []): ?array
-    {
-        $clientId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-id');
-        $clientSecret = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'client-secret');
-        $appId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'app-id');
-        $projectId = $this->readClusterSecretKey($kubectl, $ssoNs, $appSecret, 'project-id');
-
-        if ($clientId !== null && $clientSecret !== null && $appId !== null && $projectId !== null
-            && ZitadelConnector::make($ssoHost, $pat)->send(GetProjectAppRequest::make($projectId, $appId))->successful()) {
-            return ['clientId' => $clientId, 'clientSecret' => $clientSecret];
-        }
-
-        $projectName = (string) ($this->option('project') ?: 'LaraKube Shared Tools');
-        $registered = null;
-        $this->withSpin('Registering the shared SSO proxy in Zitadel...', function () use (&$registered, $ssoHost, $pat, $projectName, $authHost): void {
-            $projectId = $this->zitadelEnsureProject($ssoHost, $pat, $projectName);
-            if ($projectId === null) {
-                return;
-            }
-
-            $app = $this->zitadelCreateOidcApp($ssoHost, $pat, $projectId, 'LaraKube SSO Proxy', ["https://{$authHost}/oauth2/callback"]);
-            if ($app === null) {
-                return;
-            }
-
-            $registered = array_merge($app, ['projectId' => $projectId]);
-        });
-
-        if ($registered === null) {
-            $this->laraKubeError("Could not register the SSO proxy in Zitadel — check the automation credentials and Zitadel's own logs.");
-
-            return null;
-        }
-
-        Kubectl::fromPrefix($kubectl)->putSecret($ssoNs, $appSecret, ['project-id' => $registered['projectId'], 'app-id' => $registered['appId'], 'client-id' => $registered['clientId'], 'client-secret' => $registered['clientSecret']], $labels);
-
-        if ($this->secretsBackendAvailable($kubectl)) {
-            $clusterEnv = $env === 'local' ? 'dev' : $env;
-            $this->pushClusterSecret($kubectl, 'SSO_PROXY_OIDC_CLIENT_ID', $registered['clientId'], $clusterEnv);
-            $this->pushClusterSecret($kubectl, 'SSO_PROXY_OIDC_CLIENT_SECRET', $registered['clientSecret'], $clusterEnv);
-        }
-
-        return ['clientId' => $registered['clientId'], 'clientSecret' => $registered['clientSecret']];
-    }
-
-    /**
-     * Every OTHER ForwardAuth tool whose Ingress still carries the middleware.
-     *
-     * @return list<string>
-     */
-    protected function gatedForwardAuthTools(string $kubectl, ClusterTool $except): array
-    {
-        $gated = [];
-        foreach (ClusterTool::cases() as $candidate) {
-            if ($candidate === $except || ! $candidate->usesForwardAuth()) {
-                continue;
-            }
-
-            $annotations = Process::run(
-                "{$kubectl} get ingress {$candidate->value} -n {$candidate->namespace()} "
-                .'-o jsonpath='.escapeshellarg('{.metadata.annotations}').' --ignore-not-found',
-            )->output();
-
-            if (str_contains($annotations, 'sso-forwardauth')) {
-                $gated[] = $candidate->value;
-            }
-        }
-
-        return $gated;
     }
 
     /** Re-render a tool's own Ingress with the SSO middleware on or off. */

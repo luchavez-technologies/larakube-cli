@@ -8,12 +8,6 @@ test('vpn:wire is registered', function (): void {
         ->expectsOutputToContain('vpn:wire');
 });
 
-test('vpn:wire rejects the public infrastructure tools per the VPN standardization plan', function (string $slug): void {
-    $this->artisan('vpn:wire', ['--tool' => $slug])
-        ->assertExitCode(1)
-        ->expectsOutputToContain("doesn't have a --vpn-only ingress mode");
-})->with(['zitadel']);
-
 test('vpn:wire rejects an unknown tool', function (): void {
     $this->artisan('vpn:wire', ['--tool' => 'not-a-real-tool'])
         ->assertExitCode(1)

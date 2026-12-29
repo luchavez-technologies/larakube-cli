@@ -79,30 +79,27 @@ test('what a tool says it needs matches what its init accepts', function (): voi
 });
 
 test('the form fields leave out the command mechanics and use the new:frameworks vocabulary', function (): void {
-    $fields = collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->keyBy('key');
+    $fields = collect(ToolInitSpec::fields(ClusterTool::OPENBAO))->keyBy('key');
 
-    expect($fields->keys()->all())->toBe(['domain', 'adminEmail', 'noPlex', 'vpnOnly', 'proxied'])
+    expect($fields->keys()->all())->toBe(['domain', 'vpnOnly'])
         ->and($fields['domain']['type'])->toBe('text')
         ->and($fields['domain']['flag'])->toBe('--domain=')
         ->and($fields['vpnOnly']['type'])->toBe('confirm')
         ->and($fields['vpnOnly']['flag'])->toBe('--vpn-only')
-        ->and($fields['adminEmail']['label'])->toBe('Admin email')
-        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'adminEmail' => 'account', 'noPlex' => 'option', 'vpnOnly' => 'access', 'proxied' => 'access'])
-        ->and(collect(ToolInitSpec::fields(ClusterTool::ZITADEL, null, false))->firstWhere('key', 'domain')['role'])->toBe('host');
+        ->and($fields->pluck('role', 'key')->all())->toBe(['domain' => 'host', 'vpnOnly' => 'access'])
+        ->and(collect(ToolInitSpec::fields(ClusterTool::OPENBAO, null, false))->firstWhere('key', 'domain')['role'])->toBe('host');
 });
 
 test('proxied is a checkbox, not a bare text field', function (): void {
-    $zitadel = collect(ToolInitSpec::fields(ClusterTool::ZITADEL))->keyBy('key')['proxied'];
+    $proxied = InitOption::proxied()->field();
 
-    expect($zitadel['type'])->toBe('confirm')
-        ->and($zitadel['flag'])->toBe('--proxied')
-        ->and($zitadel['default'])->toBeFalse();
+    expect($proxied['type'])->toBe('confirm')
+        ->and($proxied['flag'])->toBe('--proxied')
+        ->and($proxied['default'])->toBeFalse();
 });
 
 test('proxied defaults to off for local clusters', function (): void {
-    $zitadel = collect(ToolInitSpec::fields(ClusterTool::ZITADEL, isLocal: true))->keyBy('key')['proxied'];
-
-    expect($zitadel['default'])->toBeFalse();
+    expect(InitOption::proxied()->field(isLocal: true)['default'])->toBeFalse();
 });
 
 test('an option builds the signature fragment the init commands use', function (): void {

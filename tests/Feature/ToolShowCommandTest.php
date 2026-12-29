@@ -42,10 +42,10 @@ test('show exits non-zero and points at init when the tool is not installed', fu
         '*' => Process::result(output: ''),
     ]);
 
-    $this->artisan('zitadel:show local')
+    $this->artisan('openbao:show local')
         ->assertExitCode(1)
         ->expectsOutputToContain('is not installed')
-        ->expectsOutputToContain('tool:init local --tool=zitadel');
+        ->expectsOutputToContain('tool:init local --tool=openbao');
 });
 
 test('the tool:show --tool= proxy forwards --domain= to the underlying {tool}:show', function (): void {
@@ -67,18 +67,18 @@ test('show without --domain still resolves normally when only one instance is re
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'zitadel', 'instance' => 'sso-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso-one.example.com'],
+                ['tool' => 'openbao', 'instance' => 'secrets-one-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'secrets-one.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('zitadel:show local --json --no-interaction');
+    $exit = Artisan::call('openbao:show local --json --no-interaction');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
-        ->and($payload['instance'])->toBe('sso-one-example-com')
-        ->and($payload['host'])->toBe('sso-one.example.com');
+        ->and($payload['instance'])->toBe('secrets-one-example-com')
+        ->and($payload['host'])->toBe('secrets-one.example.com');
 });
 
 test('--json emits a machine-readable object instead of a table', function (): void {
@@ -86,7 +86,7 @@ test('--json emits a machine-readable object instead of a table', function (): v
         // The registry Secret holds base64'd JSON — a flat list across every tool/instance.
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'zitadel', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.example.com'],
+                ['tool' => 'openbao', 'instance' => 'main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'secrets.example.com'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -94,17 +94,17 @@ test('--json emits a machine-readable object instead of a table', function (): v
 
     // Asserted on the raw buffer rather than expectsOutputToContain(): the whole
     // document is emitted as ONE line() call, which that matcher doesn't split.
-    $exit = Artisan::call('zitadel:show local --json');
+    $exit = Artisan::call('openbao:show local --json');
     $payload = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0)
         ->and($payload)->toMatchArray([
-            'tool' => 'zitadel',
+            'tool' => 'openbao',
             'environment' => 'local',
             'installed' => true,
-            'namespace' => 'larakube-sso',
-            'host' => 'sso.example.com',
-            'url' => 'https://sso.example.com',
+            'namespace' => 'larakube-secrets',
+            'host' => 'secrets.example.com',
+            'url' => 'https://secrets.example.com',
         ])
         ->and($payload['wirings'])->toHaveKeys(['sso', 'mail', 'secrets', 'vpn', 'meet'])
         ->and($payload['components'][0])->toHaveKeys(['key', 'role', 'deployment', 'labels'])
@@ -115,12 +115,7 @@ test('--json reports component readiness and replicas from live cluster deployme
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'zitadel-monitor-main'],
-                'spec' => ['replicas' => 1],
-                'status' => ['readyReplicas' => 1, 'replicas' => 1],
-            ],
-            [
-                'metadata' => ['name' => 'zitadel-db-monitor-main'],
+                'metadata' => ['name' => 'openbao-monitor-main'],
                 'spec' => ['replicas' => 1],
                 'status' => ['readyReplicas' => 1, 'replicas' => 1],
             ],
@@ -130,28 +125,21 @@ test('--json reports component readiness and replicas from live cluster deployme
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'zitadel', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.example.com'],
+                ['tool' => 'openbao', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'secrets.example.com'],
             ])),
         ),
-        '*get deployment -n larakube-sso -o json*' => Process::result(output: (string) $deploymentListJson),
+        '*get deployment -n larakube-secrets -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('zitadel:show local --json');
+    $exit = Artisan::call('openbao:show local --json');
     $payload = json_decode(Artisan::output(), true);
     $components = collect($payload['components'])->keyBy('key');
 
     expect($exit)->toBe(0)
         ->and($payload['components'])->not->toBeEmpty()
-        ->and($components['zitadel'])->toMatchArray([
-            'key' => 'zitadel',
-            'deployed' => true,
-            'ready' => true,
-            'replicas' => '1/1',
-            'paused' => false,
-        ])
-        ->and($components['db'])->toMatchArray([
-            'key' => 'db',
+        ->and($components['app'])->toMatchArray([
+            'key' => 'app',
             'deployed' => true,
             'ready' => true,
             'replicas' => '1/1',
@@ -163,12 +151,7 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     $deploymentListJson = json_encode([
         'items' => [
             [
-                'metadata' => ['name' => 'zitadel-monitor-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
-                'spec' => ['replicas' => 0],
-                'status' => ['readyReplicas' => 0, 'replicas' => 0],
-            ],
-            [
-                'metadata' => ['name' => 'zitadel-db-monitor-main'],
+                'metadata' => ['name' => 'openbao-monitor-main', 'annotations' => ['larakube.app/paused-replicas' => '1']],
                 'spec' => ['replicas' => 0],
                 'status' => ['readyReplicas' => 0, 'replicas' => 0],
             ],
@@ -178,18 +161,17 @@ test('--json reports paused when a deployment carries the pause annotation', fun
     Process::fake([
         '*larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'zitadel', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.example.com'],
+                ['tool' => 'openbao', 'instance' => 'monitor-main', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'secrets.example.com'],
             ])),
         ),
-        '*get deployment -n larakube-sso -o json*' => Process::result(output: (string) $deploymentListJson),
+        '*get deployment -n larakube-secrets -o json*' => Process::result(output: (string) $deploymentListJson),
         '*' => Process::result(output: ''),
     ]);
 
-    $exit = Artisan::call('zitadel:show local --json');
+    $exit = Artisan::call('openbao:show local --json');
     $payload = json_decode(Artisan::output(), true);
     $components = collect($payload['components'])->keyBy('key');
 
     expect($exit)->toBe(0)
-        ->and($components['zitadel'])->toMatchArray(['key' => 'zitadel', 'paused' => true])
-        ->and($components['db'])->toMatchArray(['key' => 'db', 'paused' => false]);
+        ->and($components['app'])->toMatchArray(['key' => 'app', 'paused' => true]);
 });

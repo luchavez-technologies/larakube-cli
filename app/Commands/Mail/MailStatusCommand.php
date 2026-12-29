@@ -123,6 +123,20 @@ class MailStatusCommand extends Command
     protected function wiredToolsSummary(string $kubectl, string $env): array
     {
         $rows = [];
+        // The sign-on app takes its SMTP settings through its own API, not a Deployment Secret.
+        $sso = $this->installedSso($kubectl);
+        $pat = $sso !== null ? $this->readSsoSecret($kubectl, $this->ssoNamespace(), 'machine-pat') : null;
+        $ssoHost = $pat !== null ? $this->resolveSsoHostReadOnly($env, null, $kubectl) : null;
+        if ($sso !== null && $pat !== null && $ssoHost !== null && $this->zitadelHasSmtpProvider($ssoHost, $pat)) {
+            $rows[] = [
+                'tool' => $sso->label(),
+                'slug' => $sso->slug(),
+                'instance' => $sso->instance(),
+                'host' => $sso->host(),
+                'wired' => true,
+            ];
+        }
+
         foreach ($this->getRegisteredTools($kubectl) as $registered) {
             $tool = ClusterTool::tryFrom((string) ($registered['tool'] ?? ''));
             if ($tool === null || ! $tool->hasMailWire()) {
@@ -137,34 +151,6 @@ class MailStatusCommand extends Command
             $instance = (string) ($registered['instance'] ?? '');
             if ($instance === '' && $host !== null && $host !== '') {
                 $instance = $this->resolveInstanceForDomain($kubectl, $tool, $host);
-            }
-
-            // Zitadel configures SMTP via its own Admin API rather than a
-            // Kubernetes Deployment Secret (see MailWireCommand::wireTool()).
-            if ($tool === ClusterTool::ZITADEL) {
-                $pat = $this->readSsoSecret($kubectl, $this->ssoNamespace(), 'machine-pat');
-                if ($pat === null) {
-                    continue;
-                }
-
-                $ssoHost = $this->resolveSsoHostReadOnly($env, null, $kubectl);
-                if ($ssoHost === null) {
-                    continue;
-                }
-
-                if (! $this->zitadelHasSmtpProvider($ssoHost, $pat)) {
-                    continue;
-                }
-
-                $rows[] = [
-                    'tool' => $tool->getLabel(),
-                    'slug' => $tool->value,
-                    'instance' => $instance,
-                    'host' => ($host !== null && $host !== '') ? $host : null,
-                    'wired' => true,
-                ];
-
-                continue;
             }
 
             $engine = (string) ($registered['engine'] ?? '') ?: ($tool->engines() !== [] ? $this->resolveInstanceEngine($kubectl, $tool, $instance, null) : null);

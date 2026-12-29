@@ -114,7 +114,7 @@ class MailWireCommand extends Command
 
         foreach ($targets as $tool) {
             $ok = $tool instanceof InstalledApp
-                ? $this->wireDataApp($kubectl, $tool, $endpoint, $sender, $appPassword)
+                ? $this->wireDataApp($kubectl, $tool, $endpoint, $sender, $appPassword, $env)
                 : $this->wireTool($kubectl, $tool, $endpoint, $sender, $appPassword, $env);
             if ($ok) {
                 $wired[] = $tool instanceof InstalledApp ? $tool->label() : $tool->getLabel();
@@ -159,7 +159,7 @@ class MailWireCommand extends Command
 
                 return [];
             }
-            if (! isset($app->appSpec()?->wiring['smtp'])) {
+            if (! isset($app->appSpec()?->wiring['smtp']) && $app->appSpec()?->provides('oidc_provider') === null) {
                 $this->laraKubeError("{$app->label()} has no SMTP settings to wire.");
 
                 return [];
@@ -170,7 +170,7 @@ class MailWireCommand extends Command
 
         $capable = array_filter(
             ClusterTool::cases(),
-            fn (ClusterTool $t) => $t->smtpEnv() !== null || $t === ClusterTool::ZITADEL,
+            fn (ClusterTool $t) => $t->smtpEnv() !== null,
         );
 
         $installed = array_values(array_filter(
@@ -179,13 +179,13 @@ class MailWireCommand extends Command
         ));
 
         if ($this->option('all')) {
-            return [...$installed, ...$dataApps->withWiring($kubectl, 'smtp')];
+            return [...$installed, ...$dataApps->withWiring($kubectl, 'smtp'), ...array_filter([$this->installedSso($kubectl)])];
         }
 
         $slug = $this->option('tool');
         if ($slug !== null) {
             $tool = ClusterTool::tryFrom($slug);
-            if ($tool === null || ($tool->smtpEnv() === null && $tool !== ClusterTool::ZITADEL)) {
+            if ($tool === null || $tool->smtpEnv() === null) {
                 $this->laraKubeError("'{$slug}' is not an SMTP-capable tool.");
 
                 return [];
@@ -238,11 +238,15 @@ class MailWireCommand extends Command
      *
      * @param  array{host: string, port: string}  $endpoint
      */
-    protected function wireDataApp(string $kubectl, InstalledApp $app, array $endpoint, string $sender, string $appPassword): bool
+    protected function wireDataApp(string $kubectl, InstalledApp $app, array $endpoint, string $sender, string $appPassword, string $env): bool
     {
         $spec = $app->appSpec();
         if ($spec === null) {
             return false;
+        }
+
+        if ($spec->provides('oidc_provider') !== null) {
+            return $this->wireSso($kubectl, $app, $endpoint, $sender, $appPassword, $env);
         }
 
         $ok = false;
@@ -367,43 +371,50 @@ class MailWireCommand extends Command
     }
 
     /**
+     * The sign-on app takes its SMTP settings through its own API, not through environment
+     * variables on its Deployment.
+     *
+     * @param  array{host: string, port: string}  $endpoint
+     */
+    protected function wireSso(string $kubectl, InstalledApp $app, array $endpoint, string $sender, string $appPassword, string $env): bool
+    {
+        $pat = $this->readSsoSecret($kubectl, $this->ssoNamespace(), 'machine-pat');
+        if ($pat === null) {
+            $this->laraKubeError("Could not read {$app->label()}'s automation token. It may still be starting.");
+
+            return false;
+        }
+
+        $ssoHost = $this->resolveSsoHostReadOnly($env, null, $kubectl);
+        if ($ssoHost === null) {
+            $this->laraKubeError("Could not find {$app->label()}'s address on '{$env}'.");
+
+            return false;
+        }
+
+        $ok = false;
+        $this->withSpin("Wiring {$app->label()}...", function () use ($ssoHost, $pat, $endpoint, $sender, $appPassword, $app, &$ok) {
+            $ok = $this->zitadelConfigureSmtp(
+                $ssoHost,
+                $pat,
+                $endpoint['host'].':'.$endpoint['port'],
+                $sender,
+                $appPassword,
+                $sender,
+                $app->label(),
+            );
+
+            return $ok;
+        });
+
+        return $ok;
+    }
+
+    /**
      * @param  array{host: string, port: string}  $endpoint
      */
     protected function wireTool(string $kubectl, ClusterTool $tool, array $endpoint, string $sender, string $appPassword, string $env): bool
     {
-        if ($tool === ClusterTool::ZITADEL) {
-            $pat = $this->readSsoSecret($kubectl, $this->ssoNamespace(), 'machine-pat');
-            if ($pat === null) {
-                $this->laraKubeError('Could not read Zitadel automation PAT. Ensure tool:init --tool=zitadel has completed.');
-
-                return false;
-            }
-
-            $ssoHost = $this->resolveSsoHostReadOnly($env, null, $kubectl);
-            if ($ssoHost === null) {
-                $this->laraKubeError("Could not resolve Zitadel's host for '{$env}'. Re-run `larakube tool:init --tool=zitadel {$env}` so the host is persisted.");
-
-                return false;
-            }
-
-            $ok = false;
-            $this->withSpin('Wiring Zitadel (Identity Provider & SSO)...', function () use ($ssoHost, $pat, $endpoint, $sender, $appPassword, &$ok) {
-                $ok = $this->zitadelConfigureSmtp(
-                    $ssoHost,
-                    $pat,
-                    $endpoint['host'].':'.$endpoint['port'],
-                    $sender,
-                    $appPassword,
-                    $sender,
-                    'Zitadel',
-                );
-
-                return $ok;
-            });
-
-            return $ok;
-        }
-
         $instance = $this->resolveWireInstance($kubectl, $tool);
         $engine = $this->resolveInstanceEngine($kubectl, $tool, $instance, $this->option('engine'));
         $schema = $tool->smtpEnv($engine, $instance);

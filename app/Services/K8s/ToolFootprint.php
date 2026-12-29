@@ -88,7 +88,6 @@ final class ToolFootprint
                 ['name' => 'openbao', 'view' => 'k8s.openbao.openbao', 'optional' => false],
                 ['name' => 'external-secrets', 'view' => 'k8s.openbao.eso', 'optional' => false],
             ],
-            ClusterTool::ZITADEL => [['name' => 'zitadel', 'view' => 'k8s.zitadel.zitadel', 'optional' => false]],
             default => throw new RuntimeException("No footprint manifest mapping for {$tool->value}"),
         };
 

@@ -199,7 +199,7 @@ class ToolAddCommand extends Command
             return;
         }
 
-        if (! $this->isToolRegistered($kubectl, ClusterTool::ZITADEL)) {
+        if ($this->installedSso($kubectl) === null) {
             return;
         }
 

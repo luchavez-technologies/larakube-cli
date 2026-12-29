@@ -246,7 +246,7 @@ class MailCreateCommand extends Command
 
         if (! $this->isSsoInstalled($ssoKubectl, $ssoNs)) {
             if ($this->option('sso')) {
-                $this->laraKubeError('--sso was requested, but Zitadel is not installed. Run `larakube tool:init --tool=zitadel` first.');
+                $this->laraKubeError('--sso was requested, but Zitadel is not installed. Install Zitadel from the app store first.');
             }
 
             return;
@@ -269,7 +269,7 @@ class MailCreateCommand extends Command
         $pat = $this->readSsoSecret($ssoKubectl, $ssoNs, 'machine-pat');
 
         if ($host === null || $pat === null) {
-            $this->laraKubeError('Mailbox created, but could not reach Zitadel\'s automation credentials — re-run `larakube tool:init --tool=zitadel` to recapture them, then create the SSO identity manually via the console.');
+            $this->laraKubeError('Mailbox created, but could not reach Zitadel\'s automation credentials — check that Zitadel has finished starting, then create the SSO identity manually via the console.');
 
             return;
         }

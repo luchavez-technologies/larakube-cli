@@ -8,6 +8,11 @@ use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 use Tests\Support\FakeToolRegistry;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 afterEach(function (): void {
     MockClient::destroyGlobal();
 });
@@ -71,7 +76,7 @@ test('mail:status --json correctly reports one tool wired with exact row attribu
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -92,7 +97,7 @@ test('mail:status --json correctly reports one tool wired with exact row attribu
         ->and($output['installed'])->toBeTrue()
         ->and($output['wiredTools'])->toHaveCount(1)
         ->and($output['wiredTools'][0])->toBe([
-            'tool' => 'Zitadel (Identity Provider & SSO)',
+            'tool' => 'Zitadel',
             'slug' => 'zitadel',
             'instance' => 'sso-example-com',
             'host' => 'sso.example.com',
@@ -109,7 +114,7 @@ test('mail:status renders table in non-json mode when tools are wired', function
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -128,7 +133,7 @@ test('mail:status renders table in non-json mode when tools are wired', function
         ->expectsOutputToContain('Stalwart mail is deployed.');
 });
 
-test('mail:status correctly handles Zitadel special-cased API wiring path', function (): void {
+test('mail:status lists the installed sign-on app when its own API has an SMTP provider set', function (): void {
     FakeToolRegistry::install([
         ['tool' => 'stalwart', 'instance' => '', 'host' => 'mail.example.com'],
         ssoRegistryRow(),
@@ -137,7 +142,7 @@ test('mail:status correctly handles Zitadel special-cased API wiring path', func
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),
@@ -158,12 +163,36 @@ test('mail:status correctly handles Zitadel special-cased API wiring path', func
         ->and($output['installed'])->toBeTrue()
         ->and($output['wiredTools'])->toHaveCount(1)
         ->and($output['wiredTools'][0])->toBe([
-            'tool' => 'Zitadel (Identity Provider & SSO)',
+            'tool' => 'Zitadel',
             'slug' => 'zitadel',
             'instance' => 'sso-example-com',
             'host' => 'sso.example.com',
             'wired' => true,
         ]);
+});
+
+test('mail:status leaves the installed sign-on app out when its own API has no SMTP provider', function (): void {
+    FakeToolRegistry::install([
+        ['tool' => 'stalwart', 'instance' => '', 'host' => 'mail.example.com'],
+        ssoRegistryRow(),
+    ]);
+
+    Process::fake([
+        '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get deployment*' => Process::result(output: '', exitCode: 1),
+        '*get secret*' => Process::result(output: '', exitCode: 1),
+        '*' => Process::result(),
+    ]);
+
+    Saloon::fake([
+        SearchEmailProvidersRequest::class => MockResponse::make(['result' => []]),
+    ]);
+
+    Artisan::call('mail:status', ['--json' => true]);
+
+    expect(json_decode(Artisan::output(), true)['wiredTools'])->toBe([]);
+    Saloon::assertSent(SearchEmailProvidersRequest::class);
 });
 
 test('mail:status omits capable-and-installed tool when its wiring secret is absent', function (): void {
@@ -175,7 +204,7 @@ test('mail:status omits capable-and-installed tool when its wiring secret is abs
     Process::fake([
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get deployment*' => Process::result(output: '', exitCode: 1),
         '*get secret*' => Process::result(output: '', exitCode: 1),
         '*' => Process::result(),

@@ -16,7 +16,12 @@
 - [~] **Milestone 2: Zitadel (`zitadel`, `provides: oidc_provider`)**
   - `cloud/database/data/apps/zitadel/` ships `ghcr.io/zitadel/zitadel:v4.21.0` + `pat-reader` as a critical `oidc_provider` data package.
   - CLI engine supports `requires.postgres.createdb` (`DatabaseHandler`), `complex: true` passwords (`AppSecretGenerator`), `pat-reader` PAT capture (`AppLifecycleManager`), and `InteractsWithSso::readSsoSecret()` fallback (`*-credentials`).
-  - Remaining: retire `ClusterTool::ZITADEL` together with Milestone 3/4 `ClusterTool` removal.
+  - Remaining: retire `ClusterTool::ZITADEL` on its own, ahead of OpenBao. Until it is gone, `InstalledDataApps` skips the `zitadel` slug, so backups, Move (`cloud:apps:transfer`) and the store listing cannot see a Zitadel install. Steps:
+    1. `InteractsWithSso` finds Zitadel through `InstalledDataApps::providing('oidc_provider')` (as `InteractsWithVpn` finds NetBird): instance, Deployment, `*-credentials-*` Secret, host, labels. No `*-secrets-*` fallback.
+    2. The ForwardAuth proxy code in `sso:wire` / `sso:unwire` is deleted: no app implements `UsesForwardAuth`, so it could not be reached.
+    3. `mail:wire` / `mail:unwire` / `mail:status` treat the installed `oidc_provider` app as the Zitadel target (SMTP through its API), not a `ClusterTool` case.
+    4. Delete `zitadel:init|show|logs|remove`, `SsoTool`, `resources/views/k8s/zitadel/`, the `ZITADEL` case and every match arm, and its rows in `ToolInitSpec`, `ToolInitCommands`, `ToolFootprint`, `SupportedDriversTrait`, `SharedClusterService::SSO`.
+    5. Tests, then a live run on kiri (install from the store, `sso:wire` an app, sign in), then the move of the real one.
 - [~] **Milestone 3: OpenBao (`openbao`, `provides: secrets_backend`)**
   - `cloud/database/data/apps/openbao/` ships `openbao/openbao:2.6.1` with `ClusterRoleBinding` (`system:auth-delegator`) exception approval.
   - CLI engine supports server-side apply for platform/large packages + `bootstrapOpenBao()` (`bao operator init` + unseal) in `AppLifecycleManager` and `resolveSecretsSecretName()` fallback in `InteractsWithSecrets`.

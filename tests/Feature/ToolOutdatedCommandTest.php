@@ -30,15 +30,15 @@ function toolOutdatedWorkload(string $tool, string $instance, array $annotations
 test('tool:outdated tells current, outdated and never-stamped instances apart', function (): void {
     Process::fake(toolOutdatedFakes(
         [
-            ['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
+            ['tool' => 'openbao', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com'],
             ['tool' => 'openbao', 'instance' => 'design-example-com', 'host' => 'design.example.com'],
-            ['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
+            ['tool' => 'openbao', 'instance' => 'notes-example-com', 'host' => 'notes.example.com'],
         ],
         [
-            toolOutdatedWorkload('zitadel', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)], 'ghcr.io/zitadel/zitadel:v2.0.0'),
+            toolOutdatedWorkload('openbao', 'jobs-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::OPENBAO)], 'ghcr.io/openbao/openbao:v2.0.0'),
             toolOutdatedWorkload('openbao', 'design-example-com', [Labels::REVISION => 'aaaaaaaaaaaa', Labels::INSTALL_OPTIONS => '{"vpn-only":true}']),
-            // Zitadel still carries no stamp: installed before revisions existed.
-            toolOutdatedWorkload('zitadel', 'notes-example-com'),
+            // OpenBao still carries no stamp: installed before revisions existed.
+            toolOutdatedWorkload('openbao', 'notes-example-com'),
         ],
     ));
 
@@ -48,7 +48,7 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
     $rows = collect($decoded)->keyBy('instance');
 
     expect($rows['jobs-example-com']['status'])->toBe('current')
-        ->and($rows['jobs-example-com']['images'])->toBe(['ghcr.io/zitadel/zitadel:v2.0.0'])
+        ->and($rows['jobs-example-com']['images'])->toBe(['ghcr.io/openbao/openbao:v2.0.0'])
         ->and($rows['design-example-com']['status'])->toBe('outdated')
         ->and($rows['design-example-com']['installedRevision'])->toBe('aaaaaaaaaaaa')
         ->and($rows['design-example-com']['installOptions'])->toBe(['vpn-only' => true])
@@ -58,7 +58,7 @@ test('tool:outdated tells current, outdated and never-stamped instances apart', 
 });
 
 test('tool:outdated points at tool:update for the same cluster when anything is behind', function (): void {
-    Process::fake(toolOutdatedFakes([['tool' => 'zitadel', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']]));
+    Process::fake(toolOutdatedFakes([['tool' => 'openbao', 'instance' => 'notes-example-com', 'host' => 'notes.example.com']]));
 
     $this->artisan('tool:outdated --context=test')
         ->assertExitCode(0)
@@ -68,10 +68,10 @@ test('tool:outdated points at tool:update for the same cluster when anything is 
 test('a workload missing its stamp makes the whole instance count as unstamped', function (): void {
     // What a half-finished update looks like: one component re-applied, one not.
     Process::fake(toolOutdatedFakes(
-        [['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com']],
+        [['tool' => 'openbao', 'instance' => 'sso-example-com', 'host' => 'sso.example.com']],
         [
-            toolOutdatedWorkload('zitadel', 'sso-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::ZITADEL)]),
-            toolOutdatedWorkload('zitadel', 'sso-example-com'),
+            toolOutdatedWorkload('openbao', 'sso-example-com', [Labels::REVISION => ToolRevision::for(ClusterTool::OPENBAO)]),
+            toolOutdatedWorkload('openbao', 'sso-example-com'),
         ],
     ));
 

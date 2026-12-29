@@ -27,13 +27,13 @@ test('SupportedDriversTrait resolves database driver for tool', function (): voi
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::ZITADEL);
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::OPENBAO);
     expect($driver)->toBe(DatabaseDriver::POSTGRESQL);
 });
 
 test('SupportedDriversTrait respects explicit database driver option', function (): void {
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::ZITADEL, 'mysql');
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::OPENBAO, 'mysql');
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 
@@ -48,7 +48,7 @@ test('SupportedDriversTrait resolves active database driver from cluster probe',
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::ZITADEL);
+    $driver = $tester->resolveToolDatabaseDriver('kubectl', ClusterTool::OPENBAO);
     expect($driver)->toBe(DatabaseDriver::MYSQL);
 });
 
@@ -59,7 +59,7 @@ test('SupportedDriversTrait resolves cache driver for tool', function (): void {
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::ZITADEL);
+    $driver = $tester->resolveToolCacheDriver('kubectl', ClusterTool::OPENBAO);
     expect($driver)->toBe(CacheDriver::REDIS);
 });
 
@@ -70,7 +70,7 @@ test('SupportedDriversTrait resolves storage driver for tool', function (): void
     ]);
 
     $tester = new CommonsDriverResolutionTest;
-    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::ZITADEL);
+    $driver = $tester->resolveToolStorageDriver('kubectl', ClusterTool::OPENBAO);
     expect($driver)->toBe(StorageDriver::SEAWEEDFS);
 });
 

@@ -51,7 +51,7 @@ class SsoStatusCommand extends Command
             $this->renderHeader();
         }
 
-        $env = $this->resolveToolEnvironment(ClusterTool::ZITADEL);
+        $env = $this->resolveToolEnvironment('zitadel');
         $context = $this->resolveToolContext($env, $this->option('context'));
         $kubectl = Kubectl::forContext($context)->prefix();
         $ssoNs = $this->ssoNamespace();
@@ -68,7 +68,7 @@ class SsoStatusCommand extends Command
                 return 0;
             }
 
-            $this->laraKubeInfo('Zitadel is not deployed. Run `larakube tool:init --tool=zitadel` first.');
+            $this->laraKubeInfo('Zitadel is not deployed. Install Zitadel from the app store first.');
 
             return 0;
         }

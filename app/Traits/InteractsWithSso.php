@@ -2,29 +2,28 @@
 
 namespace App\Traits;
 
+use App\Apps\InstalledApp;
+use App\Apps\InstalledDataApps;
 use App\Data\ConfigData;
-use App\Data\GlobalConfigData;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
 use App\Enums\SecretKind;
-use App\Enums\SharedClusterService;
 use App\Services\Kubectl;
 
 /**
- * Helpers for the Zitadel identity-provider tool. Uses its own dedicated
- * `larakube-sso` namespace — same posture as
- * Vaultwarden/OpenBao/NetBird: if this is compromised, everything
- * federated to it is compromised, so it doesn't share larakube-shared.
+ * Helpers for the installed sign-on app (Zitadel, a store package that
+ * `provides: oidc_provider`). It has its own `larakube-sso` namespace: if it
+ * is compromised, everything federated to it is, so it doesn't share
+ * larakube-shared.
  */
 trait InteractsWithSso
 {
     use InteractsWithToolRegistry, ReadsClusterSecrets, ResolvesEnvironmentContext;
 
-    /** Set by a command that is deploying Zitadel right now, before the registry has a row for it. */
-    protected ?ToolInstance $ssoNamesOverride = null;
+    public const string SSO_NAMESPACE = 'larakube-sso';
 
-    /** @var array<string, ToolInstance> */
-    private array $ssoNamesMemo = [];
+    /** @var array<string, InstalledApp|false> */
+    private array $installedSsoMemo = [];
 
     /**
      * The Secret holding a tool's Zitadel client credentials. It lives in the
@@ -40,49 +39,41 @@ trait InteractsWithSso
     }
 
     /**
-     * The Zitadel instance on this cluster: the one being deployed, else the
-     * registered one. Null when none is registered, so a caller can never read
-     * a Secret or exec into a Deployment nothing deploys.
+     * The installed app that provides sign-on (`provides: oidc_provider`) on this
+     * cluster. Null when none is installed, so a caller can never read a Secret
+     * or exec into a Deployment nothing deploys.
      */
-    protected function ssoNames(string $kubectl): ?ToolInstance
+    protected function installedSso(string $kubectl): ?InstalledApp
     {
-        if ($this->ssoNamesOverride !== null) {
-            return $this->ssoNamesOverride;
-        }
+        $found = $this->installedSsoMemo[$kubectl] ??= app(InstalledDataApps::class)->providing($kubectl, 'oidc_provider')[0] ?? false;
 
-        return $this->ssoNamesMemo[$kubectl] ??= ToolInstance::first($kubectl, ClusterTool::ZITADEL);
+        return $found === false ? null : $found;
     }
 
     /** The namespace the SSO stack lives in — dedicated, not larakube-shared. */
     protected function ssoNamespace(): string
     {
-        return ClusterTool::ZITADEL->namespace();
+        return self::SSO_NAMESPACE;
     }
 
     /** Zitadel Deployment present? */
     protected function isSsoInstalled(string $kubectl, string $ns): bool
     {
-        $names = $this->ssoNames($kubectl);
+        $sso = $this->installedSso($kubectl);
 
-        return $names !== null && Kubectl::fromPrefix($kubectl)->hasDeployment($ns, $names->deployment());
+        return $sso !== null && Kubectl::fromPrefix($kubectl)->hasDeployment($ns, $sso->deploymentName());
     }
 
-    /** Read a key from Zitadel's credentials Secret (legacy `*-secrets` or data-app `*-credentials`). */
+    /** Read a key from the sign-on app's credentials Secret. */
     protected function readSsoSecret(string $kubectl, string $ns, string $key): ?string
     {
-        $names = $this->ssoNames($kubectl);
-        if ($names === null) {
+        $sso = $this->installedSso($kubectl);
+        $spec = $sso?->appSpec();
+        if ($sso === null || $spec === null) {
             return null;
         }
 
-        $value = $this->readClusterSecretKey($kubectl, $ns, $names->secret(), $key);
-        if ($value !== null) {
-            return $value;
-        }
-
-        $dataSecret = $names->instance === '' ? 'zitadel-credentials' : "zitadel-credentials-{$names->instance}";
-
-        return $this->readClusterSecretKey($kubectl, $ns, $dataSecret, $key);
+        return $this->readClusterSecretKey($kubectl, $ns, $spec->tokenName('credentials', $sso->instance()), $key);
     }
 
     /**
@@ -97,14 +88,8 @@ trait InteractsWithSso
      */
     protected function resolveSsoHostReadOnly(string $env, ?ConfigData $config, ?string $kubectl = null): ?string
     {
-        $service = SharedClusterService::SSO;
-
-        if ($env === 'local') {
-            return $service->hostFor(GlobalConfigData::load()->getLocalTld());
-        }
-
         if ($kubectl !== null) {
-            $registered = $this->resolveLiveToolHost($kubectl, ClusterTool::ZITADEL);
+            $registered = $this->installedSso($kubectl)?->host();
             if ($registered !== null && $registered !== '') {
                 return $registered;
             }
@@ -114,7 +99,7 @@ trait InteractsWithSso
             ? ConfigData::loadFromFile(getcwd())
             : null;
 
-        return $config?->getEnvironment($env)?->hosts[$service->value] ?? null;
+        return $config?->getEnvironment($env)?->hosts['sso'] ?? null;
     }
 
     /** Resolve Zitadel's access details for status output. */

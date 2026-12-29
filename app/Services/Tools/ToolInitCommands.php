@@ -4,7 +4,6 @@ namespace App\Services\Tools;
 
 use App\Commands\OpenBao\OpenBaoInitCommand;
 use App\Commands\Tool\AbstractToolInitCommand;
-use App\Commands\Zitadel\ZitadelInitCommand;
 use App\Enums\ClusterTool;
 use LogicException;
 
@@ -20,7 +19,6 @@ final class ToolInitCommands
 
         return match ($base) {
             OpenBaoInitCommand::class => new class($tool) extends OpenBaoInitCommand {},
-            ZitadelInitCommand::class => new class($tool) extends ZitadelInitCommand {},
             default => throw new LogicException("No init command is registered for {$base}."),
         };
     }
@@ -32,7 +30,6 @@ final class ToolInitCommands
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::OPENBAO => OpenBaoInitCommand::class,
-            ClusterTool::ZITADEL => ZitadelInitCommand::class,
             default => throw new LogicException("{$tool->value} has no init command family."),
         };
     }

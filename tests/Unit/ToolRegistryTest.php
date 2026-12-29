@@ -10,9 +10,9 @@ use Tests\Support\FakeToolRegistry;
 function toolRegistryRows(): array
 {
     return [
-        ['tool' => 'openbao', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
-        ['tool' => 'zitadel', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
-        ['tool' => 'zitadel', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
+        ['tool' => 'forge', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []],
+        ['tool' => 'openbao', 'instance' => 'data-example-com', 'host' => 'data.example.com'],
+        ['tool' => 'openbao', 'instance' => 'cms-example-com', 'host' => 'cms.example.com'],
     ];
 }
 
@@ -22,7 +22,7 @@ test('reads the registry Secret and parses its list', function (): void {
     $registry = ToolRegistry::on('kubectl');
 
     expect($registry->rows())->toHaveCount(3)
-        ->and($registry->hosts(ClusterTool::ZITADEL))->toBe(['data.example.com', 'cms.example.com']);
+        ->and($registry->hosts(ClusterTool::OPENBAO))->toBe(['data.example.com', 'cms.example.com']);
     Process::assertRan(fn (PendingProcess $p) => $p->command === "kubectl get secret larakube-tools-registry -n larakube-shared -o jsonpath='{.data.registry\\.json}'");
 });
 
@@ -35,17 +35,17 @@ test('a missing Secret reads as an empty registry', function (): void {
 test('no instance given means the tool\'s sole row, never a guess between several', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    expect($registry->host(ClusterTool::OPENBAO))->toBe('jobs.example.com')
-        ->and($registry->entry(ClusterTool::ZITADEL))->toBeNull()
-        ->and($registry->host(ClusterTool::ZITADEL, 'cms-example-com'))->toBe('cms.example.com');
+    expect($registry->entryBySlug('forge')['host'] ?? null)->toBe('jobs.example.com')
+        ->and($registry->entry(ClusterTool::OPENBAO))->toBeNull()
+        ->and($registry->host(ClusterTool::OPENBAO, 'cms-example-com'))->toBe('cms.example.com');
 });
 
 test('a host resolves to its registered instance, or derives one when unregistered', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    expect($registry->instanceForHost(ClusterTool::ZITADEL, 'https://CMS.example.com/'))->toBe('cms-example-com')
-        ->and($registry->instanceForHost(ClusterTool::ZITADEL, 'new.example.com'))->toBe('new-example-com')
-        ->and($registry->targetsForHost(ClusterTool::ZITADEL, ''))->toBe(['data-example-com', 'cms-example-com'])
+    expect($registry->instanceForHost(ClusterTool::OPENBAO, 'https://CMS.example.com/'))->toBe('cms-example-com')
+        ->and($registry->instanceForHost(ClusterTool::OPENBAO, 'new.example.com'))->toBe('new-example-com')
+        ->and($registry->targetsForHost(ClusterTool::OPENBAO, ''))->toBe(['data-example-com', 'cms-example-com'])
         ->and(FakeToolRegistry::install([])->targetsForHost(ClusterTool::OPENBAO, ''))->toBe(['']);
 });
 
@@ -64,19 +64,20 @@ test('register heals a legacy row but never overwrites a different instance', fu
 test('aliases and unregistering change only the matched row', function (): void {
     $registry = FakeToolRegistry::install(toolRegistryRows());
 
-    $registry->addAlias(ClusterTool::OPENBAO, 'sso.example.com');
-    $registry->unregister(ClusterTool::ZITADEL, 'cms-example-com');
+    $registry->addAlias(ClusterTool::OPENBAO, 'vault.example.com', 'data-example-com');
+    $registry->unregister(ClusterTool::OPENBAO, 'cms-example-com');
 
-    expect($registry->aliases(ClusterTool::OPENBAO))->toBe(['sso.example.com'])
-        ->and($registry->instanceSlugs(ClusterTool::ZITADEL))->toBe(['data-example-com'])
+    expect($registry->aliases(ClusterTool::OPENBAO, 'data-example-com'))->toBe(['vault.example.com'])
+        ->and($registry->instanceSlugs(ClusterTool::OPENBAO))->toBe(['data-example-com'])
+        ->and($registry->entryBySlug('forge')['aliases'] ?? null)->toBe([])
         ->and($registry->writes)->toHaveCount(2);
 });
 
 test('register compares resourceVersion and retries when a concurrent write conflicts', function (): void {
-    $initial = [['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
+    $initial = [['tool' => 'forge', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $concurrent = [
         ...$initial,
-        ['tool' => 'zitadel', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
+        ['tool' => 'forge', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
     ];
 
     $writes = 0;
@@ -115,10 +116,10 @@ test('register compares resourceVersion and retries when a concurrent write conf
 });
 
 test('a write never saves rows read before another process changed the registry', function (): void {
-    $initial = [['tool' => 'zitadel', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
+    $initial = [['tool' => 'forge', 'instance' => 'jobs-example-com', 'host' => 'jobs.example.com', 'aliases' => []]];
     $changed = [
         ...$initial,
-        ['tool' => 'zitadel', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
+        ['tool' => 'forge', 'instance' => 'cms-example-com', 'host' => 'cms.example.com', 'aliases' => []],
     ];
     $written = null;
 
@@ -142,7 +143,7 @@ test('a write never saves rows read before another process changed the registry'
 
     $registry->register(ClusterTool::OPENBAO, ['host' => 'docs.example.com'], 'docs-example-com');
 
-    expect(array_column($written, 'tool'))->toBe(['zitadel', 'zitadel', 'openbao']);
+    expect(array_column($written, 'tool'))->toBe(['forge', 'forge', 'openbao']);
 });
 
 test('nothing is written when the registry cannot be read', function (): void {

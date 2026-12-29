@@ -22,7 +22,7 @@ function resolvesToolHostRunner(): object
 
         public function host(string $env): string
         {
-            return $this->resolveToolHost(SharedClusterService::SSO, ClusterTool::ZITADEL, $env, 'kubectl');
+            return $this->resolveToolHost(SharedClusterService::SECRETS, ClusterTool::OPENBAO, $env, 'kubectl');
         }
 
         public function option(string $key): mixed
@@ -46,7 +46,7 @@ function resolvesToolHostRegistry(array $rows): array
 
 test('a tool recorded under its host-derived slug is found without asking for the host again', function (): void {
     Process::fake(resolvesToolHostRegistry([
-        ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'],
+        ['tool' => 'openbao', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'],
     ]));
 
     expect(resolvesToolHostRunner()->host('production'))->toBe('sso.example.com');
@@ -56,8 +56,8 @@ test('several different recorded hosts are ambiguous, so the host is asked for',
     Prompt::fake(['s', 's', 'o', '.', 'n', 'e', 'w', Laravel\Prompts\Key::ENTER]);
     Process::fake([
         ...resolvesToolHostRegistry([
-            ['tool' => 'zitadel', 'instance' => 'sso-one-example', 'host' => 'sso.one.example'],
-            ['tool' => 'zitadel', 'instance' => 'sso-two-example', 'host' => 'sso.two.example'],
+            ['tool' => 'openbao', 'instance' => 'sso-one-example', 'host' => 'sso.one.example'],
+            ['tool' => 'openbao', 'instance' => 'sso-two-example', 'host' => 'sso.two.example'],
         ]),
         '*' => Process::result(),
     ]);

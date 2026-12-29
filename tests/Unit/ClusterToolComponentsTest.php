@@ -34,7 +34,6 @@ test('deploymentName() is unchanged by delegating to primaryComponent()', functi
     // chat-synapse never gains an instance suffix, even when one is given.
     $expected = [
         'openbao' => 'openbao',
-        'zitadel' => 'zitadel',
     ];
 
     foreach ($expected as $value => $deployment) {

@@ -24,15 +24,6 @@ final class ToolInitSpec
                 InitOption::vpnOnly(),
                 InitOption::force(),
             ],
-            ClusterTool::ZITADEL => [
-                InitOption::context(),
-                InitOption::domain('Base domain OR full host for Zitadel (example.com → prefix.example.com)'),
-                InitOption::value('admin-email', 'Console admin login email (default: your operator email, or admin@<host>)'),
-                InitOption::flag('no-plex', 'Bypass Plex Commons and bundle a dedicated Postgres'),
-                InitOption::vpnOnly(),
-                InitOption::force(),
-                InitOption::proxied(),
-            ],
             default => [],
         };
     }
@@ -71,7 +62,6 @@ final class ToolInitSpec
     {
         return match ($tool->canonicalTool()) {
             ClusterTool::OPENBAO => 'Deploy OpenBao secrets manager & External Secrets Operator into larakube-secrets',
-            ClusterTool::ZITADEL => 'Deploy Zitadel — a self-hosted OIDC/SAML identity provider — into its own larakube-sso namespace',
             default => 'Deploy '.$tool->getLabel().' into the cluster',
         };
     }

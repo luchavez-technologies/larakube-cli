@@ -10,7 +10,6 @@ use App\Enums\SecretKind;
  */
 dataset('tools on the canonical naming', [
     'openbao' => [ClusterTool::OPENBAO, 'openbao'],
-    'zitadel' => [ClusterTool::ZITADEL, 'zitadel'],
 ]);
 
 test('a migrated tool names its resources after the component, then the instance', function (ClusterTool $tool, string $component): void {
@@ -46,7 +45,7 @@ test('a Cluster Tool manifest pack takes its names from ToolInstance', function 
     // is exempt.
     $exempt = ['wordpress'];
     $packs = [
-        'openbao', 'zitadel',
+        'openbao',
         ...$exempt];
 
     foreach (array_diff($packs, $exempt) as $pack) {

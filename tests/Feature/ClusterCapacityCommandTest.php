@@ -68,15 +68,15 @@ test('cluster:capacity --json breaks usage into system, platform, apps, and free
 });
 
 test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits verdicts accurately', function (): void {
-    // 1. fits: Zitadel on a 2Gi node with 600Mi used -> plenty of free RAM.
+    // 1. fits: OpenBao on a 2Gi node with 600Mi used -> plenty of free RAM.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '2Gi', nodeUsedMemory: '600Mi'));
-    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
+    $fits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OPENBAO);
     expect($fits['verdict'])->toBe('fits');
 
-    // 2. tight: 1Gi usable (~922Mi), 700Mi used (~222Mi free); Zitadel plus the Commons it starts
-    // fits but leaves less than 15% of 922Mi (138Mi).
+    // 2. tight: 1Gi usable (~922Mi), 700Mi used (~222Mi free); OpenBao and its operator
+    // fit but leave less than 15% of 922Mi (138Mi).
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '700Mi'));
-    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
+    $tight = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OPENBAO);
     expect($tight['verdict'])->toBe('tight');
 
     // 3. wont_fit_now: 2Gi usable (~1843Mi), system=200Mi, Netbird (~224Mi), 1700Mi used (~143Mi free) vs running grafana (1400Mi) -> pausing grafana frees room!
@@ -94,13 +94,13 @@ test('ClusterCapacityAssessor returns fits, tight, wont_fit_now, and never_fits 
             ['metadata' => ['namespace' => 'larakube-shared', 'name' => 'stalwart-jobs'], 'containers' => [['usage' => ['cpu' => '100m', 'memory' => '1400Mi']]]],
         ],
     ));
-    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
+    $wontFitNow = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OPENBAO);
     expect($wontFitNow['verdict'])->toBe('wont_fit_now')
         ->and($wontFitNow['pause_candidates'][0]['tool'])->toBe('stalwart');
 
-    // 4. never_fits: Zitadel on a 128Mi node.
+    // 4. never_fits: OpenBao on a 128Mi node.
     Process::fake(capacityFakes(nodeCpu: '2', nodeMemory: '128Mi', nodeUsedMemory: '50Mi'));
-    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL);
+    $neverFits = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OPENBAO);
     expect($neverFits['verdict'])->toBe('never_fits');
 });
 
@@ -108,22 +108,22 @@ test('re-applying an app counts only what it adds on top of what already runs', 
     $deployment = [
         'apiVersion' => 'apps/v1',
         'kind' => 'Deployment',
-        'metadata' => ['name' => 'zitadel-monitor-example-com', 'namespace' => 'larakube-sso'],
+        'metadata' => ['name' => 'openbao-monitor-example-com', 'namespace' => 'larakube-secrets'],
         'spec' => ['replicas' => 1, 'template' => ['spec' => ['containers' => [[
-            'name' => 'zitadel',
+            'name' => 'openbao',
             'resources' => ['requests' => ['cpu' => '200m', 'memory' => '900Mi']],
         ]]]]],
     ];
 
     // A 1Gi node already busy with that very Deployment.
     Process::fake([
-        '*get deployment zitadel-monitor-example-com -n larakube-sso*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
+        '*get deployment openbao-monitor-example-com -n larakube-secrets*' => Process::result(output: $alreadyRunning ? json_encode($deployment) : ''),
         ...capacityFakes(nodeCpu: '2', nodeMemory: '1Gi', nodeUsedMemory: '950Mi', pods: [
-            fakePod('larakube-sso', 'zitadel-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'zitadel']),
+            fakePod('larakube-secrets', 'openbao-monitor-example-com-abc', '200m', '900Mi', [Labels::TOOL => 'openbao']),
         ]),
     ]);
 
-    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::ZITADEL, renderedManifest: json_encode($deployment));
+    $assessment = (new ClusterCapacityAssessor)->assess('kubectl --context=ctx', ClusterTool::OPENBAO, renderedManifest: json_encode($deployment));
 
     expect($assessment['verdict'])->toBe($verdict);
 })->with([

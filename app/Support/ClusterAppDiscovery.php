@@ -137,7 +137,6 @@ final class ClusterAppDiscovery
 
         return match ($namespace) {
             'larakube-secrets' => 'openbao',
-            'larakube-sso' => 'zitadel',
             default => null,
         };
     }

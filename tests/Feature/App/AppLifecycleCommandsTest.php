@@ -536,9 +536,9 @@ test('sso:wire registers a data app in Zitadel with its package redirect path an
     lifecycleCommonsFake();
     ssoRegistered();
     $fake = FakeKubectl::install();
-    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $zitadelNs = 'larakube-sso';
     $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
-        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-credentials-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
     Saloon\Laravel\Facades\Saloon::fake([
         App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
         App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-1']),
@@ -557,7 +557,7 @@ test('sso:wire registers a data app in Zitadel with its package redirect path an
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($request) => $request instanceof App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest
         && $request->body()->get('redirectUris') === ['https://widget.example.com/auth/callback']);
     expect($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_CLIENT_ID'))->toBe('cid-1')
-        ->and($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_WELL_KNOWN'))->toBe('https://sso.test/.well-known/openid-configuration')
+        ->and($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_WELL_KNOWN'))->toBe('https://sso.example.com/.well-known/openid-configuration')
         ->and($fake->secretValue('larakube-widget', 'widget-oidc-widget-example-com', 'OIDC_CALLBACK_URL'))->toBe('https://widget.example.com/auth/callback')
         ->and($fake->secretValue($zitadelNs, 'widget-sso-widget-example-com', 'app-id'))->toBe('app-1');
 });
@@ -566,9 +566,9 @@ test('sso:wire registers a browser app as a public client with its extra redirec
     lifecycleCommonsFake();
     ssoRegistered();
     $fake = FakeKubectl::install();
-    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $zitadelNs = 'larakube-sso';
     $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
-        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-credentials-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
     Saloon\Laravel\Facades\Saloon::fake([
         App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
         App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-1']),
@@ -619,9 +619,9 @@ function lifecycleInstallGatedWidget(?FakeKubectl $fake = null): FakeKubectl
     lifecycleCommonsFake();
     ssoRegistered();
     $fake ??= FakeKubectl::install();
-    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $zitadelNs = 'larakube-sso';
     $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
-        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-credentials-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
     $appDir = makeLifecycleApp(['rbac' => true]);
     test()->artisan("app:install local --path={$appDir} --domain=widget.example.com --input=workspace_title=Acme --allow-undigested --no-interaction")
         ->assertExitCode(0);
@@ -638,7 +638,7 @@ test('sso:wire gives an app with rbac_roles its own Zitadel project, with the ro
         ->expectsOutputToContain('login is denied until you grant a role')
         ->expectsOutputToContain('larakube sso:grant --tool=widget');
 
-    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $zitadelNs = 'larakube-sso';
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\CreateProjectRequest && $r->body()->get('name') === 'widget-widget-example-com');
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\CreateProjectRoleRequest && $r->body()->get('roleKey') === 'widget-user');
     Saloon\Laravel\Facades\Saloon::assertSent(fn ($r) => $r instanceof App\Http\Integrations\Zitadel\Requests\CreateOidcAppRequest && str_contains($r->resolveEndpoint(), 'proj-widget'));
@@ -648,7 +648,7 @@ test('sso:wire gives an app with rbac_roles its own Zitadel project, with the ro
 
 test('sso:wire never adopts the shared project an app was wired to before it had roles', function (): void {
     $fake = lifecycleInstallGatedWidget();
-    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $zitadelNs = 'larakube-sso';
     $fake->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'widget-sso-widget-example-com', 'namespace' => $zitadelNs], 'data' => [
         'project-id' => base64_encode('proj-shared'), 'app-id' => base64_encode('app-1'),
         'client-id' => base64_encode('cid-1'), 'client-secret' => base64_encode('csecret-1'),
@@ -706,9 +706,9 @@ test('hard requires.app succeeds when Zitadel, a providing data app, or external
     lifecycleCommonsFake();
     ssoRegistered();
     $fake = FakeKubectl::install();
-    $zitadelNs = App\Enums\ClusterTool::ZITADEL->namespace();
+    $zitadelNs = 'larakube-sso';
     $fake->with(['apiVersion' => 'apps/v1', 'kind' => 'Deployment', 'metadata' => ['name' => 'zitadel-sso-example-com', 'namespace' => $zitadelNs]])
-        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-secrets-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
+        ->with(['apiVersion' => 'v1', 'kind' => 'Secret', 'metadata' => ['name' => 'zitadel-credentials-sso-example-com', 'namespace' => $zitadelNs], 'data' => ['machine-pat' => base64_encode('zitadel-pat')]]);
     Saloon\Laravel\Facades\Saloon::fake([
         App\Http\Integrations\Zitadel\Requests\SearchProjectsRequest::class => Saloon\Http\Faking\MockResponse::make(['result' => []]),
         App\Http\Integrations\Zitadel\Requests\CreateProjectRequest::class => Saloon\Http\Faking\MockResponse::make(['id' => 'proj-1']),

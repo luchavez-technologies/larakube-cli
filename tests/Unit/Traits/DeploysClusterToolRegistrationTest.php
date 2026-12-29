@@ -15,7 +15,7 @@ function capturedRegistrationWrite(string $command): ?array
 }
 
 test('registerDeployedTool merges $extra metadata alongside the host, e.g. adminEmail', function (): void {
-    // tool:init --tool=wordpress/tool:init --tool=zitadel all pass adminEmail through this same
+    // Every tool:init that takes an admin email passes adminEmail through this same
     // seam — a regression here silently drops it from the registry for
     // every one of them at once.
     $trait = new class
@@ -40,9 +40,9 @@ test('registerDeployedTool merges $extra metadata alongside the host, e.g. admin
         },
     ]);
 
-    expect($trait->register('kubectl', ClusterTool::ZITADEL, 'sso.example.com', ['adminEmail' => 'admin@example.com']))->toBeTrue()
+    expect($trait->register('kubectl', ClusterTool::OPENBAO, 'secrets.example.com', ['adminEmail' => 'admin@example.com']))->toBeTrue()
         ->and($captured)->toHaveCount(1)
-        ->and($captured[0]['tool'])->toBe('zitadel')
-        ->and($captured[0]['host'])->toBe('sso.example.com')
+        ->and($captured[0]['tool'])->toBe('openbao')
+        ->and($captured[0]['host'])->toBe('secrets.example.com')
         ->and($captured[0]['adminEmail'])->toBe('admin@example.com');
 });

@@ -4,15 +4,15 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 
 test('tool:catalog paginates official cluster tools with metadata and compatibility fields', function (): void {
-    $exit = Artisan::call('tool:catalog --page=1 --per-page=2 --json');
+    $exit = Artisan::call('tool:catalog --page=1 --per-page=1 --json');
     expect($exit)->toBe(0);
 
     $payload = json_decode(Artisan::output(), true);
     expect($payload)->toHaveKeys(['data', 'meta'])
-        ->and($payload['data'])->toHaveCount(2)
+        ->and($payload['data'])->toHaveCount(1)
         ->and($payload['meta']['current_page'])->toBe(1)
-        ->and($payload['meta']['per_page'])->toBe(2)
-        ->and($payload['meta']['total'])->toBeGreaterThanOrEqual(2);
+        ->and($payload['meta']['per_page'])->toBe(1)
+        ->and($payload['meta']['total'])->toBeGreaterThanOrEqual(1);
 
     $first = $payload['data'][0];
     expect($first)->toHaveKeys([
@@ -24,18 +24,18 @@ test('tool:catalog paginates official cluster tools with metadata and compatibil
 });
 
 test('tool:catalog filters by query and category', function (): void {
-    $exit = Artisan::call('tool:catalog --q=zitadel --json');
+    $exit = Artisan::call('tool:catalog --q=openbao --json');
     expect($exit)->toBe(0);
 
     $payload = json_decode(Artisan::output(), true);
     $slugs = array_column($payload['data'], 'tool');
 
-    expect($slugs)->toContain('zitadel');
+    expect($slugs)->toContain('openbao');
 
-    $zitadel = collect($payload['data'])->firstWhere('tool', 'zitadel');
-    expect($zitadel['supportsNoPlex'])->toBeTrue()
-        ->and($zitadel['commonsCapabilities']['plexDatabases'])->toBe(['postgresql'])
-        ->and($zitadel['commonsCapabilities']['supportsSqlite'])->toBeFalse();
+    $openbao = collect($payload['data'])->firstWhere('tool', 'openbao');
+    expect($openbao['supportsNoPlex'])->toBeFalse()
+        ->and($openbao['commonsCapabilities']['plexDatabases'])->toBe([])
+        ->and($openbao['commonsCapabilities']['supportsSqlite'])->toBeFalse();
 
     $catExit = Artisan::call('tool:catalog --category=security --json');
     expect($catExit)->toBe(0);

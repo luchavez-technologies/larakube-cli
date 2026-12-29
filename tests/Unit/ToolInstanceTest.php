@@ -13,20 +13,17 @@ test('the instance is derived from the host, never passed in', function (): void
 
 test('every name comes from the same ClusterTool derivation :init and :remove use', function (): void {
     $openbao = ToolInstance::forHost(ClusterTool::OPENBAO, 'docs.example.com');
-    $zitadel = ToolInstance::forHost(ClusterTool::ZITADEL, 'docs.example.com');
 
     expect($openbao->deployment())->toBe(ClusterTool::OPENBAO->deploymentName('docs-example-com'))
-        ->and($zitadel->database())->toBe('zitadel_docs_example_com')
         ->and($openbao->vpnMiddleware())
         ->toEqual(new ResourceRef('Middleware', 'openbao-vpn-only-docs-example-com', 'larakube-secrets'));
 });
 
 test('two hosts never share a name', function (): void {
-    $a = ToolInstance::forHost(ClusterTool::ZITADEL, 'a.example.com');
-    $b = ToolInstance::forHost(ClusterTool::ZITADEL, 'b.example.com');
+    $a = ToolInstance::forHost(ClusterTool::OPENBAO, 'a.example.com');
+    $b = ToolInstance::forHost(ClusterTool::OPENBAO, 'b.example.com');
 
     expect($a->deployment())->not->toBe($b->deployment())
-        ->and($a->database())->not->toBe($b->database())
         ->and($a->secret())->not->toBe($b->secret());
 });
 

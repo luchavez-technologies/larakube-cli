@@ -58,14 +58,14 @@ test('getRegisteredTools parses the flat list from the cluster secret', function
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com', 'installedAt' => '2026-08-01T09:00:00+00:00'],
+                ['tool' => 'openbao', 'host' => 'sso.example.com', 'instance' => 'sso-example-com', 'installedAt' => '2026-08-01T09:00:00+00:00'],
             ])),
         ),
     ]);
 
     $tools = $trait->get('kubectl');
     expect($tools)->toBeArray()->toHaveCount(1)
-        ->and($tools[0]['tool'])->toBe('zitadel')
+        ->and($tools[0]['tool'])->toBe('openbao')
         ->and($tools[0]['installedAt'])->toBe('2026-08-01T09:00:00+00:00');
 });
 
@@ -87,14 +87,15 @@ test('findToolInstanceEntry does an exact match when an instance is given', func
             base64_encode(json_encode([
                 ['tool' => 'openbao', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
                 ['tool' => 'openbao', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
-                ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
+                ['tool' => 'forge', 'host' => 'git.example.com', 'instance' => 'git-example-com'],
             ])),
         ),
     ]);
 
     expect($trait->find('kubectl', ClusterTool::OPENBAO, 'blog-example-com')['host'])->toBe('blog.example.com')
         ->and($trait->find('kubectl', ClusterTool::OPENBAO, 'data-example-com')['host'])->toBe('data.example.com')
-        ->and($trait->find('kubectl', ClusterTool::ZITADEL, 'blog-example-com'))->toBeNull();
+        // Another tool's instance is never this tool's.
+        ->and($trait->find('kubectl', ClusterTool::OPENBAO, 'git-example-com'))->toBeNull();
 });
 
 test('findToolInstanceEntry with no instance resolves the tool\'s sole entry regardless of its stored value', function (): void {
@@ -107,14 +108,13 @@ test('findToolInstanceEntry with no instance resolves the tool\'s sole entry reg
                 // resolve the same way when $instance is omitted — there is
                 // no special stored value being recognized, just "there's
                 // exactly one entry for this tool."
-                ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'main'],
-                ['tool' => 'openbao', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
+                ['tool' => 'openbao', 'host' => 'secrets.example.com', 'instance' => 'main'],
+                ['tool' => 'forge', 'host' => 'git.example.com', 'instance' => 'git-example-com'],
             ])),
         ),
     ]);
 
-    expect($trait->find('kubectl', ClusterTool::ZITADEL)['host'])->toBe('sso.example.com')
-        ->and($trait->find('kubectl', ClusterTool::OPENBAO)['host'])->toBe('data.example.com');
+    expect($trait->find('kubectl', ClusterTool::OPENBAO)['host'])->toBe('secrets.example.com');
 });
 
 test('findToolInstanceEntry with no instance refuses to guess when 2+ entries exist', function (): void {
@@ -146,15 +146,15 @@ test('registerTool appends a new tool entry to the flat list and saves it via a 
         },
     ]);
 
-    expect($trait->register('kubectl', ClusterTool::ZITADEL, ['engine' => 'zitadel']))->toBeTrue();
+    expect($trait->register('kubectl', ClusterTool::OPENBAO, ['engine' => 'openbao']))->toBeTrue();
 
     Process::assertRan(fn ($process) => str_contains($process->command, 'create secret generic larakube-tools-registry')
         && str_contains($process->command, '--from-file=registry.json='));
 
     expect($captured)->toBeArray()->toHaveCount(1)
-        ->and($captured[0]['tool'])->toBe('zitadel')
+        ->and($captured[0]['tool'])->toBe('openbao')
         ->and($captured[0]['instance'])->toBeNull()
-        ->and($captured[0]['engine'])->toBe('zitadel');
+        ->and($captured[0]['engine'])->toBe('openbao');
 });
 
 test('registerTool merges metadata into an existing matching entry instead of duplicating it', function (): void {
@@ -164,7 +164,7 @@ test('registerTool merges metadata into an existing matching entry instead of du
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'zitadel', 'host' => 'sso.old.example.com', 'instance' => 'sso-old-example-com', 'installedAt' => '2026-08-01T09:00:00+00:00'],
+                ['tool' => 'openbao', 'host' => 'sso.old.example.com', 'instance' => 'sso-old-example-com', 'installedAt' => '2026-08-01T09:00:00+00:00'],
             ])),
         ),
         '*create namespace larakube-shared*' => Process::result(),
@@ -175,7 +175,7 @@ test('registerTool merges metadata into an existing matching entry instead of du
         },
     ]);
 
-    expect($trait->register('kubectl', ClusterTool::ZITADEL, ['host' => 'sso.new.example.com']))->toBeTrue()
+    expect($trait->register('kubectl', ClusterTool::OPENBAO, ['host' => 'sso.new.example.com']))->toBeTrue()
         ->and($captured)->toHaveCount(1)
         ->and($captured[0]['host'])->toBe('sso.new.example.com')
         ->and($captured[0]['installedAt'])->toBe('2026-08-01T09:00:00+00:00');
@@ -191,7 +191,7 @@ test('registerTool self-heals a stale stored instance value in place, never appe
                 // A leftover pre-migration value — nothing textually matches
                 // the freshly-derived slug below, but there's exactly one
                 // entry for this tool, so it's still found and corrected.
-                ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'main'],
+                ['tool' => 'openbao', 'host' => 'sso.example.com', 'instance' => 'main'],
             ])),
         ),
         '*create namespace larakube-shared*' => Process::result(),
@@ -202,7 +202,7 @@ test('registerTool self-heals a stale stored instance value in place, never appe
         },
     ]);
 
-    expect($trait->register('kubectl', ClusterTool::ZITADEL, [], 'sso-example-com'))->toBeTrue()
+    expect($trait->register('kubectl', ClusterTool::OPENBAO, [], 'sso-example-com'))->toBeTrue()
         ->and($captured)->toHaveCount(1)
         ->and($captured[0]['instance'])->toBe('sso-example-com');
 });
@@ -214,7 +214,7 @@ test('unregisterTool removes only the matching tool entry and saves it', functio
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             base64_encode(json_encode([
-                ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
+                ['tool' => 'openbao', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
                 ['tool' => 'grafana', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
             ])),
         ),
@@ -226,7 +226,7 @@ test('unregisterTool removes only the matching tool entry and saves it', functio
         },
     ]);
 
-    expect($trait->unregister('kubectl', ClusterTool::ZITADEL))->toBeTrue()
+    expect($trait->unregister('kubectl', ClusterTool::OPENBAO))->toBeTrue()
         ->and($captured)->toHaveCount(1)
         ->and($captured[0]['tool'])->toBe('grafana');
 });
@@ -270,11 +270,11 @@ test('two different tools coexist in the same flat list without colliding', func
             base64_encode(json_encode([
                 ['tool' => 'openbao', 'host' => 'data.example.com', 'instance' => 'data-example-com'],
                 ['tool' => 'openbao', 'host' => 'blog.example.com', 'instance' => 'blog-example-com'],
-                ['tool' => 'zitadel', 'host' => 'sso.example.com', 'instance' => 'sso-example-com'],
+                ['tool' => 'forge', 'host' => 'git.example.com', 'instance' => 'git-example-com'],
             ])),
         ),
     ]);
 
     expect($trait->all('kubectl', ClusterTool::OPENBAO))->toBe(['data-example-com', 'blog-example-com'])
-        ->and($trait->all('kubectl', ClusterTool::ZITADEL))->toBe(['sso-example-com']);
+        ->and(array_column(App\Services\ToolRegistry::on('kubectl')->entriesBySlug('forge'), 'instance'))->toBe(['git-example-com']);
 });

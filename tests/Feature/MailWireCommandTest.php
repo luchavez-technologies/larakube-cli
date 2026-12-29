@@ -8,6 +8,11 @@ use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 afterEach(function (): void {
     MockClient::destroyGlobal();
 });
@@ -34,14 +39,22 @@ test('mail:wire --tool=zitadel configures Zitadel SMTP via API', function (): vo
 
     Process::fake([
         '*get secret stalwart-sender*' => Process::result(output: base64_encode('noreply@luchtech.dev')),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('pat-token')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('pat-token')),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart   1/1   1   1   10d'),
         '*exec deploy/stalwart*' => Process::result(output: "235 2.7.0 Authentication succeeded.\n"),
     ]);
 
     $this->artisan('mail:wire local --tool=zitadel')
-        ->expectsOutputToContain('Wired to Stalwart: Zitadel (Identity Provider & SSO)');
+        ->expectsOutputToContain('Wired to Stalwart: Zitadel');
+
+    // The sign-on app is a store package with no `wiring.smtp`: it is wired through its own API,
+    // at its registered host, with the token from its credentials Secret.
+    Saloon::assertSent(fn ($request) => $request instanceof CreateSmtpProviderRequest
+        && $request->body()->get('user') === 'noreply@luchtech.dev'
+        && $request->body()->get('senderName') === 'Zitadel');
+    Saloon::assertSent(fn ($request) => $request instanceof ActivateEmailProviderRequest);
+    Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'zitadel-smtp'));
 });
 
 test('mail:wire --domain targets that host\'s instance, even pasted as a URL', function (): void {
@@ -102,19 +115,19 @@ function mailWireRegistryFakes(array $rows): array
     ];
 }
 
-test('mail:wire --domain for a host with no instance names the hosts that have one', function (): void {
-    Process::fake(mailWireRegistryFakes([
-        ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'],
-    ]));
+test('mail:wire --domain for a host the app is not installed at says so and wires nothing', function (): void {
+    Process::fake(mailWireRegistryFakes([ssoRegistryRow()]));
+    Saloon::fake([]);
 
     $this->artisan('mail:wire production --tool=zitadel --domain=typo.example.com')
-        ->expectsOutputToContain('has no instance at typo.example.com')
-        ->expectsOutputToContain('sso.example.com');
+        ->expectsOutputToContain("No installed instance of 'zitadel' matches 'typo.example.com'");
+
+    Saloon::assertNothingSent();
 });
 
-test('mail:wire for a tool with no instance at all says how to install it', function (): void {
+test('mail:wire for an app that is not installed says no app has that name', function (): void {
     Process::fake(mailWireRegistryFakes([]));
 
     $this->artisan('mail:wire production --tool=zitadel --domain=sso.example.com')
-        ->expectsOutputToContain('is not installed. Run `larakube tool:init production --tool=zitadel` first.');
+        ->expectsOutputToContain("Unknown tool 'zitadel': no built-in tool or installed app has that name.");
 });

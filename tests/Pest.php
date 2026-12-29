@@ -259,8 +259,9 @@ function registeredToolRemoveFakes(string $removeCommand, string $instance = '',
     return [
         '*get secret larakube-tools-registry*' => Illuminate\Support\Facades\Process::result(output: base64_encode(json_encode([
             ['tool' => $tool->value, 'instance' => $instance, 'host' => $host],
-            ...($tool === App\Enums\ClusterTool::ZITADEL ? [] : [ssoRegistryRow()]),
+            ssoRegistryRow(),
         ]))),
+        ...ssoSpecFakes(),
         '*create namespace larakube-shared*' => Illuminate\Support\Facades\Process::result(),
         '*create secret generic larakube-tools-registry*' => Illuminate\Support\Facades\Process::result(),
     ];
@@ -289,10 +290,13 @@ function appliedSecret(Illuminate\Process\PendingProcess $process): ?array
 
 /**
  * Registers an OpenBao install in the fake tool registry, so the Secrets helpers
- * resolve its names (openbao-secrets-example-com, openbao-secrets-secrets-example-com).
+ * resolve its names (openbao-secrets-example-com, openbao-secrets-secrets-example-com),
+ * beside the Zitadel sign-on app.
  */
 function openBaoRegistered(string $host = 'secrets.example.com'): Tests\Support\FakeToolRegistry
 {
+    fakeSsoSpec();
+
     return Tests\Support\FakeToolRegistry::install([
         ['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => $host],
         ssoRegistryRow(),
@@ -300,9 +304,11 @@ function openBaoRegistered(string $host = 'secrets.example.com'): Tests\Support\
 }
 
 /**
- * Registers a Zitadel install in the fake tool registry, so the SSO helpers
- * resolve its names (zitadel-sso-example-com, zitadel-secrets-sso-example-com),
- * beside the OpenBao one every Secrets helper needs.
+ * Registers Zitadel as an installed sign-on app (a store package that
+ * `provides: oidc_provider`) in the fake tool registry and on the faked cluster,
+ * so the SSO helpers resolve its names (zitadel-sso-example-com,
+ * zitadel-credentials-sso-example-com), beside the OpenBao one every Secrets
+ * helper needs.
  */
 function ssoRegistered(): Tests\Support\FakeToolRegistry
 {
@@ -311,13 +317,83 @@ function ssoRegistered(): Tests\Support\FakeToolRegistry
 
 /**
  * The registry row for the Zitadel install ssoRegistered() fakes, for tests that
- * feed the registry through a faked `get secret larakube-tools-registry`.
+ * feed the registry through a faked `get secret larakube-tools-registry`. Those
+ * tests call fakeSsoSpec() first, or spread ssoSpecFakes() into a closure-free
+ * Process::fake().
  *
  * @return array<string, string>
  */
 function ssoRegistryRow(): array
 {
-    return ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com'];
+    return [
+        'tool' => 'zitadel',
+        'source' => 'data',
+        'instance' => 'sso-example-com',
+        'host' => 'sso.example.com',
+        'namespace' => 'larakube-sso',
+        'spec_configmap' => 'zitadel-app-spec-sso-example-com',
+    ];
+}
+
+/** The package spec of the Zitadel install ssoRegistryRow() describes. */
+function ssoSpecYaml(): string
+{
+    $digest = 'sha256:'.str_repeat('a', 64);
+
+    return <<<YAML
+schema: 1
+name: Zitadel
+slug: zitadel
+version: 1.0.0
+category: security
+description: Identity provider with single sign-on
+namespace: larakube-sso
+images:
+  zitadel:
+    repository: ghcr.io/zitadel/zitadel
+    tag: v4.21.0
+    digest: {$digest}
+provides:
+  oidc_provider: {}
+components:
+  - name: zitadel
+hosts:
+  - prefix: auth
+    port: 8080
+manifests:
+  - file: manifests/zitadel.yaml
+YAML;
+}
+
+/**
+ * Process fakes for the spec ConfigMap of the Zitadel install ssoRegistryRow()
+ * describes. Spread first into a Process::fake() so these win.
+ *
+ * @return array<string, mixed>
+ */
+function ssoSpecFakes(): array
+{
+    return [
+        '*get configmap/zitadel-app-spec-sso-example-com*' => Illuminate\Support\Facades\Process::result(
+            output: (string) json_encode(['data' => ['spec.yaml' => ssoSpecYaml()]]),
+        ),
+    ];
+}
+
+/**
+ * Puts ssoSpecFakes() ahead of every other Process fake, whether the test's own
+ * Process::fake([...]) runs before or after this. A test that fakes Process with
+ * a closure replaces every handler, so it answers the ConfigMap read itself.
+ */
+function fakeSsoSpec(): void
+{
+    $factory = Illuminate\Support\Facades\Process::getFacadeRoot();
+    Illuminate\Support\Facades\Process::fake(ssoSpecFakes());
+
+    $handlers = new ReflectionProperty($factory, 'fakeHandlers');
+    $all = $handlers->getValue($factory);
+    $first = array_intersect_key($all, ssoSpecFakes());
+    $handlers->setValue($factory, $first + array_diff_key($all, $first));
 }
 
 /**
