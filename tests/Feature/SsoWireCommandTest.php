@@ -29,6 +29,11 @@ use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 afterEach(function (): void {
     MockClient::destroyGlobal();
 });
@@ -40,11 +45,11 @@ test('sso:wire is registered', function (): void {
         ->expectsOutputToContain('sso:wire');
 });
 
-test('sso:wire rejects a tool with no OIDC support', function (): void {
+test('sso:wire rejects an app with no OIDC login to wire', function (): void {
     ssoRegistered();
     $this->artisan('sso:wire', ['--tool' => 'zitadel', '--no-interaction' => true])
         ->assertExitCode(1)
-        ->expectsOutputToContain("can't be wired to SSO");
+        ->expectsOutputToContain('Zitadel has no OIDC login to wire');
 });
 
 test('sso:wire rejects an unknown tool', function (): void {
@@ -112,7 +117,7 @@ function ssoWireGrafanaProcessFakes(array $extra = []): array
         ]))),
         '*get configmap/grafana-app-spec-grafana-dev-test*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoWireGrafanaSpecYaml()]])),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get secret grafana-sso*' => Process::result(output: ''),
         '*apply -f -*' => Process::result(output: 'applied'),
         '*rollout restart*' => Process::result(output: 'deployment.apps/grafana-grafana-dev-test restarted'),
@@ -139,7 +144,7 @@ test('sso:wire resolves a cloud tool host from the cluster registry when .laraku
         Process::fake([
             '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
             '*get deployment openbao-main*' => Process::result(output: 'openbao-main   1/1   1   1   10d'),
-            '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+            '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
             '*get secret openbao-secrets-main*' => Process::result(output: base64_encode('root-token')),
             '*get secret openbao-sso*' => Process::result(output: ''),
             '*get secret larakube-tools-registry*' => Process::result(
@@ -410,7 +415,7 @@ test('sso:wire writes three bound_claims-gated roles to OpenBao, not one uncondi
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([openBaoRegistryRow(), ssoRegistryRow()]))),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
         '*get deployment openbao-secrets-example-com*' => Process::result(output: 'openbao-secrets-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get secret openbao-secrets-example-com-sso*' => Process::result(output: ''),
         '*create secret generic*' => Process::result(output: 'secret created'),
         '*apply -f -*' => Process::result(output: 'applied'),
@@ -569,7 +574,7 @@ test('sso:wire registers NetBird as a Zitadel identity provider via its own REST
         '*get deployment netbird*' => Process::result(output: "netbird-{$vpnInstance}   1/1   1   1   10d"),
         "*rollout restart deployment/dashboard-{$vpnInstance}*" => Process::result(output: 'restarted'),
         "*patch secret netbird-sso-{$vpnInstance}*" => Process::result(output: 'patched'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         "*get secret netbird-sso-{$vpnInstance}*" => Process::result(output: ''),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
@@ -616,7 +621,7 @@ test('sso:wire registers NetBird as a Zitadel identity provider via its own REST
         return $body['type'] === 'zitadel'
             && $body['client_id'] === 'cid-vpn'
             && $body['client_secret'] === 'csecret-vpn'
-            && $body['issuer'] === 'https://sso.'.GlobalConfigData::load()->getLocalTld();
+            && $body['issuer'] === 'https://sso.example.com';
     });
 
     // Regression guard: tool:list marks an OIDC tool as SSO-wired by probing for
@@ -645,7 +650,7 @@ test('sso:wire re-wiring NetBird updates the existing identity provider via PUT,
         '*get deployment netbird*' => Process::result(output: "netbird-{$vpnInstance}   1/1   1   1   10d"),
         "*rollout restart deployment/dashboard-{$vpnInstance}*" => Process::result(output: 'restarted'),
         "*patch secret netbird-sso-{$vpnInstance}*" => Process::result(output: 'patched'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
             ['tool' => 'netbird', 'source' => 'data', 'instance' => $vpnInstance, 'host' => $vpnHost, 'namespace' => 'larakube-shared', 'spec_configmap' => "netbird-app-spec-{$vpnInstance}"],
@@ -748,7 +753,7 @@ test('sso:wire keeps the project it already owns, renaming it rather than creati
     // that is otherwise healthy.
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
             ['tool' => 'grafana', 'instance' => 'monitor-example-com', 'host' => 'monitor.example.com'],

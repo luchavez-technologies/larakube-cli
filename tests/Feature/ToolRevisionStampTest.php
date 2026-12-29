@@ -4,6 +4,13 @@ use App\Enums\ClusterTool;
 use App\Support\Labels;
 use App\Support\ToolRevision;
 use Illuminate\Support\Facades\Process;
+use Saloon\Http\Faking\MockClient;
+use Saloon\Http\Faking\MockResponse;
+use Saloon\Laravel\Facades\Saloon;
+
+afterEach(function (): void {
+    MockClient::destroyGlobal();
+});
 
 function toolRevisionStampFakes(): array
 {
@@ -41,29 +48,44 @@ function toolRevisionStampCommand(): ?string
 }
 
 test('an install stamps its workloads with the revision that rendered them and the options it ran with', function (): void {
-    Process::fake(toolRevisionStampFakes());
+    openBaoRegistered();
+    Process::fake([
+        '*get secret*root-token*' => Process::result(output: base64_encode('hvs.existing')),
+        '*get secret*unseal-key*' => Process::result(output: base64_encode('existing-unseal-key')),
+        '*get secret*admin-username*' => Process::result(output: base64_encode('admin')),
+        '*get secret*admin-password*' => Process::result(output: base64_encode('existing-pw')),
+        ...toolRevisionStampFakes(),
+        '*' => Process::result(),
+    ]);
+    Saloon::fake([
+        MockResponse::make(['initialized' => true]),
+        MockResponse::make(['sealed' => false]),
+        MockResponse::make(['data' => ['secret/' => ['type' => 'kv']]]),
+        MockResponse::make(['userpass/' => ['type' => 'userpass']]),
+        MockResponse::make([]),
+        MockResponse::make([]),
+    ]);
 
-    $this->artisan('tool:init --tool=zitadel local --no-plex --admin-email=admin@example.com --no-interaction')->assertExitCode(0);
+    $this->artisan('tool:init --tool=openbao local --vpn-only --no-interaction')->assertExitCode(0);
 
     $stamp = toolRevisionStampCommand();
 
     expect($stamp)->not->toBeNull()
         ->and($stamp)->toContain('deployment,statefulset,daemonset')
-        ->and($stamp)->toContain(Labels::TOOL.'=zitadel')
-        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::ZITADEL))
-        ->and($stamp)->toContain('"no-plex":true')
+        ->and($stamp)->toContain(Labels::TOOL.'=openbao')
+        ->and($stamp)->toContain(Labels::REVISION.'='.ToolRevision::for(ClusterTool::OPENBAO))
+        ->and($stamp)->toContain('"vpn-only":true')
         ->and($stamp)->toContain('--overwrite')
         // Mechanics are never replayed.
         ->and($stamp)->not->toContain('"force"')
         ->and($stamp)->not->toContain('"context"');
 });
 
-test('a revision changes when the tool\'s templates or pins would render differently, and only then', function (): void {
-    $zitadel = ToolRevision::for(ClusterTool::ZITADEL);
+test('a revision is a short hash that stays the same while the tool\'s templates and pins do', function (): void {
+    $openbao = ToolRevision::for(ClusterTool::OPENBAO);
 
-    expect($zitadel)->toMatch('/^[0-9a-f]{12}$/')
-        ->and(ToolRevision::for(ClusterTool::ZITADEL))->toBe($zitadel)
-        ->and(ToolRevision::for(ClusterTool::OPENBAO))->not->toBe($zitadel);
+    expect($openbao)->toMatch('/^[0-9a-f]{12}$/')
+        ->and(ToolRevision::for(ClusterTool::OPENBAO))->toBe($openbao);
 });
 
 test('mechanics are excluded from the install-options annotation while durable flags are kept', function (): void {
@@ -71,7 +93,7 @@ test('mechanics are excluded from the install-options annotation while durable f
     {
         use App\Traits\DeploysClusterTool;
 
-        protected $signature = 'stamp:probe {--domain=} {--admin-email=} {--no-plex} {--context=} {--force}';
+        protected $signature = 'stamp:probe {--domain=} {--vpn-only} {--context=} {--force}';
 
         public function handle(): int
         {
@@ -80,24 +102,22 @@ test('mechanics are excluded from the install-options annotation while durable f
 
         public function recorded(): array
         {
-            return $this->recordableInstallOptions(ClusterTool::ZITADEL);
+            return $this->recordableInstallOptions(ClusterTool::OPENBAO);
         }
     };
 
     $command->setLaravel(app());
     $command->run(new Symfony\Component\Console\Input\ArrayInput([
-        '--domain' => 'sso.example.com',
-        '--admin-email' => 'ops@example.com',
-        '--no-plex' => true,
+        '--domain' => 'secrets.example.com',
+        '--vpn-only' => true,
         '--context' => 'prod',
         '--force' => true,
     ]), new Symfony\Component\Console\Output\NullOutput);
 
     $recorded = $command->recorded();
 
-    expect($recorded)->toHaveKey('domain', 'sso.example.com')
-        ->and($recorded)->toHaveKey('admin-email', 'ops@example.com')
-        ->and($recorded)->toHaveKey('no-plex', true)
+    expect($recorded)->toHaveKey('domain', 'secrets.example.com')
+        ->and($recorded)->toHaveKey('vpn-only', true)
         ->and($recorded)->not->toHaveKey('context')
         ->and($recorded)->not->toHaveKey('force');
 });

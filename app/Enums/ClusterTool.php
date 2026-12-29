@@ -26,7 +26,6 @@ use App\Services\GuestSpace;
 use App\Services\K8s\ToolFootprint;
 use App\Services\Tools\ToolInitSpec;
 use App\Vendors\SecretTool;
-use App\Vendors\SsoTool;
 use LogicException;
 
 enum ClusterTool: string implements HasWorkloadComponents
@@ -58,7 +57,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
         return match ($this) {
             self::OPENBAO => new SecretTool,
-            self::ZITADEL => new SsoTool,
             default => throw new LogicException("No vendor defined for tool: {$this->value}"),
         };
     }
@@ -67,7 +65,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => 'OpenBao (Secrets & Encryption)',
-            self::ZITADEL => 'Zitadel (Identity Provider & SSO)',
         };
     }
 
@@ -84,7 +81,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => '🔒',
-            self::ZITADEL => '🪪',
         };
     }
 
@@ -98,7 +94,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => 'OpenBao',
-            self::ZITADEL => 'Zitadel',
         };
     }
 
@@ -131,7 +126,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => SharedClusterService::SECRETS,
-            self::ZITADEL => SharedClusterService::SSO,
         };
     }
 
@@ -151,7 +145,6 @@ enum ClusterTool: string implements HasWorkloadComponents
 
         return match ($this) {
             self::OPENBAO => 'larakube-secrets',
-            self::ZITADEL => 'larakube-sso',
             default => 'larakube-shared',
         };
     }
@@ -432,10 +425,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function supportsNoPlex(): bool
     {
-        return match ($this) {
-            self::ZITADEL => true,
-            default => false,
-        };
+        return false;
     }
 
     /**
@@ -486,7 +476,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this) {
             self::OPENBAO => 'secrets',
-            self::ZITADEL => 'sso',
         };
     }
 
@@ -510,7 +499,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::OPENBAO => 'Secrets Vault & Encryption',
-            self::ZITADEL => 'Identity Provider & SSO',
             default => $this->getLabel(),
         };
     }
@@ -535,7 +523,6 @@ enum ClusterTool: string implements HasWorkloadComponents
     {
         return match ($this->canonicalTool()) {
             self::OPENBAO => [ToolCategory::SECURITY, ToolCategory::DEVOPS],
-            self::ZITADEL => [ToolCategory::AUTH, ToolCategory::SECURITY],
             default => [ToolCategory::PRODUCTIVITY],
         };
     }
@@ -565,13 +552,6 @@ enum ClusterTool: string implements HasWorkloadComponents
                 'storage' => [],
                 'auth' => ['oidc'],
                 'mail' => [],
-            ],
-            self::ZITADEL => [
-                'databases' => ['postgresql'],
-                'cache' => [],
-                'storage' => [],
-                'auth' => [],
-                'mail' => ['smtp'],
             ],
         };
     }
@@ -721,7 +701,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function hasMailWire(): bool
     {
-        return $this->vendor() instanceof HasSmtpWiring || $this === self::ZITADEL;
+        return $this->vendor() instanceof HasSmtpWiring;
     }
 
     /**
@@ -863,7 +843,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function supportsMultipleInstances(): bool
     {
         return match ($this) {
-            self::ZITADEL, self::OPENBAO => false,
+            self::OPENBAO => false,
             default => true,
         };
     }
@@ -873,10 +853,7 @@ enum ClusterTool: string implements HasWorkloadComponents
      */
     public function requiresAdminEmail(?string $engine = null): bool
     {
-        return match ($this->canonicalTool($engine)) {
-            self::ZITADEL => true,
-            default => false,
-        };
+        return false;
     }
 
     /**
@@ -1156,7 +1133,7 @@ enum ClusterTool: string implements HasWorkloadComponents
     public function resourceNaming(): ResourceNaming
     {
         return match ($this) {
-            self::OPENBAO, self::ZITADEL => ResourceNaming::CANONICAL,
+            self::OPENBAO => ResourceNaming::CANONICAL,
             default => ResourceNaming::INSTANCE_SUFFIXED,
         };
     }
@@ -1376,5 +1353,4 @@ enum ClusterTool: string implements HasWorkloadComponents
 
     // Canonical Individual Tool Cases
     case OPENBAO = 'openbao';
-    case ZITADEL = 'zitadel';
 }

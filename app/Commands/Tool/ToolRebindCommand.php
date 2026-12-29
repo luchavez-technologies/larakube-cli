@@ -4,6 +4,7 @@ namespace App\Commands\Tool;
 
 use App\Apps\AppLifecycleManager;
 use App\Apps\AppSpecStore;
+use App\Apps\InstalledDataApps;
 use App\Enums\ClusterTool;
 use App\Exceptions\MissingFlagException;
 use App\Services\Kubectl;
@@ -190,7 +191,7 @@ class ToolRebindCommand extends Command
             return false;
         }
 
-        if (! $this->isToolRegistered($kubectl, ClusterTool::ZITADEL)) {
+        if (app(InstalledDataApps::class)->providing($kubectl, 'oidc_provider') === []) {
             return false;
         }
 

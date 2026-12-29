@@ -66,7 +66,7 @@ class MailUnwireCommand extends Command
 
         $slug = (string) ($this->option('tool') ?? '');
         if ($slug !== '' && ClusterTool::tryFrom($slug) === null) {
-            return $this->unwireDataApp($kubectl, $slug);
+            return $this->unwireDataApp($kubectl, $slug, $env);
         }
 
         $targets = $this->resolveTargets($kubectl);
@@ -75,7 +75,7 @@ class MailUnwireCommand extends Command
     }
 
     /** A data app: delete the SMTP Secret mail:wire wrote and restart it. */
-    protected function unwireDataApp(string $kubectl, string $slug): int
+    protected function unwireDataApp(string $kubectl, string $slug, string $env): int
     {
         try {
             $app = app(InstalledDataApps::class)->find($kubectl, $slug, (string) ($this->option('domain') ?? ''));
@@ -89,6 +89,13 @@ class MailUnwireCommand extends Command
             $this->laraKubeError("Unknown tool '{$slug}': no built-in tool or installed app has that name.");
 
             return 1;
+        }
+
+        if ($spec->provides('oidc_provider') !== null) {
+            $this->unwireSso($kubectl, $env);
+            $this->laraKubeInfo("✅ {$app->label()} no longer sends mail through Stalwart.");
+
+            return 0;
         }
 
         app(AppLifecycleManager::class)->unwire(Kubectl::fromPrefix($kubectl), $spec, $app->instance(), $app->namespace(), 'smtp');
@@ -169,28 +176,32 @@ class MailUnwireCommand extends Command
         return $host !== '' ? $this->resolveInstanceForDomain($kubectl, $tool, $host) : '';
     }
 
+    /** The sign-on app takes its SMTP settings through its own API: clear them there. */
+    protected function unwireSso(string $kubectl, string $env): void
+    {
+        $pat = $this->readSsoSecret($kubectl, $this->ssoNamespace(), 'machine-pat');
+        $ssoHost = $this->resolveSsoHostReadOnly($env, null, $kubectl);
+        if ($pat && $ssoHost) {
+            $this->zitadelConfigureSmtp($ssoHost, $pat, '', '', '', '', '');
+        }
+    }
+
     protected function unwireTargets(string $kubectl, array $targets, string $env): int
     {
-        if ($targets === []) {
+        $sso = $this->option('all') ? $this->installedSso($kubectl) : null;
+        if ($targets === [] && $sso === null) {
             $this->laraKubeError('No target tool specified or installed to unwire.');
 
             return 1;
         }
 
         $unwired = [];
+        if ($sso !== null) {
+            $this->unwireSso($kubectl, $env);
+            $unwired[] = $sso->label();
+        }
+
         foreach ($targets as $tool) {
-            if ($tool === ClusterTool::ZITADEL) {
-                $ssoNs = $this->ssoNamespace();
-                $pat = $this->readSsoSecret($kubectl, $ssoNs, 'machine-pat');
-                $ssoHost = $this->resolveSsoHostReadOnly($env, null, $kubectl);
-                if ($pat && $ssoHost) {
-                    $this->zitadelConfigureSmtp($ssoHost, $pat, '', '', '', '', '');
-                }
-                $unwired[] = $tool->getLabel();
-
-                continue;
-            }
-
             $engine = $tool->engines() !== [] ? $this->resolveInstanceEngine($kubectl, $tool, '', (string) ($this->option('engine') ?: '') ?: null) : null;
 
             // Previously called with no $engine at all — for a multi-engine

@@ -51,10 +51,7 @@ trait SupportedDriversTrait
             };
         }
 
-        return match ($subject) {
-            ClusterTool::ZITADEL => [DatabaseDriver::POSTGRESQL, DatabaseDriver::MYSQL],
-            default => DatabaseDriver::cases(),
-        };
+        return DatabaseDriver::cases();
     }
 
     /**

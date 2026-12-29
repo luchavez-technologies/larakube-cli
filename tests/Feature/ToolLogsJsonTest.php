@@ -7,18 +7,18 @@ use Tests\Support\FakeToolRegistry;
 
 function toolLogsJsonFakes(): array
 {
-    FakeToolRegistry::install([['tool' => 'zitadel', 'instance' => 'sso-example-com', 'host' => 'sso.example.com']]);
+    FakeToolRegistry::install([['tool' => 'openbao', 'instance' => 'secrets-example-com', 'host' => 'secrets.example.com']]);
 
     $pods = ['items' => [
-        ['metadata' => ['name' => 'zitadel-sso-example-com-abc', 'labels' => [Labels::COMPONENT => 'zitadel']]],
-        ['metadata' => ['name' => 'zitadel-db-sso-example-com-def', 'labels' => [Labels::COMPONENT => 'db']]],
+        ['metadata' => ['name' => 'openbao-secrets-example-com-abc', 'labels' => [Labels::COMPONENT => 'openbao']]],
+        ['metadata' => ['name' => 'openbao-db-secrets-example-com-def', 'labels' => [Labels::COMPONENT => 'db']]],
     ]];
 
     return [
         '*get pods*' => Process::result(output: json_encode($pods)),
         '* logs *' => Process::result(output: implode("\n", [
-            '[pod/zitadel-sso-example-com-abc/zitadel] 2026-11-18T01:00:02.000000000Z started',
-            '[pod/zitadel-db-sso-example-com-def/db] 2026-11-18T01:00:01.000000000Z listening',
+            '[pod/openbao-secrets-example-com-abc/openbao] 2026-11-18T01:00:02.000000000Z started',
+            '[pod/openbao-db-secrets-example-com-def/db] 2026-11-18T01:00:01.000000000Z listening',
             'not a log line',
         ])),
         '*' => Process::result(output: ''),
@@ -28,18 +28,18 @@ function toolLogsJsonFakes(): array
 test('--json merges every component\'s lines in time order, each tagged with its component', function (): void {
     Process::fake(toolLogsJsonFakes());
 
-    Artisan::call('zitadel:logs', ['--json' => true, '--domain' => 'sso.example.com']);
+    Artisan::call('openbao:logs', ['--json' => true, '--domain' => 'secrets.example.com']);
     $payload = json_decode(Artisan::output(), true);
 
-    expect($payload['components'])->toEqualCanonicalizing(['zitadel', 'db'])
-        ->and(array_column($payload['lines'], 'component'))->toBe(['db', 'zitadel'])
-        ->and($payload['lines'][0])->toMatchArray(['pod' => 'zitadel-db-sso-example-com-def', 'container' => 'db', 'line' => 'listening']);
+    expect($payload['components'])->toEqualCanonicalizing(['openbao', 'db'])
+        ->and(array_column($payload['lines'], 'component'))->toBe(['db', 'openbao'])
+        ->and($payload['lines'][0])->toMatchArray(['pod' => 'openbao-db-secrets-example-com-def', 'container' => 'db', 'line' => 'listening']);
 });
 
 test('--json passes --since-time through, so a caller can ask only for new lines', function (): void {
     Process::fake(toolLogsJsonFakes());
 
-    Artisan::call('zitadel:logs', ['--json' => true, '--domain' => 'sso.example.com', '--since-time' => '2026-11-18T01:00:00Z']);
+    Artisan::call('openbao:logs', ['--json' => true, '--domain' => 'secrets.example.com', '--since-time' => '2026-11-18T01:00:00Z']);
 
     Process::assertRan(fn ($process): bool => str_contains((string) $process->command, ' logs ')
         && str_contains((string) $process->command, '--since-time=2026-11-18T01:00:00Z')

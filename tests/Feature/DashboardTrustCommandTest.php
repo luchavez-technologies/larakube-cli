@@ -12,6 +12,11 @@ use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 function dashboardTrustProjectDir(array $cloud, string $env = 'production'): TemporaryDirectory
 {
     $temporaryDirectory = TemporaryDirectory::make()->deleteWhenDestroyed();

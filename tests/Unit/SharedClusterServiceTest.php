@@ -35,7 +35,6 @@ test('every shared service renders its manifest with the resolved host', functio
 test('hostFor combines the host prefix with the given cluster domain', function (): void {
     expect(SharedClusterService::MAILPIT->hostFor('localhost'))->toBe('mailpit.localhost')
         ->and(SharedClusterService::CONSOLE->hostFor('kube'))->toBe('console.kube')
-        ->and(SharedClusterService::SSO->hostFor('example.com'))->toBe('sso.example.com')
         ->and(SharedClusterService::SECRETS->hostFor('example.com'))->toBe('secrets.example.com')
         // TRAEFIK_DASHBOARD's value is the manifest name, its host label is "traefik".
         ->and(SharedClusterService::TRAEFIK_DASHBOARD->hostFor('localhost'))->toBe('traefik.localhost');
@@ -48,21 +47,20 @@ test('hostFor dash-suffixes the prefix for any named instance, and leaves the so
     // here so a second chat instance gets a host, not a collision.
     // 'main' is no longer a recognized sentinel — it's just another instance
     // name now, suffixed like any other.
-    expect(SharedClusterService::SSO->hostFor('example.com', 'blog'))->toBe('sso-blog.example.com')
-        ->and(SharedClusterService::SSO->hostFor('example.com', 'main'))->toBe('sso-main.example.com')
-        ->and(SharedClusterService::SSO->hostFor('example.com', null))->toBe('sso.example.com')
-        ->and(SharedClusterService::SSO->hostFor('example.com', ''))->toBe('sso.example.com');
+    expect(SharedClusterService::SECRETS->hostFor('example.com', 'blog'))->toBe('secrets-blog.example.com')
+        ->and(SharedClusterService::SECRETS->hostFor('example.com', 'main'))->toBe('secrets-main.example.com')
+        ->and(SharedClusterService::SECRETS->hostFor('example.com', null))->toBe('secrets.example.com')
+        ->and(SharedClusterService::SECRETS->hostFor('example.com', ''))->toBe('secrets.example.com');
 
     // Already-prefixed-for-this-instance input is used verbatim, same as the
     // existing no-instance double-prefixing guard.
-    expect(SharedClusterService::SSO->hostFor('sso-blog.example.com', 'blog'))->toBe('sso-blog.example.com');
+    expect(SharedClusterService::SECRETS->hostFor('secrets-blog.example.com', 'blog'))->toBe('secrets-blog.example.com');
 });
 
-test('only OpenBao and SSO target non-local environments; the rest are local-only', function (): void {
+test('only OpenBao targets non-local environments; the rest are local-only', function (): void {
     foreach (SharedClusterService::cases() as $service) {
         $localOnly = ! in_array($service, [
             SharedClusterService::SECRETS,
-            SharedClusterService::SSO,
         ]);
 
         expect($service->isLocalOnly())->toBe($localOnly)

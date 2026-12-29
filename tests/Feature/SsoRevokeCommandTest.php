@@ -12,6 +12,11 @@ use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 afterEach(function (): void {
     MockClient::destroyGlobal();
 });
@@ -27,7 +32,7 @@ test('sso:revoke rejects an explicit role no tool defines', function (): void {
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
     ]);
 
     Saloon::fake([
@@ -44,7 +49,7 @@ test('sso:revoke declines to act without --force under non-interactive confirmat
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
     ]);
 
     Saloon::fake([
@@ -64,7 +69,7 @@ test('sso:revoke --role skips the discovery picker entirely, resolving the ownin
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
     ]);
 
     $grantSearchCallCount = 0;
@@ -94,7 +99,7 @@ test('sso:revoke --role resolves a dynamic secrets:grant-issued per-app role key
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
     ]);
 
     $grantSearchCallCount = 0;
@@ -127,7 +132,7 @@ test('sso:revoke reports nothing to do when the user holds no role-gated access'
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
     ]);
 
     Saloon::fake([
@@ -172,7 +177,7 @@ YAML;
 
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ssoRegistryRow(),
             ['tool' => 'netbird', 'source' => 'data', 'instance' => 'vpn-example-com', 'host' => 'vpn.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'netbird-app-spec-vpn-example-com'],
@@ -221,7 +226,7 @@ test('sso:revoke\'s discovery picker defaults to an empty selection under non-in
     ssoRegistered();
     Process::fake([
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
     ]);
 
     Saloon::fake([

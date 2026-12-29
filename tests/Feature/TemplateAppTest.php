@@ -10,8 +10,8 @@ test('Plex Commons and every Cluster Tool resolve to a template app, by slug and
     expect(TemplateApp::find('plex')?->folder)->toBe('plex')
         ->and(TemplateApp::find('plex')?->tool)->toBeNull()
         ->and(TemplateApp::forFolder('plex')?->slug)->toBe('plex')
-        ->and(TemplateApp::find('zitadel')?->tool)->toBe(ClusterTool::ZITADEL)
-        ->and(TemplateApp::forFolder('zitadel')?->slug)->toBe('zitadel')
+        ->and(TemplateApp::find('openbao')?->tool)->toBe(ClusterTool::OPENBAO)
+        ->and(TemplateApp::forFolder('openbao')?->slug)->toBe('openbao')
         ->and(TemplateApp::find('nope'))->toBeNull();
 });
 
@@ -43,7 +43,7 @@ test('Cluster Tool release manifests emit cpu_request and memory_request matchin
     expect($services)->not->toBeEmpty()
         ->and($sumCpu)->toBe($measured['cpu_millicores'])
         ->and($sumMemMi)->toBe((int) ceil($measured['memory_bytes'] / 1_048_576));
-})->with(['zitadel', 'openbao']);
+})->with(['openbao']);
 
 test('Cluster Tool release manifests include Cloud-safe install options schema', function (): void {
     $digests = Mockery::mock(ImageDigestResolver::class);
@@ -53,7 +53,4 @@ test('Cluster Tool release manifests include Cloud-safe install options schema',
 
     $openbao = $builder->build(TemplateApp::find('openbao'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
     expect(array_column($openbao, 'key'))->toContain('vpnOnly');
-
-    $zitadel = $builder->build(TemplateApp::find('zitadel'), null, '1.0.0', false, $digests)['manifest']['options'] ?? [];
-    expect(array_column($zitadel, 'key'))->toContain('noPlex', 'proxied');
 });

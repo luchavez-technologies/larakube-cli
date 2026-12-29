@@ -4,7 +4,6 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
 use LuchTech\OpenBao\Http\Requests\Raw\RawRequest;
 use Saloon\Http\Faking\MockClient;
-use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
 afterEach(function (): void {
@@ -34,19 +33,11 @@ test('tool:list detects tools live on the cluster even if missing from registry 
         ->and($row['url'])->toBe('https://secrets.luchtech.dev');
 });
 
-test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool', function (): void {
-    // Regression guard: this rotation column replaces the ad-hoc, now-deleted
-    // "Cluster Tools using Plex" section that used to live on plex:show —
-    // confirmed live 2026-08-02 that section had drifted (still said 'gitea'
-    // after the Forgejo rename) and duplicated logic ClusterTool already owns.
+test('tool:list reports no rotation for a tool that keeps no Commons database', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
-            output: base64_encode((string) json_encode([
-                openBaoRegistryRow(),
-                ['tool' => 'zitadel', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.luchtech.dev'],
-            ])),
+            output: base64_encode((string) json_encode([openBaoRegistryRow()])),
         ),
-        '*deployment zitadel -n larakube-sso*' => Process::result(output: 'deployment.apps/zitadel created'),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -54,8 +45,7 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
 
     Saloon::fake([
         RawRequest::class => openBaoFake([
-            // One listing answers every row; no per-role lookup.
-            '*/database/static-roles?list=true' => ['data' => ['keys' => ['zitadel']]],
+            '*/database/static-roles?list=true' => ['data' => ['keys' => ['openbao']]],
         ]),
     ]);
 
@@ -63,53 +53,19 @@ test('tool:list surfaces OpenBao rotation status for an installed DB-backed tool
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $ssoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'zitadel'))[0] ?? null;
 
-    expect($ssoRow)->not->toBeNull()
-        ->and($ssoRow['db_role'])->toBe('zitadel')
-        ->and($ssoRow['rotation'])->toContain('OpenBao');
-
-    // A tool with no Commons database at all (e.g. OpenBao) never even checks —
-    // no per-row port-forward for something that can never have a schedule.
+    // Even a static role carrying its name is not its own: OpenBao has no Commons database.
     $openbaoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao'))[0] ?? null;
     expect($openbaoRow['db_role'])->toBeNull()
         ->and($openbaoRow['rotation'])->toBe('N/A');
 });
 
-test('tool:list tells no static roles at all apart from OpenBao being unreachable', function (int $status, string $rotation): void {
-    Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(
-            output: base64_encode((string) json_encode([
-                openBaoRegistryRow(),
-                ['tool' => 'zitadel', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.luchtech.dev'],
-            ])),
-        ),
-        '*deployment zitadel -n larakube-sso*' => Process::result(output: 'deployment.apps/zitadel created'),
-        '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
-        '*port-forward*' => Process::result(output: ''),
-        '*' => Process::result(output: ''),
-    ]);
-
-    Saloon::fake([
-        RawRequest::class => openBaoFake([
-            '*/database/static-roles?list=true' => MockResponse::make(['errors' => []], $status),
-        ]),
-    ]);
-
-    Artisan::call('tool:list local --json');
-
-    expect(collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'zitadel')['rotation'])->toBe($rotation);
-})->with([
-    'no roles yet (404)' => [404, 'manual (.env)'],
-    'sealed or erroring (503)' => [503, 'unreachable'],
-]);
-
 test('tool:list lists multiple registered instances of a tool as separate rows', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'zitadel', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
-                ['tool' => 'zitadel', 'instance' => 'docs', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'wiki.luchtech.dev'],
+                ['tool' => 'openbao', 'instance' => '', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'notes.luchtech.dev'],
+                ['tool' => 'openbao', 'instance' => 'docs', 'installedAt' => '2026-08-02T00:00:00+00:00', 'host' => 'wiki.luchtech.dev'],
             ])),
         ),
         '*' => Process::result(output: ''),
@@ -119,12 +75,12 @@ test('tool:list lists multiple registered instances of a tool as separate rows',
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $notesRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'zitadel'));
+    $notesRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao'));
     expect($notesRows)->toHaveCount(2)
         ->and($notesRows[0]['instance'])->toBe('')
-        ->and($notesRows[0]['brand'])->toBe('Zitadel')
+        ->and($notesRows[0]['brand'])->toBe('OpenBao')
         ->and($notesRows[1]['instance'])->toBe('docs')
-        ->and($notesRows[1]['brand'])->toBe('Zitadel [docs]');
+        ->and($notesRows[1]['brand'])->toBe('OpenBao [docs]');
 });
 
 test('tool:list reports N/A for OpenBao KV secret sync on tools without HasOpenbaoSync', function (): void {
@@ -132,7 +88,6 @@ test('tool:list reports N/A for OpenBao KV secret sync on tools without HasOpenb
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
                 openBaoRegistryRow(),
-                ['tool' => 'zitadel', 'instance' => 'sso-example-com', 'installedAt' => '2026-08-01T00:00:00+00:00', 'host' => 'sso.example.com'],
             ])),
         ),
         '*get secret openbao-secrets-secrets-example-com*' => base64_encode('s.test-token'),
@@ -150,11 +105,9 @@ test('tool:list reports N/A for OpenBao KV secret sync on tools without HasOpenb
     $output = json_decode(Artisan::output(), true);
 
     expect($exit)->toBe(0);
-    $ssoRow = collect($output)->firstWhere('tool', 'zitadel');
     $openbaoRow = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao'))[0] ?? null;
 
-    expect($ssoRow['sync'])->toBe('N/A')
-        ->and($openbaoRow['sync'])->toBe('N/A');
+    expect($openbaoRow['sync'])->toBe('N/A');
 });
 
 test('tool:list --registry-only answers from the registry alone, with no live probes, and marks rows unverified', function (): void {
@@ -162,8 +115,6 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
         '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
             ['tool' => 'openbao', 'instance' => '', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'secrets.example.com'],
         ]))),
-        // Zitadel is live on the cluster but unregistered: only the full check may find it.
-        '*deployment zitadel -n larakube-sso*' => Process::result(output: 'deployment.apps/zitadel'),
         '*' => Process::result(output: ''),
     ]);
 
@@ -173,12 +124,9 @@ test('tool:list --registry-only answers from the registry alone, with no live pr
     expect($rows['openbao']['installed'])->toBeTrue()
         ->and($rows['openbao']['host'])->toBe('secrets.example.com')
         ->and($rows['openbao']['verified'])->toBeFalse()
-        ->and($rows['openbao']['sso'])->toBe('unverified')
-        ->and($rows['zitadel']['installed'])->toBeFalse()
-        ->and($rows['zitadel']['verified'])->toBeFalse()
-        ->and($rows['zitadel']['sso'])->toBe('unverified');
+        ->and($rows['openbao']['sso'])->toBe('unverified');
 
-    Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'deployment zitadel'));
+    Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'get deployment'));
     Process::assertNotRan(fn ($process) => str_contains((string) $process->command, 'get ingress'));
 });
 
@@ -240,13 +188,9 @@ function toolListRefreshFakes(string $registryJson = ''): void
             'kube-state-metrics',            // not a tool at all
         ])),
         '*get deployment *larakube-shared*' => Process::result(output: ''),
-        '*get deployment *larakube-sso*' => Process::result(output: 'zitadel-monitor-luchtech-dev'),
         '*get deployment -n*' => Process::result(output: ''),
         "*get ingress -n 'larakube-secrets'*" => Process::result(
             output: 'notes.luchtech.dev',
-        ),
-        "*get ingress -n 'larakube-sso'*" => Process::result(
-            output: 'monitor.luchtech.dev',
         ),
         '*get ingress -n*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
@@ -308,9 +252,7 @@ test('tool:list --refresh discovers only convention-following deployments', func
     // the host back through instanceSlugFromHost() — not guessed.
     expect($output)->toContain('notes')
         ->toContain('notes-luchtech-dev')
-        ->toContain('notes.luchtech.dev')
-        // The enum gap that made this invisible is closed.
-        ->toContain('monitor-luchtech-dev');
+        ->toContain('notes.luchtech.dev');
 });
 
 test('tool:list --refresh skips unsuffixed deployments and reports them as a migration list', function (): void {
@@ -363,13 +305,10 @@ test('tool:list maps legacy registered tools to canonical tools with multi-categ
         ->and($openbaoRow['paid'])->toBeFalse();
 });
 
-test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and invalid single-instance entries', function (): void {
+test('tool:list prunes unshipped tools and invalid single-instance entries', function (): void {
     Process::fake([
         '*get secret larakube-tools-registry*' => Process::result(
             output: base64_encode((string) json_encode([
-                ['tool' => 'zitadel', 'instance' => 'sso-luchtech-dev', 'host' => 'sso.luchtech.dev'],
-                ['tool' => 'zitadel', 'instance' => 'db-sso-luchtech-dev', 'host' => 'sso.luchtech.dev'],
-                ['tool' => 'zitadel', 'instance' => 'proxy-sso-luchtech-dev', 'host' => 'sso.luchtech.dev'],
                 ['tool' => 'gitea', 'instance' => 'git-luchtech-dev', 'host' => 'git.luchtech.dev'],
                 ['tool' => 'openbao', 'instance' => 'monitor-luchtech-dev', 'host' => 'monitor.luchtech.dev'],
                 ['tool' => 'openbao', 'instance' => 'openbao-forwarder'],
@@ -377,7 +316,6 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
         ),
         '*get deployment -n larakube-shared*' => Process::result(output: ''),
         '*get deployment -n larakube-secrets*' => Process::result(output: ''),
-        '*get deployment -n larakube-sso*' => Process::result(output: ''),
         '*create secret generic larakube-tools-registry*' => Process::result(output: ''),
         '*' => Process::result(output: ''),
     ]);
@@ -387,10 +325,6 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
 
     expect($exit)->toBe(0);
 
-    $zitadelRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'zitadel' && $r['installed']));
-    expect($zitadelRows)->toHaveCount(1)
-        ->and($zitadelRows[0]['instance'])->toBe('sso-luchtech-dev');
-
     $openbaoRows = array_values(array_filter($output, fn ($r) => $r['tool'] === 'openbao' && $r['installed']));
     expect($openbaoRows)->toHaveCount(1)
         ->and($openbaoRows[0]['instance'])->toBe('monitor-luchtech-dev');
@@ -399,14 +333,10 @@ test('tool:list prunes leaked subcomponents, duplicate unshipped tools, and inva
     expect($giteaRows)->toBeEmpty();
 });
 
-test('discoverConventionTools only discovers primary components and ignores subcomponents and forwarders', function (): void {
+test('discoverConventionTools only discovers primary components and ignores forwarders', function (): void {
     Process::fake([
         '*config get-contexts*' => Process::result(output: 'local'),
         '*get secret larakube-tools-registry*' => Process::result(output: ''),
-        '*get deployment*larakube-sso*' => Process::result(
-            output: "zitadel-sso-luchtech-dev\nzitadel-db-sso-luchtech-dev\nproxy-sso-luchtech-dev",
-        ),
-        '*get ingress*larakube-sso*' => Process::result(output: 'sso.luchtech.dev'),
         '*get deployment*larakube-secrets*' => Process::result(
             output: "openbao-forwarder\nopenbao-monitor-luchtech-dev",
         ),
@@ -424,13 +354,8 @@ test('discoverConventionTools only discovers primary components and ignores subc
     };
 
     $discovered = $command->testDiscovery();
-    expect($discovered['found'])->toHaveKey('zitadel|sso-luchtech-dev')
-        ->and($discovered['found'])->toHaveKey('openbao|monitor-luchtech-dev')
-        ->and(array_keys($discovered['found']))->not->toContain('zitadel|db-sso-luchtech-dev')
-        ->and(array_keys($discovered['found']))->not->toContain('zitadel|proxy-sso-luchtech-dev')
+    expect($discovered['found'])->toHaveKey('openbao|monitor-luchtech-dev')
         ->and(array_keys($discovered['found']))->not->toContain('openbao|openbao-forwarder')
-        ->and($discovered['skipped'])->toContain('zitadel-db-sso-luchtech-dev')
-        ->and($discovered['skipped'])->toContain('proxy-sso-luchtech-dev')
         ->and($discovered['skipped'])->toContain('openbao-forwarder');
 });
 
@@ -492,11 +417,11 @@ test('every tool row carries the fields its install form asks, installed or not'
     Artisan::call('tool:list local --registry-only --json');
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    $zitadel = collect($rows['zitadel']['initFields'])->keyBy('key');
+    $openbao = collect($rows['openbao']['initFields'])->keyBy('key');
 
-    expect($rows['zitadel']['installed'])->toBeFalse()
-        ->and($zitadel->keys()->all())->toBe(['domain', 'adminEmail', 'noPlex', 'vpnOnly', 'proxied'])
-        ->and($zitadel->keys()->all())->not->toContain('db');
+    expect($rows['openbao']['installed'])->toBeFalse()
+        ->and($openbao->keys()->all())->toBe(['domain', 'vpnOnly'])
+        ->and($openbao->keys()->all())->not->toContain('db');
 
     foreach ($rows as $row) {
         expect($row['initFields'])->toBeArray()->each->toHaveKeys(['key', 'type', 'label', 'flag']);
@@ -509,39 +434,10 @@ test('each tool row says whether it can run as more than one instance, so a GUI 
     Artisan::call('tool:list local --registry-only --json');
     $rows = collect(json_decode(Artisan::output(), true))->keyBy('tool');
 
-    expect($rows['zitadel']['multiInstance'])->toBeFalse();
+    expect($rows['openbao']['multiInstance'])->toBeFalse();
     foreach ($rows as $row) {
         expect($row['multiInstance'])->toBeBool();
     }
-});
-
-test('an installed tool row names what the instance holds on the Commons', function (): void {
-    Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'zitadel', 'instance' => 'wiki-example-com', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'wiki.example.com'],
-        ]))),
-        '*' => Process::result(output: ''),
-    ]);
-
-    Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'zitadel');
-
-    expect($row['commons']['databases'])->not->toBeEmpty()
-        ->and($row['commons'])->toHaveKeys(['databases', 'redis', 'buckets']);
-});
-
-test('a --no-plex instance never reports a Commons tenant, even though the tool itself can join one', function (): void {
-    Process::fake([
-        '*get secret larakube-tools-registry*' => Process::result(output: base64_encode((string) json_encode([
-            ['tool' => 'zitadel', 'instance' => 'sso-lite-larakube-app', 'installedAt' => '2026-09-01T00:00:00+00:00', 'host' => 'sso-lite.larakube.app', 'noPlex' => true],
-        ]))),
-        '*' => Process::result(output: ''),
-    ]);
-
-    Artisan::call('tool:list local --registry-only --json');
-    $row = collect(json_decode(Artisan::output(), true))->firstWhere('tool', 'zitadel');
-
-    expect($row['commons'])->toBe(['databases' => [], 'redis' => [], 'buckets' => []]);
 });
 
 test('app:list command alias executes identically to tool:list', function (): void {
@@ -555,7 +451,7 @@ test('app:list command alias executes identically to tool:list', function (): vo
 
     expect($exit)->toBe(0)
         ->and($output)->toBeArray()
-        ->and(collect($output)->pluck('tool'))->toContain('openbao', 'zitadel');
+        ->and(collect($output)->pluck('tool'))->toContain('openbao');
 });
 
 test('tool:list surfaces LiveKit Meet wiring status for Matrix chat data app', function (): void {

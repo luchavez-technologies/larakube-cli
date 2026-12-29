@@ -23,11 +23,11 @@ test('cloud:attach exchanges token, connects read-only SA, configures OIDC over 
             'items' => [['status' => ['nodeInfo' => ['kubeletVersion' => 'v1.31.2+k3s1']]]],
         ])),
         '*get deployments,statefulsets*' => Process::result(output: json_encode([
-            'items' => [['metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel-sso-luctech-dev', 'labels' => ['app.kubernetes.io/component' => 'zitadel']]]],
+            'items' => [['metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel-sso-luctech-dev', 'labels' => [App\Support\Labels::TOOL => 'zitadel']]]],
         ])),
         '*get ingresses*' => Process::result(output: json_encode([
             'items' => [[
-                'metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel-sso-luctech-dev', 'labels' => ['app.kubernetes.io/component' => 'zitadel']],
+                'metadata' => ['namespace' => 'larakube-sso', 'name' => 'zitadel-sso-luctech-dev', 'labels' => [App\Support\Labels::TOOL => 'zitadel']],
                 'spec' => ['rules' => [['host' => 'sso.luctech.dev']]],
             ]],
         ])),

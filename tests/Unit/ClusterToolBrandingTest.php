@@ -36,7 +36,7 @@ test('brandName() produces short operator-friendly labels without product names'
     }
 });
 
-test('ClusterTool::ZITADEL icon is 🪪 and brandName is Zitadel', function (): void {
-    expect(ClusterTool::ZITADEL->icon())->toBe('🪪')
-        ->and(ClusterTool::ZITADEL->brandName())->toBe('Zitadel');
+test('ClusterTool::OPENBAO icon is 🔒 and brandName is OpenBao', function (): void {
+    expect(ClusterTool::OPENBAO->icon())->toBe('🔒')
+        ->and(ClusterTool::OPENBAO->brandName())->toBe('OpenBao');
 });

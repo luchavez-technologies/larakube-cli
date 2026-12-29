@@ -158,7 +158,7 @@ class MailPasswordCommand extends Command
 
         if (! $this->isSsoInstalled($ssoKubectl, $ssoNs)) {
             if ($this->option('sso')) {
-                $this->laraKubeError('--sso was requested, but Zitadel is not installed. Run `larakube tool:init --tool=zitadel` first.');
+                $this->laraKubeError('--sso was requested, but Zitadel is not installed. Install Zitadel from the app store first.');
             }
 
             return;
@@ -178,7 +178,7 @@ class MailPasswordCommand extends Command
         $pat = $this->readSsoSecret($ssoKubectl, $ssoNs, 'machine-pat');
 
         if ($host === null || $pat === null) {
-            $this->laraKubeError('Mailbox password updated, but could not reach Zitadel\'s automation credentials — re-run `larakube tool:init --tool=zitadel`, then update the SSO password via the console.');
+            $this->laraKubeError('Mailbox password updated, but could not reach Zitadel\'s automation credentials — check that Zitadel has finished starting, then update the SSO password via the console.');
 
             return;
         }

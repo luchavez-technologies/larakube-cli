@@ -16,7 +16,7 @@ test('mail:sync-sso imports existing stalwart accounts into zitadel sso', functi
         '*luchtech.dev/tool=stalwart*' => Process::result(output: 'stalwart 1/1 1 1 1d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com 1/1 1 1 1d'),
         '*get secret stalwart-secrets*' => Process::result(output: base64_encode('adminpass')),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('pat123')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('pat123')),
         '*port-forward*' => Process::result(output: ''),
         '*' => Process::result(),
     ]);

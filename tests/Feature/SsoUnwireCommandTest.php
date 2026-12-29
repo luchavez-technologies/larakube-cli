@@ -8,6 +8,11 @@ use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 afterEach(function (): void {
     MockClient::destroyGlobal();
 });
@@ -56,7 +61,7 @@ test('sso:unwire --domain= targets a specific instance instead of always the def
             ['tool' => 'grafana', 'instance' => 'other-example-com', 'host' => 'other.example.com', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-other-example-com'],
         ]))),
         '*get configmap/grafana-app-spec-docs-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireGrafanaSpecYaml()]])),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*delete*' => Process::result(output: 'deleted'),
         '*rollout restart*' => Process::result(output: 'restarted'),
         '*' => Process::result(output: ''),
@@ -80,7 +85,7 @@ test('sso:unwire deletes the Zitadel app and data-app OIDC secret', function ():
             ['tool' => 'grafana', 'instance' => 'grafana-dev-test', 'host' => 'grafana.dev.test', 'namespace' => 'larakube-shared', 'spec_configmap' => 'grafana-app-spec-grafana-dev-test'],
         ]))),
         '*get configmap/grafana-app-spec-grafana-dev-test*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireGrafanaSpecYaml()]])),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*grafana-sso*project-id*' => Process::result(output: base64_encode('proj-1')),
         '*grafana-sso*app-id*' => Process::result(output: base64_encode('app-1')),
         '*delete*' => Process::result(output: 'deleted'),
@@ -136,7 +141,7 @@ test('sso:unwire deregisters NetBird\'s Zitadel identity provider via its own RE
         ]))),
         '*get configmap/netbird-app-spec-vpn-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireNetbirdSpecYaml()]])),
         '*get deployment netbird*' => Process::result(output: 'netbird-vpn-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*netbird-sso-vpn-example-com*project-id*' => Process::result(output: base64_encode('proj-1')),
         '*netbird-sso-vpn-example-com*app-id*' => Process::result(output: base64_encode('app-vpn')),
         '*delete*' => Process::result(output: 'deleted'),
@@ -171,7 +176,7 @@ test('sso:unwire for NetBird is a clean no-op when no zitadel identity provider 
         ]))),
         '*get configmap/netbird-app-spec-vpn-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => ssoUnwireNetbirdSpecYaml()]])),
         '*get deployment netbird*' => Process::result(output: 'netbird-vpn-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*netbird-sso*' => Process::result(output: '', exitCode: 1),
         '*delete*' => Process::result(output: 'deleted'),
         '*netbird-secrets*data.pat*' => Process::result(output: base64_encode('netbird-pat')),
@@ -205,7 +210,7 @@ test('sso:unwire lists only tools that are actually wired, by host', function ()
         ]))),
         '*get secret openbao-oidc-secrets-luchtech-dev*' => Process::result(output: 'openbao-oidc-secrets-luchtech-dev  Opaque  2  1d'),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com   1/1   1   1   10d'),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('zitadel-pat')),
         '*' => Process::result(output: ''),
     ]);
 

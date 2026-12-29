@@ -115,22 +115,8 @@ test('every wire pair has a predicate backed by its own marker contract', functi
 
         expect($tool->hasVpnWire())->toBe($vendor instanceof App\Contracts\HasVpnWiring)
             ->and($tool->hasSecretsWire())->toBe($vendor instanceof App\Contracts\HasRotatableDatabasePassword)
-            // SSO carries no smtpEnv() schema — Zitadel takes SMTP through its
-            // own API — but is still mail-wireable, so it is folded in here
-            // rather than special-cased at each call site.
-            ->and($tool->hasMailWire())->toBe(
-                $vendor instanceof App\Contracts\HasSmtpWiring || $tool === ClusterTool::ZITADEL || $tool === ClusterTool::ZITADEL,
-            );
+            ->and($tool->hasMailWire())->toBe($vendor instanceof App\Contracts\HasSmtpWiring);
     }
-});
-
-test('secrets:wire capability is DB rotation, not the similarly-named OpenBao sync', function (): void {
-    // HasOpenbaoSync (10 tools) pushes a tool's own secrets INTO OpenBao.
-    // HasRotatableDatabasePassword (17) is what secrets:wire acts on. Wiring
-    // the predicate to the wrong one broke every --tool= that is rotatable but
-    // not sync-capable, e.g. sign.
-    expect(ClusterTool::ZITADEL->hasSecretsWire())->toBeTrue()
-        ->and(ClusterTool::ZITADEL->vendor() instanceof App\Contracts\HasOpenbaoSync)->toBeFalse();
 });
 
 test('a VPN-only ingress behind a per-instance Middleware is found through its tool label', function (): void {

@@ -74,7 +74,7 @@ class DashboardTrustCommand extends Command
         $ssoNs = $this->ssoNamespace();
 
         if (! $this->isSsoInstalled($kubectl, $ssoNs)) {
-            $this->laraKubeError('Zitadel is not installed. Run `larakube tool:init --tool=zitadel` first.');
+            $this->laraKubeError('Zitadel is not installed. Install Zitadel from the app store first.');
 
             return 1;
         }

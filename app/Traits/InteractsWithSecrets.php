@@ -395,7 +395,7 @@ trait InteractsWithSecrets
      * Why this exists: OpenBao previously had NO non-SSO login path at all
      * besides the raw root token — unlike Grafana, which ships a genuine
      * local admin/password by default. A deployment that never runs
-     * tool:init --tool=zitadel had no way in except pulling the root token via kubectl
+     * installing Zitadel had no way in except pulling the root token via kubectl
      * (full, unscoped access, no UI path to retrieve it). SSO was always
      * meant to be additive on top of a working baseline, not a
      * precondition for having one at all — confirmed as the intended

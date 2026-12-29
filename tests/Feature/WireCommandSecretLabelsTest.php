@@ -18,6 +18,11 @@ use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
+// Zitadel is an installed sign-on app: its spec ConfigMap answers before any other fake.
+beforeEach(function (): void {
+    fakeSsoSpec();
+});
+
 afterEach(function (): void {
     MockClient::destroyGlobal();
 });
@@ -179,7 +184,7 @@ test('sso:wire labels Zitadel app registration Secrets and target OIDC Secrets',
             ssoRegistryRow(),
             ['tool' => 'openbao', 'host' => 'monitor.example.com', 'instance' => 'monitor-example-com'],
         ]))),
-        '*get secret zitadel-secrets-sso-example-com*' => Process::result(output: base64_encode('pat-token')),
+        '*get secret zitadel-credentials-sso-example-com*' => Process::result(output: base64_encode('pat-token')),
         '*get deployment zitadel-sso-example-com*' => Process::result(output: 'zitadel-sso-example-com 1/1'),
         '*get deployment*openbao*' => Process::result(output: 'openbao-monitor-example-com 1/1'),
         '*get secret openbao-secrets-monitor-example-com*' => Process::result(output: base64_encode('root-token')),

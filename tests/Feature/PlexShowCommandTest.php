@@ -184,10 +184,9 @@ test('plex:show --json reports initialized: false when Commons has not been set 
     ]);
 });
 
-test('plex:show --json groups tenants into tool, project, and custom buckets', function (): void {
+test('plex:show --json groups tenants into project and custom buckets, and none under a tool that keeps no Commons tenant', function (): void {
     Process::fake(plexShowFakes([
         '*get configmap plex-registry*' => Process::result(output: (string) json_encode(['tenants' => [
-            'zitadel' => ['db' => 'zitadel', 'db_service' => 'postgres'],
             'demo_production' => ['db' => 'demo_production', 'db_service' => 'postgres'],
             'my-side-project' => ['redis_index' => 3, 'kind' => 'custom'],
         ]])),
@@ -198,19 +197,12 @@ test('plex:show --json groups tenants into tool, project, and custom buckets', f
 
     expect($report['initialized'])->toBeTrue()
         ->and($report['services']['postgres']['enabled'])->toBeTrue()
-        ->and(collect($report['tenants']['tool'])->pluck('name')->all())->toBe(['zitadel'])
+        ->and($report['tenants']['tool'])->toBe([])
         ->and(collect($report['tenants']['project'])->pluck('name')->all())->toBe(['demo_production'])
         ->and(collect($report['tenants']['custom'])->pluck('name')->all())->toBe(['my-side-project'])
         ->and(collect($report['tenants']['custom'])->first()['redisIndex'])->toBe(3)
         ->and(collect($report['tenants']['custom'])->first()['rotation'])->toBeNull() // no database — nothing to rotate
         ->and(collect($report['tenants']['project'])->first()['rotation'])->toBe(['state' => 'manual', 'nextRotation' => null])
-        ->and(collect($report['tenants']['tool'])->first()['clusterTool'])->toMatchArray([
-            'tool' => 'zitadel',
-            // The short product name/tagline (tool:list --json's own pair), not
-            // getLabel()'s verbose "Product (category tagline)" string.
-            'name' => 'Zitadel',
-            'tagline' => 'Identity Provider & SSO',
-        ])
         ->and(collect($report['tenants']['project'])->first()['clusterTool'])->toBeNull();
 });
 

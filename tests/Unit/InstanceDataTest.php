@@ -9,30 +9,30 @@ test('InstanceData round-trips a raw registry entry onto its properties', functi
     // ConfigData/GlobalConfigData's convention of no name translation
     // between the Data class and its persisted JSON.
     $data = InstanceData::from([
-        'tool' => 'zitadel',
+        'tool' => 'openbao',
         'host' => 'data.example.com',
         'instance' => 'main',
         'aliases' => ['alt.example.com'],
         'adminEmail' => 'admin@example.com',
-        'engine' => 'zitadel',
+        'engine' => 'openbao',
         'installedAt' => '2026-08-01T09:00:00+00:00',
         'updatedAt' => '2026-08-09T12:00:00+00:00',
     ]);
 
-    expect($data->tool)->toBe('zitadel')
-        ->and($data->getTool())->toBe(ClusterTool::ZITADEL)
+    expect($data->tool)->toBe('openbao')
+        ->and($data->getTool())->toBe(ClusterTool::OPENBAO)
         ->and($data->host)->toBe('data.example.com')
         ->and($data->instance)->toBe('main')
         ->and($data->aliases)->toBe(['alt.example.com'])
         ->and($data->adminEmail)->toBe('admin@example.com')
-        ->and($data->engine)->toBe('zitadel')
+        ->and($data->engine)->toBe('openbao')
         ->and($data->installedAt)->toBe('2026-08-01T09:00:00+00:00')
         ->and($data->updatedAt)->toBe('2026-08-09T12:00:00+00:00');
 });
 
 test('InstanceData stores dates as ISO-8601 strings, not raw timestamps', function (): void {
     $data = InstanceData::from([
-        'tool' => 'zitadel',
+        'tool' => 'openbao',
         'installedAt' => '2026-08-01T09:00:00+00:00',
         'updatedAt' => '2026-08-01T09:00:00+00:00',
     ]);
@@ -59,7 +59,7 @@ test('adminEmail defaults to null for tools that never record one (e.g. mail, fl
 
 test('engine defaults to null for tools with no engine concept', function (): void {
     $data = InstanceData::from([
-        'tool' => 'zitadel',
+        'tool' => 'openbao',
         'host' => 'sso.example.com',
         'instance' => 'main',
     ]);

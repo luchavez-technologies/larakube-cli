@@ -35,29 +35,6 @@ function bladeYamlDocuments(string $rendered): array
     );
 }
 
-test('sso oauth2-proxy ingress manifest parses as valid YAML across isLocal/proxied branches', function (bool $isLocal, bool $proxied): void {
-    $rendered = view('k8s.zitadel.proxy', [
-        'names' => App\Data\ToolInstance::forInstance(App\Enums\ClusterTool::ZITADEL, 'sso-example-com'),
-        'namespace' => 'larakube-sso', 'authHost' => 'sso.example.com', 'isLocal' => $isLocal, 'proxied' => $proxied,
-        'clientId' => 'cid', 'clientSecret' => 'csecret', 'cookieDomain' => 'example.com', 'cookieSecret' => 'cookiesecret',
-        'image' => 'quay.io/oauth2-proxy/oauth2-proxy:v7.6.0', 'rbacRole' => 'owner', 'secretChecksum' => 'abc123', 'ssoHost' => 'sso.example.com',
-    ])->render();
-    $documents = bladeYamlDocuments($rendered);
-
-    expect($documents)->not->toBeEmpty();
-    foreach ($documents as $document) {
-        expect($document['kind'] ?? null)->not->toBeNull();
-    }
-
-    $ingress = collect($documents)->firstWhere('kind', 'Ingress');
-    expect($ingress)->not->toBeNull()
-        ->and($ingress['spec']['rules'][0]['host'] ?? null)->toBe('sso.example.com');
-})->with([
-    'local' => [true, false],
-    'cloud, not proxied' => [false, false],
-    'cloud, proxied' => [false, true],
-]);
-
 test('static-site dev-server manifest parses as valid YAML', function (): void {
     ssoRegistered();
     $config = new App\Data\ConfigData(
