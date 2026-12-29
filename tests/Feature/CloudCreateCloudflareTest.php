@@ -189,6 +189,30 @@ test('several Cloudflare accounts each get their own ExternalDNS group, and SSL 
         ->and(getenv('LARAKUBE_CLOUDFLARE_TOKEN'))->toBeFalse();
 });
 
+test('a group that lists domains keeps records for those domains only', function (): void {
+    putenv('LARAKUBE_DNS_GROUPS='.json_encode([
+        ['group' => 'dns-acme', 'token' => 'token-acme', 'zones' => ['example.com', 'example.com']],
+        ['group' => 'dns-beta', 'token' => 'token-beta'],
+    ]));
+
+    $probe = cloudflareProbe(['--no-interaction' => true, '--dns-provider' => 'cloudflare']);
+    $probe->finish();
+
+    expect($probe->called[0][1]['--zone'] ?? null)->toBe(['example.com'])
+        ->and($probe->called[1][1])->not->toHaveKey('--zone')
+        ->and(array_column($probe->dnsOutcome()['groups'], 'records'))->toBe([true, true]);
+});
+
+test('a group whose domains are not domain names is refused', function (mixed $zones): void {
+    putenv('LARAKUBE_DNS_GROUPS='.json_encode([['group' => 'dns-acme', 'token' => 'token-acme', 'zones' => $zones]]));
+
+    $probe = cloudflareProbe(['--no-interaction' => true, '--dns-provider' => 'cloudflare']);
+    $probe->finish();
+
+    expect($probe->called)->toBe([])
+        ->and($probe->dnsOutcome()['groups'][0]['records'])->toBeFalse();
+})->with([[['--force']], [['not a domain']], ['example.com'], [[42]]]);
+
 test('a failing group is reported without stopping the others', function (): void {
     putenv('LARAKUBE_DNS_GROUPS='.json_encode([['group' => 'BAD NAME', 'token' => 'x'], ['group' => 'dns-ok', 'token' => 'token-ok']]));
 
