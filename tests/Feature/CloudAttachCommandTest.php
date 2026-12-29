@@ -188,6 +188,96 @@ YAML;
     Process::assertDidntRun(fn ($process): bool => is_string($process->command) && str_contains($process->command, 'larakube-cloud-installers'));
 });
 
+test('cloud:attach stops when the cluster already gives install access to another server in LaraKube Cloud', function (): void {
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*--minify*' => Process::result(output: 'https://203.0.113.50:6443'),
+        '*--raw=/readyz*' => Process::result(output: 'ok'),
+        '*ssh*' => Process::result(output: "LARAKUBE_TRUST_HELD\n"),
+        '*apply*' => Process::result(output: 'serviceaccount/larakube-cloud-installer configured'),
+        '*get secret larakube-cloud-installer-token*' => Process::result(output: base64_encode('installer-jwt-token-123')),
+        '*--raw=/version*' => Process::result(output: '{"major":"1","minor":"31"}'),
+        '*get nodes*' => Process::result(output: json_encode([
+            'items' => [['status' => ['nodeInfo' => ['kubeletVersion' => 'v1.36.2+k3s1']]]],
+        ])),
+        '*get deployments,statefulsets*' => Process::result(output: json_encode(['items' => []])),
+        '*get ingresses*' => Process::result(output: json_encode(['items' => []])),
+    ]);
+
+    $readKubeconfig = <<<'YAML'
+apiVersion: v1
+kind: Config
+clusters:
+  - name: read
+    cluster:
+      server: https://203.0.113.50:6443
+      certificate-authority-data: Y2VydGlmaWNhdGUtYXV0aG9yaXR5
+users:
+  - name: read
+    user:
+      token: read-only-token
+YAML;
+
+    app(Kernel::class)->registerCommand(new class($readKubeconfig) extends Command
+    {
+        protected $signature = 'cloud:access:connect {--context=} {--json}';
+
+        public function __construct(private readonly string $kc)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $this->line((string) json_encode([
+                'success' => true,
+                'kubeconfig' => $this->kc,
+                'metrics' => true,
+            ]));
+
+            return 0;
+        }
+    });
+
+    Http::fake([
+        'https://cloud.test/api/v1/servers/attach/exchange' => Http::response([
+            'server_id' => '01sa',
+            'name' => 'luctech-vps',
+            'read_only' => false,
+            'installer' => [
+                'issuer' => 'https://accounts.google.com',
+                'audience' => 'larakube-cloud:01sa',
+                'subject' => '109876543210987654321',
+            ],
+        ], 200),
+        'https://cloud.test/api/v1/servers/attach/complete' => Http::response([
+            'status' => 'ready',
+            'installer_ready' => true,
+            'server_url' => 'https://cloud.test/servers/01sa',
+        ], 200),
+    ]);
+
+    $exit = Artisan::call('cloud:attach', [
+        '--token' => 'lkc_attach_test_sa',
+        '--cloud-url' => 'https://cloud.test',
+        '--context' => 'luctech-vps',
+        '--ssh-host' => '203.0.113.50',
+        '--ssh-user' => 'larakube',
+        '--insecure' => true,
+        '--json' => true,
+        '--no-interaction' => true,
+    ]);
+
+    expect($exit)->not->toBe(0)
+        ->and(Artisan::output())->toContain('--force to take it over');
+
+    // The check names this server's own audience, and nothing was reported back as attached.
+    Process::assertRan(fn ($process): bool => str_contains((string) $process->input, 'grep -qF -- "- larakube-cloud:01sa"')
+        && str_contains((string) $process->input, '[ "0" != "1" ]'));
+    Http::assertNotSent(fn ($request): bool => str_ends_with($request->url(), '/api/v1/servers/attach/complete'));
+    Process::assertDidntRun(fn ($process): bool => is_string($process->command) && str_contains($process->command, 'larakube-cloud-installers'));
+});
+
 test('cloud:attach rolls back k3s OIDC drop-in if k3s fails to come back ready after restart', function (): void {
     Illuminate\Support\Sleep::fake();
     Process::preventStrayProcesses();

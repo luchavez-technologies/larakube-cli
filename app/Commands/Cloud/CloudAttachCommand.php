@@ -50,6 +50,7 @@ class CloudAttachCommand extends Command
         {--ssh-key= : SSH private key path (auto-detected if omitted)}
         {--on-this-machine : Run on the server itself (as root): set up install access directly instead of over SSH}
         {--read-only : Connect read-only observability only (skip k3s OIDC installer trust)}
+        {--force : Take install access over from the other LaraKube Cloud server this cluster already trusts, without asking}
         {--insecure : Skip TLS certificate verification (local *.test Cloud URLs only)}
         {--json : Emit one machine-readable JSON result on stdout}';
 
@@ -347,8 +348,16 @@ class CloudAttachCommand extends Command
         $authFilePath = CloudInstallerTrust::AUTH_FILE;
         $nodeScript = $trust->nodeScript();
 
+        // A cluster trusts one audience. Writing a second one takes install access away from the first.
+        $audience = $trust->audience;
+        $replace = $this->option('force') ? '1' : '0';
+
         $remoteScript = <<<BASH
 set -e
+if [ "{$replace}" != "1" ] && [ -f "{$authFilePath}" ] && ! grep -qF -- "- {$audience}" "{$authFilePath}" 2>/dev/null; then
+    echo "LARAKUBE_TRUST_HELD"
+    exit 0
+fi
 oidc_found=0
 if [ -f /etc/rancher/k3s/config.yaml ] && grep -qE 'oidc-issuer-url|oidc-client-id' /etc/rancher/k3s/config.yaml 2>/dev/null; then
     oidc_found=1
@@ -375,6 +384,10 @@ BASH;
         $sshResult = Process::timeout(90)->input($wrappedRemote)->run($shell);
         if (! $sshResult->successful()) {
             throw new RuntimeException('Could not install k3s OIDC trust over SSH: '.trim($sshResult->errorOutput() ?: $sshResult->output()));
+        }
+
+        if (str_contains($sshResult->output(), 'LARAKUBE_TRUST_HELD')) {
+            throw new RuntimeException('This cluster already gives install access to another server listed in LaraKube Cloud. Attaching it here takes that access away, and installs, updates and restarts from there stop working. Detach it there first, or run this again with --force to take it over.');
         }
 
         if (str_contains($sshResult->output(), 'LARAKUBE_OIDC_CONFLICT')) {

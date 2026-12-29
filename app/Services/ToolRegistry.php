@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Data\InstanceData;
 use App\Data\ToolInstance;
 use App\Enums\ClusterTool;
+use App\Exceptions\ClusterAccessRefused;
 use Closure;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Process;
@@ -344,9 +345,16 @@ class ToolRegistry
     /** @return list<array<string, mixed>> */
     protected function read(): array
     {
-        $encoded = trim(Process::run(
+        $result = Process::run(
             "{$this->kubectl} get secret ".self::SECRET.' -n '.self::NAMESPACE.' -o jsonpath='.escapeshellarg('{.data.registry\\.json}'),
-        )->output());
+        );
+
+        // A cluster that turns the caller away is not a cluster with no apps.
+        if (! $result->successful() && preg_match('/\(Unauthorized\)|\(Forbidden\)|must be logged in/i', $result->errorOutput()) === 1) {
+            throw new ClusterAccessRefused;
+        }
+
+        $encoded = trim($result->output());
         $decoded = $encoded === '' ? null : json_decode((string) base64_decode($encoded), true);
 
         return is_array($decoded) ? array_values($decoded) : [];
