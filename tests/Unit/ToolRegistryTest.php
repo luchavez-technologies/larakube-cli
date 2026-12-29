@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\ClusterTool;
+use App\Exceptions\ClusterAccessRefused;
 use App\Services\ToolRegistry;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
@@ -153,3 +154,12 @@ test('nothing is written when the registry cannot be read', function (): void {
     expect(ToolRegistry::on('kubectl')->register(ClusterTool::OPENBAO, ['host' => 'docs.example.com'], 'docs-example-com'))->toBeFalse();
     Process::assertNotRan(fn (PendingProcess $p): bool => str_contains((string) $p->command, 'create secret generic'));
 });
+
+test('a cluster that refuses the caller is not read as an empty registry', function (string $refusal): void {
+    Process::fake(['*' => Process::result(output: '', errorOutput: $refusal, exitCode: 1)]);
+
+    expect(fn () => ToolRegistry::on('kubectl')->rows())->toThrow(ClusterAccessRefused::class, 'refused the access');
+})->with([
+    'an expired or replaced token' => 'error: You must be logged in to the server (Unauthorized)',
+    'access that does not cover Secrets' => 'Error from server (Forbidden): secrets "larakube-tools-registry" is forbidden',
+]);
