@@ -1,0 +1,226 @@
+<?php
+
+use App\Apps\InstalledApp;
+use App\Commands\App\AppTransferCommand;
+use App\Enums\DatabaseDriver;
+use App\Services\Kubectl;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSpec;
+
+function transferInstall(string $instance, bool $withDatabase = true): InstalledApp
+{
+    $spec = AppSpec::fromYaml(<<<'YAML'
+schema: 1
+name: Flow
+slug: flow
+version: 1.0.0
+category: automation
+description: Workflows
+namespace: larakube-flow
+images:
+  flow:
+    repository: example/flow
+    tag: 1.0.0
+    digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+components:
+  - name: flow
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+secrets:
+  - key: encryption-key
+wiring:
+  oidc:
+    env:
+      SSO_CLIENT_ID: '{{ client_id }}'
+manifests:
+  - file: manifests/shared.yaml
+YAML);
+
+    return InstalledApp::fromDataApp($spec, ['tool' => 'flow', 'instance' => $instance, 'host' => 'flow.example.com', 'namespace' => 'larakube-flow', 'source' => 'data'], [
+        'bindings' => $withDatabase ? ['postgres' => ['source' => 'commons', 'database' => str_replace('-', '_', $instance), 'password_secret_name' => "{$instance}-database"]] : [],
+    ]);
+}
+
+/**
+ * Runs app:transfer between an "old" and a "new" server whose installs are given, with reading,
+ * pausing and filling recorded instead of run.
+ *
+ * @param  list<InstalledApp>  $onOld
+ * @param  list<InstalledApp>  $onNew
+ */
+function transferCommand(array $onOld, array $onNew, object $seen, array $unreadable = []): void
+{
+    $seen->events = [];
+    app(Kernel::class)->registerCommand(new class($onOld, $onNew, $seen, $unreadable) extends AppTransferCommand
+    {
+        public function __construct(private array $onOld, private array $onNew, private object $seen, private array $unreadable)
+        {
+            parent::__construct();
+        }
+
+        protected function installedDataAppsForBackup(string $kubectl): array
+        {
+            return str_contains($kubectl, 'old-box') ? $this->onOld : $this->onNew;
+        }
+
+        protected function renterBackedUpNamespaces(string $kubectl): array
+        {
+            return [];
+        }
+
+        protected function commonsDatabaseDriver(string $kubectl, string $plexNamespace = 'larakube-plex'): ?DatabaseDriver
+        {
+            return DatabaseDriver::POSTGRESQL;
+        }
+
+        protected function backupVolumeTargets(string $kubectl): array
+        {
+            return [];
+        }
+
+        protected function isPaused(string $kubectl, InstalledApp $install): bool
+        {
+            return false;
+        }
+
+        protected function collectDatabases(string $kubectl, DatabaseDriver $driver, array $databases, string $work, array &$failures): void
+        {
+            foreach ($databases as $db) {
+                in_array($db, $this->unreadable, true) ? $failures[] = "database {$db}" : touch("{$work}/db-{$db}.sql.gz");
+            }
+        }
+
+        protected function collectSecrets(string $kubectl, array $secrets, string $work, array &$failures): void
+        {
+            foreach ($secrets as $secret) {
+                // The old copy was never given hidden settings of its own.
+                if (! str_contains($secret['name'], '-custom-')) {
+                    touch("{$work}/sec-{$secret['name']}.json");
+                }
+            }
+        }
+
+        protected function toggle(string $command, string $context, string $domain): bool
+        {
+            $this->seen->events[] = "{$command} on {$context}";
+
+            return true;
+        }
+
+        protected function restoreSecret(string $kubectl, string $work, string $name): bool
+        {
+            $this->seen->events[] = "fill secret {$name}".(is_file("{$work}/sec-{$name}.json") ? '' : ' (no file)');
+
+            return true;
+        }
+
+        protected function restoreDatabase(string $kubectl, string $work, string $database): bool
+        {
+            $this->seen->events[] = "fill database {$database}".(is_file("{$work}/db-{$database}.sql.gz") ? '' : ' (no file)');
+
+            return true;
+        }
+
+        protected function restartToolParts(Kubectl $cluster, string $domain, string $guest = ''): array
+        {
+            $this->seen->events[] = 'restart new';
+
+            return ['success' => true];
+        }
+    });
+}
+
+function transferArgs(): string
+{
+    return 'app:transfer production --app=flow --domain=flow.example.com --from-context=old-box --context=new-box --force --no-interaction';
+}
+
+function transferIngressFakes(): array
+{
+    return [
+        '*get ingress -n*' => Process::result(output: json_encode(['items' => [
+            ['metadata' => ['name' => 'flow-web'], 'spec' => ['rules' => [['host' => 'flow.example.com']]]],
+            ['metadata' => ['name' => 'other'], 'spec' => ['rules' => [['host' => 'other.example.com']]]],
+        ]])),
+        '*' => Process::result(output: ''),
+    ];
+}
+
+test('an app moves to its install on another server: read, pause the old one, fill keys first, then the address', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    $new = transferInstall('flow-new');
+    transferCommand([transferInstall('flow-old')], [$new], $seen);
+
+    $this->artisan(transferArgs())
+        ->expectsOutputToContain('::step checking')
+        ->expectsOutputToContain('::step copying')
+        ->expectsOutputToContain('::step pausing')
+        ->expectsOutputToContain('::step filling')
+        ->expectsOutputToContain('::step address')
+        ->assertExitCode(0);
+
+    $spec = $new->appSpec();
+    expect($seen->events)->toBe([
+        'tool:pause on old-box',
+        'fill secret '.$spec->credentialsSecretName('flow-new'),
+        'fill secret '.$spec->tokenName('oidc', 'flow-new'),
+        'fill database flow_new',
+        'restart new',
+    ]);
+
+    // Only the old copy's Ingress for this address goes, and it is kept first.
+    Process::assertRan(fn ($p) => str_contains($p->command, 'old-box') && str_contains($p->command, 'delete ingress') && str_contains($p->command, 'flow-web'));
+    Process::assertNotRan(fn ($p) => str_contains($p->command, 'delete ingress') && str_contains($p->command, "'other'"));
+    Process::assertNotRan(fn ($p) => str_contains($p->command, 'new-box') && str_contains($p->command, 'delete ingress'));
+});
+
+test('the app has to be installed on the new server first, and nothing is paused', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old')], [], $seen);
+
+    $this->artisan(transferArgs())
+        ->expectsOutputToContain("isn't installed at flow.example.com on the new server yet")
+        ->assertExitCode(1);
+
+    expect($seen->events)->toBe([]);
+});
+
+test('nothing is moved when the new install has no place for part of the app', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old')], [transferInstall('flow-new', withDatabase: false)], $seen);
+
+    $this->artisan(transferArgs())
+        ->expectsOutputToContain('has no place for: database flow_old')
+        ->assertExitCode(1);
+
+    expect($seen->events)->toBe([]);
+});
+
+test('the old copy is left running when its data cannot be read', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old')], [transferInstall('flow-new')], $seen, unreadable: ['flow_old']);
+
+    $this->artisan(transferArgs())
+        ->expectsOutputToContain('Could not read from the old server: database flow_old')
+        ->assertExitCode(1);
+
+    expect($seen->events)->toBe([]);
+    Process::assertNotRan(fn ($p) => str_contains($p->command, 'delete ingress'));
+});
+
+test('moving to the server the app is already on is refused', function (): void {
+    Process::fake(['*' => Process::result(output: '')]);
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old')], [transferInstall('flow-new')], $seen);
+
+    $this->artisan('app:transfer production --app=flow --domain=flow.example.com --from-context=old-box --context=old-box --force --no-interaction')
+        ->expectsOutputToContain('already on that server')
+        ->assertExitCode(1);
+});
