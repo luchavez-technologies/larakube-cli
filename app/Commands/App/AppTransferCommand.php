@@ -5,6 +5,7 @@ namespace App\Commands\App;
 use App\Apps\InstalledApp;
 use App\Commands\Backup\BackupRestoreCommand;
 use App\Services\Kubectl;
+use App\Support\BackupTools;
 use App\Traits\CollectsBackupItems;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\FindsAppDeployments;
@@ -37,7 +38,11 @@ class AppTransferCommand extends BackupRestoreCommand
         'secret' => ['sec-', '.json'],
         'database' => ['db-', '.sql.gz'],
         'volume' => ['vol-', '.tar.gz'],
+        'bucket' => ['bkt-', '.tar.gz'],
     ];
+
+    /** The most shared-storage files one move carries: they pass through this machine's disk. */
+    private const int BUCKET_LIMIT_BYTES = 5 * 1024 ** 3;
 
     protected $signature = 'app:transfer
         {environment=production : Environment both servers belong to}
@@ -93,10 +98,6 @@ class AppTransferCommand extends BackupRestoreCommand
                 $places["{$item['kind']}:{$item['role']}"] = $item['name'];
             }
 
-            $shared = array_values(array_filter($items, fn (array $i): bool => $i['kind'] === 'bucket'));
-            if ($shared !== []) {
-                return $this->stop($result, "{$app} keeps files in shared storage, which a move doesn't carry yet. Nothing was changed.");
-            }
             $homeless = array_values(array_filter($items, fn (array $i): bool => ! isset($places["{$i['kind']}:{$i['role']}"])));
             if ($homeless !== []) {
                 return $this->stop($result, 'The install on the new server has no place for: '.implode(', ', array_map(fn (array $i): string => "{$i['kind']} {$i['name']}", $homeless)).'. Install the same version there, then move it. Nothing was changed.');
@@ -138,6 +139,18 @@ class AppTransferCommand extends BackupRestoreCommand
             $secrets = array_values(array_filter($this->backupSecretTargets($old), fn (array $t): bool => in_array($t['name'], $names('secret'), true)));
             $this->collectSecrets($old, $secrets, $work, $failures);
 
+            $buckets = $this->bucketsOf($source);
+            foreach ($names('bucket') as $bucket) {
+                $bytes = isset($buckets[$bucket]) ? $this->bucketBytes($old, $source->namespace(), $buckets[$bucket]) : null;
+                if ($bytes === null) {
+                    $failures[] = "storage {$bucket}";
+                } elseif ($bytes > self::BUCKET_LIMIT_BYTES) {
+                    return $this->stop($result, "{$app} keeps ".$this->humanBytes($bytes).' of files in shared storage, more than a move carries ('.$this->humanBytes(self::BUCKET_LIMIT_BYTES).'). Nothing was changed.', $work);
+                } elseif (! $this->collectBucket($old, $source->namespace(), $buckets[$bucket], $work)) {
+                    $failures[] = "storage {$bucket}";
+                }
+            }
+
             if ($failures !== []) {
                 return $this->stop($result, 'Could not read from the old server: '.implode(', ', $failures).'. Nothing was changed.', $work);
             }
@@ -161,6 +174,7 @@ class AppTransferCommand extends BackupRestoreCommand
                 $ok = match ($item['kind']) {
                     'secret' => $this->restoreSecret($new, $work, $item['name']),
                     'database' => $this->restoreDatabase($new, $work, $item['name']),
+                    'bucket' => isset($this->bucketsOf($target)[$item['name']]) && $this->restoreBucket($new, $target->namespace(), $this->bucketsOf($target)[$item['name']], $work),
                     default => $this->restoreVolume($new, $work, $item['name']),
                 };
                 if (! $ok) {
@@ -229,6 +243,46 @@ class AppTransferCommand extends BackupRestoreCommand
         $data = $result->successful() ? (json_decode($result->output(), true)['data'] ?? null) : null;
 
         return is_array($data) ? array_filter($data, is_string(...)) : [];
+    }
+
+    /**
+     * How much a bucket holds, or null when it can't be read.
+     *
+     * @param  array{name: string, endpoint: string, secret: string}  $bucket
+     */
+    protected function bucketBytes(string $kubectl, string $namespace, array $bucket): ?int
+    {
+        $list = 'aws --endpoint-url '.escapeshellarg($bucket['endpoint']).' s3 ls '.escapeshellarg("s3://{$bucket['name']}").' --recursive --summarize | tail -n 1';
+        $output = $this->inBucketPod($kubectl, $namespace, $bucket, fn (string $exec): ?string => ($run = Process::timeout(900)->run("{$exec} -- sh -c ".escapeshellarg($list)))->successful() ? $run->output() : null);
+
+        return is_string($output) && preg_match('/Total Size:\s*(\d+)/', $output, $match) === 1 ? (int) $match[1] : null;
+    }
+
+    /**
+     * Reads a bucket off the old server into this machine's work folder, with the app's own key.
+     *
+     * @param  array{name: string, endpoint: string, secret: string}  $bucket
+     */
+    protected function collectBucket(string $kubectl, string $namespace, array $bucket, string $work): bool
+    {
+        $archive = "{$work}/bkt-{$bucket['name']}.tar.gz";
+        $read = 'set -e; mkdir -p /files && aws --endpoint-url '.escapeshellarg($bucket['endpoint']).' --no-progress s3 sync '.escapeshellarg("s3://{$bucket['name']}").' /files --only-show-errors >&2 && tar czf - -C /files .';
+
+        return (bool) $this->withSpin("Saving files {$bucket['name']}...", fn () => $this->inBucketPod($kubectl, $namespace, $bucket, fn (string $exec): bool => Process::timeout(3600)->run("{$exec} -- sh -c ".escapeshellarg($read).' > '.escapeshellarg($archive))->successful() && filesize($archive) > 0));
+    }
+
+    /**
+     * Fills a bucket on the new server from what was read, with the new copy's own key. Files the
+     * new copy made on its own are removed, so the bucket holds what the old one held.
+     *
+     * @param  array{name: string, endpoint: string, secret: string}  $bucket
+     */
+    protected function restoreBucket(string $kubectl, string $namespace, array $bucket, string $work): bool
+    {
+        $archive = "{$work}/bkt-{$bucket['name']}.tar.gz";
+        $write = 'set -e; mkdir -p /files && tar xzf - -C /files && aws --endpoint-url '.escapeshellarg($bucket['endpoint']).' --no-progress s3 sync /files '.escapeshellarg("s3://{$bucket['name']}").' --delete --only-show-errors';
+
+        return (bool) $this->withSpin("Restoring files {$bucket['name']}...", fn () => $this->inBucketPod($kubectl, $namespace, $bucket, fn (string $exec): bool => Process::timeout(3600)->run("{$exec} -i -- sh -c ".escapeshellarg($write).' < '.escapeshellarg($archive))->successful()));
     }
 
     /** A step line for people, and a marked one a caller can follow the move by. */
@@ -317,6 +371,80 @@ class AppTransferCommand extends BackupRestoreCommand
         usort($picked, fn (array $a, array $b): int => $order[$a['kind']] <=> $order[$b['kind']]);
 
         return $picked;
+    }
+
+    /**
+     * The shared-storage buckets an install keeps files in, each with where it is reached and the
+     * Secret holding the app's own key for it.
+     *
+     * @return array<string, array{name: string, endpoint: string, secret: string}>
+     */
+    private function bucketsOf(InstalledApp $install): array
+    {
+        $buckets = [];
+        foreach ($install->bindings() as $binding) {
+            if (! is_array($binding) || ! isset($binding['credentials_secret'], $binding['internal_url'])) {
+                continue;
+            }
+            foreach (array_filter(array_map('strval', (array) ($binding['buckets'] ?? [$binding['bucket'] ?? '']))) as $name) {
+                $buckets[$name] = ['name' => $name, 'endpoint' => (string) $binding['internal_url'], 'secret' => (string) $binding['credentials_secret']];
+            }
+        }
+
+        return $buckets;
+    }
+
+    /**
+     * Runs $work against a short-lived pod beside the app that holds the app's own storage key:
+     * shared storage is reachable only from inside its server. The pod is removed afterwards.
+     *
+     * @template T
+     *
+     * @param  array{name: string, endpoint: string, secret: string}  $bucket
+     * @param  callable(string): T  $work  given the `kubectl exec` prefix for the pod
+     * @return T|null
+     */
+    private function inBucketPod(string $kubectl, string $namespace, array $bucket, callable $work): mixed
+    {
+        $pod = 'larakube-move-'.substr(hash('sha256', "bucket-{$bucket['name']}"), 0, 12);
+        $key = fn (string $k): array => ['name' => $k, 'valueFrom' => ['secretKeyRef' => ['name' => $bucket['secret'], 'key' => $k]]];
+        $manifest = [
+            'apiVersion' => 'v1',
+            'kind' => 'Pod',
+            'metadata' => ['name' => $pod, 'namespace' => $namespace, 'labels' => ['app.kubernetes.io/managed-by' => 'larakube']],
+            'spec' => [
+                'restartPolicy' => 'Never',
+                'automountServiceAccountToken' => false,
+                'terminationGracePeriodSeconds' => 0,
+                'activeDeadlineSeconds' => 7200,
+                'containers' => [[
+                    'name' => 'tools',
+                    'image' => BackupTools::IMAGE,
+                    'command' => ['sleep', '7200'],
+                    'env' => [
+                        $key('AWS_ACCESS_KEY_ID'),
+                        $key('AWS_SECRET_ACCESS_KEY'),
+                        ['name' => 'AWS_DEFAULT_REGION', 'value' => 'us-east-1'],
+                        ['name' => 'AWS_REQUEST_CHECKSUM_CALCULATION', 'value' => 'when_required'],
+                        ['name' => 'AWS_RESPONSE_CHECKSUM_VALIDATION', 'value' => 'when_required'],
+                    ],
+                    'resources' => ['requests' => ['cpu' => '50m', 'memory' => '64Mi'], 'limits' => ['cpu' => '500m', 'memory' => '256Mi']],
+                ]],
+            ],
+        ];
+
+        Process::timeout(120)->run("{$kubectl} delete pod {$pod} -n {$namespace} --ignore-not-found --wait=true");
+
+        try {
+            if (! Process::timeout(60)->input((string) json_encode($manifest))->run("{$kubectl} apply -f -")->successful()
+                || ! Process::timeout(240)->run("{$kubectl} wait --for=condition=Ready pod/{$pod} -n {$namespace} --timeout=180s")->successful()) {
+                return null;
+            }
+
+            return $work("{$kubectl} exec pod/{$pod} -n {$namespace}");
+        } finally {
+            Process::timeout(60)->run("{$kubectl} delete pod {$pod} -n {$namespace} --ignore-not-found --wait=false");
+        }
     }
 
     /**

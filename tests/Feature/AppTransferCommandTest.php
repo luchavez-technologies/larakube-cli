@@ -8,7 +8,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Process;
 use LaraKube\AppSchema\AppSpec;
 
-function transferInstall(string $instance, bool $withDatabase = true, bool $loginInKeys = false): InstalledApp
+function transferInstall(string $instance, bool $withDatabase = true, bool $loginInKeys = false, bool $withFiles = false): InstalledApp
 {
     $spec = AppSpec::fromYaml(<<<'YAML'
 schema: 1
@@ -40,9 +40,11 @@ manifests:
 YAML);
 
     return InstalledApp::fromDataApp($spec, ['tool' => 'flow', 'instance' => $instance, 'host' => 'flow.example.com', 'namespace' => 'larakube-flow', 'source' => 'data'], [
-        'bindings' => $withDatabase ? ['postgres' => ['source' => 'commons', 'database' => str_replace('-', '_', $instance)] + ($loginInKeys
+        'bindings' => ($withDatabase ? ['postgres' => ['source' => 'commons', 'database' => str_replace('-', '_', $instance)] + ($loginInKeys
             ? ['password_secret_name' => $spec->credentialsSecretName($instance), 'password_secret_key' => 'db-password']
-            : ['password_secret_name' => "{$instance}-database"])] : [],
+            : ['password_secret_name' => "{$instance}-database"])] : []) + ($withFiles
+            ? ['s3' => ['source' => 'commons', 'bucket' => "{$instance}-files", 'buckets' => ["{$instance}-files"], 'internal_url' => 'http://storage.example', 'credentials_secret' => "{$instance}-s3"]]
+            : []),
     ]);
 }
 
@@ -122,6 +124,25 @@ function transferCommand(array $onOld, array $onNew, object $seen, array $unread
             return true;
         }
 
+        protected function bucketBytes(string $kubectl, string $namespace, array $bucket): ?int
+        {
+            return $this->seen->bucketBytes ?? 1024;
+        }
+
+        protected function collectBucket(string $kubectl, string $namespace, array $bucket, string $work): bool
+        {
+            $this->seen->events[] = "read files {$bucket['name']} with {$bucket['secret']}";
+
+            return in_array($bucket['name'], $this->unreadable, true) ? false : touch("{$work}/bkt-{$bucket['name']}.tar.gz");
+        }
+
+        protected function restoreBucket(string $kubectl, string $namespace, array $bucket, string $work): bool
+        {
+            $this->seen->events[] = "fill files {$bucket['name']} with {$bucket['secret']}".(is_file("{$work}/bkt-{$bucket['name']}.tar.gz") ? '' : ' (no file)');
+
+            return true;
+        }
+
         protected function secretData(string $kubectl, string $namespace, string $name): array
         {
             return $this->seen->onNew[$name] ?? [];
@@ -158,6 +179,34 @@ function transferIngressFakes(): array
         '*' => Process::result(output: ''),
     ];
 }
+
+test('files in shared storage move too, read and filled with each copy\'s own key, after keys and the database', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old', withFiles: true)], [transferInstall('flow-new', withFiles: true)], $seen);
+
+    $this->artisan(transferArgs())->assertExitCode(0);
+
+    expect($seen->events[0])->toBe('read files flow-old-files with flow-old-s3')
+        ->and($seen->events[1])->toBe('tool:pause on old-box')
+        ->and(array_slice($seen->events, -3))->toBe(['fill database flow_new', 'fill files flow-new-files with flow-new-s3', 'restart new']);
+});
+
+test('a move stops before changing anything when the shared-storage files are too many or can\'t be read', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    $seen->bucketBytes = 6 * 1024 ** 3;
+    transferCommand([transferInstall('flow-old', withFiles: true)], [transferInstall('flow-new', withFiles: true)], $seen);
+
+    $this->artisan(transferArgs())->expectsOutputToContain('more than a move carries')->assertExitCode(1);
+    expect($seen->events)->toBe([]);
+
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old', withFiles: true)], [transferInstall('flow-new', withFiles: true)], $seen, ['flow-old-files']);
+
+    $this->artisan(transferArgs())->expectsOutputToContain('Could not read from the old server')->assertExitCode(1);
+    expect($seen->events)->toBe(['read files flow-old-files with flow-old-s3']);
+});
 
 test('a database login the new server gave the new copy is kept when its keys are filled', function (): void {
     Process::fake(transferIngressFakes());
