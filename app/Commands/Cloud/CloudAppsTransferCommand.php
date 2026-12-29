@@ -111,9 +111,10 @@ class CloudAppsTransferCommand extends Command
         }
         $config['current-context'] = $rename((string) ($config['current-context'] ?? ''));
 
-        $copy = dirname($path).'/'.basename($path).'.moving-from';
-        file_put_contents($copy, Yaml::dump($config, 6, 2));
+        // Beside nothing it was given: the folder a job's files arrive in is read-only.
+        $copy = (string) tempnam(sys_get_temp_dir(), 'larakube-moving-from-');
         chmod($copy, 0600);
+        file_put_contents($copy, Yaml::dump($config, 6, 2));
 
         return $copy;
     }
