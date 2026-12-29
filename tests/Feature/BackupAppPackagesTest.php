@@ -18,6 +18,7 @@ const BACKUP_PKG_NS = 'larakube-n8n';
 const BACKUP_PKG_INSTANCE = 'n8n-example-com';
 const BACKUP_PKG_PVC = 'n8n-storage-n8n-example-com';
 const BACKUP_PKG_KEYS = 'n8n-credentials-n8n-example-com';
+const BACKUP_PKG_CUSTOM = 'n8n-custom-n8n-example-com';
 
 function backupPkgSpecYaml(): string
 {
@@ -160,11 +161,12 @@ test('a package volume whose workload is gone is still listed, so the run names 
     expect(array_column(backupPkgInventory()->volumes(), 'name'))->toContain(BACKUP_PKG_PVC);
 });
 
-test('a package with generated secrets has its keys backed up with its data', function (): void {
+test('a package with generated secrets has its keys backed up with its data, and its owner\'s settings when there are any', function (): void {
     Process::fake(backupPkgFakes());
 
     expect(backupPkgInventory()->secrets())->toBe([
-        ['name' => BACKUP_PKG_KEYS, 'namespace' => BACKUP_PKG_NS],
+        ['name' => BACKUP_PKG_KEYS, 'namespace' => BACKUP_PKG_NS, 'optional' => false],
+        ['name' => BACKUP_PKG_CUSTOM, 'namespace' => BACKUP_PKG_NS, 'optional' => true],
     ]);
 });
 
@@ -197,12 +199,15 @@ test('the nightly job reads exactly the app keys it backs up, by name', function
     $binding = collect($docs)->first(fn (array $d) => ($d['kind'] ?? null) === 'RoleBinding' && $d['metadata']['name'] === 'larakube-backup-secrets');
 
     expect($secretsRole['rules'])->toBe([[
-        'apiGroups' => [''], 'resources' => ['secrets'], 'resourceNames' => [BACKUP_PKG_KEYS], 'verbs' => ['get'],
+        'apiGroups' => [''], 'resources' => ['secrets'], 'resourceNames' => [BACKUP_PKG_KEYS, BACKUP_PKG_CUSTOM], 'verbs' => ['get'],
     ]])
         ->and($binding['metadata']['namespace'])->toBe(BACKUP_PKG_NS)
         ->and($rendered['manifest'])->toContain('sec-'.BACKUP_PKG_KEYS.'.json')
         ->and($rendered['manifest'])->toContain('vol-'.BACKUP_PKG_PVC.'.tar.gz')
-        ->and($rendered['secrets'])->toBe(1);
+        // Keys that can't be read fail the backup; settings an app never had do not.
+        ->and($rendered['manifest'])->toContain('echo "'.BACKUP_PKG_KEYS.'" >> MISSING')
+        ->and($rendered['manifest'])->not->toContain('echo "'.BACKUP_PKG_CUSTOM.'" >> MISSING')
+        ->and($rendered['secrets'])->toBe(2);
 });
 
 test('installing an app refreshes a scheduled backup and keeps its schedule', function (): void {

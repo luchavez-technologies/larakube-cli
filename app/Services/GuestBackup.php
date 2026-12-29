@@ -49,7 +49,7 @@ class GuestBackup
      *     databases: list<array{name: string, engine: string, image: string, host: string, port: string, user: string, database: string, secret: string, key: string}>,
      *     buckets: list<array{name: string, endpoint: string, secret: string}>,
      *     volumes: list<array{name: string, deployment: string, kind: string, claim: string, mountPath: string, subPath: string, paths: list<string>, sqlite: list<string>}>,
-     *     secrets: list<array{name: string}>,
+     *     secrets: list<array{name: string, optional: bool}>,
      *     unreachable: list<string>,
      *     owners: array<string, array{app: string, instance: string, role: string}>
      * }
@@ -132,7 +132,7 @@ class GuestBackup
 
         foreach ($this->backupSecretTargets($kubectl) as $secret) {
             if ($secret['namespace'] === $namespace) {
-                $plan['secrets'][] = ['name' => $secret['name']];
+                $plan['secrets'][] = ['name' => $secret['name'], 'optional' => $secret['optional']];
             }
         }
 
@@ -445,7 +445,7 @@ class GuestBackup
             foreach (array_values($plan['secrets']) as $i => $secret) {
                 $volumes[] = ['name' => "keys-{$i}", 'secret' => ['secretName' => $secret['name'], 'optional' => true]];
                 $mounts[] = ['name' => "keys-{$i}", 'mountPath' => "/keys/{$secret['name']}", 'readOnly' => true];
-                $lines[] = $this->keysScript($secret['name'], $namespace);
+                $lines[] = $this->keysScript($secret['name'], $namespace, $secret['optional'] ?? false);
             }
             $steps[] = $this->step('keys', BackupTools::IMAGE, implode("\n", $lines), $mounts);
         }
@@ -511,7 +511,7 @@ class GuestBackup
     }
 
     /** Writes one app's keys Secret, mounted at /keys/<name>, in the shape the server-wide backup saves. */
-    private function keysScript(string $name, string $namespace): string
+    private function keysScript(string $name, string $namespace, bool $optional = false): string
     {
         $dir = escapeshellarg("/keys/{$name}");
         $file = escapeshellarg("sec-{$name}.json");
@@ -526,9 +526,12 @@ class GuestBackup
             'if [ -n "$DATA" ]; then',
             '  printf \'{"name":"%s","namespace":"%s","type":"Opaque","data":{%s}}\' '.escapeshellarg($name).' '.escapeshellarg($namespace)." \"\${DATA%,}\" > {$file}",
             "  chmod 600 {$file}",
-            'else',
-            '  echo '.escapeshellarg("    ✗ {$name}: could not read").' >&2',
-            '  echo '.escapeshellarg($name).' >> MISSING',
+            // An app that was never connected has no such Secret: nothing to keep, nothing failed.
+            ...($optional ? [] : [
+                'else',
+                '  echo '.escapeshellarg("    ✗ {$name}: could not read").' >&2',
+                '  echo '.escapeshellarg($name).' >> MISSING',
+            ]),
             'fi',
         ]);
     }

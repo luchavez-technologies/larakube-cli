@@ -273,12 +273,15 @@ spec:
 @foreach($secrets as $sec)
                   echo "  {{ $sec['name'] }}"
                   if kubectl get secret {{ $sec['name'] }} -n {{ $sec['namespace'] }} -o json > "sec-{{ $sec['name'] }}.json" 2>/dev/null \
-                       && [ "$(stat -c%s "sec-{{ $sec['name'] }}.json")" -ge 20 ]; then
+                       && [ "$(stat -c%s "sec-{{ $sec['name'] }}.json")" -ge 20 ] \
+                       && grep -q '"data"' "sec-{{ $sec['name'] }}.json"; then
                     chmod 600 "sec-{{ $sec['name'] }}.json"
                   else
-                    echo "    ✗ {{ $sec['name'] }}: could not read" >&2
                     rm -f "sec-{{ $sec['name'] }}.json"
+@unless($sec['optional'] ?? false)
+                    echo "    ✗ {{ $sec['name'] }}: could not read" >&2
                     echo "{{ $sec['name'] }}" >> MISSING
+@endunless
                   fi
 @endforeach
 

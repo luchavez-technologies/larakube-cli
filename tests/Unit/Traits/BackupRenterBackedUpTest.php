@@ -73,7 +73,7 @@ test('the server backup leaves out spaces their renters back up, and nothing els
     Process::fake(['*get namespace -l larakube.app/backed-up-by=renter*' => Process::result(output: 'larakube-guest-own')]);
     $reader = renterBackupReader();
 
-    expect(collect($reader->secrets())->pluck('namespace')->all())->toBe(['larakube-shared', 'larakube-guest-host'])
+    expect(collect($reader->secrets())->pluck('namespace')->unique()->values()->all())->toBe(['larakube-shared', 'larakube-guest-host'])
         ->and($reader->skippedDatabases())->toBe(['flow_own']);
 });
 
@@ -81,7 +81,7 @@ test('with no renter backing up, the server backup covers every space', function
     Process::fake(['*' => Process::result(output: '')]);
     $reader = renterBackupReader();
 
-    expect($reader->secrets())->toHaveCount(3)
+    expect(collect($reader->secrets())->where('optional', false))->toHaveCount(3)
         ->and($reader->skippedDatabases())->toBe([]);
 });
 
@@ -89,6 +89,6 @@ test('each backed-up item names the app it belongs to and what it is to that app
     $owners = renterBackupReader()->owners();
 
     expect($owners['database:flow_own'])->toBe(['app' => 'flow', 'instance' => 'flow-own', 'namespace' => 'larakube-guest-own', 'role' => 'postgres'])
-        ->and(collect($owners)->filter(fn (array $o, string $item): bool => str_starts_with($item, 'secret:') && $o['instance'] === 'flow-own')->pluck('role')->all())->toBe(['keys'])
+        ->and(collect($owners)->filter(fn (array $o, string $item): bool => str_starts_with($item, 'secret:') && $o['instance'] === 'flow-own')->pluck('role')->all())->toBe(['keys', 'custom'])
         ->and($owners['database:flow_host']['instance'])->toBe('flow-host');
 });

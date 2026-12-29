@@ -11,6 +11,7 @@ use App\Http\Integrations\Cloudflare\Requests\CreateR2BucketRequest;
 use App\Services\Kubectl;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Process;
+use LaraKube\AppSchema\AppSpec;
 use RuntimeException;
 
 /**
@@ -178,12 +179,17 @@ trait InteractsWithBackup
     }
 
     /**
-     * The Secrets of installed app packages that hold values generated at install time.
+     * The Secrets of installed app packages that a restored app can't be rebuilt without.
      *
      * A package's `secrets:` are random values made once (n8n's encryption key, signing keys).
      * Data written with them can't be read with new ones, so they are backed up with the data.
      *
-     * @return list<array{name: string, namespace: string}>
+     * An app's connections are kept too: its sign-on and email settings and the settings its
+     * owner added. They live outside the app's data, so without them a restored or moved app comes
+     * back with its data and none of its connections. These are `optional`: an app that was never
+     * connected has none, which is not a failed backup.
+     *
+     * @return list<array{name: string, namespace: string, optional: bool}>
      */
     protected function backupSecretTargets(string $kubectl): array
     {
@@ -192,17 +198,42 @@ trait InteractsWithBackup
 
         foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
             $spec = $app->appSpec();
-            if ($spec === null || $spec->secrets === [] || in_array($app->namespace(), $skip, true)) {
+            if ($spec === null || in_array($app->namespace(), $skip, true)) {
                 continue;
             }
 
-            $targets[] = [
-                'name' => $spec->credentialsSecretName($app->instance()),
-                'namespace' => $app->namespace(),
-            ];
+            if ($spec->secrets !== []) {
+                $targets[] = [
+                    'name' => $spec->credentialsSecretName($app->instance()),
+                    'namespace' => $app->namespace(),
+                    'optional' => false,
+                ];
+            }
+
+            foreach ($this->connectionSecretRoles($spec) as $role) {
+                $targets[] = [
+                    'name' => $spec->tokenName($role, $app->instance()),
+                    'namespace' => $app->namespace(),
+                    'optional' => true,
+                ];
+            }
         }
 
         return $targets;
+    }
+
+    /**
+     * The connection Secrets an app can have, by the token each is named with: sign-on and email
+     * when its package can be connected to them, and its owner's own settings always.
+     *
+     * @return list<string>
+     */
+    protected function connectionSecretRoles(AppSpec $spec): array
+    {
+        return [
+            ...array_values(array_filter(['oidc', 'smtp'], fn (string $capability): bool => isset($spec->wiring[$capability]))),
+            'custom',
+        ];
     }
 
     /**
@@ -293,6 +324,10 @@ trait InteractsWithBackup
 
             if ($spec->secrets !== []) {
                 $owners['secret:'.$spec->credentialsSecretName($app->instance())] = $owner + ['role' => 'keys'];
+            }
+
+            foreach ($this->connectionSecretRoles($spec) as $role) {
+                $owners['secret:'.$spec->tokenName($role, $app->instance())] = $owner + ['role' => $role];
             }
         }
 
