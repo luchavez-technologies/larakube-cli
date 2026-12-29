@@ -953,21 +953,7 @@ final class AppLifecycleManager
         array $bindings,
         array $labels,
     ): array {
-        $clean = [];
-        foreach ($bindings as $service => $binding) {
-            $entry = $binding;
-            if (($entry['source'] ?? 'commons') === 'external' && isset($entry['password']) && is_string($entry['password']) && $entry['password'] !== '') {
-                $secretName = (string) ($entry['password_secret_name'] ?? $spec->tokenName("external-{$service}", $instance));
-                $secretKey = (string) ($entry['password_secret_key'] ?? 'password');
-                $kubectl->putSecret($namespace, $secretName, [$secretKey => $entry['password']], $labels);
-                $entry['password_secret_name'] = $secretName;
-                $entry['password_secret_key'] = $secretKey;
-                unset($entry['password']);
-            }
-            $clean[$service] = $entry;
-        }
-
-        return $clean;
+        return ExternalServiceSecrets::sync($kubectl, $namespace, $spec, $instance, $bindings, $labels);
     }
 
     /**
