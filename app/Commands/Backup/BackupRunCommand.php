@@ -176,7 +176,10 @@ class BackupRunCommand extends Command
                 $decoded = $result->successful() ? json_decode($result->output(), true) : null;
 
                 if (! is_array($decoded) || ! is_array($decoded['data'] ?? null) || $decoded['data'] === []) {
-                    $failures[] = "keys {$secret['name']}";
+                    // An app that was never connected has no such Secret, or an empty one.
+                    if (! $secret['optional']) {
+                        $failures[] = "keys {$secret['name']}";
+                    }
 
                     return;
                 }

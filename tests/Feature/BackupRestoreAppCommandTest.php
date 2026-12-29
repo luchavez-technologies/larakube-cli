@@ -6,9 +6,9 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Process;
 use LaraKube\AppSchema\AppSpec;
 
-function restoreAppInstall(string $instance, bool $withDatabase = true): InstalledApp
+function restoreAppInstall(string $instance, bool $withDatabase = true, string $wiring = ''): InstalledApp
 {
-    $spec = AppSpec::fromYaml(<<<'YAML'
+    $spec = AppSpec::fromYaml($wiring.<<<'YAML'
 schema: 1
 name: Flow
 slug: flow
@@ -79,7 +79,7 @@ function restoreAppCommand(array $installed, object $seen): void
     });
 }
 
-function restoreAppManifest(bool $owned = true): string
+function restoreAppManifest(bool $owned = true, bool $connected = false): string
 {
     $owner = fn (string $role): array => $owned ? ['app' => 'flow', 'instance' => 'flow-old', 'role' => $role] : [];
 
@@ -87,6 +87,10 @@ function restoreAppManifest(bool $owned = true): string
         ['kind' => 'database', 'name' => 'flow_old', 'object' => 'db-flow_old.sql.gz.age', 'bytes' => 2048, ...$owner('postgres')],
         ['kind' => 'secret', 'name' => 'flow-old-credentials', 'object' => 'sec-flow-old-credentials.json.age', 'bytes' => 300, ...$owner('keys')],
         ['kind' => 'database', 'name' => 'other_app', 'object' => 'db-other_app.sql.gz.age', 'bytes' => 100, ...($owned ? ['app' => 'other', 'instance' => 'other-main', 'role' => 'postgres'] : [])],
+        ...($connected ? [
+            ['kind' => 'secret', 'name' => 'flow-oidc-flow-old', 'object' => 'sec-flow-oidc-flow-old.json.age', 'bytes' => 200, ...$owner('oidc')],
+            ['kind' => 'secret', 'name' => 'flow-custom-flow-old', 'object' => 'sec-flow-custom-flow-old.json.age', 'bytes' => 200, ...$owner('custom')],
+        ] : []),
     ], 'missing' => [], 'paused' => []]);
 }
 
@@ -169,4 +173,30 @@ test('the receiving install can be named by its address', function (): void {
     $this->artisan(restoreAppArgs('flow-new.apps.example.com'))->assertExitCode(0);
 
     expect(array_column($seen->picked, 'name'))->toContain('flow_new');
+});
+
+test('an app\'s sign-on and its owner\'s settings go into the new install with its data', function (): void {
+    Process::fake(restoreAppFakes(restoreAppManifest(connected: true)));
+    $seen = new stdClass;
+    $wiring = "wiring:\n  oidc:\n    env:\n      SSO_CLIENT_ID: '{{ client_id }}'\n";
+    $new = restoreAppInstall('flow-new', wiring: $wiring);
+    restoreAppCommand([$new], $seen);
+
+    $this->artisan(restoreAppArgs('flow-new'))->assertExitCode(0);
+
+    expect(collect($seen->picked)->where('kind', 'secret')->pluck('name')->all())->toEqualCanonicalizing([
+        $new->appSpec()->credentialsSecretName('flow-new'),
+        $new->appSpec()->tokenName('oidc', 'flow-new'),
+        $new->appSpec()->tokenName('custom', 'flow-new'),
+    ]);
+});
+
+test('sign-on from a backup is refused by an install whose version cannot be connected to it', function (): void {
+    Process::fake(restoreAppFakes(restoreAppManifest(connected: true)));
+    $seen = new stdClass;
+    restoreAppCommand([restoreAppInstall('flow-new')], $seen);
+
+    $this->artisan(restoreAppArgs('flow-new'))
+        ->expectsOutputToContain('has no place for: secret flow-oidc-flow-old')
+        ->assertExitCode(1);
 });
