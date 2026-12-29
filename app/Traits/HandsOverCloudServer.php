@@ -300,7 +300,9 @@ trait HandsOverCloudServer
 
     /**
      * Several Cloudflare accounts on one server: one ExternalDNS group per account, from
-     * LARAKUBE_DNS_GROUPS ([{"group": "...", "token": "..."}]). DNS-01 SSL can use only one of them,
+     * LARAKUBE_DNS_GROUPS ([{"group": "...", "token": "...", "zones": ["example.com"]}]). A group
+     * with zones keeps records for those domains only; without, for every domain its token can
+     * see. DNS-01 SSL can use only one of them,
      * because Traefik takes one set of credentials per DNS provider; --dns-tls-group picks it.
      * Like the single-token path, nothing here can fail the server, which already exists.
      */
@@ -323,8 +325,11 @@ trait HandsOverCloudServer
             $group = is_array($entry) ? (string) ($entry['group'] ?? '') : '';
             $token = is_array($entry) ? trim((string) ($entry['token'] ?? '')) : '';
 
-            if (preg_match('/^[a-z0-9][a-z0-9-]{0,40}$/', $group) !== 1 || $token === '' || isset($tokens[$group])) {
-                $outcome['groups'][] = ['group' => $group, 'records' => false, 'error' => 'Each group needs a unique lowercase name and a token.'];
+            $zones = is_array($entry) ? ($entry['zones'] ?? []) : [];
+            $zonesValid = is_array($zones) && array_filter($zones, fn (mixed $zone): bool => ! is_string($zone) || preg_match('/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/', $zone) !== 1) === [];
+
+            if (preg_match('/^[a-z0-9][a-z0-9-]{0,40}$/', $group) !== 1 || $token === '' || isset($tokens[$group]) || ! $zonesValid) {
+                $outcome['groups'][] = ['group' => $group, 'records' => false, 'error' => 'Each group needs a unique lowercase name, a token, and domain names for any zones it lists.'];
                 $outcome['error'] ??= 'A DNS group was invalid.';
 
                 continue;
@@ -334,7 +339,12 @@ trait HandsOverCloudServer
             putenv("LARAKUBE_CLOUDFLARE_TOKEN={$token}");
 
             try {
-                $succeeded = $this->call('dns:init', ['environment' => $environment, '--context' => $context, '--provider' => 'cloudflare', '--group' => $group, '--force' => true]) === 0;
+                $arguments = ['environment' => $environment, '--context' => $context, '--provider' => 'cloudflare', '--group' => $group, '--force' => true];
+                if ($zones !== []) {
+                    $arguments['--zone'] = array_values(array_unique($zones));
+                }
+
+                $succeeded = $this->call('dns:init', $arguments) === 0;
                 $outcome['groups'][] = ['group' => $group, 'records' => $succeeded, 'error' => $succeeded ? null : 'ExternalDNS did not finish.'];
             } catch (Throwable $e) {
                 $outcome['groups'][] = ['group' => $group, 'records' => false, 'error' => $e->getMessage()];
