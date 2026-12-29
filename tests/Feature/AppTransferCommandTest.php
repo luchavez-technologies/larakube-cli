@@ -8,7 +8,8 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Process;
 use LaraKube\AppSchema\AppSpec;
 
-function transferInstall(string $instance, bool $withDatabase = true, bool $loginInKeys = false, bool $withFiles = false): InstalledApp
+/** `$withFiles`: true for a bucket on the server's shared storage, or the name of one kept outside the server. */
+function transferInstall(string $instance, bool $withDatabase = true, bool $loginInKeys = false, bool|string $withFiles = false): InstalledApp
 {
     $spec = AppSpec::fromYaml(<<<'YAML'
 schema: 1
@@ -42,9 +43,11 @@ YAML);
     return InstalledApp::fromDataApp($spec, ['tool' => 'flow', 'instance' => $instance, 'host' => 'flow.example.com', 'namespace' => 'larakube-flow', 'source' => 'data'], [
         'bindings' => ($withDatabase ? ['postgres' => ['source' => 'commons', 'database' => str_replace('-', '_', $instance)] + ($loginInKeys
             ? ['password_secret_name' => $spec->credentialsSecretName($instance), 'password_secret_key' => 'db-password']
-            : ['password_secret_name' => "{$instance}-database"])] : []) + ($withFiles
-            ? ['s3' => ['source' => 'commons', 'bucket' => "{$instance}-files", 'buckets' => ["{$instance}-files"], 'internal_url' => 'http://storage.example', 'credentials_secret' => "{$instance}-s3"]]
-            : []),
+            : ['password_secret_name' => "{$instance}-database"])] : []) + match (true) {
+                is_string($withFiles) => ['s3' => ['source' => 'external', 'bucket' => $withFiles, 'buckets' => ['storage' => $withFiles], 'internal_url' => 'https://outside.example', 'credentials_secret' => "{$instance}-s3"]],
+                $withFiles => ['s3' => ['source' => 'commons', 'bucket' => "{$instance}-files", 'buckets' => ["{$instance}-files"], 'internal_url' => 'http://storage.example', 'credentials_secret' => "{$instance}-s3"]],
+                default => [],
+            },
     ]);
 }
 
@@ -190,6 +193,28 @@ test('files in shared storage move too, read and filled with each copy\'s own ke
     expect($seen->events[0])->toBe('read files flow-old-files with flow-old-s3')
         ->and($seen->events[1])->toBe('tool:pause on old-box')
         ->and(array_slice($seen->events, -3))->toBe(['fill database flow_new', 'fill files flow-new-files with flow-new-s3', 'restart new']);
+});
+
+test('files on the old server go into the new copy\'s bucket outside its server', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old', withFiles: true)], [transferInstall('flow-new', withFiles: 'flow-outside')], $seen);
+
+    $this->artisan(transferArgs())->assertExitCode(0);
+
+    expect($seen->events[0])->toBe('read files flow-old-files with flow-old-s3')
+        ->and($seen->events)->toContain('fill files flow-outside with flow-new-s3');
+});
+
+test('files both copies keep in the same bucket outside their servers stay where they are', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow-old', withFiles: 'flow-outside')], [transferInstall('flow-new', withFiles: 'flow-outside')], $seen);
+
+    $this->artisan(transferArgs())->assertExitCode(0);
+
+    expect(array_filter($seen->events, fn (string $event): bool => str_contains($event, 'files')))->toBeEmpty()
+        ->and($seen->events)->toContain('fill database flow_new');
 });
 
 test('a move stops before changing anything when the shared-storage files are too many or can\'t be read', function (): void {

@@ -46,6 +46,11 @@ final class ExternalServiceSecrets
                 $entry['credentials_secret'] = $secretName;
             }
 
+            // A bucket whose key the server already holds: say where, as the first install did.
+            if (filled($entry['bucket'] ?? null) && blank($entry['credentials_secret'] ?? null)) {
+                $entry['credentials_secret'] = $spec->tokenName("external-{$service}", $instance);
+            }
+
             unset($entry['password'], $entry['access_key'], $entry['secret_key']);
             $clean[$service] = $entry;
         }

@@ -43,6 +43,17 @@ test('a bucket outside the server gets its key pair in a Secret, and the saved b
         ->and(json_encode($clean))->not->toContain('key-secret');
 });
 
+test('a bucket whose key the server already holds is saved with where that key is', function (): void {
+    FakeKubectl::install();
+    $spec = externalSecretsSpec();
+
+    $clean = ExternalServiceSecrets::sync(Kubectl::forContext('kiri'), 'larakube-shared', $spec, 'x', [
+        's3' => ['source' => 'external', 'internal_url' => 'https://storage.example.com', 'bucket' => 'drive-files'],
+    ], []);
+
+    expect($clean['s3']['credentials_secret'])->toBe($spec->tokenName('external-s3', 'x'));
+});
+
 test('an outside database keeps its password in a Secret, as before', function (): void {
     $fake = FakeKubectl::install();
     $spec = externalSecretsSpec();

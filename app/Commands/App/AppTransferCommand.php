@@ -103,6 +103,16 @@ class AppTransferCommand extends BackupRestoreCommand
                 return $this->stop($result, 'The install on the new server has no place for: '.implode(', ', array_map(fn (array $i): string => "{$i['kind']} {$i['name']}", $homeless)).'. Install the same version there, then move it. Nothing was changed.');
             }
 
+            // Files both copies keep in the same bucket outside their servers are already in place.
+            $theirs = $this->bucketsOf($source);
+            $ours = $this->bucketsOf($target);
+            $items = array_values(array_filter($items, function (array $i) use ($places, $theirs, $ours): bool {
+                $place = $places["{$i['kind']}:{$i['role']}"];
+
+                return $i['kind'] !== 'bucket' || $place !== $i['name'] || ! isset($theirs[$i['name']], $ours[$place])
+                    || $theirs[$i['name']]['endpoint'] !== $ours[$place]['endpoint'];
+            }));
+
             if (! $this->confirmDestructive([
                 "Move {$app} at {$domain} to the new server.",
                 'Its copy on the new server is overwritten with what the old one holds.',
@@ -145,7 +155,7 @@ class AppTransferCommand extends BackupRestoreCommand
                 if ($bytes === null) {
                     $failures[] = "storage {$bucket}";
                 } elseif ($bytes > self::BUCKET_LIMIT_BYTES) {
-                    return $this->stop($result, "{$app} keeps ".$this->humanBytes($bytes).' of files in shared storage, more than a move carries ('.$this->humanBytes(self::BUCKET_LIMIT_BYTES).'). Nothing was changed.', $work);
+                    return $this->stop($result, "{$app} keeps ".$this->humanBytes($bytes).' of files, more than a move carries ('.$this->humanBytes(self::BUCKET_LIMIT_BYTES).'). Nothing was changed.', $work);
                 } elseif (! $this->collectBucket($old, $source->namespace(), $buckets[$bucket], $work)) {
                     $failures[] = "storage {$bucket}";
                 }
@@ -332,6 +342,17 @@ class AppTransferCommand extends BackupRestoreCommand
             if ($owner['app'] === $install->slug() && $owner['instance'] === $install->instance() && $owner['namespace'] === $install->namespace()) {
                 [$kind, $name] = explode(':', $item, 2);
                 $items[] = ['kind' => $kind, 'name' => $name, 'role' => $owner['role']];
+            }
+        }
+
+        // A bucket kept outside the server is in no backup, yet it holds the app's files.
+        foreach ($install->bindings() as $key => $binding) {
+            if (! is_array($binding) || ($binding['source'] ?? 'commons') !== 'external' || ! isset($binding['credentials_secret'], $binding['internal_url'])) {
+                continue;
+            }
+            $buckets = array_values(array_unique(array_filter(array_map('strval', (array) ($binding['buckets'] ?? [$binding['bucket'] ?? ''])))));
+            foreach ($buckets as $index => $bucket) {
+                $items[] = ['kind' => 'bucket', 'name' => $bucket, 'role' => "{$key}#{$index}"];
             }
         }
 
