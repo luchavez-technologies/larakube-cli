@@ -82,6 +82,11 @@ final class CommonsAllocator
         $offered = $commons === null ? [] : $plex->enabledCommonsServices($commons);
 
         foreach ($wanted as $key => [$kind, $candidates, $optional]) {
+            $bound = $bindings[$key]['database'] ?? null;
+            if ($bound !== null && $bound !== $spec->commonsTenant($instance)) {
+                throw new RuntimeException("{$spec->name} needs another database, and can't get one beside '{$bound}', a name LaraKube didn't choose. Nothing was changed.");
+            }
+
             $service = $this->firstOffered($candidates, $offered);
 
             if ($service === null) {
@@ -216,7 +221,9 @@ final class CommonsAllocator
             }
 
             // The caller already chose where this lives (for example Cloud adopting a live install).
-            if (isset($binding['database']) || isset($binding['db_index']) || isset($binding['bucket']) || isset($binding['index_prefix'])) {
+            // A newer package can add a database to one already bound: allocating again creates only that.
+            $lacksDatabase = $key === 'database' && array_diff($spec->extraDatabases(), array_keys((array) ($binding['extra'] ?? []))) !== [];
+            if ((isset($binding['database']) && ! $lacksDatabase) || isset($binding['db_index']) || isset($binding['bucket']) || isset($binding['index_prefix'])) {
                 continue;
             }
 

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Apps\Commons\CommonsClaims;
 use App\Enums\DatabaseDriver;
 use App\Support\BackupTools;
 use App\Support\SqliteSnapshot;
@@ -64,29 +65,29 @@ class GuestBackup
                 continue;
             }
 
-            foreach ($app->bindings() as $binding) {
+            foreach ($app->bindings() as $key => $binding) {
                 if (($binding['source'] ?? 'commons') !== 'commons') {
                     continue;
                 }
 
-                if (isset($binding['password_secret_name'], $binding['database'])) {
+                foreach (CommonsClaims::databases((string) $key, $binding) as $database) {
                     $engine = DatabaseDriver::tryFrom((string) ($binding['engine'] ?? ''));
                     $image = $engine !== null ? $this->commonsImage($kubectl, $engine) : null;
 
                     if ($engine === null || $image === null || $engine->tenantDumpCommand() === '') {
-                        $plan['unreachable'][] = 'database '.$binding['database'];
+                        $plan['unreachable'][] = "database {$database}";
 
                         continue;
                     }
 
                     $plan['databases'][] = [
-                        'name' => (string) $binding['database'],
+                        'name' => $database,
                         'engine' => $engine->value,
                         'image' => $image,
                         'host' => (string) ($binding['host'] ?? ''),
                         'port' => (string) ($binding['port'] ?? $engine->dbPort()),
                         'user' => (string) ($binding['user'] ?? $binding['database']),
-                        'database' => (string) $binding['database'],
+                        'database' => $database,
                         'secret' => (string) $binding['password_secret_name'],
                         'key' => (string) ($binding['password_secret_key'] ?? 'DB_PASSWORD'),
                     ];

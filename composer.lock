@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ba053d10753f6e27c78ba5676a16c6d6",
+    "content-hash": "93c1148e59e5a6b069e405b86afbc17b",
     "packages": [
         {
             "name": "brick/math",
@@ -2448,16 +2448,16 @@
         },
         {
             "name": "larakube/app-schema",
-            "version": "v0.9.6",
+            "version": "v0.10.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/luchavez-technologies/larakube-app-schema.git",
-                "reference": "5cc682c8acaf04bd3b5f4077618c87f3008e6432"
+                "reference": "4ae995bfeaaff6624682ca3c5e1d4750052ea0e2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/luchavez-technologies/larakube-app-schema/zipball/5cc682c8acaf04bd3b5f4077618c87f3008e6432",
-                "reference": "5cc682c8acaf04bd3b5f4077618c87f3008e6432",
+                "url": "https://api.github.com/repos/luchavez-technologies/larakube-app-schema/zipball/4ae995bfeaaff6624682ca3c5e1d4750052ea0e2",
+                "reference": "4ae995bfeaaff6624682ca3c5e1d4750052ea0e2",
                 "shasum": ""
             },
             "require": {
@@ -2536,10 +2536,10 @@
                 "laravel"
             ],
             "support": {
-                "source": "https://github.com/luchavez-technologies/larakube-app-schema/tree/v0.9.6",
+                "source": "https://github.com/luchavez-technologies/larakube-app-schema/tree/v0.10.0",
                 "issues": "https://github.com/luchavez-technologies/larakube-app-schema/issues"
             },
-            "time": "2026-12-30T15:28:35+00:00"
+            "time": "2026-12-30T22:11:47+00:00"
         },
         {
             "name": "larakube/frameworks",

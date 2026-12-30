@@ -465,6 +465,13 @@ final class ManifestRenderer
                 $map["requires.{$service}.{$field}"] = $val;
             }
 
+            if ($service === 'database') {
+                $named = (array) ($context->bindings[$service]['extra'] ?? []);
+                foreach ($spec->extraDatabases() as $extra) {
+                    $map["requires.{$service}.extra.{$extra}"] = (string) ($named[$extra] ?? $spec->commonsExtraDatabase($context->instance, $extra));
+                }
+            }
+
             // Each bucket `requires.s3.buckets` declares, by name. An external binding names its
             // own buckets under `buckets`; otherwise they are the Commons names.
             if ((CommonsAllocator::KINDS[$service] ?? $service) === 's3') {
