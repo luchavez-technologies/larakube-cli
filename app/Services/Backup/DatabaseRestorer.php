@@ -16,6 +16,8 @@ use Symfony\Component\Process\Process as SymfonyProcess;
  */
 final class DatabaseRestorer
 {
+    private const RENAME_ATTEMPTS = 5;
+
     private ?string $lastError = null;
 
     /**
@@ -23,6 +25,7 @@ final class DatabaseRestorer
      */
     public function __construct(
         private readonly Closure $runner,
+        private readonly int $renameRetryDelayMicroseconds = 1_000_000,
     ) {}
 
     public static function forPod(string $kubectl, string $namespace, string $target, ?string $container = null): self
@@ -271,25 +274,22 @@ SQL;
             .'AND pid <> pg_backend_pid();';
 
         if ($dbExists) {
-            $this->runPsql('postgres', $terminateSql);
-            $renameOld = $this->runPsql(
-                'postgres',
-                'ALTER DATABASE '.$this->pgIdent($database).' RENAME TO '.$this->pgIdent($old).';',
-            );
+            // A running app reconnects within moments of being cut off, and a database with a session
+            // cannot be renamed. New sessions are refused for the length of the swap.
+            $this->allowPostgresConnections($database, false);
+            $renameOld = $this->renamePostgresDatabase($database, $old, $terminateSql);
             if (! $renameOld['ok']) {
+                $this->allowPostgresConnections($database, true);
                 $dropShadow();
 
                 return $this->fail("Failed renaming live Postgres DB {$database} to {$old}: {$renameOld['error']}");
             }
 
-            $this->runPsql('postgres', $terminateSql);
-            $renameNew = $this->runPsql(
-                'postgres',
-                'ALTER DATABASE '.$this->pgIdent($shadow).' RENAME TO '.$this->pgIdent($database).';',
-            );
+            $renameNew = $this->renamePostgresDatabase($shadow, $database, $terminateSql);
             if (! $renameNew['ok']) {
                 // Rollback rename of original DB.
                 $this->runPsql('postgres', 'ALTER DATABASE '.$this->pgIdent($old).' RENAME TO '.$this->pgIdent($database).';');
+                $this->allowPostgresConnections($database, true);
                 $dropShadow();
 
                 return $this->fail("Failed renaming shadow Postgres DB {$shadow} to {$database}: {$renameNew['error']}");
@@ -297,11 +297,7 @@ SQL;
 
             $this->runPsql('postgres', 'DROP DATABASE IF EXISTS '.$this->pgIdent($old).' WITH (FORCE);');
         } else {
-            $this->runPsql('postgres', $terminateSql);
-            $renameNew = $this->runPsql(
-                'postgres',
-                'ALTER DATABASE '.$this->pgIdent($shadow).' RENAME TO '.$this->pgIdent($database).';',
-            );
+            $renameNew = $this->renamePostgresDatabase($shadow, $database, $terminateSql);
             if (! $renameNew['ok']) {
                 $dropShadow();
 
@@ -552,6 +548,35 @@ SQL;
         }
 
         return implode("\n", $kept);
+    }
+
+    private function allowPostgresConnections(string $database, bool $allow): void
+    {
+        $this->runPsql('postgres', 'ALTER DATABASE '.$this->pgIdent($database).' WITH ALLOW_CONNECTIONS '.($allow ? 'true' : 'false').';');
+    }
+
+    /**
+     * Renames a database once its sessions are gone. A session takes a moment to end after it is
+     * told to, so a rename refused for that reason is tried again.
+     *
+     * @return array{ok: bool, output: string, error: string}
+     */
+    private function renamePostgresDatabase(string $from, string $to, string $terminateSql): array
+    {
+        $result = ['ok' => false, 'output' => '', 'error' => ''];
+
+        for ($attempt = 1; $attempt <= self::RENAME_ATTEMPTS; $attempt++) {
+            $this->runPsql('postgres', $terminateSql);
+            $result = $this->runPsql('postgres', 'ALTER DATABASE '.$this->pgIdent($from).' RENAME TO '.$this->pgIdent($to).';');
+            if ($result['ok'] || ! str_contains($result['error'], 'is being accessed by other users')) {
+                return $result;
+            }
+            if ($attempt < self::RENAME_ATTEMPTS) {
+                usleep($this->renameRetryDelayMicroseconds);
+            }
+        }
+
+        return $result;
     }
 
     /**
