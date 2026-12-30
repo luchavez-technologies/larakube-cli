@@ -107,12 +107,14 @@ class AppTransferCommand extends BackupRestoreCommand
             }
 
             // Files both copies keep in the same bucket outside their servers are already in place.
+            // Every server's own storage has the same internal address, so only an outside one counts.
             $theirs = $this->bucketsOf($source);
             $ours = $this->bucketsOf($target);
             $items = array_values(array_filter($items, function (array $i) use ($places, $theirs, $ours): bool {
                 $place = $places["{$i['kind']}:{$i['role']}"];
 
                 return $i['kind'] !== 'bucket' || $place !== $i['name'] || ! isset($theirs[$i['name']], $ours[$place])
+                    || ! $theirs[$i['name']]['external'] || ! $ours[$place]['external']
                     || $theirs[$i['name']]['endpoint'] !== $ours[$place]['endpoint'];
             }));
 
@@ -128,6 +130,7 @@ class AppTransferCommand extends BackupRestoreCommand
             if ($this->isPaused($old, $source)) {
                 $this->line('  <fg=gray>The old copy is paused, so it is started again to read its files.</>');
                 $this->toggle('tool:resume', $fromContext, $domain);
+                $this->waitUntilReadable($old, $source);
             }
 
             // 2. Read everything off the old server. Nothing has changed yet if this fails.
@@ -236,6 +239,21 @@ class AppTransferCommand extends BackupRestoreCommand
         }
 
         return false;
+    }
+
+    /** Resuming returns as soon as the copy is asked to start; its disks can be read only once it runs. */
+    protected function waitUntilReadable(string $kubectl, InstalledApp $install): void
+    {
+        $workloads = [];
+        foreach ($this->backupVolumeTargets($kubectl) as $target) {
+            if ($target['namespace'] === $install->namespace() && str_contains((string) $target['name'], $install->instance())) {
+                $workloads[] = ($target['kind'] ?? 'deploy').'/'.$target['deployment'];
+            }
+        }
+
+        foreach (array_unique($workloads) as $workload) {
+            Process::timeout(310)->run("{$kubectl} rollout status ".escapeshellarg($workload).' -n '.escapeshellarg($install->namespace()).' --timeout=300s');
+        }
     }
 
     protected function toggle(string $command, string $context, string $domain): bool
@@ -433,7 +451,7 @@ class AppTransferCommand extends BackupRestoreCommand
      * The shared-storage buckets an install keeps files in, each with where it is reached and the
      * Secret holding the app's own key for it.
      *
-     * @return array<string, array{name: string, endpoint: string, secret: string}>
+     * @return array<string, array{name: string, endpoint: string, secret: string, external: bool}>
      */
     private function bucketsOf(InstalledApp $install): array
     {
@@ -443,7 +461,7 @@ class AppTransferCommand extends BackupRestoreCommand
                 continue;
             }
             foreach (array_filter(array_map('strval', (array) ($binding['buckets'] ?? [$binding['bucket'] ?? '']))) as $name) {
-                $buckets[$name] = ['name' => $name, 'endpoint' => (string) $binding['internal_url'], 'secret' => (string) $binding['credentials_secret']];
+                $buckets[$name] = ['name' => $name, 'endpoint' => (string) $binding['internal_url'], 'secret' => (string) $binding['credentials_secret'], 'external' => ($binding['source'] ?? null) === 'external'];
             }
         }
 
