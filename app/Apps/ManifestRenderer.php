@@ -121,6 +121,104 @@ final class ManifestRenderer
     }
 
     /**
+     * The Job that runs an app's setup steps, read from the steps the install saved beside it.
+     * It is the same Job every time, so a move can run the steps again once the new copy holds
+     * the old one's data.
+     *
+     * @return array<string, mixed>
+     */
+    public function setupJob(AppSpec $spec, string $instance, string $namespace): array
+    {
+        $labels = $this->defaultLabels($spec, $instance);
+        $resourceName = $spec->tokenName('setup', $instance);
+        $credentialsSecret = $spec->credentialsSecretName($instance);
+        $defaultPort = (int) ($spec->hosts[0]['port'] ?? 80);
+        $defaultBaseUrl = "http://{$spec->resourceStem($instance)}.{$namespace}.svc.cluster.local:{$defaultPort}";
+
+        $secretEnvByName = [];
+        foreach ($spec->setupSteps() as $step) {
+            if ($step['auth'] !== null) {
+                $secretEnvByName[self::setupSecretEnv($step['auth']['secret_key'])] = $step['auth']['secret_key'];
+            }
+        }
+
+        $containerEnv = [];
+        ksort($secretEnvByName);
+        foreach ($secretEnvByName as $envName => $secretKey) {
+            $containerEnv[] = [
+                'name' => $envName,
+                'valueFrom' => [
+                    'secretKeyRef' => [
+                        'name' => $credentialsSecret,
+                        'key' => $secretKey,
+                    ],
+                ],
+            ];
+        }
+
+        $container = [
+            'name' => 'setup',
+            'image' => self::HTTP_STEP_IMAGE,
+            'args' => [
+                "--base-url={$defaultBaseUrl}",
+                '--steps=/steps/steps.json',
+            ],
+            'resources' => [
+                'requests' => ['cpu' => '10m', 'memory' => '16Mi'],
+                'limits' => ['memory' => '64Mi'],
+            ],
+            'securityContext' => [
+                'allowPrivilegeEscalation' => false,
+                'readOnlyRootFilesystem' => true,
+                'capabilities' => ['drop' => ['ALL']],
+            ],
+            'volumeMounts' => [[
+                'name' => 'steps',
+                'mountPath' => '/steps',
+                'readOnly' => true,
+            ]],
+        ];
+        if ($containerEnv !== []) {
+            $container['env'] = $containerEnv;
+        }
+
+        return [
+            'apiVersion' => 'batch/v1',
+            'kind' => 'Job',
+            'metadata' => [
+                'name' => $resourceName,
+                'namespace' => $namespace,
+                'labels' => $labels,
+            ],
+            'spec' => [
+                'backoffLimit' => 1,
+                'activeDeadlineSeconds' => 180,
+                'ttlSecondsAfterFinished' => 600,
+                'template' => [
+                    'metadata' => [
+                        'labels' => $labels,
+                    ],
+                    'spec' => [
+                        'restartPolicy' => 'Never',
+                        'automountServiceAccountToken' => false,
+                        'securityContext' => [
+                            'runAsNonRoot' => true,
+                            'runAsUser' => 65532,
+                            'runAsGroup' => 65532,
+                            'seccompProfile' => ['type' => 'RuntimeDefault'],
+                        ],
+                        'containers' => [$container],
+                        'volumes' => [[
+                            'name' => 'steps',
+                            'configMap' => ['name' => $resourceName],
+                        ]],
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
      * What the Commons (or an external provider) gave the app, for `when:` guards:
      * `requires.<key>.enabled`, `.engine` and `.source`. An optional service the Commons doesn't
      * offer has no binding, so it isn't enabled. `cluster.has_<key>` says the same for packages
@@ -1247,10 +1345,7 @@ final class ManifestRenderer
         $primaryStem = $spec->resourceStem($context->instance);
         $defaultPort = (int) ($spec->hosts[0]['port'] ?? 80);
         $defaultBaseUrl = "http://{$primaryStem}.{$namespace}.svc.cluster.local:{$defaultPort}";
-        $credentialsSecret = $spec->credentialsSecretName($context->instance);
-
         $renderedSteps = [];
-        $secretEnvByName = [];
 
         foreach ($steps as $step) {
             $component = $step['component'];
@@ -1275,8 +1370,7 @@ final class ManifestRenderer
             }
             if ($step['auth'] !== null) {
                 $secretKey = $step['auth']['secret_key'];
-                $envName = 'SETUP_SECRET_'.strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $secretKey));
-                $secretEnvByName[$envName] = $secretKey;
+                $envName = self::setupSecretEnv($secretKey);
                 $authPayload = [
                     'scheme' => $step['auth']['scheme'],
                     'secret_env' => $envName,
@@ -1332,82 +1426,14 @@ final class ManifestRenderer
             ],
         ];
 
-        $containerEnv = [];
-        ksort($secretEnvByName);
-        foreach ($secretEnvByName as $envName => $secretKey) {
-            $containerEnv[] = [
-                'name' => $envName,
-                'valueFrom' => [
-                    'secretKeyRef' => [
-                        'name' => $credentialsSecret,
-                        'key' => $secretKey,
-                    ],
-                ],
-            ];
-        }
-
-        $container = [
-            'name' => 'setup',
-            'image' => self::HTTP_STEP_IMAGE,
-            'args' => [
-                "--base-url={$defaultBaseUrl}",
-                '--steps=/steps/steps.json',
-            ],
-            'resources' => [
-                'requests' => ['cpu' => '10m', 'memory' => '16Mi'],
-                'limits' => ['memory' => '64Mi'],
-            ],
-            'securityContext' => [
-                'allowPrivilegeEscalation' => false,
-                'readOnlyRootFilesystem' => true,
-                'capabilities' => ['drop' => ['ALL']],
-            ],
-            'volumeMounts' => [[
-                'name' => 'steps',
-                'mountPath' => '/steps',
-                'readOnly' => true,
-            ]],
-        ];
-        if ($containerEnv !== []) {
-            $container['env'] = $containerEnv;
-        }
-
-        $documents[] = [
-            'apiVersion' => 'batch/v1',
-            'kind' => 'Job',
-            'metadata' => [
-                'name' => $resourceName,
-                'namespace' => $namespace,
-                'labels' => $labels,
-            ],
-            'spec' => [
-                'backoffLimit' => 1,
-                'activeDeadlineSeconds' => 180,
-                'ttlSecondsAfterFinished' => 600,
-                'template' => [
-                    'metadata' => [
-                        'labels' => $labels,
-                    ],
-                    'spec' => [
-                        'restartPolicy' => 'Never',
-                        'automountServiceAccountToken' => false,
-                        'securityContext' => [
-                            'runAsNonRoot' => true,
-                            'runAsUser' => 65532,
-                            'runAsGroup' => 65532,
-                            'seccompProfile' => ['type' => 'RuntimeDefault'],
-                        ],
-                        'containers' => [$container],
-                        'volumes' => [[
-                            'name' => 'steps',
-                            'configMap' => ['name' => $resourceName],
-                        ]],
-                    ],
-                ],
-            ],
-        ];
+        $documents[] = $this->setupJob($spec, $context->instance, $namespace);
 
         return $documents;
+    }
+
+    private static function setupSecretEnv(string $secretKey): string
+    {
+        return 'SETUP_SECRET_'.strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $secretKey));
     }
 
     /** @param  array<string, string>  $placeholders */
