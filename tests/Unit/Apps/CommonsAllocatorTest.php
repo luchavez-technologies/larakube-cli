@@ -387,3 +387,31 @@ test('needs names what an install will create on the Plex Commons, and nothing f
         ->and($allocator->needs($spec, [], ['db' => 'sqlite']))->toBe(['Valkey'])
         ->and($allocator->needs(commonsAllocatorSpec("  postgres:\n    source: commons\n    when: \"inputs.db == 'postgres'\""), [], ['db' => 'sqlite']))->toBeEmpty();
 });
+
+test('an app whose files browsers load directly stops on a Commons storage with no public address', function (): void {
+    $spec = commonsAllocatorSpec("  s3:\n    source: commons\n    public_url: required");
+    $kubectl = Kubectl::forContext('ctx');
+    $allocator = new CommonsAllocator;
+
+    commonsAllocatorFakeCommons(['seaweedfs']);
+    expect(fn () => $allocator->assertFilesReachable($kubectl, $spec, []))
+        ->toThrow(RuntimeException::class, 'has no public address yet');
+
+    Process::fake([
+        '*get configmap plex-commons*' => Process::result(output: (string) json_encode(['services' => ['seaweedfs' => ['enabled' => true, 'host' => 'files.example.com']]])),
+        '*' => Process::result(),
+    ]);
+    $allocator->assertFilesReachable($kubectl, $spec, []);
+
+    // Files kept outside the server, or no object storage at all, are not this check's to judge.
+    commonsAllocatorFakeCommons(['seaweedfs']);
+    $allocator->assertFilesReachable($kubectl, $spec, ['s3' => ['source' => 'external', 'bucket' => 'b']]);
+    commonsAllocatorFakeCommons(['postgres']);
+    $allocator->assertFilesReachable($kubectl, $spec, []);
+
+    // An app that never asks for it installs on any storage.
+    commonsAllocatorFakeCommons(['seaweedfs']);
+    $allocator->assertFilesReachable($kubectl, commonsAllocatorSpec("  s3:\n    source: commons"), []);
+
+    expect(true)->toBeTrue();
+});

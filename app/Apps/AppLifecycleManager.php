@@ -93,6 +93,11 @@ final class AppLifecycleManager
         // Before creating a Namespace: check capability dependencies (ADR 0054).
         $this->checkAppDependencies($kubectl, $spec, $oidcCredentials, $progress);
 
+        // Before anything is created: an app already running keeps running on the storage it has.
+        if ($previous === null && $context->environment !== 'local') {
+            $this->commonsAllocator->assertFilesReachable($kubectl, $spec, $context->bindings, array_merge($spec->defaultInputs(), $context->inputs));
+        }
+
         // Critical platform packages verify existing workloads are healthy before mutating on an update (ADR 0048 Decision 3).
         if ($verifyPlatformHealth && $previous !== null && $spec->isPlatformPackage()) {
             $progress('Verifying platform component health before updating...');

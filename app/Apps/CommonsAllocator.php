@@ -118,6 +118,36 @@ final class CommonsAllocator
     }
 
     /**
+     * Stops a new install whose files people's browsers load straight from the storage
+     * (`requires.s3.public_url: required`) when that storage would be the Commons one and it has
+     * no public address: every file link the app hands out would point inside the server.
+     *
+     * @param  array<string, array<string, mixed>>  $bindings
+     * @param  array<string, mixed>  $inputs
+     */
+    public function assertFilesReachable(Kubectl $kubectl, AppSpec $spec, array $bindings, array $inputs = []): void
+    {
+        if (! $spec->requiresPublicFileAddress()) {
+            return;
+        }
+
+        $wanted = $this->wanted($spec, $bindings, $inputs)['s3'] ?? null;
+        if ($wanted === null) {
+            return;
+        }
+
+        $plex = ($this->plexFor)($kubectl);
+        $commons = $plex->commonsSpec();
+        $service = $commons === null ? null : $this->firstOffered($wanted[1], $plex->enabledCommonsServices($commons));
+        // A Commons without object storage is the allocator's to report.
+        if ($service === null || $plex->s3Endpoints(StorageDriver::from($service))['publicHost'] !== null) {
+            return;
+        }
+
+        throw new RuntimeException("{$spec->name} hands people links to its files, and this server's file storage has no public address yet. Set a file address on Plex Commons first (`larakube plex:init --s3-host=<address>`), or keep the app's files outside the server. Nothing was changed.");
+    }
+
+    /**
      * Whether the install would take the Commons browser: the app asks for one and nothing has bound it yet.
      *
      * @param  array<string, array<string, mixed>>  $bindings

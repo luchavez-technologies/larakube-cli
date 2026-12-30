@@ -2448,16 +2448,16 @@
         },
         {
             "name": "larakube/app-schema",
-            "version": "v0.9.4",
+            "version": "v0.9.5",
             "source": {
                 "type": "git",
-                "url": "git@github.com:luchavez-technologies/larakube-app-schema.git",
-                "reference": "07108195ef3fe3b057ed469a3322d3100e144c5e"
+                "url": "https://github.com/luchavez-technologies/larakube-app-schema.git",
+                "reference": "5ae45562739f2325c0da727bbddd770af7f90f3d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/luchavez-technologies/larakube-app-schema/zipball/07108195ef3fe3b057ed469a3322d3100e144c5e",
-                "reference": "07108195ef3fe3b057ed469a3322d3100e144c5e",
+                "url": "https://api.github.com/repos/luchavez-technologies/larakube-app-schema/zipball/5ae45562739f2325c0da727bbddd770af7f90f3d",
+                "reference": "5ae45562739f2325c0da727bbddd770af7f90f3d",
                 "shasum": ""
             },
             "require": {
@@ -2535,7 +2535,11 @@
                 "app-schema",
                 "laravel"
             ],
-            "time": "2026-12-26T12:47:17+00:00"
+            "support": {
+                "source": "https://github.com/luchavez-technologies/larakube-app-schema/tree/v0.9.5",
+                "issues": "https://github.com/luchavez-technologies/larakube-app-schema/issues"
+            },
+            "time": "2026-12-30T12:01:19+00:00"
         },
         {
             "name": "larakube/frameworks",
