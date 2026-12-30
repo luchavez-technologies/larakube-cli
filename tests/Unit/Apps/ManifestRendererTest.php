@@ -677,6 +677,53 @@ test('a subdomain host is named after the main host, served by its own component
         ->and($on[0]['spec']['rules'][0]['http']['paths'][0]['backend']['service']['name'])->toBe('suite-drive-example-com');
 });
 
+test('an address the package routes itself keeps its own Ingress, and the others still get one', function (): void {
+    $digest = 'sha256:'.str_repeat('e', 64);
+    $spec = makeRendererTestApp(<<<YAML
+schema: 1
+name: Talk
+slug: talk
+version: 1.0.0
+category: productivity
+description: Splits its main address over two Services
+images:
+  app:
+    repository: example/app
+    tag: 1.0.0
+    digest: {$digest}
+hosts:
+  - prefix: talk
+    port: 80
+  - prefix: login
+    port: 8080
+    subdomain: true
+    service: login
+manifests:
+  - file: manifests/app.yaml
+YAML, ['manifests/app.yaml' => <<<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${name}
+spec:
+  rules:
+    - host: ${host}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: {service: {name: api, port: {number: 8008}}}
+YAML]);
+
+    $documents = app(ManifestRenderer::class)->render($spec, new RenderContext(host: 'talk.example.com', instance: 'talk-example-com'))->documents;
+    $ingresses = array_values(array_filter($documents, fn (array $d): bool => $d['kind'] === 'Ingress'));
+
+    expect($ingresses)->toHaveCount(2)
+        ->and($ingresses[0]['spec']['rules'][0]['http']['paths'][0]['path'])->toBe('/api')
+        ->and($ingresses[1]['spec']['rules'][0]['host'])->toBe('login.talk.example.com')
+        ->and($ingresses[1]['spec']['rules'][0]['http']['paths'][0]['backend']['service']['port']['number'])->toBe(8080);
+});
+
 test('a host the caller names wins over the subdomain rule, and a host without it shares the main host', function (): void {
     $spec = rendererOfficeHostApp();
     expect($spec->hostNames('drive.example.com'))->toBe(['drive' => 'drive.example.com', 'office' => 'office.drive.example.com'])
