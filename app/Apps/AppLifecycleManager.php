@@ -215,6 +215,21 @@ final class AppLifecycleManager
             if (! $waitResult->ok) {
                 throw new RuntimeException("Setup steps failed for '{$spec->slug}': {$waitResult->error}");
             }
+
+            if ($spec->restartsAfterSetup()) {
+                $progress('Restarting it so what the setup steps set takes effect...');
+                foreach ($rendered->documents as $document) {
+                    if (($document['kind'] ?? null) !== 'Deployment') {
+                        continue;
+                    }
+                    $deployment = (string) ($document['metadata']['name'] ?? '');
+                    $restart = $kubectl->rolloutRestart($namespace, $deployment);
+                    $ready = $restart->ok ? $kubectl->rolloutStatus($namespace, $deployment, 300) : $restart;
+                    if (! $ready->ok) {
+                        throw new RuntimeException("'{$spec->slug}' did not come back after its setup steps: {$ready->error}");
+                    }
+                }
+            }
         }
 
         $appliedRefs = $rendered->appliedResourceRefs($namespace);

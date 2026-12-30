@@ -3,7 +3,9 @@
 namespace App\Commands\App;
 
 use App\Apps\InstalledApp;
+use App\Apps\ManifestRenderer;
 use App\Commands\Backup\BackupRestoreCommand;
+use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use App\Support\BackupTools;
 use App\Traits\CollectsBackupItems;
@@ -14,6 +16,7 @@ use Illuminate\Support\Facades\Process;
 
 use function Laravel\Prompts\text;
 
+use Symfony\Component\Yaml\Yaml;
 use Throwable;
 
 /**
@@ -193,6 +196,9 @@ class AppTransferCommand extends BackupRestoreCommand
                 $result['moved'][] = "{$item['kind']} {$item['name']}";
             }
             $this->restartToolParts(Kubectl::forContext($toContext), $domain);
+            if (! $this->runSetupAgain(Kubectl::forContext($toContext), $target, $domain)) {
+                return $this->stop($result, "The data is on the new server, but {$app}'s setup steps did not finish there. The old copy is paused with its data intact; run the move again, or resume the old copy.", $work);
+            }
 
             // 5. The old copy stops claiming the address, so the new server's DNS can take it.
             $this->step('address', 'Moving the address...');
@@ -295,6 +301,19 @@ class AppTransferCommand extends BackupRestoreCommand
         return (bool) $this->withSpin("Restoring files {$bucket['name']}...", fn () => $this->inBucketPod($kubectl, $namespace, $bucket, fn (string $exec): bool => Process::timeout(3600)->run("{$exec} -i -- sh -c ".escapeshellarg($write).' < '.escapeshellarg($archive))->successful()));
     }
 
+    /**
+     * @param  array<string, mixed>  $job
+     */
+    protected function runSetupJob(Kubectl $cluster, string $namespace, array $job): bool
+    {
+        $name = (string) $job['metadata']['name'];
+        // A Job's pod template can't be changed, so the last run's Job goes first.
+        $cluster->delete(new ResourceRef('Job', $name, $namespace));
+
+        return $cluster->apply(Yaml::dump($job, 12, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE), $namespace)->ok
+            && $cluster->waitForJob($namespace, $name)->ok;
+    }
+
     /** A step line for people, and a marked one a caller can follow the move by. */
     private function step(string $key, string $message): void
     {
@@ -303,8 +322,24 @@ class AppTransferCommand extends BackupRestoreCommand
     }
 
     /**
-     * @param  array<string, mixed>  $result
+     * Runs the package's setup steps on the new copy again. An app can keep settings inside its
+     * own data (where its files are, say), and those came over naming the old server. The steps
+     * are idempotent, so on an app that keeps nothing of the kind they change nothing.
      */
+    private function runSetupAgain(Kubectl $cluster, InstalledApp $target, string $domain): bool
+    {
+        $spec = $target->appSpec();
+        if ($spec === null || $spec->setupSteps() === []) {
+            return true;
+        }
+
+        if (! $this->runSetupJob($cluster, $target->namespace(), app(ManifestRenderer::class)->setupJob($spec, $target->instance(), $target->namespace()))) {
+            return false;
+        }
+
+        return ! $spec->restartsAfterSetup() || $this->restartToolParts($cluster, $domain)['success'];
+    }
+
     private function stop(array $result, string $error, ?string $work = null): int
     {
         if ($work !== null) {

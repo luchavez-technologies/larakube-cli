@@ -9,9 +9,9 @@ use Illuminate\Support\Facades\Process;
 use LaraKube\AppSchema\AppSpec;
 
 /** `$withFiles`: true for a bucket on the server's shared storage, or the name of one kept outside the server. */
-function transferInstall(string $instance, bool $withDatabase = true, bool $loginInKeys = false, bool|string $withFiles = false): InstalledApp
+function transferInstall(string $instance, bool $withDatabase = true, bool $loginInKeys = false, bool|string $withFiles = false, string $setup = ''): InstalledApp
 {
-    $spec = AppSpec::fromYaml(<<<'YAML'
+    $spec = AppSpec::fromYaml($setup.<<<'YAML'
 schema: 1
 name: Flow
 slug: flow
@@ -164,6 +164,13 @@ function transferCommand(array $onOld, array $onNew, object $seen, array $unread
 
             return ['success' => true];
         }
+
+        protected function runSetupJob(Kubectl $cluster, string $namespace, array $job): bool
+        {
+            $this->seen->events[] = "run {$job['kind']} {$job['metadata']['name']} in {$namespace}";
+
+            return $this->seen->setupWorks ?? true;
+        }
     });
 }
 
@@ -283,6 +290,56 @@ test('an app moves to its install on another server: read, pause the old one, fi
     Process::assertRan(fn ($p) => str_contains($p->command, 'old-box') && str_contains($p->command, 'delete ingress') && str_contains($p->command, 'flow-web'));
     Process::assertNotRan(fn ($p) => str_contains($p->command, 'delete ingress') && str_contains($p->command, "'other'"));
     Process::assertNotRan(fn ($p) => str_contains($p->command, 'new-box') && str_contains($p->command, 'delete ingress'));
+});
+
+/** A package whose one setup step sets something the app reads only when it starts, or not. */
+function transferSetupYaml(bool $restart): string
+{
+    $restart = $restart ? 'true' : 'false';
+
+    return <<<YAML
+setup:
+  - name: point-at-storage
+    method: POST
+    path: /settings
+    auth:
+      scheme: basic
+      username: admin
+      secret_key: encryption-key
+    restart: {$restart}
+    skip_when:
+      method: GET
+      path: /settings
+      status: 204
+
+YAML;
+}
+
+test('the new copy runs its setup steps again once it holds the old data, and restarts when a step asks for it', function (bool $restart, array $after): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    $new = transferInstall('flow-new', setup: transferSetupYaml($restart));
+    transferCommand([transferInstall('flow-old', setup: transferSetupYaml($restart))], [$new], $seen);
+
+    $this->artisan(transferArgs())->assertExitCode(0);
+
+    expect(array_slice($seen->events, -count($after)))->toBe($after);
+})->with([
+    'the app reads it only at start' => [true, ['fill database flow_new', 'restart new', 'run Job flow-setup-flow-new in larakube-flow', 'restart new']],
+    'the app reads it live' => [false, ['fill database flow_new', 'restart new', 'run Job flow-setup-flow-new in larakube-flow']],
+]);
+
+test('a move stops with the address still on the old server when the setup steps fail on the new copy', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    $seen->setupWorks = false;
+    transferCommand([transferInstall('flow-old', setup: transferSetupYaml(true))], [transferInstall('flow-new', setup: transferSetupYaml(true))], $seen);
+
+    $this->artisan(transferArgs())
+        ->expectsOutputToContain('setup steps did not finish')
+        ->assertExitCode(1);
+
+    Process::assertNotRan(fn ($p) => str_contains($p->command, 'delete ingress'));
 });
 
 test('the app has to be installed on the new server first, and nothing is paused', function (): void {
