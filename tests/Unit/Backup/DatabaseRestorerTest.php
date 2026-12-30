@@ -167,3 +167,69 @@ it('replays a large Postgres dump from a file, never holding it in memory', func
         ->and($replayed['bytes'])->toBeGreaterThan(14_000_000)
         ->and($grew)->toBeLessThan(10 * 1024 * 1024);
 });
+
+it('refuses new sessions during the Postgres swap and tries a rename again while a session is ending', function (): void {
+    $tmp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dump = $tmp->path('db.sql');
+    file_put_contents($dump, "CREATE TABLE items (id int);\n");
+
+    $sent = [];
+    $refusals = 2;
+    $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$sent, &$refusals): array {
+        $stdin = is_resource($stdin) ? stream_get_contents($stdin) : $stdin;
+        $sql = (string) ($stdin ?? implode(' ', $cmd));
+        $sent[] = $sql;
+
+        if (str_contains($sql, 'SELECT 1 FROM pg_database')) {
+            return ['ok' => true, 'output' => '1', 'error' => ''];
+        }
+        if (str_contains($sql, 'tableowner <>')) {
+            return ['ok' => true, 'output' => '0', 'error' => ''];
+        }
+        if (str_contains($sql, 'ALTER DATABASE "app_prod" RENAME TO') && $refusals-- > 0) {
+            return ['ok' => false, 'output' => '', 'error' => 'ERROR: database "app_prod" is being accessed by other users'];
+        }
+
+        return ['ok' => true, 'output' => '', 'error' => ''];
+    }, renameRetryDelayMicroseconds: 0);
+
+    expect($restorer->restore(DatabaseDriver::POSTGRESQL, 'app_prod', $dump))->toBeTrue();
+
+    $all = implode("\n", $sent);
+    $closed = strpos($all, 'ALTER DATABASE "app_prod" WITH ALLOW_CONNECTIONS false;');
+    $renamed = strpos($all, 'ALTER DATABASE "app_prod" RENAME TO');
+
+    expect($closed)->not->toBeFalse()
+        ->and($closed)->toBeLessThan($renamed)
+        ->and(substr_count($all, 'ALTER DATABASE "app_prod" RENAME TO'))->toBe(3)
+        ->and($all)->not->toContain('ALLOW_CONNECTIONS true');
+});
+
+it('lets sessions back into the live Postgres database when the swap is given up', function (): void {
+    $tmp = TemporaryDirectory::make()->deleteWhenDestroyed();
+    $dump = $tmp->path('db.sql');
+    file_put_contents($dump, "CREATE TABLE items (id int);\n");
+
+    $sent = [];
+    $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$sent): array {
+        $stdin = is_resource($stdin) ? stream_get_contents($stdin) : $stdin;
+        $sql = (string) ($stdin ?? implode(' ', $cmd));
+        $sent[] = $sql;
+
+        if (str_contains($sql, 'SELECT 1 FROM pg_database')) {
+            return ['ok' => true, 'output' => '1', 'error' => ''];
+        }
+        if (str_contains($sql, 'tableowner <>')) {
+            return ['ok' => true, 'output' => '0', 'error' => ''];
+        }
+        if (str_contains($sql, 'ALTER DATABASE "app_prod" RENAME TO')) {
+            return ['ok' => false, 'output' => '', 'error' => 'ERROR: database "app_prod" is being accessed by other users'];
+        }
+
+        return ['ok' => true, 'output' => '', 'error' => ''];
+    }, renameRetryDelayMicroseconds: 0);
+
+    expect($restorer->restore(DatabaseDriver::POSTGRESQL, 'app_prod', $dump))->toBeFalse()
+        ->and($restorer->lastError())->toContain('Failed renaming live Postgres DB app_prod')
+        ->and(implode("\n", $sent))->toContain('ALTER DATABASE "app_prod" WITH ALLOW_CONNECTIONS true;');
+});
