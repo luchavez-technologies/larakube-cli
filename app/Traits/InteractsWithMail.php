@@ -148,6 +148,12 @@ trait InteractsWithMail
     /** Stalwart's credentials Secret, or the bare stem when no instance is registered yet. */
     protected function mailSecretsName(string $kubectl, ?string $instance = null): string
     {
+        $app = $this->installedMail($kubectl);
+        $spec = $app?->appSpec();
+        if ($app !== null && $spec !== null) {
+            return $spec->credentialsSecretName($instance ?? $app->instance());
+        }
+
         return $this->mailTokenName($kubectl, 'secrets', $instance);
     }
 

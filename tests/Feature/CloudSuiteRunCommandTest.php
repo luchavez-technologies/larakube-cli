@@ -781,3 +781,86 @@ test('a rented space app restore passes the app and both installs through, with 
         ->and(file_exists($seen[0]['file']))->toBeFalse()
         ->and($output)->not->toContain($key);
 });
+
+/** Registers a command that answers with the given JSON, or with nothing. */
+function cloudSuiteAnswers(string $signature, ?array $answer, int $exit = 0): void
+{
+    app(Kernel::class)->registerCommand(new class($signature, $answer, $exit) extends Command
+    {
+        public function __construct(string $signature, private readonly ?array $answer, private readonly int $exit)
+        {
+            $this->signature = $signature;
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            if ($this->answer !== null) {
+                $this->line((string) json_encode($this->answer, JSON_PRETTY_PRINT));
+            }
+
+            return $this->exit;
+        }
+    });
+}
+
+test('a status that could not be read is an error, never an empty list or "not installed"', function (string $suite, array $answers, string $error): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+    ]);
+    foreach ($answers as $command => $answer) {
+        cloudSuiteAnswers("{$command} {environment=local} {--context=} {--json}", $answer, 1);
+    }
+
+    $exit = Artisan::call('cloud:suite:run', [
+        'suite' => $suite,
+        '--action' => 'status',
+        '--kubeconfig' => cloudSuiteKubeconfig($directory),
+        '--json' => true,
+    ]);
+    $result = cloudSuiteResult(Artisan::output());
+
+    expect($exit)->toBe(1)
+        ->and($result['success'])->toBeFalse()
+        ->and($result['error'])->toContain($error)
+        ->and($result)->not->toHaveKey('snapshot');
+})->with([
+    'mail without its password' => ['mail', ['stalwart:show' => ['installed' => true, 'error' => 'Could not read admin password from secrets.']], 'Could not read admin password'],
+    'mailboxes unreachable' => ['mail', [
+        'stalwart:show' => ['installed' => true, 'host' => 'mail.example.com'],
+        'mail:domains' => ['installed' => true, 'domains' => []],
+        'mail:accounts' => ['installed' => true, 'error' => 'Could not connect to the Stalwart API.', 'accounts' => []],
+    ], 'Could not read the mailboxes. Could not connect'],
+    'sign-in service without an answer' => ['sso', ['sso:status' => null], 'Could not read the sign-in service.'],
+    'vault without an answer' => ['openbao', ['secrets:status' => null], 'Could not read the secrets vault.'],
+]);
+
+test('a new password is handed back even when the figures can not be read after', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+    ]);
+    cloudSuiteAnswers('sso:create {environment=local} {--context=} {--email=} {--name=} {--password=}', null);
+    cloudSuiteAnswers('sso:status {environment=local} {--context=} {--json}', null, 1);
+
+    $payload = $directory->path('sso-user.json');
+    file_put_contents($payload, json_encode(['email' => 'carol@example.com']));
+
+    $exit = Artisan::call('cloud:suite:run', [
+        'suite' => 'sso',
+        '--action' => 'create-user',
+        '--kubeconfig' => cloudSuiteKubeconfig($directory),
+        '--payload-file' => $payload,
+        '--json' => true,
+    ]);
+    $result = cloudSuiteResult(Artisan::output());
+
+    expect($exit)->toBe(0)
+        ->and($result['credentials']['email'])->toBe('carol@example.com')
+        ->and($result['snapshot'])->toBeNull();
+});
