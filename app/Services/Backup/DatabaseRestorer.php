@@ -5,6 +5,7 @@ namespace App\Services\Backup;
 use App\Enums\DatabaseDriver;
 use App\Services\Kubectl;
 use Closure;
+use Generator;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Process\Process as SymfonyProcess;
@@ -191,27 +192,11 @@ final class DatabaseRestorer
             return $this->fail("Failed to prepare schemas/extensions in shadow DB {$shadow}: {$prepRes['error']}");
         }
 
-        // 3. Replay the dump, one line at a time through a file, so a large dump is never held in
-        //    memory. Schemas and extensions made above are left out of it.
-        $replay = tmpfile();
-        if ($replay === false) {
-            $dropShadow();
-
-            return $this->fail('Could not open a temporary file to replay the dump from.');
-        }
+        // 3. Replay the dump while it is unpacked, so a large one is never held in memory or written
+        //    to disk a second time. Schemas and extensions made above are left out of it.
         $schemaMap = array_flip(array_map('strtolower', $extensionSchemas));
         $extMap = array_flip(array_map('strtolower', array_keys($extensions)));
-        fwrite($replay, 'SET ROLE '.$this->pgIdent($ownerRole).";\n");
-        foreach ($this->dumpLines($dumpPath) as $line) {
-            if ($this->keepsPostgresLine($line, $schemaMap, $extMap)) {
-                fwrite($replay, $line."\n");
-            }
-        }
-        fwrite($replay, "RESET ROLE;\n");
-        rewind($replay);
-
-        $replayRes = $this->runPsql($shadow, $replay, singleTransaction: true);
-        fclose($replay);
+        $replayRes = $this->runPsql($shadow, $this->postgresReplay($dumpPath, $ownerRole, $schemaMap, $extMap), singleTransaction: true);
         if (! $replayRes['ok']) {
             $dropShadow();
 
@@ -840,6 +825,30 @@ SQL;
         } finally {
             gzclose($handle);
         }
+    }
+
+    /**
+     * The statements that fill a new database from a dump, in parts of about 256 KB.
+     *
+     * @param  array<string, int>  $schemaMap
+     * @param  array<string, int>  $extMap
+     * @return Generator<int, string>
+     */
+    private function postgresReplay(string $dumpPath, string $ownerRole, array $schemaMap, array $extMap): Generator
+    {
+        $part = 'SET ROLE '.$this->pgIdent($ownerRole).";\n";
+        foreach ($this->dumpLines($dumpPath) as $line) {
+            if (! $this->keepsPostgresLine($line, $schemaMap, $extMap)) {
+                continue;
+            }
+            $part .= $line."\n";
+            if (strlen($part) >= 1 << 18) {
+                yield $part;
+                $part = '';
+            }
+        }
+
+        yield $part."RESET ROLE;\n";
     }
 
     private function readDump(string $dumpPath): ?string

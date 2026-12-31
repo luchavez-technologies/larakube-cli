@@ -6,6 +6,7 @@ use App\Apps\InstalledApp;
 use App\Apps\ManifestRenderer;
 use App\Commands\Backup\BackupRestoreCommand;
 use App\Data\ResourceRef;
+use App\Enums\DatabaseDriver;
 use App\Services\Kubectl;
 use App\Support\BackupTools;
 use App\Traits\CollectsBackupItems;
@@ -46,6 +47,9 @@ class AppTransferCommand extends BackupRestoreCommand
 
     /** The most shared-storage files one move carries: they pass through this machine's disk. */
     private const int BUCKET_LIMIT_BYTES = 5 * 1024 ** 3;
+
+    /** Disk a move leaves free on this machine. */
+    private const int SPARE_BYTES = 1024 ** 3;
 
     protected $signature = 'app:transfer
         {environment=production : Environment both servers belong to}
@@ -137,17 +141,33 @@ class AppTransferCommand extends BackupRestoreCommand
             $this->step('copying', 'Copying its data from the old server...');
             $work = $this->workDir();
             $failures = [];
+            $buckets = $this->bucketsOf($source);
             $names = fn (string $kind): array => array_values(array_map(fn (array $i): string => $i['name'], array_filter($items, fn (array $i): bool => $i['kind'] === $kind)));
 
-            if ($names('database') !== []) {
-                $driver = $this->commonsDatabaseDriver($old);
-                if ($driver === null) {
-                    return $this->stop($result, 'The shared database on the old server could not be reached. Nothing was changed.', $work);
+            $driver = $names('database') === [] ? null : $this->commonsDatabaseDriver($old);
+            if ($names('database') !== [] && $driver === null) {
+                return $this->stop($result, 'The shared database on the old server could not be reached. Nothing was changed.', $work);
+            }
+            $volumes = array_values(array_filter($this->backupVolumeTargets($old), fn (array $t): bool => in_array($t['name'], $names('volume'), true)));
+
+            // Everything passes through this machine's disk, so it has to fit before the first copy.
+            $bucketSizes = [];
+            foreach ($names('bucket') as $bucket) {
+                $bucketSizes[$bucket] = $bytes = isset($buckets[$bucket]) ? $this->bucketBytes($old, $source->namespace(), $buckets[$bucket]) : null;
+                if ($bytes > self::BUCKET_LIMIT_BYTES) {
+                    return $this->stop($result, "{$app} keeps ".$this->humanBytes($bytes).' of files, more than a move carries ('.$this->humanBytes(self::BUCKET_LIMIT_BYTES).'). Nothing was changed.', $work);
                 }
+            }
+            $holds = (int) array_sum($bucketSizes) + $this->databaseBytes($old, $driver, $names('database')) + $this->volumeBytes($old, $volumes);
+            $room = max(0, $this->freeBytes($work) - self::SPARE_BYTES);
+            if ($holds > $room) {
+                return $this->stop($result, "{$app} holds ".$this->humanBytes($holds).', and this move has room for '.$this->humanBytes($room).'. Nothing was changed.', $work);
+            }
+
+            if ($driver !== null) {
                 $this->collectDatabases($old, $driver, $names('database'), $work, $failures);
             }
 
-            $volumes = array_values(array_filter($this->backupVolumeTargets($old), fn (array $t): bool => in_array($t['name'], $names('volume'), true)));
             foreach ($this->collectVolumes($old, $volumes, $work, $failures) as $unread) {
                 $failures[] = "volume {$unread}";
             }
@@ -155,14 +175,8 @@ class AppTransferCommand extends BackupRestoreCommand
             $secrets = array_values(array_filter($this->backupSecretTargets($old), fn (array $t): bool => in_array($t['name'], $names('secret'), true)));
             $this->collectSecrets($old, $secrets, $work, $failures);
 
-            $buckets = $this->bucketsOf($source);
-            foreach ($names('bucket') as $bucket) {
-                $bytes = isset($buckets[$bucket]) ? $this->bucketBytes($old, $source->namespace(), $buckets[$bucket]) : null;
-                if ($bytes === null) {
-                    $failures[] = "storage {$bucket}";
-                } elseif ($bytes > self::BUCKET_LIMIT_BYTES) {
-                    return $this->stop($result, "{$app} keeps ".$this->humanBytes($bytes).' of files, more than a move carries ('.$this->humanBytes(self::BUCKET_LIMIT_BYTES).'). Nothing was changed.', $work);
-                } elseif (! $this->collectBucket($old, $source->namespace(), $buckets[$bucket], $work)) {
+            foreach ($bucketSizes as $bucket => $bytes) {
+                if ($bytes === null || ! $this->collectBucket($old, $source->namespace(), $buckets[$bucket], $work)) {
                     $failures[] = "storage {$bucket}";
                 }
             }
@@ -277,6 +291,65 @@ class AppTransferCommand extends BackupRestoreCommand
         $data = $result->successful() ? (json_decode($result->output(), true)['data'] ?? null) : null;
 
         return is_array($data) ? array_filter($data, is_string(...)) : [];
+    }
+
+    /**
+     * Where the copied data waits. A system's temporary folder is often small or kept in memory,
+     * and is where Cloud's jobs have the least room, so it goes in the home folder.
+     */
+    protected function workDir(): string
+    {
+        $work = home_path('.larakube/moves/'.date('Ymd-His').'-'.bin2hex(random_bytes(3)));
+        mkdir($work, 0700, true);
+
+        return $work;
+    }
+
+    protected function freeBytes(string $folder): int
+    {
+        return (int) disk_free_space($folder);
+    }
+
+    /**
+     * How much databases hold on the server. Their dumps are packed, so this is more than they take
+     * here. One that can't be measured counts as nothing: reading it says what is wrong.
+     *
+     * @param  list<string>  $databases
+     */
+    protected function databaseBytes(string $kubectl, ?DatabaseDriver $driver, array $databases): int
+    {
+        $command = $driver?->commonsDatabaseSizesCommand() ?? '';
+        if ($command === '' || $databases === []) {
+            return 0;
+        }
+
+        $service = $driver->commonsServiceName();
+        $result = Process::timeout(120)->run("{$kubectl} exec deploy/{$service} -n larakube-plex -c {$service} -- sh -c ".escapeshellarg($command));
+        $total = 0;
+        foreach ($result->successful() ? explode("\n", $result->output()) : [] as $line) {
+            [$name, $bytes] = preg_split('/[|\s]+/', trim($line)) + ['', '0'];
+            $total += in_array($name, $databases, true) ? (int) $bytes : 0;
+        }
+
+        return $total;
+    }
+
+    /**
+     * How much the saved folders of an app's disks hold. As with databases, unmeasured is nothing.
+     *
+     * @param  list<array<string, mixed>>  $volumes
+     */
+    protected function volumeBytes(string $kubectl, array $volumes): int
+    {
+        $total = 0;
+        foreach ($volumes as $volume) {
+            $result = Process::timeout(120)->run("{$kubectl} exec ".($volume['kind'] ?? 'deploy')."/{$volume['deployment']} -n {$volume['namespace']} -c {$volume['container']} -- du -sk ".implode(' ', array_map(escapeshellarg(...), $volume['paths'])));
+            foreach ($result->successful() ? explode("\n", $result->output()) : [] as $line) {
+                $total += (int) trim($line) * 1024;
+            }
+        }
+
+        return $total;
     }
 
     /**
