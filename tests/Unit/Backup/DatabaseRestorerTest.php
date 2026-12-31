@@ -2,6 +2,7 @@
 
 use App\Enums\DatabaseDriver;
 use App\Services\Backup\DatabaseRestorer;
+use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 test('shadowName respects PostgreSQL 63-byte identifier limit', function (): void {
@@ -66,7 +67,7 @@ test('failed Postgres replay drops only the shadow DB and never renames or drops
 
     $executed = [];
     $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$executed): array {
-        $stdin = is_resource($stdin) ? stream_get_contents($stdin) : $stdin;
+        $stdin = $stdin instanceof Traversable ? implode('', iterator_to_array($stdin, false)) : $stdin;
         $executed[] = ['cmd' => $cmd, 'stdin' => $stdin];
         $joined = implode(' ', $cmd);
 
@@ -128,7 +129,7 @@ test('failed MySQL import drops shadow DBs and never drops or renames live table
         ->toContain('DROP DATABASE IF EXISTS `app_prod__lk_restore_');
 });
 
-it('replays a large Postgres dump from a file, never holding it in memory', function (): void {
+it('replays a large Postgres dump in small parts, never holding it in memory or unpacking it to disk', function (): void {
     $dump = tempnam(sys_get_temp_dir(), 'lk-big-').'.sql.gz';
     $out = gzopen($dump, 'wb');
     gzwrite($out, "CREATE TABLE public.events (id text, payload text);\nCOPY public.events (id, payload) FROM stdin;\n");
@@ -139,16 +140,15 @@ it('replays a large Postgres dump from a file, never holding it in memory', func
     gzwrite($out, "1\t".str_repeat('y', 2_000_000)."\n\\.\n");
     gzclose($out);
 
-    $replayed = ['bytes' => 0, 'lines' => 0, 'first' => '', 'last' => '', 'wasFile' => false];
+    $replayed = ['bytes' => 0, 'lines' => 0, 'first' => '', 'last' => '', 'parts' => 0];
     $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$replayed): array {
-        if (is_resource($stdin)) {
-            $replayed['wasFile'] = true;
-            while (($line = fgets($stdin)) !== false) {
-                $replayed['bytes'] += strlen($line);
-                $replayed['lines']++;
-                $replayed['first'] = $replayed['first'] === '' ? trim($line) : $replayed['first'];
-                $replayed['last'] = trim($line);
-            }
+        foreach ($stdin instanceof Traversable ? $stdin : [] as $part) {
+            $lines = explode("\n", rtrim($part, "\n"));
+            $replayed['parts']++;
+            $replayed['bytes'] += strlen($part);
+            $replayed['lines'] += count($lines);
+            $replayed['first'] = $replayed['first'] ?: $lines[0];
+            $replayed['last'] = end($lines);
         }
 
         return ['ok' => true, 'output' => in_array('-tAc', $cmd, true) ? '0' : '', 'error' => ''];
@@ -160,7 +160,7 @@ it('replays a large Postgres dump from a file, never holding it in memory', func
     @unlink($dump);
 
     expect($ok)->toBeTrue()
-        ->and($replayed['wasFile'])->toBeTrue()
+        ->and($replayed['parts'])->toBeGreaterThan(10)
         ->and($replayed['first'])->toBe('SET ROLE "app_db";')
         ->and($replayed['last'])->toBe('RESET ROLE;')
         ->and($replayed['lines'])->toBe(60006)
@@ -176,7 +176,7 @@ it('refuses new sessions during the Postgres swap and tries a rename again while
     $sent = [];
     $refusals = 2;
     $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$sent, &$refusals): array {
-        $stdin = is_resource($stdin) ? stream_get_contents($stdin) : $stdin;
+        $stdin = $stdin instanceof Traversable ? implode('', iterator_to_array($stdin, false)) : $stdin;
         $sql = (string) ($stdin ?? implode(' ', $cmd));
         $sent[] = $sql;
 
@@ -212,7 +212,7 @@ it('lets sessions back into the live Postgres database when the swap is given up
 
     $sent = [];
     $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use (&$sent): array {
-        $stdin = is_resource($stdin) ? stream_get_contents($stdin) : $stdin;
+        $stdin = $stdin instanceof Traversable ? implode('', iterator_to_array($stdin, false)) : $stdin;
         $sql = (string) ($stdin ?? implode(' ', $cmd));
         $sent[] = $sql;
 
@@ -232,4 +232,23 @@ it('lets sessions back into the live Postgres database when the swap is given up
     expect($restorer->restore(DatabaseDriver::POSTGRESQL, 'app_prod', $dump))->toBeFalse()
         ->and($restorer->lastError())->toContain('Failed renaming live Postgres DB app_prod')
         ->and(implode("\n", $sent))->toContain('ALTER DATABASE "app_prod" WITH ALLOW_CONNECTIONS true;');
+});
+
+it('sends a Postgres replay to the program that loads it, whole and in order', function (): void {
+    $folder = (new TemporaryDirectory)->deleteWhenDestroyed()->create();
+    $dump = $folder->path('app.sql.gz');
+    $rows = implode('', array_map(fn (int $i): string => "{$i}\t".str_repeat('x', 200)."\n", range(1, 20000)));
+    file_put_contents($dump, gzencode("COPY public.events (id, payload) FROM stdin;\n{$rows}\\.\n"));
+
+    $loaded = $folder->path('loaded.sql');
+    $restorer = new DatabaseRestorer(function (array $cmd, mixed $stdin) use ($loaded): array {
+        if ($stdin instanceof Traversable) {
+            Process::input($stdin)->run('cat > '.escapeshellarg($loaded))->throw();
+        }
+
+        return ['ok' => true, 'output' => in_array('-tAc', $cmd, true) ? '0' : '', 'error' => ''];
+    });
+
+    expect($restorer->restorePostgres('app_db', $dump))->toBeTrue()
+        ->and(md5_file($loaded))->toBe(md5("SET ROLE \"app_db\";\nCOPY public.events (id, payload) FROM stdin;\n{$rows}\\.\nRESET ROLE;\n"));
 });

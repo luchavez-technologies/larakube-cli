@@ -837,6 +837,23 @@ enum DatabaseDriver: string implements AsDependency, HasArtisanCommands, HasComm
         };
     }
 
+    /** Lists each database in the Commons pod with the bytes it holds, one per line. */
+    public function commonsDatabaseSizesCommand(): string
+    {
+        return match ($this) {
+            self::POSTGRESQL => <<<'SQL'
+                psql -U postgres -tAc "select datname, pg_database_size(datname) from pg_database where datistemplate = false"
+                SQL,
+            self::MYSQL => <<<'SQL'
+                mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e "select table_schema, sum(data_length) from information_schema.tables group by table_schema"
+                SQL,
+            self::MARIADB => <<<'SQL'
+                mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e "select table_schema, sum(data_length) from information_schema.tables group by table_schema"
+                SQL,
+            default => '',
+        };
+    }
+
     /**
      * List every non-system database in the Commons pod, one per line.
      *

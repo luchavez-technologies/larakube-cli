@@ -22,6 +22,6 @@ An owner with two servers wants an installed app, with its data, on the other on
 ## Consequences
 
 - No backup destination is needed on either server, and nothing leaves the job that runs the move.
-- The data passes through the machine or job running the command, so an app is limited by that working space. Apps that keep files in shared storage (buckets) are refused for now.
+- The data passes through the machine or job running the command, so an app is limited by that working space. The app is measured first (databases as they are on the server, disks and buckets), and one that would leave less than 1 GB free is refused before anything is read or paused. A bucket over 5 GB is refused too. A Postgres dump is loaded while it is unpacked, so it never takes its unpacked size.
 - What was written to the old copy between its read and its pause is not carried. The window is the length of the copy.
 - A move does not replace backups: the old copy is the only fallback, and only until its owner removes it.

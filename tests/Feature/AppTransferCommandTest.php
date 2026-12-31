@@ -132,6 +132,13 @@ function transferCommand(array $onOld, array $onNew, object $seen, array $unread
             return true;
         }
 
+        protected function freeBytes(string $folder): int
+        {
+            $this->seen->folder = $folder;
+
+            return $this->seen->freeBytes ?? 100 * 1024 ** 3;
+        }
+
         protected function bucketBytes(string $kubectl, string $namespace, array $bucket): ?int
         {
             return $this->seen->bucketBytes ?? 1024;
@@ -255,6 +262,27 @@ test('a move stops before changing anything when the shared-storage files are to
     $this->artisan(transferArgs())->expectsOutputToContain('Could not read from the old server')->assertExitCode(1);
     expect($seen->events)->toBe(['read files flow-old-files with flow-old-s3']);
 });
+
+test('an app too big for this machine is refused before anything is read or paused', function (int $free, bool $fits): void {
+    Process::fake([
+        '*pg_database_size*' => Process::result(output: 'flow_old|'.(2 * 1024 ** 3)."\nother|".(50 * 1024 ** 3)."\n"),
+        '*du -sk*' => Process::result(output: (1024 ** 2)."\t/data\n"),
+        ...transferIngressFakes(),
+    ]);
+    $seen = new stdClass;
+    $seen->freeBytes = $free * 1024 ** 3;
+    $seen->bucketBytes = 1024 ** 3;
+    $disk = "backup:\n  volumes:\n    - claim: data\n      deployment: flow\n      container: flow\n      paths: [/data]\n";
+    $seen->volumes = [['name' => 'flow-data-flow-old', 'namespace' => 'larakube-flow', 'deployment' => 'flow', 'container' => 'flow', 'paths' => ['/data']]];
+    transferCommand([transferInstall('flow-old', withFiles: true, setup: $disk)], [transferInstall('flow-new', withFiles: true, setup: $disk)], $seen);
+
+    $run = $this->artisan(transferArgs());
+    $fits ? $run->assertExitCode(0) : $run->expectsOutputToContain('Nothing was changed')->assertExitCode(1);
+    unset($run);
+
+    expect($seen->events === [])->toBe(! $fits)
+        ->and($seen->folder)->toStartWith(home_path('.larakube/moves/'));
+})->with(['too big' => [4, false], 'fits' => [5, true]]);
 
 test('a database login the new server gave the new copy is kept when its keys are filled', function (): void {
     Process::fake(transferIngressFakes());
