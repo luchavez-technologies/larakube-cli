@@ -100,6 +100,7 @@ final class ManifestRenderer
             array_push($documents, ...OwnBrowser::documents(OwnBrowser::name($spec, $context->instance), $namespace, $labels));
         }
 
+        $documents = PartLimits::apply(array_values($documents), $context->instance, $context->partLimits);
         $documents = array_map(fn (array $doc): array => $this->fitLabelValues($doc), $documents);
 
         $yamlParts = array_map(

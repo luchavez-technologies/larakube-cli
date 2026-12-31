@@ -82,6 +82,9 @@ final class AppLifecycleManager
             : RenderContext::savedAliasHosts([], is_array($previous['meta'] ?? null) ? $previous['meta'] : []);
         $context = $context->withAliasHosts($this->extraAddresses($aliasHosts, $context->host));
 
+        // An update keeps the limits the owner gave its parts.
+        $partLimits = PartLimits::saved(is_array($previous['meta'] ?? null) ? $previous['meta'] : []);
+
         // Before anything is created: a host another app or project serves stops the install.
         $this->hostClaims->assertFree($kubectl, $spec, $instance, [
             $context->host,
@@ -186,6 +189,7 @@ final class AppLifecycleManager
             clusterType: $context->clusterType,
             cloudProvider: $context->cloudProvider,
             secretChecksums: $this->loginSecretChecksums($kubectl, $namespace, $cleanBindings),
+            partLimits: $partLimits,
         );
 
         $setupSteps = $spec->setupSteps();
@@ -258,6 +262,7 @@ final class AppLifecycleManager
             AppSpecStore::DEPLOYS_FROM => is_string($previous['meta'][AppSpecStore::DEPLOYS_FROM] ?? null)
                 ? $previous['meta'][AppSpecStore::DEPLOYS_FROM]
                 : null,
+            PartLimits::META => $partLimits,
         ]), $labels);
 
         $registryMeta = [
