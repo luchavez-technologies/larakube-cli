@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Apps\Commons\CommonsClaims;
 use App\Apps\InstalledApp;
 use App\Apps\InstalledDataApps;
 use App\Enums\ClusterTool;
@@ -269,9 +270,9 @@ trait InteractsWithBackup
             if (! in_array($app->namespace(), $skip, true)) {
                 continue;
             }
-            foreach ($app->bindings() as $binding) {
-                if (($binding['source'] ?? 'commons') === 'commons' && isset($binding['database'], $binding['password_secret_name'])) {
-                    $databases[] = (string) $binding['database'];
+            foreach ($app->bindings() as $key => $binding) {
+                if (($binding['source'] ?? 'commons') === 'commons') {
+                    array_push($databases, ...array_values(CommonsClaims::databases((string) $key, $binding)));
                 }
             }
         }
@@ -300,8 +301,8 @@ trait InteractsWithBackup
                     continue;
                 }
 
-                if (isset($binding['database'], $binding['password_secret_name'])) {
-                    $owners['database:'.$binding['database']] = $owner + ['role' => (string) $key];
+                foreach (CommonsClaims::databases((string) $key, $binding) as $role => $database) {
+                    $owners["database:{$database}"] = $owner + ['role' => $role];
                 }
 
                 $buckets = array_values(array_unique(array_filter(array_map('strval', (array) ($binding['buckets'] ?? [$binding['bucket'] ?? ''])))));

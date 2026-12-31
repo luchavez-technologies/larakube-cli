@@ -87,12 +87,17 @@ function transferCommand(array $onOld, array $onNew, object $seen, array $unread
 
         protected function backupVolumeTargets(string $kubectl): array
         {
+            return $this->seen->volumes ?? [];
+        }
+
+        protected function collectVolumes(string $kubectl, array $targets, string $work, array &$failures): array
+        {
             return [];
         }
 
         protected function isPaused(string $kubectl, InstalledApp $install): bool
         {
-            return false;
+            return $this->seen->oldIsPaused ?? false;
         }
 
         protected function collectDatabases(string $kubectl, DatabaseDriver $driver, array $databases, string $work, array &$failures): void
@@ -200,6 +205,17 @@ test('files in shared storage move too, read and filled with each copy\'s own ke
     expect($seen->events[0])->toBe('read files flow-old-files with flow-old-s3')
         ->and($seen->events[1])->toBe('tool:pause on old-box')
         ->and(array_slice($seen->events, -3))->toBe(['fill database flow_new', 'fill files flow-new-files with flow-new-s3', 'restart new']);
+});
+
+test('files move between two servers\' own storage even when both call the bucket and its address the same', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    transferCommand([transferInstall('flow', withFiles: true)], [transferInstall('flow', withFiles: true)], $seen);
+
+    $this->artisan(transferArgs())->assertExitCode(0);
+
+    expect($seen->events)->toContain('read files flow-files with flow-s3')
+        ->and($seen->events)->toContain('fill files flow-files with flow-s3');
 });
 
 test('files on the old server go into the new copy\'s bucket outside its server', function (): void {
@@ -340,6 +356,24 @@ test('a move stops with the address still on the old server when the setup steps
         ->assertExitCode(1);
 
     Process::assertNotRan(fn ($p) => str_contains($p->command, 'delete ingress'));
+});
+
+test('a second try starts the paused old copy and waits until its files can be read', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    $seen->oldIsPaused = true;
+    $seen->volumes = [
+        ['name' => 'flow-data', 'namespace' => 'larakube-flow', 'deployment' => 'flow-web'],
+        ['name' => 'flow-extra', 'namespace' => 'larakube-flow', 'deployment' => 'flow-web'],
+        ['name' => 'other-data', 'namespace' => 'larakube-other', 'deployment' => 'other'],
+    ];
+    transferCommand([transferInstall('flow')], [transferInstall('flow')], $seen);
+
+    $this->artisan(transferArgs());
+
+    expect($seen->events[0])->toBe('tool:resume on old-box');
+    Process::assertRanTimes(fn ($process): bool => str_contains((string) $process->command, "rollout status 'deploy/flow-web'") && str_contains((string) $process->command, 'old-box'), 1);
+    Process::assertDidntRun(fn ($process): bool => str_contains((string) $process->command, 'deploy/other'));
 });
 
 test('the app has to be installed on the new server first, and nothing is paused', function (): void {

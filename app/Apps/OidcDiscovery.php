@@ -21,19 +21,19 @@ final class OidcDiscovery
             return null;
         }
 
-        return 'https://'.trim($host, '/').$path;
+        return 'https://'.$spec->oidcHost($host).$path;
     }
 
     /** @return list<string> */
     public function redirectUris(string $host, AppSpec $spec): array
     {
-        return array_map(fn (string $path): string => 'https://'.trim($host, '/').$path, $spec->oidcRedirectPaths());
+        return array_map(fn (string $path): string => 'https://'.$spec->oidcHost($host).$path, $spec->oidcRedirectPaths());
     }
 
     /** @return list<string> */
     public function postLogoutRedirectUris(string $host, AppSpec $spec): array
     {
-        return array_map(fn (string $path): string => 'https://'.trim($host, '/').$path, $spec->oidcPostLogoutPaths());
+        return array_map(fn (string $path): string => 'https://'.$spec->oidcHost($host).$path, $spec->oidcPostLogoutPaths());
     }
 
     /**

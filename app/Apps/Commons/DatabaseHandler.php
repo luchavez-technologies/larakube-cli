@@ -53,6 +53,7 @@ final class DatabaseHandler implements CommonsHandler
         $request->plex->registerTenantDatabase($tenant, $driver);
         $this->grantRoles($request, $driver, $tenant);
         $this->grantCreateDb($request, $driver, $tenant);
+        $extra = $this->createExtra($request, $driver, $tenant);
 
         return [
             'source' => 'commons',
@@ -64,7 +65,34 @@ final class DatabaseHandler implements CommonsHandler
             'credentials_secret' => $secret,
             'password_secret_name' => $secret,
             'password_secret_key' => $passwordKey,
-        ];
+        ] + ($extra === [] ? [] : ['extra' => $extra]);
+    }
+
+    /**
+     * `requires.database.extra`: more databases the app's own login owns, by the name the package
+     * gives each. Safe to run again: one that exists is left as it is.
+     *
+     * @return array<string, string>
+     */
+    private function createExtra(CommonsRequest $request, DatabaseDriver $driver, string $tenant): array
+    {
+        $names = $request->key === 'database' ? $request->spec->extraDatabases() : [];
+        if ($names !== [] && $driver !== DatabaseDriver::POSTGRESQL) {
+            throw new RuntimeException("requires.{$request->key}.extra needs Postgres; the Commons chose {$driver->getLabel()}.");
+        }
+
+        $extra = [];
+        foreach ($names as $name) {
+            $database = $request->spec->commonsExtraDatabase($request->instance, $name);
+            $result = $request->plex->runLoginSql($driver, $database, $tenant, null);
+            if ($result === null || ! $result->successful()) {
+                throw new RuntimeException("Creating the database '{$database}' failed: ".trim((string) ($result?->errorOutput() ?: $result?->output())));
+            }
+            $request->plex->registerTenantDatabase($database, $driver);
+            $extra[$name] = $database;
+        }
+
+        return $extra;
     }
 
     /**

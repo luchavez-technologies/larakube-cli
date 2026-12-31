@@ -544,7 +544,7 @@ class BackupRestoreCommand extends Command
 
         $ok = $this->withSpin(
             "Restoring database {$database} into {$driver->value}...",
-            fn () => $restorer->restore($driver, $database, $dump),
+            fn () => $restorer->restore($driver, $database, $dump, array_filter(['ownerRole' => $this->extraDatabaseLogin($kubectl, $database)])),
         );
 
         if (! $ok && $restorer->lastError() !== null) {
@@ -552,6 +552,23 @@ class BackupRestoreCommand extends Command
         }
 
         return $ok;
+    }
+
+    /**
+     * The login that owns one of an app's extra databases. A main database's login has the
+     * database's own name, so null for those.
+     */
+    protected function extraDatabaseLogin(string $kubectl, string $database): ?string
+    {
+        foreach ($this->installedDataAppsForBackup($kubectl) as $app) {
+            foreach ($app->bindings() as $binding) {
+                if (is_array($binding) && in_array($database, (array) ($binding['extra'] ?? []), true)) {
+                    return (string) ($binding['user'] ?? $binding['database'] ?? '') ?: null;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**

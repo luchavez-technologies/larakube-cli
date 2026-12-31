@@ -465,6 +465,13 @@ final class ManifestRenderer
                 $map["requires.{$service}.{$field}"] = $val;
             }
 
+            if ($service === 'database') {
+                $named = (array) ($context->bindings[$service]['extra'] ?? []);
+                foreach ($spec->extraDatabases() as $extra) {
+                    $map["requires.{$service}.extra.{$extra}"] = (string) ($named[$extra] ?? $spec->commonsExtraDatabase($context->instance, $extra));
+                }
+            }
+
             // Each bucket `requires.s3.buckets` declares, by name. An external binding names its
             // own buckets under `buckets`; otherwise they are the Commons names.
             if ((CommonsAllocator::KINDS[$service] ?? $service) === 's3') {
@@ -988,9 +995,12 @@ final class ManifestRenderer
             return $documents;
         }
 
+        // A package may route an address itself, to split its paths over several Services. Only the
+        // addresses it leaves out get a route here.
+        $routed = [];
         foreach ($documents as $doc) {
             if (($doc['kind'] ?? '') === 'Ingress') {
-                return $documents;
+                $routed = [...$routed, ...array_column($doc['spec']['rules'] ?? [], 'host')];
             }
         }
 
@@ -1004,6 +1014,10 @@ final class ManifestRenderer
 
             $prefix = (string) ($hostDef['prefix'] ?? $spec->slug);
             $hostName = $hostNames[$prefix] ?? $context->host;
+            if (in_array($hostName, $routed, true)) {
+                continue;
+            }
+
             $port = (int) ($hostDef['port'] ?? 80);
             $paths = (array) ($hostDef['paths'] ?? ['/']);
             $ingressName = $idx === 0 ? $stem : "{$stem}-{$prefix}";
