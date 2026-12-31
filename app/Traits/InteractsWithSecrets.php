@@ -182,14 +182,12 @@ trait InteractsWithSecrets
         $service = $names->deployment();
         $port = random_int(30100, 31100);
 
-        $pf = Process::start("{$kubectl} port-forward -n {$ns} svc/{$service} {$port}:8200");
+        $pf = $this->openPortForward($kubectl, $ns, $service, $port, 8200);
 
         if (! $this->awaitLocalPort($port, $pf)) {
             $this->lastSecretsBackendError = "port-forward to {$service} never became ready on localhost:{$port}";
 
-            if ($pf->running()) {
-                $pf->stop(0, 2);
-            }
+            $this->closePortForward($pf);
 
             return null;
         }
@@ -209,9 +207,7 @@ trait InteractsWithSecrets
 
             return null;
         } finally {
-            if ($pf->running()) {
-                $pf->stop(0, 2);
-            }
+            $this->closePortForward($pf);
         }
     }
 

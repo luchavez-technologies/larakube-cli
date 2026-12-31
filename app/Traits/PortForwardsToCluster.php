@@ -2,8 +2,10 @@
 
 namespace App\Traits;
 
+use App\Support\Os;
 use Illuminate\Contracts\Process\InvokedProcess;
 use Illuminate\Process\FakeInvokedProcess;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
 
 /**
@@ -14,6 +16,29 @@ use Illuminate\Support\Sleep;
  */
 trait PortForwardsToCluster
 {
+    /**
+     * Open a tunnel to a Service. Close it with closePortForward().
+     *
+     * `exec` makes kubectl take the shell's place. Without it, stopping the
+     * process ends only the shell where /bin/sh is dash: kubectl lives on,
+     * keeps the tunnel open, and holds every file it inherited, so whoever
+     * reads this command's output waits forever. `env` is there because the
+     * kubectl prefix may start with KUBECONFIG=…, which `exec` can't take.
+     */
+    protected function openPortForward(string $kubectl, string $namespace, string $service, int $localPort, int $remotePort): InvokedProcess
+    {
+        $command = "{$kubectl} port-forward -n {$namespace} svc/{$service} {$localPort}:{$remotePort}";
+
+        return Process::start(Os::isWindows() ? $command : "exec env {$command}");
+    }
+
+    protected function closePortForward(InvokedProcess $tunnel): void
+    {
+        if ($tunnel->running()) {
+            $tunnel->stop(2);
+        }
+    }
+
     /**
      * Poll a local TCP port until something accepts a connection there.
      *
