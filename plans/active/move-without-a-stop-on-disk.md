@@ -13,6 +13,8 @@ bigger than that machine's free disk. In LaraKube Cloud that machine is a job on
    through the job. Nothing but the app's keys is saved on the way.
 2. **Truly direct later.** The new server fetches from the old one itself. Not started.
 3. No agent or LaraKube software on either server, in both cases.
+4. **An owner can move without LaraKube Cloud.** The LaraKube CLI alone, with access to both servers, does
+   the whole move. LaraKube Cloud runs the same command and adds only convenience.
 
 ## Pass-through
 
@@ -48,6 +50,19 @@ Per item:
 Limits after this: the free disk on the new server, and time. A LaraKube Cloud job ends after 30
 minutes, so a move needs a longer one, and Cloud's "did not report back" limit has to follow it.
 
+## Without LaraKube Cloud
+
+`app:transfer` already runs from an owner's computer with a kube-context for each server. What still
+leans on LaraKube Cloud is the install on the new server, whose package comes from its store.
+
+An installed app keeps its own package on its server (the `app-spec` ConfigMap: spec and manifests). So
+when the new server has no install yet, the move makes it from the old server's copy:
+
+- Same version as the old one, so every item has a place.
+- The owner is asked for what can't be carried: the new server's bucket key, when files are kept outside.
+- Shared services the app needs are set up first, or named when they can't be.
+- To prove: a move with LaraKube Cloud unreachable, shared services included.
+
 ## Truly direct
 
 To decide when it is needed:
@@ -71,6 +86,7 @@ cluster, from a VPS, with one app that has a database, a disk and a bucket:
 - [ ] Pass-through for databases, with the two end checks
 - [ ] Pass-through for disks and buckets
 - [ ] Pause first, and start the old copy again when a move fails
+- [ ] Install on the new server from the old one's own package, with LaraKube Cloud unreachable
 - [ ] Room check on the new server instead of on this machine
 - [ ] LaraKube Cloud: a longer job for a move, and the offline note before it starts
 - [ ] Trial between two local servers with a few GB, cut halfway once per item
