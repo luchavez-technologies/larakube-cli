@@ -141,7 +141,7 @@ YAML;
             ],
         ]))),
         '*get configmap/stalwart-app-spec-mail-example-com*' => Process::result(output: json_encode(['data' => ['spec.yaml' => $specYaml]])),
-        '*get secret stalwart-secrets-mail-example-com*' => Process::result(output: base64_encode('super-secret-pass')),
+        '*get secret stalwart-credentials-mail-example-com*' => Process::result(output: base64_encode('super-secret-pass')),
         '*' => Process::result(output: ''),
     ]);
 

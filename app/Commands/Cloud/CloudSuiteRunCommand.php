@@ -518,7 +518,7 @@ class CloudSuiteRunCommand extends Command
             return [
                 'success' => true,
                 'dns_check' => $check,
-                'snapshot' => $this->mailSnapshot($context),
+                'snapshot' => $this->snapshotAfterAction(fn (): array => $this->mailSnapshot($context)),
             ];
         }
 
@@ -726,7 +726,7 @@ class CloudSuiteRunCommand extends Command
             $result['credentials'] = $credentials;
         }
         if ($ok) {
-            $result['snapshot'] = $this->mailSnapshot($context);
+            $result['snapshot'] = $this->snapshotAfterAction(fn (): array => $this->mailSnapshot($context));
         }
 
         return $result;
@@ -746,7 +746,7 @@ class CloudSuiteRunCommand extends Command
             '--no-interaction' => true,
         ];
 
-        $info = $this->callJsonSubcommand('stalwart:show', $args) ?? [];
+        $info = $this->readForSnapshot('stalwart:show', $args, 'the mail server');
         $installed = (bool) ($info['installed'] ?? false);
 
         if (! $installed) {
@@ -760,9 +760,9 @@ class CloudSuiteRunCommand extends Command
             ];
         }
 
-        $domainsData = $this->callJsonSubcommand('mail:domains', $args) ?? [];
-        $accountsData = $this->callJsonSubcommand('mail:accounts', $args) ?? [];
-        $statusData = $this->callJsonSubcommand('mail:status', $args) ?? [];
+        $domainsData = $this->readForSnapshot('mail:domains', $args, 'the mail domains');
+        $accountsData = $this->readForSnapshot('mail:accounts', $args, 'the mailboxes');
+        $statusData = $this->readForSnapshot('mail:status', $args, 'the apps that send mail');
 
         return [
             'installed' => true,
@@ -1028,7 +1028,7 @@ class CloudSuiteRunCommand extends Command
             $result['credentials'] = $credentials;
         }
         if ($ok) {
-            $result['snapshot'] = $this->ssoSnapshot($context);
+            $result['snapshot'] = $this->snapshotAfterAction(fn (): array => $this->ssoSnapshot($context));
         }
 
         return $result;
@@ -1041,12 +1041,12 @@ class CloudSuiteRunCommand extends Command
      */
     private function ssoSnapshot(string $context): array
     {
-        $status = $this->callJsonSubcommand('sso:status', [
+        $status = $this->readForSnapshot('sso:status', [
             'environment' => 'production',
             '--context' => $context,
             '--json' => true,
             '--no-interaction' => true,
-        ]) ?? ['installed' => false];
+        ], 'the sign-in service');
 
         $installed = (bool) ($status['installed'] ?? false);
         if (! $installed) {
@@ -1216,7 +1216,7 @@ class CloudSuiteRunCommand extends Command
 
         $result = ['success' => $ok, 'error' => $error];
         if ($ok) {
-            $result['snapshot'] = $this->openBaoSnapshot($context);
+            $result['snapshot'] = $this->snapshotAfterAction(fn (): array => $this->openBaoSnapshot($context));
         }
 
         return $result;
@@ -1229,12 +1229,12 @@ class CloudSuiteRunCommand extends Command
      */
     private function openBaoSnapshot(string $context): array
     {
-        $status = $this->callJsonSubcommand('secrets:status', [
+        $status = $this->readForSnapshot('secrets:status', [
             'environment' => 'production',
             '--context' => $context,
             '--json' => true,
             '--no-interaction' => true,
-        ]) ?? ['installed' => false];
+        ], 'the secrets vault');
 
         $installed = (bool) ($status['installed'] ?? false);
         if (! $installed) {
@@ -1254,6 +1254,43 @@ class CloudSuiteRunCommand extends Command
             'staticRoles' => array_values(is_array($status['staticRoles'] ?? null) ? $status['staticRoles'] : []),
             'customEnv' => array_values(is_array($status['customEnv'] ?? null) ? $status['customEnv'] : []),
         ];
+    }
+
+    /**
+     * One command's answer for a snapshot. A command that failed says so here, so an empty list is
+     * never saved for something that could not be read.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function readForSnapshot(string $command, array $arguments, string $what): array
+    {
+        $answer = $this->callJsonSubcommand($command, $arguments);
+        $error = $answer['error'] ?? null;
+
+        if ($answer === null || (is_string($error) && $error !== '')) {
+            throw new RuntimeException("Could not read {$what}.".(is_string($error) ? " {$error}" : ''));
+        }
+
+        return $answer;
+    }
+
+    /**
+     * The figures after an action that worked. The action stands even when they can't be read again:
+     * LaraKube Cloud then keeps the ones it has, and still gets a password the action made.
+     *
+     * @param  callable(): array<string, mixed>  $read
+     * @return array<string, mixed>|null
+     */
+    private function snapshotAfterAction(callable $read): ?array
+    {
+        try {
+            return $read();
+        } catch (RuntimeException $e) {
+            $this->laraKubeWarn("The action worked, but the page's figures were not updated. {$e->getMessage()}");
+
+            return null;
+        }
     }
 
     /**
