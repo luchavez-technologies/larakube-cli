@@ -119,7 +119,7 @@
           # Scan the builder's own image store: no multi-GB `save` archive and no
           # second copy of the image on the runner's disk.
           if [ "$BUILDER" = "docker" ]; then
-            /tmp/trivy image --quiet --image-src docker --ignore-unfixed --severity {{ $failOn }} --exit-code 1 "$IMAGE:$GITHUB_SHA"
+            /tmp/trivy image --timeout 20m --quiet --image-src docker --ignore-unfixed --severity {{ $failOn }} --exit-code 1 "$IMAGE:$GITHUB_SHA"
             exit 0
           fi
 
@@ -136,7 +136,7 @@
           if [ -n "$SOCKET" ] && [ -S "$SOCKET" ]; then
             mkdir -p "$SOCKET_DIR/podman"
             ln -sfn "$SOCKET" "$SOCKET_DIR/podman/podman.sock"
-            XDG_RUNTIME_DIR="$SOCKET_DIR" /tmp/trivy image --quiet --image-src podman --ignore-unfixed --severity {{ $failOn }} --exit-code 1 "$IMAGE:$GITHUB_SHA"
+            XDG_RUNTIME_DIR="$SOCKET_DIR" /tmp/trivy image --timeout 20m --quiet --image-src podman --ignore-unfixed --severity {{ $failOn }} --exit-code 1 "$IMAGE:$GITHUB_SHA"
           else
             # No socket to reuse (a tcp or ssh daemon): scan an archive instead,
             # so the gate still runs rather than being skipped.
@@ -145,7 +145,7 @@
             ARCHIVE="$SOCKET_DIR/image.tar"
             trap 'rm -f "$ARCHIVE"' EXIT
             podman save --output "$ARCHIVE" "$IMAGE:$GITHUB_SHA"
-            /tmp/trivy image --quiet --input "$ARCHIVE" --ignore-unfixed --severity {{ $failOn }} --exit-code 1
+            /tmp/trivy image --timeout 20m --quiet --input "$ARCHIVE" --ignore-unfixed --severity {{ $failOn }} --exit-code 1
           fi
 @endif
 

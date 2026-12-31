@@ -175,7 +175,7 @@ test('GHA workflow with default audit config emits security gates and scans the 
         ->toContain('composer audit --locked')
         ->toContain('npm audit --audit-level=critical')
         ->toContain('semgrep scan --config=auto --severity=ERROR --error')
-        ->toContain('/tmp/trivy fs --quiet --ignore-unfixed --exit-code 0 .')
+        ->toContain('/tmp/trivy fs --timeout 20m --quiet --ignore-unfixed --exit-code 0 .')
         ->not->toContain('aquasecurity/trivy-action')
         ->toContain('fetch-depth: 0');
 
