@@ -559,9 +559,9 @@ class AppTransferCommand extends BackupRestoreCommand
     }
 
     /**
-     * Removes the old copy's Ingresses for the address, so its server stops claiming the DNS
-     * record. They are kept in a ConfigMap beside the app first, so the address can be given back.
-     * With none left to remove, the address is already released.
+     * Removes the old copy's Ingresses, for the address and every other one the app answers on, so
+     * its server stops claiming their DNS records. They are kept in a ConfigMap beside the app
+     * first, so the addresses can be given back. With none left to remove, they are already released.
      */
     private function releaseAddress(string $kubectl, InstalledApp $install, string $domain): bool
     {
@@ -572,7 +572,10 @@ class AppTransferCommand extends BackupRestoreCommand
             return false;
         }
 
-        $holding = array_values(array_filter((array) ($decoded['items'] ?? []), fn (array $ingress): bool => in_array(
+        $holding = array_values(array_filter((array) ($decoded['items'] ?? []), fn (array $ingress): bool => (
+            ($ingress['metadata']['labels']['luchtech.dev/tool'] ?? null) === $install->slug()
+            && ($ingress['metadata']['labels']['luchtech.dev/instance'] ?? null) === $install->instance()
+        ) || in_array(
             $domain,
             array_map(fn (array $rule): string => strtolower((string) ($rule['host'] ?? '')), (array) ($ingress['spec']['rules'] ?? [])),
             true,
@@ -593,10 +596,23 @@ class AppTransferCommand extends BackupRestoreCommand
             'spec' => $ingress['spec'],
         ], $holding);
 
+        // An earlier try may have released some of them: those stay kept beside the rest.
+        $record = $install->slug().'-'.self::RELEASED_ADDRESS_SUFFIX.'-'.$install->instance();
+        $earlier = Process::timeout(60)->run("{$kubectl} get configmap ".escapeshellarg($record).' -n '.escapeshellarg($namespace).' --ignore-not-found -o json');
+        if (! $earlier->successful()) {
+            return false;
+        }
+        $before = json_decode((string) (json_decode($earlier->output(), true)['data']['ingresses.json'] ?? ''), true);
+        $names = array_map(fn (array $ingress): string => (string) $ingress['metadata']['name'], $kept);
+        $kept = [
+            ...array_values(array_filter(is_array($before) ? $before : [], fn (mixed $ingress): bool => is_array($ingress) && ! in_array($ingress['metadata']['name'] ?? null, $names, true))),
+            ...$kept,
+        ];
+
         $saved = Process::timeout(60)->input((string) json_encode([
             'apiVersion' => 'v1',
             'kind' => 'ConfigMap',
-            'metadata' => ['name' => $install->slug().'-'.self::RELEASED_ADDRESS_SUFFIX.'-'.$install->instance(), 'namespace' => $namespace],
+            'metadata' => ['name' => $record, 'namespace' => $namespace],
             'data' => ['ingresses.json' => (string) json_encode($kept)],
         ]))->run("{$kubectl} apply -f -");
         if (! $saved->successful()) {

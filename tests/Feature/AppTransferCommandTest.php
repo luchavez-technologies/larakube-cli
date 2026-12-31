@@ -308,6 +308,39 @@ test('an app moves to its install on another server: read, pause the old one, fi
     Process::assertNotRan(fn ($p) => str_contains($p->command, 'new-box') && str_contains($p->command, 'delete ingress'));
 });
 
+test('every address the app answers on is given up, and what an earlier try released stays kept', function (): void {
+    $labels = fn (string $tool, string $instance): array => ['luchtech.dev/tool' => $tool, 'luchtech.dev/instance' => $instance];
+    $ingress = fn (string $name, string $host, array $labels): array => ['metadata' => ['name' => $name, 'labels' => $labels], 'spec' => ['rules' => [['host' => $host]]]];
+    $kept = null;
+    Process::fake([
+        '*get ingress -n*' => Process::result(output: json_encode(['items' => [
+            $ingress('flow-web', 'flow.example.com', $labels('flow', 'flow-old')),
+            $ingress('flow-auth', 'auth.flow.example.com', $labels('flow', 'flow-old')),
+            $ingress('flow-second', 'flow.example.org', $labels('flow', 'flow-second')),
+            $ingress('other', 'other.example.com', $labels('other', 'flow-old')),
+        ]])),
+        '*get configmap*released-address*' => Process::result(output: json_encode(['data' => ['ingresses.json' => json_encode([$ingress('flow-admin', 'admin.flow.example.com', [])])]])),
+        '*apply -f -*' => function ($process) use (&$kept) {
+            $applied = json_decode((string) $process->input, true);
+            if (($applied['kind'] ?? null) === 'ConfigMap') {
+                $kept = array_column(array_column(json_decode($applied['data']['ingresses.json'], true), 'metadata'), 'name');
+            }
+
+            return Process::result(output: '');
+        },
+        '*' => Process::result(output: ''),
+    ]);
+    transferCommand([transferInstall('flow-old')], [transferInstall('flow-new')], new stdClass);
+
+    $this->artisan(transferArgs())->assertExitCode(0);
+
+    expect($kept)->toBe(['flow-admin', 'flow-web', 'flow-auth']);
+    foreach (['flow-web' => true, 'flow-auth' => true, 'flow-second' => false, 'other' => false] as $name => $goes) {
+        $deletes = fn ($p): bool => str_contains($p->command, 'delete ingress') && str_contains($p->command, "'{$name}'");
+        $goes ? Process::assertRan($deletes) : Process::assertNotRan($deletes);
+    }
+});
+
 /** A package whose one setup step sets something the app reads only when it starts, or not. */
 function transferSetupYaml(bool $restart): string
 {
