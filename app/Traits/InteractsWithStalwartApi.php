@@ -133,12 +133,10 @@ trait InteractsWithStalwartApi
 
         $port = random_int(30100, 31100);
         $svc = $this->mailDeploymentName($kubectl);
-        $pf = Process::start("{$kubectl} port-forward -n {$ns} svc/{$svc} {$port}:8080");
+        $pf = $this->openPortForward($kubectl, $ns, $svc, $port, 8080);
 
         if (! $this->awaitLocalPort($port, $pf)) {
-            if ($pf->running()) {
-                $pf->stop(0, 2);
-            }
+            $this->closePortForward($pf);
 
             return null;
         }
@@ -154,9 +152,7 @@ trait InteractsWithStalwartApi
         } catch (FatalRequestException) {
             return null;
         } finally {
-            if ($pf->running()) {
-                $pf->stop(0, 2);
-            }
+            $this->closePortForward($pf);
         }
     }
 
