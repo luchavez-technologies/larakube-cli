@@ -38,7 +38,7 @@ class CloudSuiteRunCommand extends Command
     /** @var array<string, list<string>> */
     public const ACTIONS = [
         'backups' => ['status', 'init', 'schedule', 'unschedule', 'run', 'check', 'restore', 'restore-app', 'prune-preview', 'prune'],
-        'mail' => ['status', 'create-account', 'reset-password', 'delete-account', 'sync-sso', 'add-domain', 'remove-domain', 'configure-relay', 'send-test', 'check-dns', 'restart'],
+        'mail' => ['status', 'sync-sso', 'add-domain', 'remove-domain', 'configure-relay', 'send-test', 'check-dns', 'restart'],
         'sso' => ['status', 'wire', 'unwire', 'grant', 'revoke', 'create-user', 'reset-password', 'create-org', 'org-grant', 'delete-org', 'prune'],
         'openbao' => ['status', 'seal', 'unseal', 'rotate', 'wire', 'unwire', 'grant', 'revoke'],
     ];
@@ -525,83 +525,8 @@ class CloudSuiteRunCommand extends Command
         $output = new MaskedLogOutput($this->output);
         $error = null;
         $ok = false;
-        $credentials = null;
 
-        if ($action === 'create-account') {
-            $email = $this->requireEmail($payload['email'] ?? null);
-            $localPart = explode('@', $email)[0];
-            $name = trim((string) ($payload['name'] ?? '')) ?: $localPart;
-            $password = trim((string) ($payload['password'] ?? '')) ?: Str::password(24);
-            $output->redact($password);
-
-            $args = [
-                'environment' => 'production',
-                '--context' => $context,
-                '--email' => $email,
-                '--name' => $name,
-                '--password' => $password,
-                '--no-interaction' => true,
-            ];
-            $quota = (int) ($payload['quota'] ?? 0);
-            if ($quota >= 1) {
-                $args['--quota'] = (string) min(1000, $quota);
-            }
-            if (array_key_exists('sso', $payload) && is_bool($payload['sso'])) {
-                $args[$payload['sso'] ? '--sso' : '--no-sso'] = true;
-            }
-
-            $exit = $this->runSubcommand('mail:create', $args, $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to create mailbox.');
-            if ($ok) {
-                $credentials = [
-                    'kind' => 'mailbox_created',
-                    'email' => $email,
-                    'password' => $password,
-                ];
-            }
-        } elseif ($action === 'reset-password') {
-            $email = $this->requireEmail($payload['email'] ?? null);
-            $password = trim((string) ($payload['password'] ?? '')) ?: Str::password(24);
-            $output->redact($password);
-
-            $args = [
-                'environment' => 'production',
-                '--context' => $context,
-                '--email' => $email,
-                '--password' => $password,
-                '--force' => true,
-                '--no-interaction' => true,
-            ];
-            if (array_key_exists('sso', $payload) && is_bool($payload['sso'])) {
-                $args[$payload['sso'] ? '--sso' : '--no-sso'] = true;
-            }
-
-            $exit = $this->runSubcommand('mail:password', $args, $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to reset mailbox password.');
-            if ($ok) {
-                $credentials = [
-                    'kind' => 'mailbox_password_reset',
-                    'email' => $email,
-                    'password' => $password,
-                ];
-            }
-        } elseif ($action === 'delete-account') {
-            $email = $this->requireEmail($payload['email'] ?? null);
-            $deleteSso = ($payload['sso'] ?? false) === true;
-
-            $exit = $this->runSubcommand('mail:delete', [
-                'environment' => 'production',
-                '--context' => $context,
-                '--email' => $email,
-                '--force' => true,
-                ($deleteSso ? '--sso' : '--no-sso') => true,
-                '--no-interaction' => true,
-            ], $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to delete mailbox.');
-        } elseif ($action === 'sync-sso') {
+        if ($action === 'sync-sso') {
             $exit = $this->runSubcommand('mail:sync-sso', [
                 'environment' => 'production',
                 '--context' => $context,
@@ -722,9 +647,6 @@ class CloudSuiteRunCommand extends Command
         }
 
         $result = ['success' => $ok, 'error' => $error];
-        if ($credentials !== null) {
-            $result['credentials'] = $credentials;
-        }
         if ($ok) {
             $result['snapshot'] = $this->snapshotAfterAction(fn (): array => $this->mailSnapshot($context));
         }
@@ -733,7 +655,8 @@ class CloudSuiteRunCommand extends Command
     }
 
     /**
-     * Collects non-secret Stalwart mail state; always strips admin/credential secrets.
+     * Collects non-secret Stalwart mail state; always strips admin/credential secrets. Mailboxes,
+     * domains and the queue aren't here: LaraKube Cloud asks Stalwart for those itself.
      *
      * @return array<string, mixed>
      */
@@ -753,23 +676,15 @@ class CloudSuiteRunCommand extends Command
             return [
                 'installed' => false,
                 'serverInfo' => ['installed' => false],
-                'domains' => [],
-                'accounts' => [],
-                'queue' => 0,
                 'wiredTools' => [],
             ];
         }
 
-        $domainsData = $this->readForSnapshot('mail:domains', $args, 'the mail domains');
-        $accountsData = $this->readForSnapshot('mail:accounts', $args, 'the mailboxes');
         $statusData = $this->readForSnapshot('mail:status', $args, 'the apps that send mail');
 
         return [
             'installed' => true,
             'serverInfo' => $this->stripSecrets($info),
-            'domains' => array_values(is_array($domainsData['domains'] ?? null) ? $domainsData['domains'] : []),
-            'accounts' => array_values(is_array($accountsData['accounts'] ?? null) ? $accountsData['accounts'] : []),
-            'queue' => (int) ($accountsData['queue'] ?? $info['queue'] ?? 0),
             'wiredTools' => array_values(is_array($statusData['wiredTools'] ?? null) ? $statusData['wiredTools'] : []),
         ];
     }

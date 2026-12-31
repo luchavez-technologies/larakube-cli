@@ -37,6 +37,7 @@ test('cloud:suite:run rejects unlisted suites and actions', function (string $su
     'unknown suite' => ['billing', 'status'],
     'unknown backups action' => ['backups', 'nuke'],
     'unknown mail action' => ['mail', 'wipe'],
+    'mailboxes are LaraKube Cloud\'s own to change' => ['mail', 'create-account'],
     'unknown sso action' => ['sso', 'nuke'],
     'openbao export stays cli-only' => ['openbao', 'export'],
     'openbao import stays cli-only' => ['openbao', 'import'],
@@ -173,7 +174,7 @@ test('MaskedLogOutput redact scrubs registered secrets across all log lines', fu
         ->and($captured)->toContain('••••••');
 });
 
-test('mail status strips adminPassword and mail create-account masks password from logs while returning credentials', function (): void {
+test('mail status never carries the admin password or the relay key', function (): void {
     $directory = TemporaryDirectory::make();
     Process::preventStrayProcesses();
     Process::fake([
@@ -203,47 +204,11 @@ test('mail status strips adminPassword and mail create-account masks password fr
 
     app(Kernel::class)->registerCommand(new class extends Command
     {
-        protected $signature = 'mail:domains {environment=local} {--context=} {--json}';
-
-        public function handle(): int
-        {
-            $this->line((string) json_encode(['domains' => [['id' => '1', 'name' => 'example.com', 'accounts' => 1]]]));
-
-            return 0;
-        }
-    });
-
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
-        protected $signature = 'mail:accounts {environment=local} {--context=} {--json}';
-
-        public function handle(): int
-        {
-            $this->line((string) json_encode(['accounts' => [['email' => 'alice@example.com', 'name' => 'Alice', 'role' => 'User', 'quota' => '1 GB', 'used' => '0 MB']], 'queue' => 2]));
-
-            return 0;
-        }
-    });
-
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
         protected $signature = 'mail:status {environment=local} {--context=} {--json}';
 
         public function handle(): int
         {
             $this->line((string) json_encode(['success' => true, 'installed' => true, 'wiredTools' => []]));
-
-            return 0;
-        }
-    });
-
-    app(Kernel::class)->registerCommand(new class extends Command
-    {
-        protected $signature = 'mail:create {environment=local} {--context=} {--email=} {--name=} {--password=} {--quota=1} {--sso} {--no-sso}';
-
-        public function handle(): int
-        {
-            $this->line('Provisioned mailbox with '.$this->option('password'));
 
             return 0;
         }
@@ -260,39 +225,9 @@ test('mail status strips adminPassword and mail create-account masks password fr
 
     expect($statusExit)->toBe(0)
         ->and($statusResult['snapshot']['installed'])->toBeTrue()
-        ->and($statusResult['snapshot']['domains'][0]['name'])->toBe('example.com')
+        ->and($statusResult['snapshot'])->not->toHaveKeys(['domains', 'accounts', 'queue'])
         ->and(json_encode($statusResult['snapshot']))->not->toContain('stalwart-admin-pw-never-snapshot')
         ->and(json_encode($statusResult['snapshot']))->not->toContain('relay-secret-never-snapshot');
-
-    $payloadPath = $directory->path('mail-create.json');
-    file_put_contents($payloadPath, json_encode([
-        'email' => 'bob@example.com',
-        // A backslash before < or > is what the console formatter rewrites.
-        'password' => 'q{#5vdMD$\\>U5Tq\\<od&-x',
-        'quota' => 5,
-        'sso' => true,
-    ]));
-
-    $createExit = Artisan::call('cloud:suite:run', [
-        'suite' => 'mail',
-        '--action' => 'create-account',
-        '--kubeconfig' => $kubeconfig,
-        '--payload-file' => $payloadPath,
-        '--json' => true,
-    ]);
-    $rawCreateOutput = Artisan::output();
-    $lines = preg_split('/\R/', trim($rawCreateOutput)) ?: [];
-    $jsonLine = (string) array_pop($lines);
-    $logText = implode("\n", $lines);
-    $createResult = (array) json_decode($jsonLine, true);
-
-    // A failure names the command's own error and output, instead of an undefined 'credentials' key.
-    expect($createResult)->toHaveKey('credentials', message: 'cloud:suite:run output: '.$rawCreateOutput)
-        ->and($createExit)->toBe(0)
-        ->and($createResult['credentials']['kind'])->toBe('mailbox_created')
-        ->and($createResult['credentials']['email'])->toBe('bob@example.com')
-        ->and($createResult['credentials']['password'])->toBe('q{#5vdMD$\\>U5Tq\\<od&-x')
-        ->and($logText)->not->toContain($createResult['credentials']['password']);
 });
 
 test('sso status and create-user capture generated password and prune/delete-org validate inputs', function (): void {
@@ -399,7 +334,9 @@ test('sso reset-password hands back the new password once, and never prints it',
     });
 
     $payload = $directory->path('sso-reset.json');
-    file_put_contents($payload, json_encode(['email' => 'dave@example.com', 'password' => 'Chosen-Password-42']));
+    // A backslash before < or > is what the console formatter rewrites.
+    $password = 'q{#5vdMD$\\>U5Tq\\<od&-x';
+    file_put_contents($payload, json_encode(['email' => 'dave@example.com', 'password' => $password]));
 
     $exit = Artisan::call('cloud:suite:run', [
         'suite' => 'sso',
@@ -408,11 +345,12 @@ test('sso reset-password hands back the new password once, and never prints it',
         '--payload-file' => $payload,
         '--json' => true,
     ]);
-    $result = cloudSuiteResult(Artisan::output());
+    $lines = preg_split('/\R/', trim(Artisan::output())) ?: [];
+    $result = (array) json_decode((string) array_pop($lines), true);
 
     expect($exit)->toBe(0)
-        ->and($result['credentials'])->toBe(['kind' => 'sso_password_reset', 'email' => 'dave@example.com', 'password' => 'Chosen-Password-42'])
-        ->and(json_encode($result['log'] ?? ''))->not->toContain('Chosen-Password-42');
+        ->and($result['credentials'])->toBe(['kind' => 'sso_password_reset', 'email' => 'dave@example.com', 'password' => $password])
+        ->and(implode("\n", $lines))->toContain('Password: ')->not->toContain($password);
 });
 
 test('openbao seal requires confirm, grant validates role, and status returns snapshot', function (): void {
@@ -829,11 +767,10 @@ test('a status that could not be read is an error, never an empty list or "not i
         ->and($result)->not->toHaveKey('snapshot');
 })->with([
     'mail without its password' => ['mail', ['stalwart:show' => ['installed' => true, 'error' => 'Could not read admin password from secrets.']], 'Could not read admin password'],
-    'mailboxes unreachable' => ['mail', [
+    'mail apps unreadable' => ['mail', [
         'stalwart:show' => ['installed' => true, 'host' => 'mail.example.com'],
-        'mail:domains' => ['installed' => true, 'domains' => []],
-        'mail:accounts' => ['installed' => true, 'error' => 'Could not connect to the Stalwart API.', 'accounts' => []],
-    ], 'Could not read the mailboxes. Could not connect'],
+        'mail:status' => ['installed' => true, 'error' => 'Could not connect to the Stalwart API.'],
+    ], 'Could not read the apps that send mail. Could not connect'],
     'sign-in service without an answer' => ['sso', ['sso:status' => null], 'Could not read the sign-in service.'],
     'vault without an answer' => ['openbao', ['secrets:status' => null], 'Could not read the secrets vault.'],
 ]);
