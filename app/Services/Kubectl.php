@@ -333,6 +333,20 @@ final readonly class Kubectl
     }
 
     /**
+     * Change some fields of a Deployment or StatefulSet, leaving the rest alone. Containers are
+     * matched by their name, and `null` removes a field.
+     *
+     * @param  array<string, mixed>  $patch
+     */
+    public function patchWorkload(string $namespace, string $kind, string $name, array $patch): KubectlResult
+    {
+        return $this->run(
+            ['patch', strtolower($kind), $name, '-n', $namespace, '--type=strategic', '--patch-file=/dev/stdin'],
+            (string) json_encode($patch),
+        );
+    }
+
+    /**
      * Idempotently ensure a Deployment's named container has `envFrom`
      * entries for the given ConfigMap/Secret refs, without disturbing any
      * `envFrom`/`env` entries already there. Every tool's OWN env wiring is

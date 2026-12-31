@@ -16,7 +16,7 @@ final class Quantity
     /** A memory or disk size as bytes. An unreadable value is 0. */
     public static function bytes(string $quantity): int
     {
-        if (preg_match('/^(\d+(?:\.\d+)?)\s*([EPTGMk]i?)?$/', trim($quantity), $m) !== 1) {
+        if (preg_match('/^(\d+(?:\.\d+)?)\s*([EPTGM]i?|Ki|k)?$/', trim($quantity), $m) !== 1) {
             return 0;
         }
 

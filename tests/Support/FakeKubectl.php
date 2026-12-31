@@ -37,6 +37,9 @@ final class FakeKubectl
     /** @var array<string, string> Ref key => failure error when `rollout status` should fail */
     private array $failedRollouts = [];
 
+    /** @var array<string, array<string, mixed>|null> */
+    private array $rolloutPods = [];
+
     /** @var (Closure(list<string>, ?string): string)|null what `exec` prints, from its command and stdin */
     private ?Closure $execReply = null;
 
@@ -96,10 +99,16 @@ final class FakeKubectl
         return $this;
     }
 
-    /** Mark a workload rollout status check as failing. */
-    public function failRollout(string $namespace, string $kind, string $name, string $error = 'rollout failed'): self
+    /**
+     * Mark a workload rollout status check as failing, and optionally the pod it leaves behind.
+     *
+     * @param  array<string, mixed>|null  $pod
+     */
+    public function failRollout(string $namespace, string $kind, string $name, string $error = 'rollout failed', ?array $pod = null): self
     {
-        $this->failedRollouts[$this->refKey(new ResourceRef($kind, $name, $namespace))] = $error;
+        $key = $this->refKey(new ResourceRef($kind, $name, $namespace));
+        $this->failedRollouts[$key] = $error;
+        $this->rolloutPods[$key] = $pod;
 
         return $this;
     }
@@ -200,7 +209,7 @@ final class FakeKubectl
         return self::shellWords($m[1]);
     }
 
-    /** `patch KIND NAME --type=merge --patch-file=/dev/stdin`: a merge patch on an object that must exist. */
+    /** `patch KIND NAME --type=merge|strategic --patch-file=/dev/stdin`: a merge patch on an object that must exist. */
     private function patch(array $args, string $namespace, string $patch)
     {
         $ref = new ResourceRef($args[1] ?? '', $args[2] ?? '', $namespace);
@@ -210,9 +219,30 @@ final class FakeKubectl
             return Process::result(errorOutput: "Error from server (NotFound): {$args[1]} \"{$args[2]}\" not found", exitCode: 1);
         }
 
-        $this->objects[$this->refKey($ref)] = array_replace_recursive($object, (array) json_decode($patch, true));
+        $this->objects[$this->refKey($ref)] = in_array('--type=strategic', $args, true)
+            ? self::strategicMerge($object, (array) json_decode($patch, true))
+            : array_replace_recursive($object, (array) json_decode($patch, true));
 
         return Process::result(output: "{$args[1]}/{$args[2]} patched");
+    }
+
+    /** Named list items are matched by name, and null removes a field, as Kubernetes does. */
+    private static function strategicMerge(array $object, array $patch): array
+    {
+        foreach ($patch as $key => $value) {
+            if ($value === null) {
+                unset($object[$key]);
+            } elseif (is_array($value) && array_is_list($value) && isset($value[0]['name'])) {
+                foreach ($value as $item) {
+                    $at = array_search($item['name'], array_column($object[$key] ?? [], 'name'), true);
+                    $at === false ? $object[$key][] = $item : $object[$key][$at] = self::strategicMerge($object[$key][$at], $item);
+                }
+            } else {
+                $object[$key] = is_array($value) ? self::strategicMerge((array) ($object[$key] ?? []), $value) : $value;
+            }
+        }
+
+        return $object;
     }
 
     private function apply(string $manifest, ?string $namespace)
@@ -301,7 +331,7 @@ final class FakeKubectl
         $items = array_values(array_filter($this->objects, function (array $object) use ($target, $namespace, $selector, $allNamespaces): bool {
             $kind = strtolower((string) $object['kind']);
             $wanted = strtolower($target);
-            if (! in_array($wanted, [$kind, "{$kind}s", "{$kind}es"], true) || (! $allNamespaces && $object['metadata']['namespace'] !== $namespace)) {
+            if (! in_array($wanted, [$kind, "{$kind}s", "{$kind}es"], true) || (! $allNamespaces && $kind !== 'node' && ($object['metadata']['namespace'] ?? 'default') !== $namespace)) {
                 return false;
             }
 
@@ -327,6 +357,10 @@ final class FakeKubectl
             [$kind, $name] = explode('/', $target, 2);
             $key = $this->refKey(new ResourceRef($kind, $name, $namespace));
             if (isset($this->failedRollouts[$key])) {
+                if (($this->rolloutPods[$key] ?? null) !== null) {
+                    $this->with($this->rolloutPods[$key]);
+                }
+
                 return Process::result(output: '', errorOutput: $this->failedRollouts[$key], exitCode: 1);
             }
         }

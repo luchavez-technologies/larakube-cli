@@ -17,6 +17,7 @@ final readonly class RenderContext
      * @param  array<string, string>  $hosts
      * @param  list<string>  $aliasHosts
      * @param  array<string, string>  $secretChecksums  a hash of each Commons login Secret's contents, by name
+     * @param  array<string, array{memory?: string, cpu?: string}>  $partLimits  the owner's own limits, by part (ADR 0074)
      */
     public function __construct(
         public string $host,
@@ -38,6 +39,7 @@ final readonly class RenderContext
         public string $clusterType = 'vps',
         public ?string $cloudProvider = null,
         public array $secretChecksums = [],
+        public array $partLimits = [],
     ) {}
 
     /**
@@ -62,6 +64,7 @@ final readonly class RenderContext
             guestToken: is_string($row['guest'] ?? null) && $row['guest'] !== '' ? (string) $row['guest'] : null,
             clusterType: is_string($meta['clusterType'] ?? null) && $meta['clusterType'] !== '' ? $meta['clusterType'] : 'vps',
             cloudProvider: is_string($meta['cloudProvider'] ?? null) && $meta['cloudProvider'] !== '' ? $meta['cloudProvider'] : null,
+            partLimits: PartLimits::saved($meta),
         );
     }
 
@@ -83,6 +86,12 @@ final readonly class RenderContext
     public function withAliasHosts(array $aliasHosts): self
     {
         return new self(...[...get_object_vars($this), 'aliasHosts' => $aliasHosts]);
+    }
+
+    /** @param  array<string, array{memory?: string, cpu?: string}>  $partLimits */
+    public function withPartLimits(array $partLimits): self
+    {
+        return new self(...[...get_object_vars($this), 'partLimits' => $partLimits]);
     }
 
     public function isLocal(): bool

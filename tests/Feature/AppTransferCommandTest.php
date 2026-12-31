@@ -1,5 +1,6 @@
 <?php
 
+use App\Apps\AppResources;
 use App\Apps\InstalledApp;
 use App\Commands\App\AppTransferCommand;
 use App\Enums\DatabaseDriver;
@@ -68,6 +69,11 @@ function transferCommand(array $onOld, array $onNew, object $seen, array $unread
         public function __construct(private array $onOld, private array $onNew, private object $seen, private array $unreadable)
         {
             parent::__construct();
+        }
+
+        protected function resizer(): AppResources
+        {
+            return $this->seen->resizer ?? parent::resizer();
         }
 
         protected function installedDataAppsForBackup(string $kubectl): array
@@ -482,4 +488,18 @@ test('moving to the server the app is already on is refused', function (): void 
     $this->artisan('app:transfer production --app=flow --domain=flow.example.com --from-context=old-box --context=old-box --force --no-interaction')
         ->expectsOutputToContain('already on that server')
         ->assertExitCode(1);
+});
+
+test('the limits its owner set on the old copy are set on the new one, and one that does not fit does not stop the move', function (): void {
+    Process::fake(transferIngressFakes());
+    $seen = new stdClass;
+    $seen->resizer = Mockery::mock(AppResources::class);
+    $seen->resizer->shouldReceive('change')->once()->withArgs(fn (...$given): bool => $given[5] === ['flow/web' => ['memory' => '9000Mi']])
+        ->andThrow(new InvalidArgumentException('more than there is'));
+    $seen->resizer->shouldReceive('change')->once()->withArgs(fn (Kubectl $cluster, ...$given): bool => $cluster->context === 'new-box' && $given[2]['instance'] === 'flow-new' && $given[4] === ['flow/worker' => ['cpu' => '500m']]);
+    $old = transferInstall('flow-old');
+    $old = InstalledApp::fromDataApp($old->appSpec(), $old->registryRow(), [...$old->meta(), 'limits' => ['flow/web' => ['memory' => '9000Mi'], 'flow/worker' => ['cpu' => '500m']]]);
+    transferCommand([$old], [transferInstall('flow-new')], $seen);
+
+    $this->artisan(transferArgs())->expectsOutputToContain('flow/web was not carried over')->assertExitCode(0);
 });

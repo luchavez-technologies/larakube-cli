@@ -61,6 +61,18 @@ final readonly class InstalledApp
         return $this->spec;
     }
 
+    /** @return array<string, mixed> what its install saved about it */
+    public function meta(): array
+    {
+        return $this->meta;
+    }
+
+    /** @return array<string, mixed> */
+    public function registryRow(): array
+    {
+        return $this->registryRow;
+    }
+
     public function slug(): string
     {
         return $this->spec !== null

@@ -87,6 +87,12 @@ resource "google_compute_instance" "larakube" {
 @endif
   }
 
+  # A disk grown by hand is larger than the size above. Google can only set that size when it makes
+  # the server, so without this the next apply would delete the server and make a new one.
+  lifecycle {
+    ignore_changes = [boot_disk[0].initialize_params[0].size]
+  }
+
   depends_on = [google_project_service.compute]
 }
 

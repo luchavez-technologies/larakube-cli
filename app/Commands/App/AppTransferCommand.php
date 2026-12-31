@@ -2,8 +2,10 @@
 
 namespace App\Commands\App;
 
+use App\Apps\AppResources;
 use App\Apps\InstalledApp;
 use App\Apps\ManifestRenderer;
+use App\Apps\PartLimits;
 use App\Commands\Backup\BackupRestoreCommand;
 use App\Data\ResourceRef;
 use App\Enums\DatabaseDriver;
@@ -216,6 +218,7 @@ class AppTransferCommand extends BackupRestoreCommand
             if (! $this->runSetupAgain(Kubectl::forContext($toContext), $target, $domain)) {
                 return $this->stop($result, "The data is on the new server, but {$app}'s setup steps did not finish there. The old copy is paused with its data intact; run the move again, or resume the old copy.", $work);
             }
+            $this->carryLimits(Kubectl::forContext($toContext), $source, $target);
 
             // 5. The old copy stops claiming the address, so the new server's DNS can take it.
             $this->step('address', 'Moving the address...');
@@ -291,6 +294,11 @@ class AppTransferCommand extends BackupRestoreCommand
         $data = $result->successful() ? (json_decode($result->output(), true)['data'] ?? null) : null;
 
         return is_array($data) ? array_filter($data, is_string(...)) : [];
+    }
+
+    protected function resizer(): AppResources
+    {
+        return app(AppResources::class);
     }
 
     /**
@@ -429,6 +437,29 @@ class AppTransferCommand extends BackupRestoreCommand
         }
 
         return ! $spec->restartsAfterSetup() || $this->restartToolParts($cluster, $domain)['success'];
+    }
+
+    /**
+     * Gives the new copy the limits its owner had set on the old one. One that does not fit the new
+     * server is left at the app's own limit: the app works without it, so the move goes on.
+     */
+    private function carryLimits(Kubectl $cluster, InstalledApp $source, InstalledApp $target): void
+    {
+        $spec = $target->appSpec();
+        $limits = array_diff_key(PartLimits::saved($source->meta()), PartLimits::saved($target->meta()));
+        if ($spec === null) {
+            return;
+        }
+
+        foreach ($limits as $part => $limit) {
+            try {
+                // Each change saves the record, so the next one starts from what is there now.
+                $current = $this->installAt($cluster->prefix(), $target->slug(), (string) $target->host()) ?? $target;
+                $this->resizer()->change($cluster, $spec, $current->meta(), $current->registryRow(), 'production', [$part => $limit]);
+            } catch (Throwable $e) {
+                $this->line("  <fg=yellow>⚠ The limit you had set on {$part} was not carried over:</> {$e->getMessage()}");
+            }
+        }
     }
 
     private function stop(array $result, string $error, ?string $work = null): int
