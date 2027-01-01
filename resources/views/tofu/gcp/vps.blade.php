@@ -36,17 +36,15 @@ provider "google" {
   credentials = var.gcp_credentials
 }
 
+{{-- A resize leaves this out: reading it back needs the Cloud Resource Manager API, which many projects
+     have switched off, and a server that exists already proves Compute Engine is on. --}}
+@unless($sizeOnly ?? false)
 # Automatically ensure the Compute Engine API is active (idempotent, won't disable on teardown).
 resource "google_project_service" "compute" {
   service            = "compute.googleapis.com"
   disable_on_destroy = false
-@if($sizeOnly ?? false)
-
-  lifecycle {
-    ignore_changes = all
-  }
-@endif
 }
+@endunless
 
 # A reserved address, not an ephemeral one: changing the machine type stops the VM, and GCP may
 # release an ephemeral IP on stop. The k3s API certificate, kubeconfig and DNS all name this IP.
@@ -59,8 +57,10 @@ resource "google_compute_address" "larakube" {
     ignore_changes = all
   }
 @endif
+@unless($sizeOnly ?? false)
 
   depends_on = [google_project_service.compute]
+@endunless
 }
 
 resource "google_compute_instance" "larakube" {
@@ -116,8 +116,10 @@ resource "google_compute_instance" "larakube" {
     ignore_changes = [boot_disk[0].initialize_params[0].size, boot_disk[0].initialize_params[0].type]
   }
 @endif
+@unless($sizeOnly ?? false)
 
   depends_on = [google_project_service.compute]
+@endunless
 }
 
 resource "google_compute_firewall" "larakube_ingress" {
@@ -138,8 +140,10 @@ resource "google_compute_firewall" "larakube_ingress" {
 
   source_ranges = [{!! trim(str_replace([', "::/0"', '"::/0",', '"::/0"', '[', ']'], '', $sshSources)) !!}]
   target_tags   = ["{{ $firewallTag }}"]
+@unless($sizeOnly ?? false)
 
   depends_on = [google_project_service.compute]
+@endunless
 }
 
 # HTTP / HTTPS (80, 443) — open for Traefik ingress + ACME HTTP-01 challenges.
@@ -154,8 +158,10 @@ resource "google_compute_firewall" "larakube_http" {
 
   source_ranges = ["0.0.0.0/0"]
   target_tags   = ["{{ $firewallTag }}"]
+@unless($sizeOnly ?? false)
 
   depends_on = [google_project_service.compute]
+@endunless
 }
 
 output "ip" {

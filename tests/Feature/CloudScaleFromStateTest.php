@@ -70,6 +70,8 @@ test('resizes from remote state, planning the server alone and keeping everythin
         ->toContain('machine_type = "e2-medium"')
         ->toContain('zone         = "asia-east1-a"')
         ->toContain('ignore_changes = [boot_disk, network_interface, metadata,')
+        // Reading this back needs a Google API that many projects have switched off.
+        ->not->toContain('google_project_service')
         ->and((string) file_get_contents($folder.'/backend.tf'))->toContain('tofu-state/01jexamplestateid000000000/terraform.tfstate');
     Process::assertRan(fn ($process): bool => str_contains($process->command, ' plan ') && str_contains($process->command, '-target=google_compute_instance.larakube'));
     Process::assertRan(fn ($process): bool => str_contains($process->command, ' apply ') && str_contains($process->command, 'resize.tfplan'));
