@@ -602,7 +602,7 @@ test('a rented space backup refuses a missing public key and actions it cannot h
     'prune' => ['prune', [], 'for a rented space'],
 ]);
 
-test('a rented space restore runs once per part with the key in a file, and leaves no key behind', function (): void {
+test('a rented space restore runs once per part with the key in a file, leaves no key behind, and restarts each app once', function (): void {
     $directory = TemporaryDirectory::make();
     Process::preventStrayProcesses();
     Process::fake([
@@ -634,6 +634,23 @@ test('a rented space restore runs once per part with the key in a file, and leav
             return 0;
         }
     });
+    $restarted = [];
+    app(Kernel::class)->registerCommand(new class($restarted) extends Command
+    {
+        protected $signature = 'tool:restart {environment} {--domain=} {--guest=} {--context=}';
+
+        public function __construct(private array &$restarted)
+        {
+            parent::__construct();
+        }
+
+        public function handle(): int
+        {
+            $this->restarted[] = [$this->option('domain'), $this->option('guest')];
+
+            return 1;
+        }
+    });
     app(Kernel::class)->registerCommand(new class extends Command
     {
         protected $signature = 'backup:status {environment=local} {--context=} {--guest=} {--json}';
@@ -650,6 +667,7 @@ test('a rented space restore runs once per part with the key in a file, and leav
     file_put_contents($payloadPath, json_encode([
         'guest' => 'abc123', 'confirm' => true, 'backup_id' => '2026-12-01-031700', 'identity' => $key,
         'targets' => [['kind' => 'database', 'name' => 'app_db'], ['kind' => 'keys', 'name' => 'app']],
+        'restart' => ['app.example.com', 'app.example.com'],
     ]));
 
     $exit = Artisan::call('cloud:suite:run', ['suite' => 'backups', '--action' => 'restore', '--kubeconfig' => cloudSuiteKubeconfig($directory), '--payload-file' => $payloadPath, '--json' => true]);
@@ -657,6 +675,8 @@ test('a rented space restore runs once per part with the key in a file, and leav
 
     expect($exit)->toBe(0)
         ->and($seen)->toHaveCount(2)
+        // The data is back by then, so a restart that fails doesn't make the restore a failure.
+        ->and($restarted)->toBe([['app.example.com', 'abc123']])
         ->and($seen[0])->toMatchArray(['guest' => 'abc123', 'backup' => '2026-12-01-031700', 'database' => 'app_db', 'key' => $key, 'mode' => '600'])
         ->and($seen[1])->toMatchArray(['secret' => 'app'])
         ->and(file_exists($seen[0]['file']))->toBeFalse()

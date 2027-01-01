@@ -4,6 +4,7 @@ use App\Commands\Backup\BackupRestoreCommand;
 use App\Enums\DatabaseDriver;
 use App\Traits\InteractsWithBackup;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 
 /**
  * A configured destination, faked at the Secret-read layer.
@@ -321,3 +322,22 @@ test('backup:restore declares --deep, the drill that survives per-item fetching'
 
     expect($signature)->toContain('--deep')->toContain('--backup=');
 });
+
+test('a dropped download is tried again, and one that stays down says why', function (int $failures, bool $works): void {
+    Sleep::fake();
+    $tries = 0;
+    Process::fake(backupRestoreFakes([
+        '*s3 cp *manifest.json*' => Process::result(output: (string) json_encode(['version' => 1, 'taken_at' => '2026-12-31T03:17:00Z', 'items' => [
+            ['kind' => 'volume', 'name' => 'uploads', 'object' => 'vol-uploads.tar.gz.enc', 'bytes' => 10],
+        ]])),
+        '*s3 cp *vol-uploads*' => function () use (&$tries, $failures) {
+            return ++$tries <= $failures ? Process::result(errorOutput: 'Could not connect to the storage', exitCode: 1) : Process::result();
+        },
+    ]));
+
+    $run = $this->artisan('backup:restore local --backup=2026-12-31-031700 --deep --no-interaction');
+    $works ? $run->assertExitCode(0) : $run->expectsOutputToContain('Could not connect to the storage')->assertExitCode(1);
+    $run->run();
+
+    expect($tries)->toBe($works ? $failures + 1 : 3);
+})->with(['one drop' => [1, true], 'always down' => [9, false]]);

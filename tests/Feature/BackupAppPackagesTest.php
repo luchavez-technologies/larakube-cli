@@ -325,7 +325,7 @@ test('backup:run starts the scheduled job on the server instead of reading the d
         '*larakube-backup-config*' => Process::result(output: base64_encode('value')),
         '*get cronjob larakube-backup*' => Process::result(output: (string) json_encode([
             'metadata' => ['annotations' => ['larakube.app/prune-after-days' => '14']],
-            'spec' => ['schedule' => '17 3 * * *', 'timeZone' => 'UTC', 'jobTemplate' => ['spec' => ['backoffLimit' => 2, 'template' => ['spec' => []]]]],
+            'spec' => ['schedule' => '17 3 * * *', 'timeZone' => 'UTC', 'jobTemplate' => ['spec' => ['backoffLimit' => 2, 'template' => ['spec' => ['securityContext' => (object) [], 'volumes' => [['name' => 'work', 'emptyDir' => (object) []]]]]]]],
         ])),
         '*get job larakube-backup-*' => Process::result(output: '{"succeeded":1}'),
         '*logs job/larakube-backup-*' => Process::result(output: 'stored s3://bucket/larakube/2026-12-31-031700/ (4 objects)'),
@@ -336,6 +336,20 @@ test('backup:run starts the scheduled job on the server instead of reading the d
         ->expectsOutputToContain('2026-12-31-031700');
 
     Process::assertRan(fn ($job): bool => is_string($job->input) && ($sent = json_decode($job->input, true)) !== null
-        && ($sent['kind'] ?? '') === 'Job' && $sent['spec']['ttlSecondsAfterFinished'] === 86400 && $sent['spec']['backoffLimit'] === 2);
+        && ($sent['kind'] ?? '') === 'Job' && $sent['spec']['ttlSecondsAfterFinished'] === 86400 && $sent['spec']['backoffLimit'] === 2
+        // Kubernetes refuses an empty object that comes back as a list.
+        && str_contains($job->input, '"securityContext":{}') && str_contains($job->input, '"emptyDir":{}'));
     Process::assertNotRan(fn ($job): bool => str_contains($job->command, 'pg_dump') || str_contains($job->command, 's3 cp'));
+});
+
+test('backup:run says why the server refused the job', function (): void {
+    Process::fake(backupPkgFakes([
+        '*larakube-backup-config*' => Process::result(output: base64_encode('value')),
+        '*get cronjob larakube-backup*' => Process::result(output: '{"spec":{"jobTemplate":{"spec":{"backoffLimit":2}}}}'),
+        '*apply -f -*' => Process::result(errorOutput: 'the server is out of room', exitCode: 1),
+    ]));
+
+    $this->artisan('backup:run local --no-interaction')
+        ->assertExitCode(1)
+        ->expectsOutputToContain('the server is out of room');
 });

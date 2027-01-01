@@ -125,15 +125,22 @@ class BackupSchedule
         // Apps installed since the schedule was last written are in this backup too.
         $this->refreshIfScheduled($kubectl);
 
-        $cronJob = json_decode(Process::timeout(60)->run("{$kubectl} get cronjob ".self::CRONJOB." -n {$namespace} -o json")->output(), true);
-        $spec = is_array($cronJob) ? ($cronJob['spec']['jobTemplate']['spec'] ?? null) : null;
-        if (! is_array($spec) || ! Process::timeout(120)->input((string) json_encode([
+        // Read as objects: an empty one written back as a list is refused by Kubernetes.
+        $cronJob = json_decode(Process::timeout(60)->run("{$kubectl} get cronjob ".self::CRONJOB." -n {$namespace} -o json")->output());
+        $spec = $cronJob->spec->jobTemplate->spec ?? null;
+        if (! is_object($spec)) {
+            return ['state' => 'not-started', 'logs' => 'The schedule could not be read from the server.'] + $result;
+        }
+
+        $spec->ttlSecondsAfterFinished = 86400;
+        $started = Process::timeout(120)->input((string) json_encode([
             'apiVersion' => 'batch/v1',
             'kind' => 'Job',
             'metadata' => ['name' => $job, 'namespace' => $namespace, 'labels' => ['app' => self::CRONJOB, 'app.kubernetes.io/managed-by' => 'larakube']],
-            'spec' => ['ttlSecondsAfterFinished' => 86400] + $spec,
-        ], JSON_UNESCAPED_SLASHES))->run("{$kubectl} apply -f -")->successful()) {
-            return ['state' => 'not-started'] + $result;
+            'spec' => $spec,
+        ], JSON_UNESCAPED_SLASHES))->run("{$kubectl} apply -f -");
+        if (! $started->successful()) {
+            return ['state' => 'not-started', 'logs' => trim($started->errorOutput())] + $result;
         }
 
         $deadline = now()->addHours(3);
