@@ -135,7 +135,10 @@ class AppResources
             }
         }
 
-        $record = json_encode(array_diff_key($meta, [PartLimits::META => true]) + ($after === [] ? [] : [PartLimits::META => $after]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $record = json_encode(array_diff_key($meta, [PartLimits::META => true, PartLimits::PACKAGE_META => true]) + array_filter([
+            PartLimits::META => $after,
+            PartLimits::PACKAGE_META => PartLimits::packageLimits($documents, $instance, $after),
+        ]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         if (! $kubectl->patchConfigMap($namespace, $this->specStore->configMapName($spec, $instance), ['meta.json' => $record])->ok) {
             throw new RuntimeException('The parts have their new limits, but they could not be saved, so an update would undo them. Set them again.');
         }
