@@ -157,6 +157,8 @@ spec:
             - --accesslog.fields.names.ClientPort=drop
             - --entrypoints.web.Address=:80
             - --entrypoints.websecure.Address=:443
+            # Connections that stay open and uploads may take longer than Traefik's one minute (ADR 0078).
+            - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=0
 @if(! empty($trustedIps))
             {{-- Cloudflare's edge: honor its X-Forwarded-For so apps see the
                  visitor. ipAllowList (--vpn-only) still matches the real

@@ -33,6 +33,13 @@ test('Traefik runs the pinned image and can read what its providers watch', func
         ->and($coreResources)->toContain('services', 'secrets', 'configmaps');
 })->with(['k8s.traefik-cloud', 'k8s.traefik-managed', 'k8s.traefik-install']);
 
+test('a connection that stays open is not ended after a minute', function (string $view): void {
+    $deployment = collect(traefikManifestsRender($view))->first(fn ($d) => ($d['kind'] ?? null) === 'Deployment' && $d['metadata']['name'] === 'traefik');
+
+    expect($deployment['spec']['template']['spec']['containers'][0]['args'])
+        ->toContain('--entrypoints.websecure.transport.respondingTimeouts.readTimeout=0');
+})->with(['k8s.traefik-cloud', 'k8s.traefik-managed', 'k8s.traefik-install']);
+
 test('the Traefik image is pinned to an exact release, never a floating minor tag', function (): void {
     expect(ConfigData::TRAEFIK_IMAGE)->toMatch('/^traefik:v\d+\.\d+\.\d+$/');
 });

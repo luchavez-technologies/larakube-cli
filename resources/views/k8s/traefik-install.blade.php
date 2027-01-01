@@ -137,6 +137,8 @@ spec:
             - --entrypoints.web.http.redirections.entrypoint.to=websecure
             - --entrypoints.web.http.redirections.entrypoint.scheme=https
             - --entrypoints.websecure.Address=:443
+            # Connections that stay open and uploads may take longer than Traefik's one minute (ADR 0078).
+            - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=0
             - --entrypoints.websecure.http.tls=true
             - --providers.kubernetesingress
             - --providers.file.directory=/config
