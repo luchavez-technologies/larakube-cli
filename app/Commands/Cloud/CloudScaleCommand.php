@@ -19,6 +19,7 @@ use App\Traits\ManagesSshKeys;
 use App\Traits\ProvisionsK3sNode;
 use App\Traits\ReadsCommandOptions;
 use App\Traits\ResolvesEnvironmentContext;
+use Illuminate\Support\Sleep;
 
 use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\select;
@@ -30,6 +31,9 @@ class CloudScaleCommand extends Command
 {
     use EmitsJsonOutput, InteractsWithAws, InteractsWithEnvironments, InteractsWithGcp, InteractsWithHetzner, InteractsWithOpenTofu, InteractsWithProjectConfig, LaraKubeOutput, ManagesSshKeys, ProvisionsK3sNode, ReadsCommandOptions, ResolvesEnvironmentContext;
 
+    /** The server's address in every GCP stack's OpenTofu files. */
+    private const string GCP_SERVER = 'google_compute_instance.larakube';
+
     protected $signature = 'cloud:scale
         {environment? : Environment bound to a stack (e.g. prod) or direct stack name}
         {--size=            : Target server size slug (e.g. s-4vcpu-8gb, e2-medium, t3.medium)}
@@ -38,6 +42,7 @@ class CloudScaleCommand extends Command
         {--no-disk          : Resize CPU and RAM only (reversible, default)}
         {--do-token=        : DigitalOcean API token for this run}
         {--hetzner-token=   : Hetzner Cloud API token}
+        {--provider=        : Provider of a stack resized from remote state (gcp)}
         {--gcp-project=     : Google Cloud project ID}
         {--gcp-account=     : Google Cloud account email}
         {--gcp-credentials= : Path to GCP Service Account JSON key or raw JSON}
@@ -58,7 +63,7 @@ class CloudScaleCommand extends Command
             $this->enableJsonMode();
         }
 
-        $exit = $this->scale();
+        $exit = getenv('LARAKUBE_TOFU_STATE_ID') ? $this->scaleFromState() : $this->scale();
 
         if (State::isJsonMode()) {
             $this->jsonOutput($exit === 0
@@ -139,6 +144,173 @@ class CloudScaleCommand extends Command
             default: $defaultSize,
             hint: 'Need a custom size? Pass --size=<slug>.',
         );
+    }
+
+    /** The server is back when its Kubernetes API takes connections again. */
+    protected function waitForApiServer(string $ip): bool
+    {
+        for ($attempt = 1; $attempt <= 60; $attempt++) {
+            $socket = @fsockopen($ip, 6443, $code, $error, 5);
+            if ($socket !== false) {
+                fclose($socket);
+
+                return true;
+            }
+            Sleep::for(5)->seconds();
+        }
+
+        return false;
+    }
+
+    /**
+     * Resize from remote state alone, for a fresh job container with no local registry or main.tf.
+     * The server's definition is written again from what state recorded, and the plan is read before
+     * it is applied: anything beyond the machine type is refused, so a resize never rebuilds a server.
+     */
+    private function scaleFromState(): int
+    {
+        $name = (string) $this->argument('environment');
+        $size = (string) $this->option('size');
+        $credentials = (string) $this->option('gcp-credentials');
+        $signedIn = trim((string) getenv('GOOGLE_OAUTH_ACCESS_TOKEN')) !== '' || ($credentials !== '' && is_file($credentials));
+
+        $missing = match (true) {
+            preg_match('/^[a-z0-9][a-z0-9-]*$/', $name) !== 1 => 'a valid stack name',
+            preg_match('/^[a-z0-9]+(-[a-z0-9]+)+$/', $size) !== 1 => 'a machine type in --size',
+            $this->option('provider') !== 'gcp' => '--provider=gcp',
+            ! $this->option('force') => '--force',
+            ! $this->option('gcp-project') => '--gcp-project',
+            ! $signedIn => '--gcp-credentials pointing at a key file (or GOOGLE_OAUTH_ACCESS_TOKEN)',
+            ! getenv('LARAKUBE_TOFU_STATE_BUCKET') || ! getenv('LARAKUBE_TOFU_STATE_ENDPOINT') => 'LARAKUBE_TOFU_STATE_BUCKET and LARAKUBE_TOFU_STATE_ENDPOINT',
+            ! getenv('LARAKUBE_TOFU_PASSPHRASE') => 'LARAKUBE_TOFU_PASSPHRASE',
+            default => null,
+        };
+
+        if ($missing !== null) {
+            return $this->resizeFailed("Resizing from remote state needs {$missing}.");
+        }
+
+        $bin = $this->resolveTofuBinary();
+        if ($bin === null || ! $bin['isOpenTofu']) {
+            return $this->resizeFailed('Resizing from remote state needs OpenTofu, because the state is encrypted.');
+        }
+
+        State::setTransientGcpProject((string) $this->option('gcp-project'));
+        State::setTransientGcpCredentials($credentials !== '' ? $credentials : null);
+
+        // The provider alone reads the state; the server's own values then fill in the full definition.
+        $this->writeTofuFiles($name, ['main.tf' => view('tofu.gcp.destroy-from-state')->render()]);
+        if (! $this->tofuInit($bin, $name)) {
+            return $this->resizeFailed('tofu init failed, so nothing was changed.');
+        }
+
+        $recorded = $this->recordedServer($bin, $name);
+        if ($recorded === null) {
+            return $this->resizeFailed("The remote state holds no server named '{$name}', so nothing was changed.");
+        }
+
+        $zone = (string) ($recorded['zone'] ?? '');
+        $this->writeTofuFiles($name, ['main.tf' => view('tofu.gcp.vps', [
+            'dropletName' => $name,
+            'region' => (string) preg_replace('/-[a-z]$/', '', $zone),
+            'zone' => $zone,
+            'size' => $size,
+            'sshPubKey' => '',
+            'sshSources' => '"0.0.0.0/0"',
+            'sizeOnly' => true,
+        ])->render()]);
+
+        $plan = $this->runTofu($bin, $name, 'plan', ['-input=false', '-no-color', '-target='.self::GCP_SERVER, '-out=resize.tfplan'], [], capture: true);
+        if ($plan['code'] !== 0) {
+            return $this->resizeFailed('OpenTofu could not plan the resize, so nothing was changed. '.$this->firstTofuError($plan['error'] ?? ''));
+        }
+
+        $changes = $this->plannedChanges($bin, $name);
+        if ($changes === null || array_diff($changes, ['machine_type']) !== []) {
+            return $this->resizeFailed('OpenTofu would change more than the size'.($changes === null ? '' : ' ('.implode(', ', array_diff($changes, ['machine_type'])).')').', so nothing was changed.');
+        }
+
+        $ip = $recorded['network_interface'][0]['access_config'][0]['nat_ip'] ?? null;
+
+        if ($changes !== []) {
+            $this->laraKubeInfo("Resizing '{$name}' from {$recorded['machine_type']} to {$size}. It is off for a few minutes.");
+
+            if ($this->runTofu($bin, $name, 'apply', ['-input=false', '-no-color', 'resize.tfplan'])['code'] !== 0) {
+                return $this->resizeFailed('OpenTofu could not finish the resize. The server may be stopped: check it in Google Cloud, or try again.');
+            }
+
+            if (is_string($ip) && ! $this->waitForApiServer($ip)) {
+                return $this->resizeFailed("'{$name}' is now {$size}, but it has not answered yet. Give it a few minutes.");
+            }
+        }
+
+        $this->result = ['stackName' => $name, 'size' => $size, 'resizeDisk' => false, 'previousSize' => $recorded['machine_type'] ?? null];
+        $this->laraKubeInfo("✅ '{$name}' is {$size}.");
+
+        return 0;
+    }
+
+    private function resizeFailed(string $message): int
+    {
+        $this->laraKubeError($message);
+        State::setLastError($message);
+
+        return 1;
+    }
+
+    /** @return array<string, mixed>|null the server as state last saw it */
+    private function recordedServer(array $bin, string $name): ?array
+    {
+        $shown = $this->runTofu($bin, $name, 'show', ['-json'], [], capture: true);
+        $state = $shown['code'] === 0 ? json_decode($shown['output'], true) : null;
+
+        foreach ((array) ($state['values']['root_module']['resources'] ?? []) as $resource) {
+            if (($resource['address'] ?? null) === self::GCP_SERVER && ($resource['values']['name'] ?? null) === $name) {
+                return $resource['values'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * What the plan changes on the server. Null when it touches anything else, or does more than
+     * update the server in place.
+     *
+     * @return list<string>|null
+     */
+    private function plannedChanges(array $bin, string $name): ?array
+    {
+        $shown = $this->runTofu($bin, $name, 'show', ['-json', 'resize.tfplan'], [], capture: true);
+        $plan = $shown['code'] === 0 ? json_decode($shown['output'], true) : null;
+        if (! is_array($plan) || ! is_array($plan['planned_values'] ?? null)) {
+            return null;
+        }
+
+        $changed = [];
+        foreach ((array) ($plan['resource_changes'] ?? []) as $resource) {
+            $actions = $resource['change']['actions'] ?? [];
+            if (in_array($actions, [['no-op'], ['read']], true)) {
+                continue;
+            }
+            if (($resource['address'] ?? null) !== self::GCP_SERVER || $actions !== ['update']) {
+                return null;
+            }
+
+            $before = (array) ($resource['change']['before'] ?? []);
+            foreach ((array) ($resource['change']['after'] ?? []) as $key => $value) {
+                if (($before[$key] ?? null) !== $value) {
+                    $changed[] = (string) $key;
+                }
+            }
+        }
+
+        return $changed;
+    }
+
+    private function firstTofuError(string $output): string
+    {
+        return preg_match('/Error: (.+)/', $output, $found) === 1 ? trim($found[1]) : '';
     }
 
     private function scale(): int
@@ -268,11 +440,13 @@ class CloudScaleCommand extends Command
 
         file_put_contents($mainTf, $tfContent);
 
-        $this->withSpin("Scaling stack '{$stack->name}' via OpenTofu...", function () use ($bin, $stack) {
-            $this->tofuInit($bin, $stack->name);
+        $applied = $this->withSpin("Scaling stack '{$stack->name}' via OpenTofu...", fn (): bool => $this->tofuInit($bin, $stack->name) && $this->tofuApply($bin, $stack->name));
 
-            return $this->tofuApply($bin, $stack->name);
-        });
+        if (! $applied) {
+            $this->laraKubeError("OpenTofu could not resize '{$stack->name}'. Its output above says why.");
+
+            return 1;
+        }
 
         // Terraform returning only means the provider accepted the resize
         // request — many providers reboot the VM to apply it, and nothing
