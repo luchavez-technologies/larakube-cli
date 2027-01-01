@@ -160,6 +160,18 @@ class PlexLeaveCommand extends Command
             ? $s3Bucket
             : null;
 
+        // The project's files already moved to an outside bucket (storage:connect): there is no pod of its
+        // own to copy them back to, and the outside bucket must stay connected.
+        if ($leaveS3 !== null && $config->storesFilesOutside($env)) {
+            if ($leaveDb !== null || $leaveRedis !== null) {
+                $this->laraKubeError("This project's files are in an outside bucket. Remove their old copy by itself: larakube plex:leave {$env} --service=storage");
+
+                return 1;
+            }
+
+            return $this->removeOldFiles($config, $env, $tenant, $appName, $registry, $s3Service, $leaveS3);
+        }
+
         $this->line("  <fg=gray>Tenant:</> <fg=cyan>{$tenant}</>  <fg=gray>env:</> <fg=cyan>{$env}</>  <fg=gray>context:</> <fg=cyan>".($context ?: 'current').'</>');
         if (count($targetServices) < count($plexServices)) {
             $this->line('  <fg=gray>Disconnecting service(s):</> <fg=yellow>'.implode(', ', $targetServices).'</>');
@@ -564,5 +576,30 @@ class PlexLeaveCommand extends Command
         $this->laraKubeNewLine();
         $this->laraKubeInfo("✅ '{$appName}' has left the Commons.");
         $this->line('  The app is fully self-hosted again, with its Commons data restored.');
+    }
+
+    /**
+     * Delete the copy of the files a project left on the Commons when it moved to an outside bucket.
+     *
+     * @param  array<string, mixed>  $registry
+     */
+    private function removeOldFiles(ConfigData $config, string $env, string $tenant, string $appName, array $registry, string $s3Service, string $bucket): int
+    {
+        $this->laraKubeWarn("This PERMANENTLY deletes the old bucket \"{$bucket}\" and every file in it. The bucket the app uses now is not touched.");
+        if (! $this->option('force') && text(label: "To confirm, type the app name '{$appName}':", required: true) !== $appName) {
+            $this->laraKubeError('Name mismatch. Nothing was deleted.');
+
+            return 1;
+        }
+
+        $this->deleteTenantBucket($this->plexNamespace(), $s3Service, $bucket);
+        Kubectl::fromPrefix($this->plexKubectl())->raw(['delete', 'secret', StorageLogin::DELIVERY_SECRET, '-n', $config->getNamespace($env), '--ignore-not-found']);
+
+        unset($registry['tenants'][$tenant]['s3_bucket'], $registry['tenants'][$tenant]['s3_service']);
+        $left = $registry['tenants'][$tenant];
+        $this->saveRegistry(empty($left['db']) && ! isset($left['redis_index']) ? $this->registryRemove($registry, $tenant) : $registry);
+        $this->laraKubeInfo("✅ The old files of '{$appName}' are gone from the shared storage.");
+
+        return 0;
     }
 }

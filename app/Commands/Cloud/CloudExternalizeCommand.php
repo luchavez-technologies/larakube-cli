@@ -149,8 +149,10 @@ class CloudExternalizeCommand extends Command
         }
         if ($managed) {
             $this->newLine();
-            $creds = 'AWS_* (S3/Spaces)'.($cache->commonsServiceName() !== null ? " and your {$cache->getLabel()} connection vars" : '');
-            $this->laraKubeWarn("Managed backends — set the credentials yourself in .env.{$env}: {$creds}.");
+            $this->line("  <fg=gray>Connect the bucket (it is checked, and files already stored are copied):</> <fg=yellow>larakube storage:connect {$env}</>");
+            if ($cache->commonsServiceName() !== null) {
+                $this->laraKubeWarn("Set your {$cache->getLabel()} connection yourself in .env.{$env}.");
+            }
         } elseif (! $hasS3) {
             $this->newLine();
             $this->laraKubeWarn('No object storage wired — left FILESYSTEM_DISK as-is. Point it at your S3/Spaces disk and set AWS_* yourself.');

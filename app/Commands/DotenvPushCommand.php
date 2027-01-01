@@ -6,6 +6,7 @@ use App\Enums\StorageDriver;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use App\Services\PushedEnvNextStep;
+use App\Services\Storage\StorageLogin;
 use App\Support\EnvKeyClassifier;
 use App\Traits\EmitsJsonOutput;
 use App\Traits\InteractsWithProjectConfig;
@@ -262,6 +263,7 @@ class DotenvPushCommand extends Command
             $moved = $this->removeSettingsFromOpenBao($kubectl, $env, $app, array_keys($settings));
 
             if ($toPush === [] && $moved === 0) {
+                $this->dropOldStorageLogin($kubectl, $namespace, $config, $env, $local);
                 $next = $this->completeNextStep($nextStep->decide(), $env);
                 $this->option('json')
                     ? $this->jsonOutput([
@@ -278,13 +280,14 @@ class DotenvPushCommand extends Command
                 return 0;
             }
 
-            return $this->pushToOpenBao($kubectl, $namespace, $env, $app, $toPush, $nextStep, $config);
+            return $this->pushToOpenBao($kubectl, $namespace, $env, $app, $toPush, $nextStep, $config, array_keys($settings));
         }
 
         if (! $this->option('json')) {
             $this->laraKubeInfo('OpenBao not detected on this cluster — writing directly to the cluster Secret.');
         }
         $this->syncRemoteEnv($config, $env, $context, $namespace);
+        $this->dropOldStorageLogin($kubectl, $namespace, $config, $env, $local);
         $ciSync = $this->syncHybridBuildEnvIfConfigured($config, $env);
         $next = $this->completeNextStep($nextStep->decide(), $env, $ciSync);
 
@@ -315,8 +318,9 @@ class DotenvPushCommand extends Command
 
     /**
      * @param  array<string, string>  $toPush
+     * @param  list<string>  $settingKeys  the settings already written to the ConfigMap
      */
-    protected function pushToOpenBao(string $kubectl, string $namespace, string $env, string $app, array $toPush, PushedEnvNextStep $nextStep, ?\App\Data\ConfigData $config = null): int
+    protected function pushToOpenBao(string $kubectl, string $namespace, string $env, string $app, array $toPush, PushedEnvNextStep $nextStep, ?\App\Data\ConfigData $config = null, array $settingKeys = []): int
     {
         $targetSecret = $this->resolveSecretName($namespace, $kubectl, $config);
         $ok = true;
@@ -370,6 +374,10 @@ class DotenvPushCommand extends Command
             }
 
             return 1;
+        }
+
+        if ($config !== null) {
+            $this->dropOldStorageLogin($kubectl, $namespace, $config, $env, $toPush + array_flip($settingKeys));
         }
 
         $ciSync = $config !== null ? $this->syncHybridBuildEnvIfConfigured($config, $env) : null;
@@ -431,6 +439,19 @@ class DotenvPushCommand extends Command
             $this->laraKubeInfo("Synced {$ciSync['count']} build-time variable(s) to {$ciSync['platform']} secret '{$ciSync['secretName']}'.");
         } elseif ($ciSync['error']) {
             $this->laraKubeWarn("Cluster push succeeded, but CI build env sync skipped: {$ciSync['error']}");
+        }
+    }
+
+    /**
+     * An app whose files are in an outside bucket gets that bucket's key from its own settings. Pods load
+     * the shared storage's login last, so left behind it would replace the key that was just pushed.
+     *
+     * @param  array<string, mixed>  $pushed
+     */
+    private function dropOldStorageLogin(string $kubectl, string $namespace, \App\Data\ConfigData $config, string $env, array $pushed): void
+    {
+        if ($config->storesFilesOutside($env) && isset($pushed['AWS_ACCESS_KEY_ID'], $pushed['AWS_SECRET_ACCESS_KEY'])) {
+            Kubectl::fromPrefix($kubectl)->raw(['delete', 'secret', StorageLogin::DELIVERY_SECRET, '-n', $namespace, '--ignore-not-found']);
         }
     }
 
