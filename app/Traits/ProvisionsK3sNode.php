@@ -3,6 +3,7 @@
 namespace App\Traits;
 
 use App\Enums\DnsProvider;
+use App\Services\CertificateMethod;
 use App\Services\Kubectl;
 use App\Services\SshKeyInspector;
 use App\Support\CloudInstallerTrust;
@@ -526,6 +527,13 @@ BASH;
         $temporaryDirectory->delete();
         if (! $ok) {
             return false;
+        }
+
+        if ($useDns) {
+            $moved = app(CertificateMethod::class)->settle(Kubectl::fromPrefix($kubectl));
+            if ($moved !== []) {
+                $this->laraKubeInfo('Certificate method set by domain for: '.implode(', ', $moved).'.');
+            }
         }
 
         $this->laraKubeInfo($isManaged ? 'Traefik deployed and configured with LoadBalancer and ACME (Let\'sEncrypt).' : 'Traefik deployed and configured with HostPort and ACME (Let\'sEncrypt).');

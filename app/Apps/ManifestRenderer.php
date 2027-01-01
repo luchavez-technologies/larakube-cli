@@ -322,7 +322,7 @@ final class ManifestRenderer
         ];
 
         if (! $context->isLocal()) {
-            $annotations['traefik.ingress.kubernetes.io/router.tls.certresolver'] = 'letsencrypt';
+            $annotations['traefik.ingress.kubernetes.io/router.tls.certresolver'] = $context->certResolver;
             if ($context->proxied) {
                 $annotations['external-dns.alpha.kubernetes.io/cloudflare-proxied'] = 'true';
             }

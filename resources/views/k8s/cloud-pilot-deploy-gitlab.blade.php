@@ -125,8 +125,10 @@ deploy:{{ $envName }}:
 @endif
       # Deploy via Kustomize (strip Namespace doc — scoped credentials can't apply it)
       cd .infrastructure/k8s/overlays/{{ $envName }}
+      # How its addresses get HTTPS certificates, as `larakube dotenv:push` or `cloud:configure` recorded it.
+      cert_method=$(kubectl get configmap larakube-deploy -n {{ $envMeta['namespace'] }} -o jsonpath='{.data.certificate-method}' 2>/dev/null || true)
       kubectl kustomize . \
-        | sed "s|image: {{ $appName }}:{{ $envName }}-latest|image: {{ $envMeta['imageSha'] }}|g" \
+        | sed "s|image: {{ $appName }}:{{ $envName }}-latest|image: {{ $envMeta['imageSha'] }}|g;s|router.tls.certresolver: letsencrypt\$|router.tls.certresolver: ${cert_method:-letsencrypt}|" \
         | awk 'function flush(){if(!drop&&doc!=""){printf "%s",doc} doc="";drop=0} /^---[ \t\r]*$/{flush();print;next} {doc=doc $0 "\n"; if($0 ~ /^kind:[ \t]+Namespace[ \t\r]*$/)drop=1} END{flush()}' \
         | kubectl apply -f -
 

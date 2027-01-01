@@ -3,6 +3,7 @@
 namespace App\Commands;
 
 use App\Enums\StorageDriver;
+use App\Services\CertificateMethod;
 use App\Services\Kubectl;
 use App\Services\PlexService;
 use App\Services\PushedEnvNextStep;
@@ -236,6 +237,8 @@ class DotenvPushCommand extends Command
 
             return 0;
         }
+
+        app(CertificateMethod::class)->recordForProject(Kubectl::fromPrefix($kubectl), $namespace, $config?->getWebHosts($env) ?? []);
 
         $nextStep = new PushedEnvNextStep(
             Kubectl::fromPrefix($kubectl),

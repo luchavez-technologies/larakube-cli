@@ -349,7 +349,9 @@ jobs:
           echo "MANIFEST_DIR=$workdir" >> "$GITHUB_ENV"
 
           cd .infrastructure/k8s/overlays/{{ $environment }}
-          kubectl kustomize . | sed "s|image: {{ $appName }}:{{ $environment }}-latest|image: {!! $gha['image_ref'] !!}|g" > "$workdir/rendered.yaml"
+          # How its addresses get HTTPS certificates, as `larakube dotenv:push` or `cloud:configure` recorded it.
+          cert_method=$(kubectl get configmap larakube-deploy -n {{ $namespace }} -o jsonpath='{.data.certificate-method}' 2>/dev/null || true)
+          kubectl kustomize . | sed "s|image: {{ $appName }}:{{ $environment }}-latest|image: {!! $gha['image_ref'] !!}|g;s|router.tls.certresolver: letsencrypt\$|router.tls.certresolver: ${cert_method:-letsencrypt}|" > "$workdir/rendered.yaml"
 
           touch "$workdir/infra.yaml" "$workdir/web.yaml" "$workdir/workers.yaml"
           awk -v out="$workdir" -v web="{{ $podName }}" -v workers=" {{ implode(' ', $workers) }} " '

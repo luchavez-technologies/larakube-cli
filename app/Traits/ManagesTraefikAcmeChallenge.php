@@ -7,6 +7,7 @@ use App\Http\Integrations\Cloudflare\CloudflareConnector;
 use App\Http\Integrations\Cloudflare\Requests\CreateDnsRecordRequest;
 use App\Http\Integrations\Cloudflare\Requests\DeleteDnsRecordRequest;
 use App\Http\Integrations\Cloudflare\Requests\GetIpRangesRequest;
+use App\Services\CertificateMethod;
 use App\Services\Kubectl;
 use Illuminate\Support\Arr;
 use JsonException;
@@ -89,7 +90,7 @@ trait ManagesTraefikAcmeChallenge
      * Every Ingress on the cluster, reduced to what certificate management
      * cares about.
      *
-     * @return list<array{ingress: string, hosts: list<string>, letsencrypt: bool, proxied: bool}>
+     * @return list<array{ingress: string, hosts: list<string>, letsencrypt: bool, proxied: bool, resolver: string|null}>
      */
     protected function clusterIngresses(string $kubectl): array
     {
@@ -97,6 +98,8 @@ trait ManagesTraefikAcmeChallenge
 
         return array_values(array_map(function (array $item): array {
             $annotations = $item['metadata']['annotations'] ?? [];
+            $resolver = $annotations['traefik.ingress.kubernetes.io/router.tls.certresolver'] ?? null;
+            $resolver = in_array($resolver, [CertificateMethod::DEFAULT, CertificateMethod::HTTP], true) ? $resolver : null;
 
             return [
                 'ingress' => ($item['metadata']['namespace'] ?? '').'/'.($item['metadata']['name'] ?? ''),
@@ -104,7 +107,8 @@ trait ManagesTraefikAcmeChallenge
                     fn (array $rule) => (string) ($rule['host'] ?? ''),
                     $item['spec']['rules'] ?? [],
                 ))),
-                'letsencrypt' => ($annotations['traefik.ingress.kubernetes.io/router.tls.certresolver'] ?? null) === 'letsencrypt',
+                'letsencrypt' => $resolver !== null,
+                'resolver' => $resolver,
                 'proxied' => ($annotations['external-dns.alpha.kubernetes.io/cloudflare-proxied'] ?? null) === 'true',
             ];
         }, is_array($json) ? ($json['items'] ?? []) : []));

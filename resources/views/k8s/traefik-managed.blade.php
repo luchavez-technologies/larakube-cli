@@ -178,6 +178,10 @@ spec:
 @else
             - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
 @endif
+            {{-- For an address outside the DNS provider's domains: it only has to point here. --}}
+            - --certificatesresolvers.letsencrypt-http.acme.email={{ $email }}
+            - --certificatesresolvers.letsencrypt-http.acme.storage=/data/acme.json
+            - --certificatesresolvers.letsencrypt-http.acme.httpchallenge.entrypoint=web
 @if(($dnsChallenge ?? false) && isset($email))
           env:
 @if($dnsProvider === \App\Enums\DnsProvider::CLOUDFLARE)

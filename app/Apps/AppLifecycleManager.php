@@ -6,6 +6,7 @@ use App\Apps\Commons\CommonsClaims;
 use App\Data\ResourceRef;
 use App\Enums\ClusterTool;
 use App\Services\BackupSchedule;
+use App\Services\CertificateMethod;
 use App\Services\GuestBackup;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
@@ -101,6 +102,9 @@ final class AppLifecycleManager
             $this->commonsAllocator->assertFilesReachable($kubectl, $spec, $context->bindings, array_merge($spec->defaultInputs(), $context->inputs));
         }
 
+        // Before anything is created: an address this server can't get a certificate for stops the install.
+        $certResolver = $context->isLocal() ? $context->certResolver : app(CertificateMethod::class)->for($kubectl, $context->allHosts(), installed: $previous !== null);
+
         // Critical platform packages verify existing workloads are healthy before mutating on an update (ADR 0048 Decision 3).
         if ($verifyPlatformHealth && $previous !== null && $spec->isPlatformPackage()) {
             $progress('Verifying platform component health before updating...');
@@ -190,6 +194,7 @@ final class AppLifecycleManager
             cloudProvider: $context->cloudProvider,
             secretChecksums: $this->loginSecretChecksums($kubectl, $namespace, $cleanBindings),
             partLimits: $partLimits,
+            certResolver: $certResolver,
         );
 
         $setupSteps = $spec->setupSteps();
@@ -334,9 +339,13 @@ final class AppLifecycleManager
         $aliasHosts = $this->extraAddresses($aliasHosts, $host);
 
         $this->hostClaims->assertFree($kubectl, $spec, $instance, $aliasHosts);
+        $context = $context->withAliasHosts($aliasHosts);
+        if (! $context->isLocal()) {
+            $context = $context->withCertResolver(app(CertificateMethod::class)->for($kubectl, $context->allHosts()));
+        }
 
         $ingresses = array_values(array_filter(
-            $this->renderer->render($spec, $context->withAliasHosts($aliasHosts))->documents,
+            $this->renderer->render($spec, $context)->documents,
             static fn (array $document): bool => ($document['kind'] ?? '') === 'Ingress',
         ));
         $served = [];
