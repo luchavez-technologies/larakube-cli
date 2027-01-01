@@ -19,6 +19,7 @@ use App\Http\Integrations\Zitadel\Requests\ValidateOrgDomainRequest;
 use Illuminate\Support\Facades\Process;
 use Saloon\Http\Faking\MockClient;
 use Saloon\Http\Faking\MockResponse;
+use Saloon\Http\PendingRequest;
 use Saloon\Laravel\Facades\Saloon;
 
 /** Common kubectl fakes every sso:org test needs — a healthy, reachable Zitadel. */
@@ -202,16 +203,20 @@ test('zitadelValidateOrgDomain gives up after exhausting its attempts', function
     Saloon::assertSentCount(2);
 });
 
+/** The default organization when asked for it; otherwise every organization, with a partner listed first. */
+function ssoOrganizations(array $default = [['id' => 'org-primary', 'name' => 'LuchTech']]): Closure
+{
+    return fn (PendingRequest $request): MockResponse => MockResponse::make(['result' => str_contains((string) json_encode($request->body()?->all()), 'defaultQuery')
+        ? $default
+        : [['id' => '387690241006191311', 'name' => 'nexa-web.site'], ['id' => 'org-primary', 'name' => 'LuchTech']],
+    ]);
+}
+
 test('sso:org-delete deletes a partner organization by name', function (): void {
     ssoRegistered();
     Process::fake(ssoOrgBaseProcessFakes());
     Saloon::fake([
-        SearchOrganizationsRequest::class => MockResponse::make([
-            'result' => [
-                ['id' => 'org-primary', 'name' => 'LuchTech'],
-                ['id' => '387690241006191311', 'name' => 'nexa-web.site'],
-            ],
-        ]),
+        SearchOrganizationsRequest::class => ssoOrganizations(),
         DeleteOrganizationRequest::class => MockResponse::make([]),
     ]);
 
@@ -227,12 +232,7 @@ test('sso:org-delete refuses to delete the primary organization', function (): v
     ssoRegistered();
     Process::fake(ssoOrgBaseProcessFakes());
     Saloon::fake([
-        SearchOrganizationsRequest::class => MockResponse::make([
-            'result' => [
-                ['id' => 'org-primary', 'name' => 'LuchTech'],
-                ['id' => '387690241006191311', 'name' => 'nexa-web.site'],
-            ],
-        ]),
+        SearchOrganizationsRequest::class => ssoOrganizations(),
     ]);
 
     $this->artisan('sso:org-delete', ['--org' => 'LuchTech', '--force' => true])
@@ -246,18 +246,23 @@ test('sso:org-delete requires typing the organization name when --force is omitt
     ssoRegistered();
     Process::fake(ssoOrgBaseProcessFakes());
     Saloon::fake([
-        SearchOrganizationsRequest::class => MockResponse::make([
-            'result' => [
-                ['id' => 'org-primary', 'name' => 'LuchTech'],
-                ['id' => '387690241006191311', 'name' => 'nexa-web.site'],
-            ],
-        ]),
+        SearchOrganizationsRequest::class => ssoOrganizations(),
         DeleteOrganizationRequest::class => MockResponse::make([]),
     ]);
 
     $this->artisan('sso:org-delete', ['--org' => 'nexa-web.site'])
         ->expectsQuestion("To confirm, type the organization name 'nexa-web.site':", 'wrong-name')
         ->assertExitCode(1);
+
+    Saloon::assertNotSent(DeleteOrganizationRequest::class);
+});
+
+test('sso:org-delete deletes nothing when Zitadel does not name its primary organization', function (): void {
+    ssoRegistered();
+    Process::fake(ssoOrgBaseProcessFakes());
+    Saloon::fake([SearchOrganizationsRequest::class => ssoOrganizations(default: [])]);
+
+    $this->artisan('sso:org-delete', ['--org' => 'nexa-web.site', '--force' => true])->assertExitCode(1);
 
     Saloon::assertNotSent(DeleteOrganizationRequest::class);
 });

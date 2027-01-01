@@ -10,7 +10,8 @@ use Saloon\Traits\Plugins\HasTimeout;
 
 /**
  * $name filters by exact name (zitadelFindOrgByName()); omitted, every org
- * is returned (zitadelListOrgs()'s interactive-picker listing).
+ * is returned (zitadelListOrgs()'s interactive-picker listing). $default asks for the instance's
+ * default organization only, the one Zitadel was set up with.
  */
 class SearchOrganizationsRequest extends Request implements HasBody
 {
@@ -25,7 +26,7 @@ class SearchOrganizationsRequest extends Request implements HasBody
      */
     protected Method $method = Method::POST;
 
-    public function __construct(protected readonly ?string $name = null) {}
+    public function __construct(protected readonly ?string $name = null, protected readonly bool $default = false) {}
 
     /**
      * The endpoint for the request
@@ -37,6 +38,10 @@ class SearchOrganizationsRequest extends Request implements HasBody
 
     protected function defaultBody(): array
     {
+        if ($this->default) {
+            return ['queries' => [['defaultQuery' => (object) []]]];
+        }
+
         return [
             'queries' => $this->name !== null
                 ? [['nameQuery' => ['name' => $this->name, 'method' => 'TEXT_QUERY_METHOD_EQUALS']]]
