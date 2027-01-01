@@ -2,6 +2,7 @@
 
 namespace App\Commands\Backup;
 
+use App\Services\BackupSchedule;
 use App\Services\GuestBackup;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
@@ -69,6 +70,10 @@ class BackupRunCommand extends Command
             $this->laraKubeError('No backup destination configured. Run `larakube backup:init` first.');
 
             return 1;
+        }
+
+        if (! $this->option('keep-local') && app(BackupSchedule::class)->isScheduled($kubectl)) {
+            return $this->runScheduled($kubectl, $ns);
         }
 
         $stamp = date('Y-m-d-His');
@@ -216,6 +221,51 @@ class BackupRunCommand extends Command
         $this->line("  <fg=gray>Size:</>      <fg=blue>{$size}</> <fg=gray>across ".count($items).' objects</>');
         $this->line("  <fg=gray>Stored:</>    <fg=blue>s3://{$config['bucket']}/{$prefix}</>");
         $this->newLine();
+        $this->line('  <fg=gray>A backup you have never restored is a hypothesis. Try one:</>');
+        $this->line('  <fg=blue>larakube backup:restore --deep</>');
+        $this->newLine();
+
+        return 0;
+    }
+
+    /** The server's scheduled backup, started once now. Nothing is read through this machine. */
+    protected function runScheduled(string $kubectl, string $ns): int
+    {
+        $run = [];
+        $this->withSpin('Backing up on the server...', function () use ($kubectl, &$run): void {
+            $run = app(BackupSchedule::class)->runNow($kubectl);
+        });
+        ['job' => $job, 'state' => $state, 'stamp' => $stamp, 'logs' => $logs] = $run;
+
+        if ($state !== 'succeeded') {
+            $this->laraKubeError(match (true) {
+                $state === 'not-started' => 'Could not start the backup Job.',
+                $state === null => 'The backup did not finish in 3 hours.',
+                $stamp !== null => 'The backup was stored, but some items could not be reached.',
+                default => 'The backup failed.',
+            });
+            if ($logs !== '') {
+                $this->line('<fg=gray>'.implode("\n", array_slice(explode("\n", $logs), -20)).'</>');
+            }
+            $this->line("  <fg=gray>Job:</> <fg=blue>{$job}</> <fg=gray>in {$ns}</>");
+
+            if ($this->flag('json')) {
+                $this->jsonOutput(['success' => false, 'job' => $job, 'backup' => $stamp === null ? null : ['id' => $stamp]]);
+            }
+
+            return 1;
+        }
+
+        if ($this->flag('json')) {
+            $this->jsonOutput(['success' => true, 'job' => $job, 'backup' => ['id' => $stamp]]);
+
+            return 0;
+        }
+
+        $this->laraKubeNewLine();
+        $this->laraKubeInfo('✅ Backup complete and off-site.');
+        $this->newLine();
+        $this->line("  <fg=gray>Backup:</> <fg=blue>{$stamp}</>");
         $this->line('  <fg=gray>A backup you have never restored is a hypothesis. Try one:</>');
         $this->line('  <fg=blue>larakube backup:restore --deep</>');
         $this->newLine();

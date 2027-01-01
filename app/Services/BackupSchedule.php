@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Traits\InteractsWithBackup;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 /**
@@ -54,6 +55,7 @@ class BackupSchedule
             // double quotes impossible), so the name is substituted by sed.
             'dbDumpTemplate' => $driver->commonsBackupCommand('__DB__'),
             'pruneAfterDays' => $pruneAfterDays,
+            'ownerLookup' => $this->ownerLookup($this->backupItemOwners($kubectl)),
         ])->render();
 
         return [
@@ -99,5 +101,66 @@ class BackupSchedule
         $rendered = $this->render($kubectl, $cronJob['spec']['schedule'], $timezone !== '' ? $timezone : 'UTC', max(0, $prune));
 
         return $rendered !== null && $this->apply($kubectl, $rendered['manifest']);
+    }
+
+    public function isScheduled(string $kubectl): bool
+    {
+        return trim(Process::timeout(60)->run(
+            "{$kubectl} get cronjob ".self::CRONJOB.' -n '.$this->backupNamespace().' -o name --ignore-not-found',
+        )->output()) !== '';
+    }
+
+    /**
+     * Take the scheduled backup now and wait for it. It is the same Job the schedule starts, so the
+     * data is read, encrypted and uploaded on the server, and never passes through this machine.
+     *
+     * @return array{job: string, state: 'succeeded'|'failed'|'not-started'|null, stamp: string|null, logs: string}
+     */
+    public function runNow(string $kubectl): array
+    {
+        $namespace = $this->backupNamespace();
+        $job = self::CRONJOB.'-'.date('YmdHis');
+        $result = ['job' => $job, 'state' => null, 'stamp' => null, 'logs' => ''];
+
+        // Apps installed since the schedule was last written are in this backup too.
+        $this->refreshIfScheduled($kubectl);
+
+        // Read as objects: an empty one written back as a list is refused by Kubernetes.
+        $cronJob = json_decode(Process::timeout(60)->run("{$kubectl} get cronjob ".self::CRONJOB." -n {$namespace} -o json")->output());
+        $spec = $cronJob->spec->jobTemplate->spec ?? null;
+        if (! is_object($spec)) {
+            return ['state' => 'not-started', 'logs' => 'The schedule could not be read from the server.'] + $result;
+        }
+
+        $spec->ttlSecondsAfterFinished = 86400;
+        $started = Process::timeout(120)->input((string) json_encode([
+            'apiVersion' => 'batch/v1',
+            'kind' => 'Job',
+            'metadata' => ['name' => $job, 'namespace' => $namespace, 'labels' => ['app' => self::CRONJOB, 'app.kubernetes.io/managed-by' => 'larakube']],
+            'spec' => $spec,
+        ], JSON_UNESCAPED_SLASHES))->run("{$kubectl} apply -f -");
+        if (! $started->successful()) {
+            return ['state' => 'not-started', 'logs' => trim($started->errorOutput())] + $result;
+        }
+
+        $deadline = now()->addHours(3);
+        while (now()->lessThan($deadline)) {
+            $status = json_decode(Process::timeout(60)->run("{$kubectl} get job {$job} -n {$namespace} -o jsonpath=".escapeshellarg('{.status}'))->output(), true);
+            if ((int) ($status['succeeded'] ?? 0) > 0) {
+                $result['state'] = 'succeeded';
+                break;
+            }
+            // A failed pod is tried again, so only the Job's own verdict counts.
+            if (collect((array) ($status['conditions'] ?? []))->contains(fn (mixed $condition): bool => is_array($condition) && ($condition['type'] ?? '') === 'Failed' && ($condition['status'] ?? '') === 'True')) {
+                $result['state'] = 'failed';
+                break;
+            }
+            Sleep::for(5)->seconds();
+        }
+
+        $result['logs'] = trim(Process::timeout(60)->run("{$kubectl} logs job/{$job} -n {$namespace} --all-containers --prefix=false --tail=200")->output());
+        $result['stamp'] = preg_match('#s3://[^/\s]+/larakube/([0-9-]+)/#', $result['logs'], $m) === 1 ? $m[1] : null;
+
+        return $result;
     }
 }

@@ -456,6 +456,7 @@ final class AppLifecycleManager
         }
 
         if ($toDelete !== []) {
+            $this->letGoOfVolumes($kubectl, $toDelete);
             $kubectl->delete(...$toDelete);
         }
 
@@ -720,6 +721,36 @@ final class AppLifecycleManager
     {
         $kubectl->delete(new ResourceRef('Secret', $spec->tokenName($capability, $instance), $namespace));
         $this->restartComponents($kubectl, $spec, $instance, $namespace);
+    }
+
+    /**
+     * Deletes the finished pods that still mount a volume about to go, such as the last nightly
+     * backup's. Kubernetes keeps a volume for as long as any pod names it, even one that ended, so
+     * the removal would wait for it until it times out. Their Jobs stay, so what ran is still known.
+     *
+     * @param  list<ResourceRef>  $toDelete
+     */
+    private function letGoOfVolumes(Kubectl $kubectl, array $toDelete): void
+    {
+        $claims = [];
+        foreach ($toDelete as $ref) {
+            if ($ref->kind === 'PersistentVolumeClaim') {
+                $claims[$ref->namespace][] = $ref->name;
+            }
+        }
+
+        foreach ($claims as $namespace => $names) {
+            $finished = [];
+            foreach ((array) (($kubectl->raw(['get', 'pods', '-n', $namespace, '-o', 'json'])->json() ?? [])['items'] ?? []) as $pod) {
+                $mounted = array_column(array_column((array) ($pod['spec']['volumes'] ?? []), 'persistentVolumeClaim'), 'claimName');
+                if (in_array($pod['status']['phase'] ?? '', ['Succeeded', 'Failed'], true) && array_intersect($mounted, $names) !== []) {
+                    $finished[] = new ResourceRef('Pod', (string) $pod['metadata']['name'], $namespace);
+                }
+            }
+            if ($finished !== []) {
+                $kubectl->delete(...$finished);
+            }
+        }
     }
 
     /**

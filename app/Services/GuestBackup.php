@@ -537,30 +537,6 @@ class GuestBackup
         ]);
     }
 
-    /**
-     * Shell that sets OWNER to the JSON fields naming the app an item belongs to, or to nothing.
-     *
-     * @param  array<string, array{app: string, instance: string, role: string}>  $owners  from plan()
-     * @return list<string>
-     */
-    private function ownerLookup(array $owners): array
-    {
-        $safe = fn (string $value): bool => preg_match('/^[A-Za-z0-9._#-]+$/', $value) === 1;
-        $lines = ['  OWNER=""', '  case "$KIND:$NAME" in'];
-
-        foreach ($owners as $item => $owner) {
-            if (! $safe(str_replace(':', '', (string) $item)) || ! $safe($owner['app']) || ! $safe($owner['instance']) || ! $safe($owner['role'])) {
-                continue;
-            }
-
-            $lines[] = "    '{$item}') OWNER=',\"app\":\"{$owner['app']}\",\"instance\":\"{$owner['instance']}\",\"role\":\"{$owner['role']}\"' ;;";
-        }
-
-        $lines[] = '  esac';
-
-        return count($lines) === 3 ? ['  OWNER=""'] : $lines;
-    }
-
     /** @param  array<string, array{app: string, instance: string, role: string}>  $owners */
     private function uploadScript(string $token, int $pruneAfterDays, array $owners = []): string
     {

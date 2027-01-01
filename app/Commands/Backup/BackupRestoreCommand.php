@@ -2,11 +2,13 @@
 
 namespace App\Commands\Backup;
 
+use App\Apps\Commons\CommonsCache;
 use App\Enums\DatabaseDriver;
 use App\Services\Backup\DatabaseRestorer;
 use App\Services\GuestBackup;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
+use App\Services\PlexService;
 use App\Support\BackupTools;
 use App\Traits\ConfirmsDestructiveAction;
 use App\Traits\DeploysClusterTool;
@@ -14,7 +16,9 @@ use App\Traits\InteractsWithBackup;
 use App\Traits\InteractsWithClusterContext;
 use App\Traits\LaraKubeOutput;
 use App\Traits\RequiresFlagsWhenNonInteractive;
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 
 use function Laravel\Prompts\multiselect;
 use function Laravel\Prompts\password;
@@ -36,6 +40,8 @@ use LaravelZero\Framework\Commands\Command;
 class BackupRestoreCommand extends Command
 {
     use ConfirmsDestructiveAction, DeploysClusterTool, InteractsWithBackup, InteractsWithClusterContext, LaraKubeOutput, RequiresFlagsWhenNonInteractive;
+
+    private const int DOWNLOAD_TRIES = 3;
 
     protected $signature = 'backup:restore
         {environment=local : Environment whose cluster to restore into}
@@ -61,6 +67,9 @@ class BackupRestoreCommand extends Command
 
     /** The renter's space this restore is for, or null for the whole server. */
     protected ?string $guest = null;
+
+    /** The kube-context this run restores into. */
+    protected ?string $clusterContext = null;
 
     /** The age secret key file for this run. */
     protected ?string $identityFile = null;
@@ -169,10 +178,11 @@ class BackupRestoreCommand extends Command
      */
     protected function openBackup(): ?array
     {
-        $kubectl = Kubectl::forContext($this->resolveToolContext(
+        $this->clusterContext = $this->resolveToolContext(
             (string) $this->argument('environment'),
             (string) $this->option('context') ?: null,
-        ))->prefix();
+        );
+        $kubectl = Kubectl::forContext($this->clusterContext)->prefix();
         $this->guest = (string) $this->option('guest') !== '' ? GuestSpace::validateToken((string) $this->option('guest')) : null;
         $config = $this->guest !== null
             ? app(GuestBackup::class)->readConfig($kubectl, $this->guest)
@@ -346,19 +356,47 @@ class BackupRestoreCommand extends Command
         // A renter's backups are encrypted to their age public key; the server-wide backup
         // with the passphrase. Both suffixes are four characters, so $plain is the same.
         $decrypt = str_ends_with($item['object'], '.age')
-            ? fn () => $this->identityFile !== null && Process::timeout(600)->run(
+            ? fn (): ?ProcessResult => $this->identityFile === null ? null : Process::timeout(600)->run(
                 'age -d -i '.escapeshellarg($this->identityFile).' -o '.escapeshellarg($plain).' '.escapeshellarg($sealed),
-            )->successful()
-            : fn () => Process::timeout(600)->env(['PASSPHRASE' => $config['passphrase'] ?? ''])->run(
+            )
+            : fn (): ProcessResult => Process::timeout(600)->env(['PASSPHRASE' => $config['passphrase'] ?? ''])->run(
                 'openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PASSPHRASE'
                 .' -in '.escapeshellarg($sealed).' -out '.escapeshellarg($plain),
-            )->successful();
+            );
 
-        return $this->withSpin("Downloading {$item['name']} ({$size})...", fn () => Process::timeout(1800)
-            ->env($this->backupAwsEnv($config))->run(
-                'aws --endpoint-url '.escapeshellarg($config['endpoint'])
-                .' s3 cp '.escapeshellarg("s3://{$config['bucket']}/{$key}").' '.escapeshellarg($sealed),
-            )->successful() && $decrypt());
+        $problem = '';
+        $fetched = $this->withSpin("Downloading {$item['name']} ({$size})...", function () use ($config, $key, $sealed, $decrypt, &$problem): bool {
+            // A restore is the worst moment to give up on one dropped connection.
+            for ($try = 1; $try <= self::DOWNLOAD_TRIES; $try++) {
+                $download = Process::timeout(1800)->env($this->backupAwsEnv($config))->run(
+                    'aws --endpoint-url '.escapeshellarg($config['endpoint'])
+                    .' s3 cp '.escapeshellarg("s3://{$config['bucket']}/{$key}").' '.escapeshellarg($sealed),
+                );
+                if ($download->successful()) {
+                    break;
+                }
+                if ($try === self::DOWNLOAD_TRIES) {
+                    $problem = 'The download failed: '.trim($download->errorOutput());
+
+                    return false;
+                }
+                Sleep::for($try * 5)->seconds();
+            }
+
+            $opened = $decrypt();
+            if ($opened?->successful() === true) {
+                return true;
+            }
+            $problem = 'It downloaded, but '.(str_ends_with($sealed, '.age') ? 'the recovery key' : 'the passphrase').' did not open it.';
+
+            return false;
+        });
+
+        if (! $fetched) {
+            $this->line("  <fg=gray>{$problem}</>");
+        }
+
+        return $fetched;
     }
 
     /**
@@ -483,6 +521,7 @@ class BackupRestoreCommand extends Command
         }
 
         $failed = [];
+        $databases = [];
 
         foreach ($picked as $item) {
             $ok = match (true) {
@@ -497,7 +536,13 @@ class BackupRestoreCommand extends Command
 
             if (! $ok) {
                 $failed[] = "{$item['kind']} {$item['name']}";
+            } elseif ($item['kind'] === 'database') {
+                $databases[] = $item['name'];
             }
+        }
+
+        foreach ($databases === [] ? [] : (new CommonsCache(new PlexService($this->clusterContext)))->clearFor($databases) as $database) {
+            $this->laraKubeWarn("The app using {$database} may show older answers for a while: its cache could not be emptied.");
         }
 
         $this->laraKubeNewLine();

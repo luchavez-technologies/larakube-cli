@@ -68,3 +68,17 @@ test('remove with keep-data keeps every volume', function (): void {
     expect(implode(' ', $summary['deleted']))->not->toContain('persistentvolumeclaim')
         ->and($summary['deleted'])->toContain('statefulset/db-x');
 });
+
+test('finished pods that hold a volume of the app are cleared first, so the volume can go', function (): void {
+    $fake = FakeKubectl::install();
+    $configMap = appRemoveStatefulSetInstall($fake);
+    $pod = fn (string $name, string $phase, string $claim): array => ['apiVersion' => 'v1', 'kind' => 'Pod', 'metadata' => ['name' => $name, 'namespace' => 'larakube-dbapp'],
+        'spec' => ['volumes' => [['name' => 'tmp', 'emptyDir' => []], ['name' => 'v', 'persistentVolumeClaim' => ['claimName' => $claim]]]], 'status' => ['phase' => $phase]];
+    $fake->with($pod('backup-done', 'Succeeded', 'files-x'))->with($pod('backup-failed', 'Failed', 'data-db-x-0'))
+        ->with($pod('backup-running', 'Running', 'files-x'))->with($pod('other-done', 'Succeeded', 'unrelated'));
+
+    app(AppLifecycleManager::class)->remove(Kubectl::forContext('kiri'), 'dbapp', 'x', 'larakube-dbapp', $configMap);
+
+    $left = array_column(array_column(Kubectl::forContext('kiri')->raw(['get', 'pods', '-n', 'larakube-dbapp', '-o', 'json'])->json()['items'] ?? [], 'metadata'), 'name');
+    expect($left)->toEqualCanonicalizing(['backup-running', 'other-done']);
+});

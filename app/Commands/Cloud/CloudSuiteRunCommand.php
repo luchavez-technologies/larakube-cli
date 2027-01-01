@@ -3,6 +3,7 @@
 namespace App\Commands\Cloud;
 
 use App\Facades\State;
+use App\Services\BackupSchedule;
 use App\Services\GuestBackup;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
@@ -272,6 +273,10 @@ class CloudSuiteRunCommand extends Command
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to remove backup schedule.');
         } elseif ($action === 'run') {
+            // Without a schedule the data would pass through this runner to be encrypted.
+            if ($guest === '' && ! app(BackupSchedule::class)->isScheduled(Kubectl::forContext($context)->prefix())) {
+                throw new InvalidArgumentException('Set a backup schedule first. Then the server can back itself up.');
+            }
             $exit = $this->runSubcommand('backup:run', [
                 'environment' => 'production',
                 '--context' => $context,
@@ -352,6 +357,10 @@ class CloudSuiteRunCommand extends Command
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Backup prune failed.');
         }
 
+        if ($ok && $action === 'restore') {
+            $this->restartRestoredApps($context, $guest, (array) ($payload['restart'] ?? []), $output);
+        }
+
         $result = ['success' => $ok, 'error' => $error];
         if ($credentials !== null && $credentials !== []) {
             $result['credentials'] = $credentials;
@@ -361,6 +370,30 @@ class CloudSuiteRunCommand extends Command
         }
 
         return $result;
+    }
+
+    /**
+     * An app keeps old answers and keys in memory until it starts again. Each app is restarted once,
+     * after all of its parts are back. The data is already in place, so a restart that fails is said
+     * and doesn't turn the restore into a failure.
+     *
+     * @param  array<mixed>  $hosts
+     */
+    private function restartRestoredApps(string $context, string $guest, array $hosts, MaskedLogOutput $output): void
+    {
+        foreach (array_unique(array_filter($hosts, is_string(...))) as $host) {
+            $this->assertValidHost($host);
+            $exit = $this->runSubcommand('tool:restart', [
+                'environment' => 'production',
+                '--domain' => $host,
+                '--context' => $context,
+                '--no-interaction' => true,
+                ...($guest === '' ? [] : ['--guest' => $guest]),
+            ], $output);
+            if ($exit !== 0) {
+                $this->laraKubeWarn("{$host} has its data back, but did not restart. Restart it to use the restored data.");
+            }
+        }
     }
 
     /**
