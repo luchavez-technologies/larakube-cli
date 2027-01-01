@@ -15,6 +15,9 @@ spec:
       labels:
         app: {{ $feature->getPodName($config) }}
     spec:
+      # A job that is running finishes before a deploy stops it. The worker ends by itself right
+      # after, so this is only the upper limit.
+      terminationGracePeriodSeconds: 3600
       # A Service named reverb would otherwise inject REVERB_PORT=tcp://... over the app's port.
       enableServiceLinks: false
       # fsGroup so www-data can write the mounted PVC on block storage (DOKS etc.);

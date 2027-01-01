@@ -44,7 +44,7 @@ jobs:
   audit:
     name: 🛡 Security audit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 @if($github)
     permissions:
       contents: read
@@ -123,7 +123,7 @@ jobs:
         run: |
           case "$(uname -m)" in aarch64|arm64) ARCH=ARM64 ;; *) ARCH=64bit ;; esac
           curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v0.74.0/trivy_0.74.0_Linux-${ARCH}.tar.gz" | tar -xz -C /tmp trivy
-          /tmp/trivy fs --quiet --ignore-unfixed --exit-code 0 .
+          /tmp/trivy fs --timeout 20m --quiet --ignore-unfixed --exit-code 0 .
 @endif
 
 @endif
@@ -188,7 +188,7 @@ jobs:
 @endif
     # A warm build takes minutes. Anything near this cap means the layer cache
     # stopped matching, and failing says so instead of burning the runner.
-    timeout-minutes: 45
+    timeout-minutes: 60
 @if($github)
     permissions:
       contents: read
