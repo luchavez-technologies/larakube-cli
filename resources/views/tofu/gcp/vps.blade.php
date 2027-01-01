@@ -4,6 +4,10 @@
 @php
     // Firewall rules match by tag, so a shared tag would open one server's ports on every other.
     $firewallTag = 'larakube-'.substr(md5($dropletName), 0, 16);
+
+    // Left unsaid, Google picks its slowest disk, too slow for Kubernetes and a database at this size.
+    // Its newest families take Hyperdisk only.
+    $diskType = in_array(explode('-', $size)[0], ['n4', 'c4', 'c4d'], true) ? 'hyperdisk-balanced' : 'pd-balanced';
 @endphp
 terraform {
   required_providers {
@@ -73,6 +77,7 @@ resource "google_compute_instance" "larakube" {
     initialize_params {
       image = "{{ $image ?? 'ubuntu-os-cloud/ubuntu-2404-lts-amd64' }}"
       size  = {{ $diskSize ?? 30 }}
+      type  = "{{ $diskType }}"
     }
   }
 
@@ -105,10 +110,10 @@ resource "google_compute_instance" "larakube" {
     ignore_changes = [boot_disk, network_interface, metadata, metadata_startup_script, tags, labels, scheduling, service_account, attached_disk, shielded_instance_config]
   }
 @else
-  # A disk grown by hand is larger than the size above. Google can only set that size when it makes
+  # A disk can be grown or swapped after the server is made. Google can only set these when it makes
   # the server, so without this the next apply would delete the server and make a new one.
   lifecycle {
-    ignore_changes = [boot_disk[0].initialize_params[0].size]
+    ignore_changes = [boot_disk[0].initialize_params[0].size, boot_disk[0].initialize_params[0].type]
   }
 @endif
 
