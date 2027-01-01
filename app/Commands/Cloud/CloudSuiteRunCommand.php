@@ -15,7 +15,6 @@ use App\Traits\InteractsWithBackup;
 use App\Traits\LaraKubeOutput;
 use App\Traits\ReadsClusterSecrets;
 use Illuminate\Support\Facades\Process;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
@@ -39,7 +38,7 @@ class CloudSuiteRunCommand extends Command
     public const ACTIONS = [
         'backups' => ['status', 'init', 'schedule', 'unschedule', 'run', 'check', 'restore', 'restore-app', 'prune-preview', 'prune'],
         'mail' => ['status', 'sync-sso', 'add-domain', 'remove-domain', 'configure-relay', 'send-test', 'check-dns', 'restart'],
-        'sso' => ['status', 'wire', 'unwire', 'grant', 'revoke', 'create-user', 'reset-password', 'create-org', 'org-grant', 'delete-org', 'prune'],
+        'sso' => ['wire', 'unwire', 'create-org', 'org-grant', 'delete-org'],
         'openbao' => ['status', 'seal', 'unseal', 'rotate', 'wire', 'unwire', 'grant', 'revoke'],
     ];
 
@@ -695,14 +694,9 @@ class CloudSuiteRunCommand extends Command
      */
     private function runSsoAction(string $action, string $context, array $payload): array
     {
-        if ($action === 'status') {
-            return ['success' => true, 'snapshot' => $this->ssoSnapshot($context)];
-        }
-
         $output = new MaskedLogOutput($this->output);
         $error = null;
         $ok = false;
-        $credentials = null;
 
         if ($action === 'wire') {
             $tool = $this->requireSlug($payload['tool'] ?? null, 'tool');
@@ -717,10 +711,6 @@ class CloudSuiteRunCommand extends Command
             if ($domain !== '') {
                 $this->assertValidHost($domain);
                 $args['--domain'] = $domain;
-            }
-            $adminEmail = trim((string) ($payload['admin_email'] ?? ''));
-            if ($adminEmail !== '') {
-                $args['--admin-email'] = $this->requireEmail($adminEmail);
             }
             if (($payload['sso_only'] ?? false) === true) {
                 $args['--sso-only'] = true;
@@ -747,94 +737,6 @@ class CloudSuiteRunCommand extends Command
             $exit = $this->runSubcommand('sso:unwire', $args, $output);
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to unwire tool from Zitadel SSO.');
-        } elseif ($action === 'grant') {
-            $email = $this->requireEmail($payload['email'] ?? null);
-            $tool = $this->requireSlug($payload['tool'] ?? null, 'tool');
-            $args = [
-                'environment' => 'production',
-                '--context' => $context,
-                '--email' => $email,
-                '--tool' => $tool,
-                '--no-interaction' => true,
-            ];
-            $domain = strtolower(trim((string) ($payload['domain'] ?? '')));
-            if ($domain !== '') {
-                $this->assertValidHost($domain);
-                $args['--domain'] = $domain;
-            }
-            $role = trim((string) ($payload['role'] ?? ''));
-            if ($role !== '') {
-                $args['--role'] = $this->requireRoleKey($role);
-            }
-
-            $exit = $this->runSubcommand('sso:grant', $args, $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to grant SSO role.');
-        } elseif ($action === 'revoke') {
-            $email = $this->requireEmail($payload['email'] ?? null);
-            $role = $this->requireRoleKey($payload['role'] ?? null);
-            $args = [
-                'environment' => 'production',
-                '--context' => $context,
-                '--email' => $email,
-                '--role' => $role,
-                '--force' => true,
-                '--no-interaction' => true,
-            ];
-            $domain = strtolower(trim((string) ($payload['domain'] ?? '')));
-            if ($domain !== '') {
-                $this->assertValidHost($domain);
-                $args['--domain'] = $domain;
-            }
-
-            $exit = $this->runSubcommand('sso:revoke', $args, $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to revoke SSO role.');
-        } elseif ($action === 'create-user') {
-            $email = $this->requireEmail($payload['email'] ?? null);
-            $localPart = explode('@', $email)[0];
-            $name = trim((string) ($payload['name'] ?? '')) ?: $localPart;
-            $password = trim((string) ($payload['password'] ?? '')) ?: Str::password(24);
-            $output->redact($password);
-
-            $exit = $this->runSubcommand('sso:create', [
-                'environment' => 'production',
-                '--context' => $context,
-                '--email' => $email,
-                '--name' => $name,
-                '--password' => $password,
-                '--no-interaction' => true,
-            ], $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to create Zitadel SSO user.');
-            if ($ok) {
-                $credentials = [
-                    'kind' => 'sso_user_created',
-                    'email' => $email,
-                    'password' => $password,
-                ];
-            }
-        } elseif ($action === 'reset-password') {
-            $email = $this->requireEmail($payload['email'] ?? null);
-            $password = trim((string) ($payload['password'] ?? '')) ?: Str::password(24);
-            $output->redact($password);
-
-            $exit = $this->runSubcommand('sso:password', [
-                'environment' => 'production',
-                '--context' => $context,
-                '--email' => $email,
-                '--password' => $password,
-                '--no-interaction' => true,
-            ], $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to change the SSO password.');
-            if ($ok) {
-                $credentials = [
-                    'kind' => 'sso_password_reset',
-                    'email' => $email,
-                    'password' => $password,
-                ];
-            }
         } elseif ($action === 'create-org') {
             $zone = $this->requireHost($payload['zone'] ?? null);
             $cloudflareToken = trim((string) ($payload['cloudflare_token'] ?? ''));
@@ -917,31 +819,9 @@ class CloudSuiteRunCommand extends Command
             $exit = $this->runSubcommand('sso:org-delete', $args, $output);
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to delete Zitadel organization.');
-        } elseif ($action === 'prune') {
-            $rawProjects = is_array($payload['projects'] ?? null) ? $payload['projects'] : [];
-            $projects = array_values(array_filter(array_map(
-                fn (mixed $project): string => $this->requireNonEmptyString($project, 'Each project entry must be non-empty.'),
-                $rawProjects,
-            )));
-            if ($projects === []) {
-                throw new InvalidArgumentException('Choose at least one orphaned SSO project to prune.');
-            }
-
-            $exit = $this->runSubcommand('sso:prune', [
-                'environment' => 'production',
-                '--context' => $context,
-                '--project' => $projects,
-                '--force' => true,
-                '--no-interaction' => true,
-            ], $output);
-            $ok = $exit === 0;
-            $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to prune orphaned SSO projects.');
         }
 
         $result = ['success' => $ok, 'error' => $error];
-        if ($credentials !== null) {
-            $result['credentials'] = $credentials;
-        }
         if ($ok) {
             $result['snapshot'] = $this->snapshotAfterAction(fn (): array => $this->ssoSnapshot($context));
         }
@@ -950,9 +830,9 @@ class CloudSuiteRunCommand extends Command
     }
 
     /**
-     * Collects non-secret Zitadel SSO state from `sso:status --json`.
+     * Which apps the sign-in service signs people in to. LaraKube Cloud asks the service itself for its people.
      *
-     * @return array<string, mixed>
+     * @return array{installed: bool, wiredTools: list<mixed>}
      */
     private function ssoSnapshot(string $context): array
     {
@@ -963,25 +843,9 @@ class CloudSuiteRunCommand extends Command
             '--no-interaction' => true,
         ], 'the sign-in service');
 
-        $installed = (bool) ($status['installed'] ?? false);
-        if (! $installed) {
-            return [
-                'installed' => false,
-                'org' => null,
-                'wiredTools' => [],
-                'grants' => [],
-                'orgs' => [],
-                'orphanedProjects' => [],
-            ];
-        }
-
         return [
-            'installed' => true,
-            'org' => is_string($status['org'] ?? null) ? $status['org'] : null,
+            'installed' => (bool) ($status['installed'] ?? false),
             'wiredTools' => array_values(is_array($status['wiredTools'] ?? null) ? $status['wiredTools'] : []),
-            'grants' => array_values(is_array($status['grants'] ?? null) ? $status['grants'] : []),
-            'orgs' => array_values(is_array($status['orgs'] ?? null) ? $status['orgs'] : []),
-            'orphanedProjects' => array_values(is_array($status['orphanedProjects'] ?? null) ? $status['orphanedProjects'] : []),
         ];
     }
 

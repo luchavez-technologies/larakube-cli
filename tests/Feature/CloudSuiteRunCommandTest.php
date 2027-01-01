@@ -39,6 +39,8 @@ test('cloud:suite:run rejects unlisted suites and actions', function (string $su
     'unknown mail action' => ['mail', 'wipe'],
     'mailboxes are LaraKube Cloud\'s own to change' => ['mail', 'create-account'],
     'unknown sso action' => ['sso', 'nuke'],
+    'sso people, which LaraKube Cloud changes itself' => ['sso', 'create-user'],
+    'sso prune, which goes by name' => ['sso', 'prune'],
     'openbao export stays cli-only' => ['openbao', 'export'],
     'openbao import stays cli-only' => ['openbao', 'import'],
 ]);
@@ -230,7 +232,7 @@ test('mail status never carries the admin password or the relay key', function (
         ->and(json_encode($statusResult['snapshot']))->not->toContain('relay-secret-never-snapshot');
 });
 
-test('sso status and create-user capture generated password and prune/delete-org validate inputs', function (): void {
+test('an sso action reads back only which apps are connected, and delete-org needs a yes', function (): void {
     $directory = TemporaryDirectory::make();
     Process::preventStrayProcesses();
     Process::fake([
@@ -260,23 +262,23 @@ test('sso status and create-user capture generated password and prune/delete-org
 
     app(Kernel::class)->registerCommand(new class extends Command
     {
-        protected $signature = 'sso:create {environment=local} {--context=} {--email=} {--name=} {--password=}';
+        protected $signature = 'sso:unwire {environment=local} {--context=} {--tool=} {--domain=} {--force}';
 
         public function handle(): int
         {
-            $this->line('Password: '.$this->option('password'));
+            $this->line('Disconnected '.$this->option('tool'));
 
             return 0;
         }
     });
 
     $kubeconfig = cloudSuiteKubeconfig($directory);
-    $payload = $directory->path('sso-user.json');
-    file_put_contents($payload, json_encode(['email' => 'carol@example.com']));
+    $payload = $directory->path('sso-unwire.json');
+    file_put_contents($payload, json_encode(['tool' => 'outline', 'domain' => 'notes.example.com']));
 
     $exit = Artisan::call('cloud:suite:run', [
         'suite' => 'sso',
-        '--action' => 'create-user',
+        '--action' => 'unwire',
         '--kubeconfig' => $kubeconfig,
         '--payload-file' => $payload,
         '--json' => true,
@@ -284,9 +286,9 @@ test('sso status and create-user capture generated password and prune/delete-org
     $result = cloudSuiteResult(Artisan::output());
 
     expect($exit)->toBe(0)
-        ->and($result['credentials']['kind'])->toBe('sso_user_created')
-        ->and($result['credentials']['email'])->toBe('carol@example.com')
-        ->and($result['snapshot']['org'])->toBe('example.com');
+        ->and(array_keys($result['snapshot']))->toBe(['installed', 'wiredTools'])
+        ->and($result['snapshot']['wiredTools'][0]['host'])->toBe('monitor.example.com')
+        ->and(json_encode($result))->not->toContain('alice@example.com');
 
     $badDelete = $directory->path('sso-delete.json');
     file_put_contents($badDelete, json_encode(['org' => 'partner.example', 'confirm' => false]));
@@ -301,7 +303,7 @@ test('sso status and create-user capture generated password and prune/delete-org
         ->and(cloudSuiteResult(Artisan::output())['error'])->toContain('confirmation');
 });
 
-test('sso reset-password hands back the new password once, and never prints it', function (): void {
+test('sso create-org never prints the Cloudflare token', function (): void {
     $directory = TemporaryDirectory::make();
     Process::preventStrayProcesses();
     Process::fake([
@@ -323,24 +325,24 @@ test('sso reset-password hands back the new password once, and never prints it',
 
     app(Kernel::class)->registerCommand(new class extends Command
     {
-        protected $signature = 'sso:password {environment=local} {--context=} {--email=} {--password=}';
+        protected $signature = 'sso:org {environment=local} {--context=} {--zone=} {--cloudflare-token=} {--org-name=} {--admin-email=} {--force}';
 
         public function handle(): int
         {
-            $this->line('Password: '.$this->option('password'));
+            $this->line('Token: '.$this->option('cloudflare-token'));
 
             return 0;
         }
     });
 
-    $payload = $directory->path('sso-reset.json');
+    $payload = $directory->path('sso-org.json');
     // A backslash before < or > is what the console formatter rewrites.
-    $password = 'q{#5vdMD$\\>U5Tq\\<od&-x';
-    file_put_contents($payload, json_encode(['email' => 'dave@example.com', 'password' => $password]));
+    $token = 'q{#5vdMD$\\>U5Tq\\<od&-x';
+    file_put_contents($payload, json_encode(['zone' => 'partner.example', 'cloudflare_token' => $token]));
 
     $exit = Artisan::call('cloud:suite:run', [
         'suite' => 'sso',
-        '--action' => 'reset-password',
+        '--action' => 'create-org',
         '--kubeconfig' => cloudSuiteKubeconfig($directory),
         '--payload-file' => $payload,
         '--json' => true,
@@ -349,8 +351,8 @@ test('sso reset-password hands back the new password once, and never prints it',
     $result = (array) json_decode((string) array_pop($lines), true);
 
     expect($exit)->toBe(0)
-        ->and($result['credentials'])->toBe(['kind' => 'sso_password_reset', 'email' => 'dave@example.com', 'password' => $password])
-        ->and(implode("\n", $lines))->toContain('Password: ')->not->toContain($password);
+        ->and(json_encode($result))->not->toContain('5vdMD')
+        ->and(implode("\n", $lines))->toContain('Token: ')->not->toContain($token);
 });
 
 test('openbao seal requires confirm, grant validates role, and status returns snapshot', function (): void {
@@ -771,26 +773,25 @@ test('a status that could not be read is an error, never an empty list or "not i
         'stalwart:show' => ['installed' => true, 'host' => 'mail.example.com'],
         'mail:status' => ['installed' => true, 'error' => 'Could not connect to the Stalwart API.'],
     ], 'Could not read the apps that send mail. Could not connect'],
-    'sign-in service without an answer' => ['sso', ['sso:status' => null], 'Could not read the sign-in service.'],
     'vault without an answer' => ['openbao', ['secrets:status' => null], 'Could not read the secrets vault.'],
 ]);
 
-test('a new password is handed back even when the figures can not be read after', function (): void {
+test('an action that worked still counts when the figures can not be read after', function (): void {
     $directory = TemporaryDirectory::make();
     Process::preventStrayProcesses();
     Process::fake([
         '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
         '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
     ]);
-    cloudSuiteAnswers('sso:create {environment=local} {--context=} {--email=} {--name=} {--password=}', null);
+    cloudSuiteAnswers('sso:unwire {environment=local} {--context=} {--tool=} {--domain=} {--force}', null);
     cloudSuiteAnswers('sso:status {environment=local} {--context=} {--json}', null, 1);
 
-    $payload = $directory->path('sso-user.json');
-    file_put_contents($payload, json_encode(['email' => 'carol@example.com']));
+    $payload = $directory->path('sso-unwire.json');
+    file_put_contents($payload, json_encode(['tool' => 'outline']));
 
     $exit = Artisan::call('cloud:suite:run', [
         'suite' => 'sso',
-        '--action' => 'create-user',
+        '--action' => 'unwire',
         '--kubeconfig' => cloudSuiteKubeconfig($directory),
         '--payload-file' => $payload,
         '--json' => true,
@@ -798,6 +799,6 @@ test('a new password is handed back even when the figures can not be read after'
     $result = cloudSuiteResult(Artisan::output());
 
     expect($exit)->toBe(0)
-        ->and($result['credentials']['email'])->toBe('carol@example.com')
+        ->and($result['success'])->toBeTrue()
         ->and($result['snapshot'])->toBeNull();
 });
