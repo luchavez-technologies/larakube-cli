@@ -2512,6 +2512,16 @@ class ConfigData extends Data
             && in_array($component->value, $this->getPlex($environment), true);
     }
 
+    /** Whether this environment keeps its files in a bucket outside the cluster (`storage:connect`). */
+    public function storesFilesOutside(string $environment): bool
+    {
+        $storage = $this->getObjectStorage();
+
+        return $storage !== null
+            && in_array($storage->value, $this->getManaged($environment), true)
+            && ! $this->isPlexBacked($storage, $environment);
+    }
+
     /** Append a pattern to the project's .gitignore if not already present. */
     protected static function ensureGitignored(string $directory, string $pattern): void
     {

@@ -55,7 +55,12 @@ class SsoOrgDeleteCommand extends Command
             return 1;
         }
 
-        $primaryOrgId = (string) array_key_first($orgs);
+        $primaryOrgId = $this->zitadelDefaultOrgId($ssoHost, $pat);
+        if ($primaryOrgId === null || ! isset($orgs[$primaryOrgId])) {
+            $this->laraKubeError("Zitadel didn't say which organization is its primary one, so nothing was deleted.");
+
+            return 1;
+        }
         $primaryOrgName = $orgs[$primaryOrgId];
 
         $partnerOrgs = $orgs;

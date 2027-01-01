@@ -753,6 +753,18 @@ trait InteractsWithZitadelApi
     }
 
     /**
+     * The id of the instance's default organization, the one everyone's own accounts live in. Null when
+     * Zitadel doesn't name exactly one: the listing has no fixed order, so its first entry says nothing.
+     */
+    protected function zitadelDefaultOrgId(string $host, string $pat): ?string
+    {
+        $search = ZitadelConnector::make($host, $pat)->send(SearchOrganizationsRequest::make(default: true));
+        $found = $search->failed() ? [] : (array) $search->json('result', []);
+
+        return count($found) === 1 && is_string($found[0]['id'] ?? null) ? $found[0]['id'] : null;
+    }
+
+    /**
      * Create a new Zitadel organization. Returns its id, or null on failure.
      * v2 API — AddOrganizationRequest.name confirmed live (empty-body probe
      * against sso.luchtech.dev returned "invalid AddOrganizationRequest.Name").

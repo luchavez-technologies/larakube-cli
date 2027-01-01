@@ -109,7 +109,7 @@ class SsoStatusCommand extends Command
                 'domainVerified' => true,
             ];
         }
-        $primaryOrg = $orgs[0]['name'] ?? null;
+        $primaryOrg = $rawOrgs[$this->zitadelDefaultOrgId($ssoHost, $pat) ?? ''] ?? null;
 
         $orphanedProjects = $this->orphanedProjectsSummary($projects, $wiredTools, $projectsById);
 

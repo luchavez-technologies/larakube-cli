@@ -353,3 +353,22 @@ test('backup:run says why the server refused the job', function (): void {
         ->assertExitCode(1)
         ->expectsOutputToContain('the server is out of room');
 });
+
+test('backup:run follows a backup that is already going instead of starting a second one', function (): void {
+    $job = fn (string $name, array $status): array => ['metadata' => ['name' => $name, 'creationTimestamp' => '2027-01-01T10:48:30Z'], 'status' => $status];
+    Process::fake(backupPkgFakes([
+        '*larakube-backup-config*' => Process::result(output: base64_encode('value')),
+        '*get cronjob larakube-backup*' => Process::result(output: '{"spec":{"jobTemplate":{"spec":{"backoffLimit":2}}}}'),
+        '*get jobs -n *' => Process::result(output: (string) json_encode(['items' => [
+            $job('larakube-backup-20261231104830', ['succeeded' => 1]), $job('some-other-job', ['active' => 1]), $job('larakube-backup-20270101104830', ['active' => 1]),
+        ]])),
+        '*get job larakube-backup-20270101104830*' => Process::result(output: '{"succeeded":1}'),
+        '*logs job/larakube-backup-20270101104830*' => Process::result(output: 'stored s3://bucket/larakube/2027-01-01-104830/ (4 objects)'),
+    ]));
+
+    $this->artisan('backup:run local --no-interaction')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('2027-01-01-104830');
+
+    Process::assertNotRan(fn ($ran): bool => str_contains($ran->command, 'apply -f'));
+});

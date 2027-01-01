@@ -206,12 +206,12 @@ test('sso:status executes exact expected API calls without per-tool or per-user 
 
     Artisan::call('sso:status', ['--json' => true]);
 
-    // Exactly 4 calls: ListProjectsRequest (1), SearchProjectUserGrantsRequest (2: shared tools + wired openbao), SearchOrganizationsRequest (1)
+    // Exactly 5 calls: ListProjectsRequest (1), SearchProjectUserGrantsRequest (2: shared tools + wired openbao), SearchOrganizationsRequest (2: every organization, and which is the default)
     // Proves no per-tool Zitadel API call for every shipped case in ClusterTool (which has ~20 cases)
-    Saloon::assertSentCount(4);
+    Saloon::assertSentCount(5);
     Saloon::mockClient()->assertSentCount(1, ListProjectsRequest::class);
     Saloon::mockClient()->assertSentCount(2, SearchProjectUserGrantsRequest::class);
-    Saloon::mockClient()->assertSentCount(1, SearchOrganizationsRequest::class);
+    Saloon::mockClient()->assertSentCount(2, SearchOrganizationsRequest::class);
 
     // Proves no per-user zitadelFindUserGrant API loop
     Saloon::assertNotSent(SearchUserGrantsRequest::class);

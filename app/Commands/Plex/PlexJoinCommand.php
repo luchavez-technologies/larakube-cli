@@ -89,6 +89,13 @@ class PlexJoinCommand extends Command
         $services = $this->resolveTenantServices($config);
 
         $serviceOption = array_filter((array) $this->option('service'));
+
+        // Files kept in an outside bucket stay there: joining again for another service must not bring
+        // them back to this server. Naming the storage with --service does.
+        if ($serviceOption === [] && $config->storesFilesOutside($env)) {
+            $services = array_values(array_diff($services, [$config->getObjectStorage()?->commonsServiceName()]));
+        }
+
         if (! empty($serviceOption)) {
             $filtered = [];
             foreach ($serviceOption as $svc) {
