@@ -229,11 +229,12 @@ class GuestBackup
     public function runNow(string $kubectl, string $token): array
     {
         $namespace = GuestSpace::namespace($token);
-        $job = 'larakube-backup-'.date('YmdHis');
+        $running = BackupTools::runningJob($kubectl, $namespace);
+        $job = $running ?? 'larakube-backup-'.date('YmdHis');
         $plan = $this->plan($kubectl, $token);
         $result = ['job' => $job, 'plan' => $plan, 'state' => null, 'stamp' => null, 'logs' => '', 'handedOver' => false];
 
-        if (! $this->apply($kubectl, $this->job($token, $plan, $job))) {
+        if ($running === null && ! $this->apply($kubectl, $this->job($token, $plan, $job))) {
             return ['state' => 'not-started'] + $result;
         }
 

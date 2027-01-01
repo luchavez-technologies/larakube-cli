@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\BackupTools;
 use App\Traits\InteractsWithBackup;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
@@ -119,6 +120,11 @@ class BackupSchedule
     public function runNow(string $kubectl): array
     {
         $namespace = $this->backupNamespace();
+        $running = BackupTools::runningJob($kubectl, $namespace);
+        if ($running !== null) {
+            return $this->follow($kubectl, $namespace, $running);
+        }
+
         $job = self::CRONJOB.'-'.date('YmdHis');
         $result = ['job' => $job, 'state' => null, 'stamp' => null, 'logs' => ''];
 
@@ -142,6 +148,14 @@ class BackupSchedule
         if (! $started->successful()) {
             return ['state' => 'not-started', 'logs' => trim($started->errorOutput())] + $result;
         }
+
+        return $this->follow($kubectl, $namespace, $job);
+    }
+
+    /** @return array{job: string, state: 'succeeded'|'failed'|null, stamp: string|null, logs: string} */
+    private function follow(string $kubectl, string $namespace, string $job): array
+    {
+        $result = ['job' => $job, 'state' => null, 'stamp' => null, 'logs' => ''];
 
         $deadline = now()->addHours(3);
         while (now()->lessThan($deadline)) {
