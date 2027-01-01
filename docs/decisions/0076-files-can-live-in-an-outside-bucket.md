@@ -21,3 +21,5 @@ A project's files were kept in the shared storage (SeaweedFS or Garage in the Pl
 - Links to files need a public address of the bucket (`--public-url`). Without one the bucket is private and files open through signed links.
 - Addresses already saved in an app's database keep pointing at the old storage until it is deleted.
 - Backups of the server don't include files in an outside bucket.
+- Cloudflare R2 has no per-file access setting. An upload marked public is accepted and the mark ignored; reading or changing a file's visibility afterwards (`getVisibility`, `setVisibility`) fails. Public files come from the bucket's public address.
+- Cloudflare R2 refuses uploads from the AWS SDKs for Java and .NET until the app's code turns off chunked uploads or payload signing. Settings can't do it, so `storage:connect` says which one.

@@ -2,6 +2,8 @@
 
 namespace App\Services\Storage;
 
+use App\Enums\AppFramework;
+
 /**
  * An S3-compatible bucket and the key that opens it: Cloudflare R2, Amazon S3, Backblaze B2,
  * DigitalOcean Spaces, or a storage inside the cluster that files are copied out of.
@@ -47,6 +49,20 @@ final readonly class OutsideBucket
     public function isCloudflare(): bool
     {
         return str_ends_with(self::host($this->endpoint), '.r2.cloudflarestorage.com');
+    }
+
+    /** What an app's own code must set before this storage takes its uploads, when its S3 client doesn't by itself. */
+    public function codeChangeFor(?AppFramework $framework): ?string
+    {
+        if (! $this->isCloudflare()) {
+            return null;
+        }
+
+        return match ($framework) {
+            AppFramework::SPRINGBOOT => 'Cloudflare R2 refuses uploads from the AWS SDK for Java until its S3Configuration has chunkedEncodingEnabled(false).',
+            AppFramework::DOTNET => 'Cloudflare R2 refuses uploads from AWSSDK.S3 until each upload request sets DisablePayloadSigning and DisableDefaultChecksumValidation to true.',
+            default => null,
+        };
     }
 
     public function sameAs(self $other): bool
