@@ -802,3 +802,18 @@ test('an action that worked still counts when the figures can not be read after'
         ->and($result['success'])->toBeTrue()
         ->and($result['snapshot'])->toBeNull();
 });
+
+test('LaraKube Cloud backs up a server only by its own scheduled job', function (): void {
+    $directory = TemporaryDirectory::make();
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*jsonpath={.current-context}*' => Process::result(output: 'larakube-cloud-installer'),
+        '*--flatten*' => Process::result(output: "apiVersion: v1\nkind: Config\n"),
+        '*get cronjob larakube-backup*' => Process::result(output: ''),
+    ]);
+
+    $exit = Artisan::call('cloud:suite:run', ['suite' => 'backups', '--action' => 'run', '--kubeconfig' => cloudSuiteKubeconfig($directory), '--json' => true]);
+
+    expect($exit)->toBe(1)
+        ->and(cloudSuiteResult(Artisan::output())['error'])->toContain('Set a backup schedule first');
+});

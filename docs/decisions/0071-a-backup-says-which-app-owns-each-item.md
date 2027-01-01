@@ -23,7 +23,7 @@ Each manifest item of an installed app carries three more fields:
 
 An app's connections are saved with it: its sign-on and email settings, when its package can be connected to them, and the settings its owner added. They are Secrets written by `sso:wire`, `mail:wire` and the app's settings, outside the app's data, so a backup without them brings an app back with its data and none of its connections. Unlike the keys Secret they are optional: an app that was never connected has none, and that is not a failed backup.
 
-Both the server-wide backup (`backup:run`) and a renter's backup job write them, from one place (`backupItemOwners()`). Items that belong to no installed app (the Commons object store, built-in tools) stay as they were.
+The server-wide backup (`backup:run` and the scheduled job) and a renter's backup job all write them, from one place (`backupItemOwners()`). Items that belong to no installed app (the Commons object store, built-in tools) stay as they were.
 
 `backup:restore-app --app= --from= --into=` restores one app's items into an install of that app, matching on kind and role. The app must already be installed: the command fills it and never creates it. If any item of the app has no place in the target install, nothing is restored. A backup taken before this record existed is refused with a request to take a new one.
 

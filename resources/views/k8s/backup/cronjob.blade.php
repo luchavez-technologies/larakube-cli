@@ -159,7 +159,7 @@ spec:
       template:
         metadata:
           annotations:
-            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).json_encode($secrets).json_encode($skipDatabases ?? []).$pruneAfterDays), 0, 16) }}"
+            {{ \App\Support\Labels::CONFIG_CHECKSUM }}: "{{ substr(hash('sha256', $schedule.$timezone.$__tplHash.json_encode($volumes).json_encode($secrets).json_encode($skipDatabases ?? []).json_encode($ownerLookup ?? []).$pruneAfterDays), 0, 16) }}"
         spec:
           restartPolicy: OnFailure
           serviceAccountName: larakube-backup
@@ -352,7 +352,10 @@ spec:
                       *) continue ;;
                     esac
                     aws --endpoint-url "$ENDPOINT" --no-progress s3 cp "$f" "s3://$BUCKET/$PREFIX/$f"
-                    ITEMS="$ITEMS{\"kind\":\"$KIND\",\"name\":\"$NAME\",\"object\":\"$f\",\"bytes\":$(stat -c%s "$f")},"
+@foreach($ownerLookup ?? ['  OWNER=""'] as $line)
+                  {!! $line !!}
+@endforeach
+                    ITEMS="$ITEMS{\"kind\":\"$KIND\",\"name\":\"$NAME\",\"object\":\"$f\",\"bytes\":$(stat -c%s "$f")$OWNER},"
                   done
 
                   # Volume targets the dump stage could not reach. Named in

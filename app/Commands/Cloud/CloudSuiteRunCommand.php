@@ -3,6 +3,7 @@
 namespace App\Commands\Cloud;
 
 use App\Facades\State;
+use App\Services\BackupSchedule;
 use App\Services\GuestBackup;
 use App\Services\GuestSpace;
 use App\Services\Kubectl;
@@ -272,6 +273,10 @@ class CloudSuiteRunCommand extends Command
             $ok = $exit === 0;
             $error = $ok ? null : $this->lastLines($output->fetch(), 'Failed to remove backup schedule.');
         } elseif ($action === 'run') {
+            // Without a schedule the data would pass through this runner to be encrypted.
+            if ($guest === '' && ! app(BackupSchedule::class)->isScheduled(Kubectl::forContext($context)->prefix())) {
+                throw new InvalidArgumentException('Set a backup schedule first. Then the server can back itself up.');
+            }
             $exit = $this->runSubcommand('backup:run', [
                 'environment' => 'production',
                 '--context' => $context,

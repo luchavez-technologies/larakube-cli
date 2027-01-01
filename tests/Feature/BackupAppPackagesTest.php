@@ -295,3 +295,47 @@ test('restoring app keys puts them back into the app\'s Secret without printing 
 
     $work->delete();
 });
+
+test('the scheduled backup says which app each item belongs to', function (): void {
+    Process::fake(backupPkgFakes());
+
+    $rendered = app(BackupSchedule::class)->render('kubectl', '17 3 * * *', 'UTC', 7);
+    $upload = '';
+    foreach (preg_split('/^---$/m', (string) $rendered['manifest']) ?: [] as $document) {
+        $parsed = Yaml::parse($document);
+        if (($parsed['kind'] ?? '') === 'CronJob') {
+            $upload = $parsed['spec']['jobTemplate']['spec']['template']['spec']['containers'][0]['command'][2];
+        }
+    }
+
+    expect($upload)
+        ->toContain("'volume:".BACKUP_PKG_PVC."') OWNER=',\"app\":\"n8n\",\"instance\":\"".BACKUP_PKG_INSTANCE.'","role":"storage"')
+        ->toContain("'secret:".BACKUP_PKG_KEYS."') OWNER=")
+        ->toContain('$(stat -c%s "$f")$OWNER}');
+
+    // The script is read by the image's sh, so it has to parse there.
+    $check = proc_open(['sh', '-n'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+    fwrite($pipes[0], $upload);
+    fclose($pipes[0]);
+    expect(stream_get_contents($pipes[2]))->toBe('')->and(proc_close($check))->toBe(0);
+});
+
+test('backup:run starts the scheduled job on the server instead of reading the data itself', function (): void {
+    Process::fake(backupPkgFakes([
+        '*larakube-backup-config*' => Process::result(output: base64_encode('value')),
+        '*get cronjob larakube-backup*' => Process::result(output: (string) json_encode([
+            'metadata' => ['annotations' => ['larakube.app/prune-after-days' => '14']],
+            'spec' => ['schedule' => '17 3 * * *', 'timeZone' => 'UTC', 'jobTemplate' => ['spec' => ['backoffLimit' => 2, 'template' => ['spec' => []]]]],
+        ])),
+        '*get job larakube-backup-*' => Process::result(output: '{"succeeded":1}'),
+        '*logs job/larakube-backup-*' => Process::result(output: 'stored s3://bucket/larakube/2026-12-31-031700/ (4 objects)'),
+    ]));
+
+    $this->artisan('backup:run local --no-interaction')
+        ->assertExitCode(0)
+        ->expectsOutputToContain('2026-12-31-031700');
+
+    Process::assertRan(fn ($job): bool => is_string($job->input) && ($sent = json_decode($job->input, true)) !== null
+        && ($sent['kind'] ?? '') === 'Job' && $sent['spec']['ttlSecondsAfterFinished'] === 86400 && $sent['spec']['backoffLimit'] === 2);
+    Process::assertNotRan(fn ($job): bool => str_contains($job->command, 'pg_dump') || str_contains($job->command, 's3 cp'));
+});

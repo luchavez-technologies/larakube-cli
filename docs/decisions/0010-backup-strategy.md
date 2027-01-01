@@ -123,7 +123,9 @@ is neither. Not in Vaultwarden: that is on the same box.
 
 ### Two ways to run it, and scheduling is its own command
 
-`backup:run` executes from the operator's machine; `backup:schedule` deploys a nightly CronJob.
+`backup:schedule` deploys a nightly CronJob. Once a schedule exists, `backup:run` starts that same job and
+waits for it, so the data is encrypted on the server and never passes through the machine that asked. Without
+a schedule (or with `--keep-local`) `backup:run` does the work from the operator's machine.
 Both use the same inventory and the same destination Secret, so they cannot disagree.
 
 Neither mounts the six ReadWriteOnce volumes a naive design would need — that pins the job to
