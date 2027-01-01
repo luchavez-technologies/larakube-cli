@@ -41,7 +41,7 @@ test('rbac manifest never grants cluster-scoped power', function (): void {
 test('role grants the namespaced Kinds a cloud overlay emits', function (): void {
     $yaml = scopedRbac()->scopedRbacManifest('myapp-production', 'myapp', 'production');
 
-    foreach (['deployments', 'statefulsets', 'cronjobs', 'services', 'configmaps', 'secrets', 'persistentvolumeclaims', 'ingresses'] as $resource) {
+    foreach (['deployments', 'statefulsets', 'cronjobs', 'services', 'configmaps', 'secrets', 'persistentvolumeclaims', 'ingresses', 'middlewares'] as $resource) {
         expect($yaml)->toContain($resource);
     }
     // pods/exec for artisan + migrations.

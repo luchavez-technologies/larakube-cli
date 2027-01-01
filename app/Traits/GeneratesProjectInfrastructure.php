@@ -16,6 +16,7 @@ use App\Services\Development\SourceBuild;
 use App\Services\Images\PhpDockerfile;
 use App\Services\Scaffolding\RustCrateFeatures;
 use App\Support\EnvKeyClassifier;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\View;
 use Random\RandomException;
 use Symfony\Component\Yaml\Yaml;
@@ -1551,16 +1552,8 @@ trait GeneratesProjectInfrastructure
             $this->appendToKustomization($k8sPath, "overlays/$env", 'reverb-ingress.yaml');
         }
 
-        // VPN-only paths (vpn:wire <env> --path=/admin): a second Ingress for just those paths.
         foreach ($cloudEnvs as $env) {
-            if (($config->environments[$env]->vpnOnlyPaths ?? []) === []) {
-                @unlink("$k8sPath/overlays/$env/vpn-paths-ingress.yaml");
-
-                continue;
-            }
-
-            $renderStub("overlays/$env/vpn-paths-ingress.yaml", $env, $config->getNamespace($env), 'k8s.overlays.production.vpn-paths-ingress');
-            $this->appendToKustomization($k8sPath, "overlays/$env", 'vpn-paths-ingress.yaml');
+            $this->syncVpnPathManifests($config, $env);
         }
 
         // App storage PVCs live in each environment's overlay (not base), so
@@ -1961,6 +1954,30 @@ trait GeneratesProjectInfrastructure
         }
 
         file_put_contents($kustomizationFile, $content);
+    }
+
+    /** VPN-only paths (vpn:wire <env> --path=/admin): a second Ingress for just those paths, or none. */
+    protected function syncVpnPathManifests(ConfigData $config, string $env): void
+    {
+        $overlay = $config->getK8sPath()."/overlays/{$env}";
+        $file = 'vpn-paths-ingress.yaml';
+
+        if (($config->environments[$env]->vpnOnlyPaths ?? []) === []) {
+            File::delete("{$overlay}/{$file}");
+            if (File::exists("{$overlay}/kustomization.yaml")) {
+                File::put("{$overlay}/kustomization.yaml", (string) preg_replace('/^ *- '.preg_quote($file, '/').'\n/m', '', File::get("{$overlay}/kustomization.yaml")));
+            }
+
+            return;
+        }
+
+        $content = view('k8s.overlays.production.vpn-paths-ingress', [
+            'config' => $config,
+            'environment' => $env,
+            'namespace' => $config->getNamespace($env),
+        ])->render();
+        $this->writeManagedManifest($config, "{$overlay}/{$file}", ".infrastructure/k8s/overlays/{$env}/{$file}", $content);
+        $this->appendToKustomization($config->getK8sPath(), "overlays/{$env}", $file);
     }
 
     /**

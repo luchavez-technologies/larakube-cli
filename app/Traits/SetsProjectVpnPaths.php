@@ -8,10 +8,13 @@ use App\Services\Kubectl;
 
 /**
  * vpn:wire / vpn:unwire --path: restrict part of a project's web app (e.g. /admin) to NetBird
- * VPN peers. The paths are saved on the environment; the next deploy renders them.
+ * VPN peers. The paths are saved on the environment and written into its manifests, for the
+ * next deploy to apply, whether that deploy runs here or in the project's CI.
  */
 trait SetsProjectVpnPaths
 {
+    use GeneratesProjectInfrastructure, InteractsWithScopedRbac;
+
     /** Null when --path wasn't given, so the caller carries on with the tool path. */
     protected function setProjectVpnPath(string $env, bool $restrict): ?int
     {
@@ -48,6 +51,12 @@ trait SetsProjectVpnPaths
             return 1;
         }
 
+        if ($config->framework !== null && ! $config->framework->isPhp()) {
+            $this->laraKubeError('--path works for PHP projects only.');
+
+            return 1;
+        }
+
         $paths = $environment->vpnOnlyPaths;
         $paths = $restrict
             ? array_values(array_unique([...$paths, $path]))
@@ -60,13 +69,27 @@ trait SetsProjectVpnPaths
             return 0;
         }
 
-        $environment->vpnOnlyPaths = $paths;
-        $config->saveToFile($projectPath);
+        $context = (string) $this->resolveToolContext($env, $this->option('context'));
+        $namespace = $config->getNamespace($env);
 
-        // A deploy only applies what's rendered, so the last path's Ingress is removed here.
+        // Resolving the context can record it in the project, so the paths go on a fresh read.
+        $config = ConfigData::loadFromFile($projectPath);
+
+        if ($restrict && ! $this->deployerMayManageVpnPaths($context, $namespace, $config->getName(), $env)) {
+            $this->laraKubeError("Couldn't let {$env}'s deploys manage this rule, so nothing was changed. Check that the cluster answers, then run this again.");
+
+            return 1;
+        }
+
+        $config->environments[$env]->vpnOnlyPaths = $paths;
+        $config->saveToFile($projectPath);
+        if (is_dir($config->getK8sPath()."/overlays/{$env}")) {
+            $this->syncVpnPathManifests($config, $env);
+        }
+
+        // A deploy never removes what is no longer rendered, so the last path's Ingress goes here.
         if ($paths === []) {
-            $namespace = $config->getNamespace($env);
-            Kubectl::forContext($this->resolveToolContext($env, $this->option('context')))->delete(
+            Kubectl::forContext($context)->delete(
                 new ResourceRef('Ingress', $config->getServerVariation()->getPodName($config).'-vpn-paths', $namespace),
                 new ResourceRef('Middleware', 'vpn-only-paths', $namespace),
             );
@@ -75,8 +98,22 @@ trait SetsProjectVpnPaths
         $this->laraKubeInfo($restrict
             ? "✅ {$path} on {$env} is now for NetBird VPN peers only, from the next deploy."
             : "✅ {$path} on {$env} is public again".($paths === [] ? '.' : ', from the next deploy.'));
-        $this->line("  <fg=gray>Deploy {$env} to apply it (Desktop's Deploy, or `larakube cloud:deploy {$env}`).</>");
+        $this->line($paths === []
+            ? '  <fg=gray>It is open now. Commit the change, so the next deploy keeps it that way.</>'
+            : "  <fg=gray>Deploy {$env} to apply it (Desktop's Deploy, or `larakube cloud:deploy {$env}`). If your CI deploys it, commit and push the change.</>");
 
         return 0;
+    }
+
+    /**
+     * A project's deploys use their own login. One made before it could manage this rule would be
+     * refused, and the whole deploy with it, so its rights are brought up to date first. A project
+     * without that login gets it, with the right rights, on its first deploy.
+     */
+    private function deployerMayManageVpnPaths(string $context, string $namespace, string $app, string $env): bool
+    {
+        $role = Kubectl::forContext($context)->raw(['get', 'role', $this->deployerName(), '-n', $namespace, '-o', 'name', '--ignore-not-found']);
+
+        return $role->ok && (trim($role->output) === '' || $this->ensureScopedRbac($context, $namespace, $app, $env));
     }
 }
