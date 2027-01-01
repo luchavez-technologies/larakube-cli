@@ -68,7 +68,7 @@ test('files on the shared storage are copied, then the project points at the out
     // Keys reach the pod on stdin, never in its spec.
     Process::assertRan(fn ($p): bool => str_contains((string) $p->command, 'rclone copy') && str_contains((string) $p->input, "old-secret\n") && str_contains((string) $p->input, "new-secret\n"));
     Process::assertDidntRun(fn ($p): bool => str_contains((string) $p->command, 'new-secret') || str_contains((string) $p->command, 'old-secret'));
-})->with(['laravel', 'laravel-go', 'laravel-rust', 'statamic', 'nestjs']);
+})->with(['laravel', 'statamic', 'nextjs', 'django', 'fastapi', 'springboot', 'dotnet', 'laravel-go', 'laravel-rust', 'nestjs', 'adonisjs']);
 
 test('a bucket that does not work changes nothing and says why', function (): void {
     Process::fake([
