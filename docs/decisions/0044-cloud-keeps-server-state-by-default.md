@@ -29,3 +29,4 @@ The Plex Commons SeaweedFS on Cloud's server was considered and rejected for thi
 - LuchTech pays for the bucket: effectively nothing at these sizes.
 - The passphrase export closes a gap in works-without-Cloud that already existed.
 - A server is resized from its stored state too: `cloud:scale` writes the definition again from what the state recorded, plans the server alone, and refuses any plan that changes more than the machine type. A definition written again can differ in its SSH keys, disk or image, and applying that would rewrite or rebuild the server.
+- A server that can't be made because Google has run out in its zone is cleared away again, but only when its state was empty before the apply. An existing stack is never removed on a failed apply.

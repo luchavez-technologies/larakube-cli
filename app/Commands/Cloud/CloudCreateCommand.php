@@ -110,7 +110,12 @@ class CloudCreateCommand extends Command
         if (State::isJsonMode()) {
             $this->jsonOutput($exit === 0
                 ? array_merge(['success' => true, 'stackName' => null, 'kind' => null, 'ip' => null, 'context' => null], $this->result, ['error' => null])
-                : ['success' => false, 'stackName' => $this->result['stackName'] ?? null, 'error' => State::lastError() ?? 'Provisioning did not complete.']);
+                : array_filter([
+                    'success' => false,
+                    'stackName' => $this->result['stackName'] ?? null,
+                    'reason' => $this->result['reason'] ?? null,
+                    'error' => State::lastError() ?? 'Provisioning did not complete.',
+                ], fn (mixed $value, string $key): bool => $key !== 'reason' || $value !== null, ARRAY_FILTER_USE_BOTH));
         }
 
         return $exit;
@@ -546,7 +551,7 @@ class CloudCreateCommand extends Command
             'hetzner' => 'Hetzner server',
             default => 'droplet',
         };
-        if (! $this->applyStack($bin, $stackName, "{$serverLabel} '{$stackName}' in {$region} ({$size})", $provider)) {
+        if (! $this->applyStack($bin, $stackName, "{$serverLabel} '{$stackName}' in {$region} ({$size})", $provider, $zone)) {
             return 1;
         }
 
@@ -732,6 +737,71 @@ class CloudCreateCommand extends Command
         }
 
         return 22;
+    }
+
+    // --- shared helpers -----------------------------------------------------
+
+    /** `tofu init` + a confirmed `tofu apply`. */
+    protected function applyStack(array $bin, string $stack, string $what, string $provider = 'do', ?string $zone = null): bool
+    {
+        $providerName = CloudProvider::tryFrom($provider)?->label() ?? 'the cloud';
+        $this->laraKubeInfo("Initializing OpenTofu (downloading {$providerName} provider)...");
+        if (! $this->tofuInit($bin, $stack)) {
+            $this->laraKubeError('tofu init failed.');
+
+            return false;
+        }
+
+        $this->newLine();
+        if (! confirm("Apply now — this creates {$what} on {$providerName} (real resources, real cost)?", true)) {
+            $this->laraKubeInfo('Cancelled. (Tofu files are saved; re-run to apply.)');
+
+            return false;
+        }
+
+        // Only a stack that started with nothing may be cleared away again if it can't be finished.
+        $startedEmpty = $zone !== null && $provider === CloudProvider::GCP->value && $this->tofuStateIsEmpty($bin, $stack);
+
+        $this->laraKubeInfo('Applying...');
+        if (! $this->tofuApply($bin, $stack)) {
+            $missing = $zone !== null && $provider === CloudProvider::GCP->value ? $this->googleHasNone($this->tofuLogTail) : null;
+            if ($missing === null) {
+                $this->laraKubeError('tofu apply failed.');
+
+                return false;
+            }
+
+            $cleared = false;
+            if ($startedEmpty) {
+                $this->laraKubeInfo('Removing what was already made for it...');
+                $cleared = $this->tofuDestroy($bin, $stack);
+            }
+
+            $this->result['reason'] = 'out_of_stock';
+            if (! $cleared) {
+                $this->line("  <fg=gray>Remove those parts with:</> larakube cloud:destroy {$stack}");
+            }
+            $this->laraKubeError("Google Cloud has no {$missing} available in {$zone} right now. "
+                .($cleared ? 'Nothing was left behind. ' : 'Parts of it may have been made. ')
+                .'Try another zone in the same region, or try again later.');
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * What Google ran out of in a zone, or null when the failure was something else. Google offers
+     * no way to ask beforehand: a zone reports every disk type it sells, in stock or not.
+     */
+    protected function googleHasNone(string $log): ?string
+    {
+        return match (true) {
+            preg_match('/persistent_disk_availability|disk is currently unavailable in the/i', $log) === 1 => 'fast disks',
+            preg_match('/ZONE_RESOURCE_POOL_EXHAUSTED|does not have enough resources available to fulfill/i', $log) === 1 => 'servers of this size',
+            default => null,
+        };
     }
 
     /**
@@ -939,36 +1009,6 @@ class CloudCreateCommand extends Command
         $this->connectDnsAndTls($environment ?: 'production', $context);
 
         return 0;
-    }
-
-    // --- shared helpers -----------------------------------------------------
-
-    /** `tofu init` + a confirmed `tofu apply`. */
-    private function applyStack(array $bin, string $stack, string $what, string $provider = 'do'): bool
-    {
-        $providerName = CloudProvider::tryFrom($provider)?->label() ?? 'the cloud';
-        $this->laraKubeInfo("Initializing OpenTofu (downloading {$providerName} provider)...");
-        if (! $this->tofuInit($bin, $stack)) {
-            $this->laraKubeError('tofu init failed.');
-
-            return false;
-        }
-
-        $this->newLine();
-        if (! confirm("Apply now — this creates {$what} on {$providerName} (real resources, real cost)?", true)) {
-            $this->laraKubeInfo('Cancelled. (Tofu files are saved; re-run to apply.)');
-
-            return false;
-        }
-
-        $this->laraKubeInfo('Applying...');
-        if (! $this->tofuApply($bin, $stack)) {
-            $this->laraKubeError('tofu apply failed.');
-
-            return false;
-        }
-
-        return true;
     }
 
     private function tagBinding(string $name, string $appName, string $environment): void

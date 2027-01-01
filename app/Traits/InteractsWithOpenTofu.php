@@ -33,6 +33,9 @@ trait InteractsWithOpenTofu
 {
     use DetectsWsl, InteractsWithGlobalConfig, InteractsWithOs, StreamsProcessOutput;
 
+    /** The end of what the last streamed tofu command printed, so a caller can tell why it failed. */
+    protected string $tofuLogTail = '';
+
     /**
      * Resolve a native tofu/terraform binary. Prefers OpenTofu; falls back to
      * Terraform (the same HCL runs on either). Returns ['path' => ..., 'isOpenTofu'
@@ -682,6 +685,7 @@ HCL;
             if ($logHandle !== null) {
                 @fclose($logHandle);
             }
+            $this->tofuLogTail = substr((string) @file_get_contents($log), -20000);
             @unlink($log);
         }
 
@@ -738,6 +742,19 @@ HCL;
         }
 
         return $this->runTofu($bin, $stack, 'destroy', $args)['code'] === 0;
+    }
+
+    /**
+     * Whether this stack's state holds nothing yet. False when that can't be read, so nobody
+     * clears away a stack on a guess.
+     */
+    protected function tofuStateIsEmpty(array $bin, string $stack): bool
+    {
+        $res = $this->runTofu($bin, $stack, 'state list', [], [], capture: true);
+
+        return $res['code'] === 0
+            ? $res['output'] === ''
+            : str_contains($res['error'], 'No state file was found');
     }
 
     /** Read a single `output -raw <key>` value, or null when unavailable. */
