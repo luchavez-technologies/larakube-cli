@@ -133,6 +133,9 @@ class StorageConnectCommand extends Command
             $this->line('    2. Run this command again once. It picks up files saved while the app was changing over.');
             $this->line("  <fg=gray>The old files are still in '{$source->bucket}'. Links already saved with their old address keep working while they are there.</>");
         }
+        if (($change = $target->codeChangeFor($config->framework)) !== null) {
+            $this->line("  <fg=yellow>Before you send them:</> {$change}");
+        }
         if ($target->publicUrl === null) {
             $this->line('  <fg=gray>The bucket is private: files open through signed links (temporaryUrl), not through Storage::url().</>');
         }

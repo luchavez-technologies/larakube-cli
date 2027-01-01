@@ -185,6 +185,24 @@ test('joining the Commons again leaves files in their outside bucket', function 
     });
 });
 
+test('an app whose S3 client needs a setting for Cloudflare R2 is told so', function (string $framework, ?string $setting): void {
+    fakeStorageServer();
+
+    inStorageProject(SHARED_STORAGE, SHARED_ENV, function () use ($setting): void {
+        expect(connectStorage())->toBe(0);
+        $setting === null
+            ? expect(Artisan::output())->not->toContain('Before you send them')
+            : expect(Artisan::output())->toContain('Before you send them', $setting);
+
+        connectStorage(['--endpoint' => 'https://s3.eu-west-1.amazonaws.com']);
+        expect(Artisan::output())->not->toContain('Before you send them');
+    }, $framework);
+})->with([
+    'Spring Boot' => ['springboot', 'chunkedEncodingEnabled(false)'],
+    '.NET' => ['dotnet', 'DisablePayloadSigning'],
+    'Laravel' => ['laravel', null],
+]);
+
 test('the region follows the provider', function (string $endpoint, string $region): void {
     expect(OutsideBucket::regionFor($endpoint))->toBe($region);
 })->with([
