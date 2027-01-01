@@ -1,10 +1,7 @@
 <?php
 
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
-use Spatie\TemporaryDirectory\TemporaryDirectory;
-use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\Support\FakeToolRegistry;
 
 /** A fake cluster whose Deployments run $replicas pods; $calls collects the rollout commands. */
@@ -41,14 +38,6 @@ function toolRestartCluster(?array &$calls, int $replicas, bool $rolloutOk = tru
     ]]);
 }
 
-/** @return array<string, mixed> */
-function cloudRestartResult(string $output): array
-{
-    $lines = preg_split('/\R/', trim($output)) ?: [];
-
-    return (array) json_decode((string) end($lines), true);
-}
-
 test('tool:restart rolls each part and waits for its new pods', function (): void {
     toolRestartCluster($calls, replicas: 1);
 
@@ -67,45 +56,18 @@ test('tool:restart leaves a paused app paused and fails', function (): void {
     expect($calls)->toBe([]);
 });
 
-test('cloud:apps:restart reports which parts restarted, and which failed', function (bool $rolloutOk): void {
-    $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
-    $kubeconfig = $directory->path('installer.kubeconfig');
-    file_put_contents($kubeconfig, "apiVersion: v1\nkind: Config\ncurrent-context: larakube-cloud-installer\n");
-    toolRestartCluster($calls, replicas: 2, rolloutOk: $rolloutOk);
+test('tool:restart fails when a part does not come back', function (): void {
+    toolRestartCluster($calls, replicas: 2, rolloutOk: false);
 
-    $output = new BufferedOutput;
-    $exit = Artisan::call('cloud:apps:restart', ['--domain' => 'jobs.example.com', '--kubeconfig' => $kubeconfig, '--json' => true], $output);
-    $result = cloudRestartResult($output->fetch());
+    $this->artisan('tool:restart production --domain=jobs.example.com --context=ctx')->assertExitCode(1);
 
-    expect($exit)->toBe($rolloutOk ? 0 : 1)
-        ->and($result['success'])->toBe($rolloutOk)
-        ->and($result['host'])->toBe('jobs.example.com')
-        ->and($result['restarted'])->toBe($rolloutOk ? ['stalwart-jobs-example-com'] : [])
-        ->and($result['failed'])->toBe($rolloutOk ? [] : ['stalwart-jobs-example-com'])
-        ->and($result['paused'])->toBe([]);
-})->with(['rolls out' => true, 'times out' => false]);
-
-test('cloud:apps:restart refuses a bad domain without running kubectl', function (): void {
-    Process::fake();
-
-    expect(Artisan::call('cloud:apps:restart', ['--domain' => 'not a host', '--json' => true]))->toBe(1)
-        ->and(cloudRestartResult(Artisan::output())['success'])->toBeFalse();
-    Process::assertNothingRan();
+    expect($calls)->toHaveCount(2);
 });
 
 test('a part that came up counts as restarted even when the wait for it reported a failure', function (string $state, bool $restarted): void {
-    $directory = TemporaryDirectory::make()->deleteWhenDestroyed();
-    $kubeconfig = $directory->path('installer.kubeconfig');
-    file_put_contents($kubeconfig, "apiVersion: v1\nkind: Config\ncurrent-context: larakube-cloud-installer\n");
     toolRestartCluster($calls, replicas: 1, rolloutOk: false, settled: $state);
 
-    $output = new BufferedOutput;
-    $exit = Artisan::call('cloud:apps:restart', ['--domain' => 'jobs.example.com', '--kubeconfig' => $kubeconfig, '--json' => true], $output);
-    $result = cloudRestartResult($output->fetch());
-
-    expect($exit)->toBe($restarted ? 0 : 1)
-        ->and($result['restarted'])->toBe($restarted ? ['stalwart-jobs-example-com'] : [])
-        ->and($result['failed'])->toBe($restarted ? [] : ['stalwart-jobs-example-com']);
+    $this->artisan('tool:restart production --domain=jobs.example.com --context=ctx')->assertExitCode($restarted ? 0 : 1);
 })->with([
     'its new copy is the only one and is ready' => ['4 4 1 1 1 1', true],
     'the old copy is still beside it' => ['4 4 1 2 1 1', false],

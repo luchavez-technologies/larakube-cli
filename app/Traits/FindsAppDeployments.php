@@ -17,7 +17,7 @@ use function Laravel\Prompts\select;
 
 /**
  * Finds an installed app's Deployments from the tool registry, and restarts them. Shared by
- * tool:pause/resume/restart and cloud:apps:restart, so it reads no command arguments itself.
+ * tool:pause/resume/restart and LaraKube Cloud's commands, so it reads no command arguments itself.
  *
  * Needs LaraKubeOutput, RunsKubectlSteps.
  */

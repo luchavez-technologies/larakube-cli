@@ -254,7 +254,7 @@ test('CloudAppsInstallCommand maps guest and quota flags onto delegated data-app
     ]);
 });
 
-test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the guest namespace when --guest is passed', function (): void {
+test('tool:pause, tool:resume, and cloud:apps:remove target the guest namespace when --guest is passed', function (): void {
     $directory = TemporaryDirectory::make();
     $kubeconfig = guestSpaceKubeconfig($directory);
     FakeToolRegistry::install([
@@ -278,21 +278,20 @@ test('cloud:apps:pause, cloud:apps:resume, and cloud:apps:remove target the gues
         '*get*' => Process::result(output: '[]'),
     ]);
 
-    $pauseOut = new BufferedOutput;
-    expect(Artisan::call('cloud:apps:pause', [
+    expect(Artisan::call('tool:pause', [
+        'environment' => 'production',
         '--domain' => 'pb-guest.example.com',
         '--guest' => 'team44',
-        '--kubeconfig' => $kubeconfig,
-        '--json' => true,
-    ], $pauseOut))->toBe(0);
-
-    $resumeOut = new BufferedOutput;
-    expect(Artisan::call('cloud:apps:resume', [
-        '--domain' => 'pb-guest.example.com',
-        '--guest' => 'team44',
-        '--kubeconfig' => $kubeconfig,
-        '--json' => true,
-    ], $resumeOut))->toBe(0);
+        '--context' => 'larakube-cloud-installer',
+        '--no-interaction' => true,
+    ]))->toBe(0)
+        ->and(Artisan::call('tool:resume', [
+            'environment' => 'production',
+            '--domain' => 'pb-guest.example.com',
+            '--guest' => 'team44',
+            '--context' => 'larakube-cloud-installer',
+            '--no-interaction' => true,
+        ]))->toBe(0);
 
     Process::assertRan(fn ($p): bool => str_contains(is_array($p->command) ? implode(' ', $p->command) : (string) $p->command, 'scale')
         && str_contains(is_array($p->command) ? implode(' ', $p->command) : (string) $p->command, 'larakube-guest-team44'));
