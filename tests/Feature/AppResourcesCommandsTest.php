@@ -147,13 +147,13 @@ test('each part is listed with its package\'s limits and the owner\'s own', func
     [, $directory, $kubeconfig] = forgeInstall();
     forgeRun('cloud:apps:resources:set', ['--kubeconfig' => $kubeconfig, '--domain' => 'git.example.com', '--limits' => '{"forge-builder/engine":{"memory_mb":3072,"cpu_m":1500}}']);
 
-    $read = forgeRun('cloud:apps:resources', ['--kubeconfig' => $kubeconfig, '--domain' => 'git.example.com']);
+    $read = forgeRun('app:resources', ['environment' => 'production', '--app' => 'forge', '--domain' => 'git.example.com', '--context' => 'larakube-cloud-installer']);
 
-    expect($read)->toMatchArray(['exit' => 0, 'success' => true, 'error' => null])
-        ->and(array_column($read['resources']['parts'], 'id'))->toBe(['forge/web', 'forge-builder/agent', 'forge-builder/engine'])
-        ->and($read['resources']['parts'][0])->toMatchArray(['default' => ['memory_mb' => null, 'cpu_m' => null], 'chosen' => ['memory_mb' => null, 'cpu_m' => null]])
-        ->and($read['resources']['parts'][2])->toMatchArray(['default' => ['memory_mb' => 16384, 'cpu_m' => 8000], 'chosen' => ['memory_mb' => 3072, 'cpu_m' => 1500]])
-        ->and($read['resources']['most'])->toBe(['memory_mb' => 8192, 'cpu_m' => 2000]);
+    expect($read)->toMatchArray(['exit' => 0, 'success' => true])
+        ->and(array_column($read['parts'], 'id'))->toBe(['forge/web', 'forge-builder/agent', 'forge-builder/engine'])
+        ->and($read['parts'][0])->toMatchArray(['default' => ['memory_mb' => null, 'cpu_m' => null], 'chosen' => ['memory_mb' => null, 'cpu_m' => null]])
+        ->and($read['parts'][2])->toMatchArray(['default' => ['memory_mb' => 16384, 'cpu_m' => 8000], 'chosen' => ['memory_mb' => 3072, 'cpu_m' => 1500]])
+        ->and($read['most'])->toBe(['memory_mb' => 8192, 'cpu_m' => 2000]);
     $directory->delete();
 });
 
@@ -173,7 +173,7 @@ test('a limit changes only its own part, and an update keeps it', function (): v
 
     expect(forgeSizes($fake, 'forge-builder-git-example-com', 1)['limits'])->toBe(['memory' => '256Mi', 'cpu' => '1500m'])
         ->and(forgeSizes($fake, 'forge-git-example-com')['limits'])->toBe(['memory' => '1024Mi'])
-        ->and(forgeRecord())->toMatchArray(['version' => '1.1.0', 'limits' => ['forge-builder/engine' => ['memory' => '256Mi', 'cpu' => '1500m'], 'forge/web' => ['memory' => '1024Mi']]]);
+        ->and(forgeRecord())->toMatchArray(['version' => '1.1.0', 'limits' => ['forge-builder/engine' => ['memory' => '256Mi', 'cpu' => '1500m'], 'forge/web' => ['memory' => '1024Mi']], 'package_limits' => ['forge-builder/engine' => ['memory' => '16Gi', 'cpu' => '8']]]);
     $directory->delete();
 });
 
@@ -187,7 +187,7 @@ test('going back to the default brings back the package\'s own sizes', function 
 
     expect($reset)->toMatchArray(['exit' => 0, 'success' => true])
         ->and(forgeSizes($fake, 'forge-builder-git-example-com', 1))->toBe(['requests' => ['memory' => '512Mi', 'cpu' => '100m'], 'limits' => ['memory' => '16Gi', 'cpu' => '8']])
-        ->and(forgeRecord())->not->toHaveKey('limits');
+        ->and(forgeRecord())->not->toHaveKey('limits')->not->toHaveKey('package_limits');
     $directory->delete();
 });
 
@@ -201,7 +201,7 @@ test('a part that does not come back gets its earlier limits again and nothing i
         ->and($set['error'])->toContain('earlier ones were put back')
         ->and(forgeSizes($fake, 'forge-builder-git-example-com', 1)['limits'])->toBe(['memory' => '16Gi', 'cpu' => '8'])
         ->and(forgeSizes($fake, 'forge-git-example-com')['limits'])->toBe([])
-        ->and(forgeRecord())->not->toHaveKey('limits');
+        ->and(forgeRecord())->not->toHaveKey('limits')->not->toHaveKey('package_limits');
     $directory->delete();
 });
 

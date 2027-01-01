@@ -268,6 +268,9 @@ final class AppLifecycleManager
                 ? $previous['meta'][AppSpecStore::DEPLOYS_FROM]
                 : null,
             PartLimits::META => $partLimits,
+            PartLimits::PACKAGE_META => $partLimits === [] ? [] : PartLimits::packageLimits(
+                array_values($this->renderer->render($spec, $effectiveContext->withPartLimits([]))->documents), $instance, $partLimits,
+            ),
         ]), $labels);
 
         $registryMeta = [

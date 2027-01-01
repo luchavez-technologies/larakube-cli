@@ -18,6 +18,9 @@ final class PartLimits
     /** The key in an install's saved meta. */
     public const string META = 'limits';
 
+    /** The key for the package's own limits of those parts, which the Go CLI shows next to the owner's. */
+    public const string PACKAGE_META = 'package_limits';
+
     public const int MIN_MEMORY_BYTES = 32 * 1024 ** 2;
 
     public const int MIN_MILLICORES = 50;
@@ -77,6 +80,26 @@ final class PartLimits
         }
 
         return $parts;
+    }
+
+    /**
+     * The package's own limits of the parts the owner sized, as an install's record keeps them.
+     *
+     * @param  list<array<string, mixed>>  $documents  rendered with the package's own limits
+     * @param  Limits  $chosen
+     * @return Limits
+     */
+    public static function packageLimits(array $documents, string $instance, array $chosen): array
+    {
+        $own = [];
+        foreach (self::parts($documents, $instance) as $part) {
+            $limits = array_intersect_key($part['limits'], ['memory' => true, 'cpu' => true]);
+            if (isset($chosen[$part['id']]) && $limits !== []) {
+                $own[$part['id']] = $limits;
+            }
+        }
+
+        return $own;
     }
 
     /**
