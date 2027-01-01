@@ -8,7 +8,6 @@ use Closure;
 use Generator;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
-use Symfony\Component\Process\Process as SymfonyProcess;
 
 /**
  * Restores a database dump safely into an isolated shadow database, verifies
@@ -56,33 +55,6 @@ final class DatabaseRestorer
                 'ok' => $result->successful(),
                 'output' => $result->output(),
                 'error' => $result->errorOutput(),
-            ];
-        });
-    }
-
-    public static function forDockerContainer(string $docker, string $containerId): self
-    {
-        return new self(function (array $command, mixed $stdin = null) use ($docker, $containerId): array {
-            $args = [$docker, 'exec'];
-            if ($stdin !== null) {
-                $args[] = '-i';
-            }
-            $args[] = $containerId;
-            foreach ($command as $part) {
-                $args[] = $part;
-            }
-
-            $process = new SymfonyProcess($args);
-            $process->setTimeout(1800);
-            if ($stdin !== null) {
-                $process->setInput($stdin);
-            }
-            $process->run();
-
-            return [
-                'ok' => $process->isSuccessful(),
-                'output' => $process->getOutput(),
-                'error' => $process->getErrorOutput(),
             ];
         });
     }
