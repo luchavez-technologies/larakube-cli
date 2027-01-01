@@ -3,7 +3,8 @@
 
     A second Ingress on the same hosts carrying only those paths and the VPN-only Middleware.
     Traefik ranks routers by rule length, so `PathPrefix(/admin)` wins over the main Ingress's
-    `/` and every other path stays public.
+    `/` and every other path stays public. PHP also answers `/index.php/admin` as `/admin`, so
+    that spelling is restricted with it.
 
     TLS mirrors ingress-patch.blade.php but shares its certificate: the main Ingress already
     asks for `{name}-tls`, so this one carries no cert-manager annotation of its own (two
@@ -49,7 +50,8 @@ spec:
     - host: {{ $host }}
       http:
         paths:
-@foreach($config->environments[$environment]->vpnOnlyPaths as $path)
+@foreach($config->environments[$environment]->vpnOnlyPaths as $restricted)
+@foreach([$restricted, "/index.php{$restricted}"] as $path)
           - path: {{ $path }}
             pathType: Prefix
             backend:
@@ -57,6 +59,7 @@ spec:
                 name: {{ $config->getServerVariation()->getPodName($config) }}
                 port:
                   number: 80
+@endforeach
 @endforeach
 @endforeach
   tls:

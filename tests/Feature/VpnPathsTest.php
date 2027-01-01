@@ -1,6 +1,8 @@
 <?php
 
 use App\Data\ConfigData;
+use App\Data\ResourceRef;
+use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Tests\Support\FakeKubectl;
 
@@ -32,7 +34,7 @@ test('a VPN-only path renders a second Ingress for just that path, behind the VP
         ->toEndWith('-vpn-only-paths@kubernetescrd')
         ->and($ingress['metadata']['annotations'])->toHaveKey('traefik.ingress.kubernetes.io/router.entrypoints', 'websecure')
         ->and($ingress['spec']['rules'][0]['host'])->toBe('shop.example.com')
-        ->and(array_column($ingress['spec']['rules'][0]['http']['paths'], 'path'))->toBe(['/admin'])
+        ->and(array_column($ingress['spec']['rules'][0]['http']['paths'], 'path'))->toBe(['/admin', '/index.php/admin'])
         // Same certificate as the main Ingress: one host, one Secret.
         ->and($ingress['spec']['tls'][0]['secretName'])->toBe('shop-tls')
         ->and($manifests['overlays/production/kustomization.yaml']['resources'])->toContain('vpn-paths-ingress.yaml');
@@ -43,17 +45,30 @@ test('no VPN-only paths, no second Ingress', function (): void {
 });
 
 test('vpn:wire --path saves the path on the environment, and vpn:unwire removes it and the live Ingress', function (): void {
-    $fake = FakeKubectl::install();
+    $fake = FakeKubectl::install()->with([
+        'kind' => 'Role',
+        'metadata' => ['name' => 'deployer', 'namespace' => 'shop-production'],
+        'rules' => [['apiGroups' => ['networking.k8s.io'], 'resources' => ['ingresses'], 'verbs' => ['create']]],
+    ]);
     $dir = TemporaryDirectory::make()->deleteWhenDestroyed()->path();
     vpnPathsConfig()->saveToFile($dir);
+    $overlay = "{$dir}/.infrastructure/k8s/overlays/production";
+    mkdir($overlay, 0755, true);
+    file_put_contents("{$overlay}/kustomization.yaml", "resources:\n  - namespace.yaml\n");
     $cwd = (string) getcwd();
     chdir($dir);
 
     try {
-        $this->artisan('vpn:wire production --path=admin --force --no-interaction')
+        $this->artisan('vpn:wire production --path=admin --context=shop-cluster --force --no-interaction')
             ->assertExitCode(0)
             ->expectsOutputToContain('/admin on production is now for NetBird VPN peers only');
-        expect(ConfigData::loadFromFile($dir)->environments['production']->vpnOnlyPaths)->toBe(['/admin']);
+        expect(ConfigData::loadFromFile($dir)->environments['production']->vpnOnlyPaths)->toBe(['/admin'])
+            // CI applies the project's files as they are, so the rule is in them already.
+            ->and(file_get_contents("{$overlay}/vpn-paths-ingress.yaml"))->toContain('path: /admin')
+            ->and(file_get_contents("{$overlay}/kustomization.yaml"))->toBe("resources:\n  - vpn-paths-ingress.yaml\n  - namespace.yaml\n")
+            // An older deploy login couldn't create the rule, and would have failed the whole deploy.
+            ->and(collect($fake->object(new ResourceRef('Role', 'deployer', 'shop-production'))['rules'])->firstWhere('apiGroups', ['traefik.io'])['resources'] ?? null)
+            ->toBe(['middlewares']);
 
         // Idempotent: a second run changes nothing.
         $this->artisan('vpn:wire production --path=/admin --force --no-interaction')
@@ -64,8 +79,27 @@ test('vpn:wire --path saves the path on the environment, and vpn:unwire removes 
             ->assertExitCode(0)
             ->expectsOutputToContain('/admin on production is public again');
         expect(ConfigData::loadFromFile($dir)->environments['production']->vpnOnlyPaths)->toBeEmpty()
+            ->and(file_exists("{$overlay}/vpn-paths-ingress.yaml"))->toBeFalse()
+            ->and(file_get_contents("{$overlay}/kustomization.yaml"))->toBe("resources:\n  - namespace.yaml\n")
             ->and(collect($fake->deleted())->map(fn ($ref) => (string) (is_object($ref) ? $ref->ref() : $ref))->implode(' '))
             ->toContain('vpn-paths');
+    } finally {
+        chdir($cwd);
+    }
+});
+
+test('vpn:wire --path changes nothing when the cluster does not answer', function (): void {
+    Process::fake(['*' => Process::result(errorOutput: 'connection refused', exitCode: 1)]);
+    $dir = TemporaryDirectory::make()->deleteWhenDestroyed()->path();
+    vpnPathsConfig()->saveToFile($dir);
+    $cwd = (string) getcwd();
+    chdir($dir);
+
+    try {
+        $this->artisan('vpn:wire production --path=/admin --context=shop-cluster --force --no-interaction')
+            ->assertExitCode(1)
+            ->expectsOutputToContain('nothing was changed');
+        expect(ConfigData::loadFromFile($dir)->environments['production']->vpnOnlyPaths)->toBeEmpty();
     } finally {
         chdir($cwd);
     }

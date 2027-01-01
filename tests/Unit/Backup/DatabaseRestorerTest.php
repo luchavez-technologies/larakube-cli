@@ -2,6 +2,7 @@
 
 use App\Enums\DatabaseDriver;
 use App\Services\Backup\DatabaseRestorer;
+use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
@@ -251,4 +252,173 @@ it('sends a Postgres replay to the program that loads it, whole and in order', f
 
     expect($restorer->restorePostgres('app_db', $dump))->toBeTrue()
         ->and(md5_file($loaded))->toBe(md5("SET ROLE \"app_db\";\nCOPY public.events (id, payload) FROM stdin;\n{$rows}\\.\nRESET ROLE;\n"));
+});
+
+/**
+ * Answers every command a restore sends to the database's pod, and keeps what it was asked.
+ *
+ * @param  Closure(string): mixed  $answer
+ */
+function fakeDatabasePod(Closure $answer): ArrayObject
+{
+    $asked = new ArrayObject;
+    Process::preventStrayProcesses();
+    Process::fake(['kubectl exec *' => function (PendingProcess $process) use ($answer, $asked): mixed {
+        $input = is_iterable($process->input) ? implode('', iterator_to_array($process->input, false)) : (string) $process->input;
+        $asked->append($said = trim($process->command."\n".$input));
+
+        return $answer($said) ?? '';
+    }]);
+
+    return $asked;
+}
+
+/** Where the first command holding $needle came in the order, failing the test when none did. */
+function askedAt(ArrayObject $asked, string $needle): int
+{
+    $found = array_find_key($asked->getArrayCopy(), fn (string $said): bool => str_contains($said, $needle));
+    expect($found)->not->toBeNull("Nothing asked the database for: {$needle}");
+
+    return (int) $found;
+}
+
+function databaseDump(string $sql): string
+{
+    $path = TemporaryDirectory::make()->path('dump.sql.gz');
+    file_put_contents($path, gzencode($sql));
+
+    return $path;
+}
+
+it('restores a Postgres database beside the live one, then swaps them', function (): void {
+    $asked = fakeDatabasePod(fn (string $said): ?string => match (true) {
+        str_contains($said, 'non_owned') => "0\n",
+        str_contains($said, 'FROM pg_database') => "1\n",
+        default => null,
+    });
+    $dump = databaseDump(<<<'SQL'
+CREATE SCHEMA extensions;
+CREATE SCHEMA eventstore;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+CREATE TABLE eventstore.events (id int);
+SQL);
+    $grant = 'GRANT USAGE ON SCHEMA eventstore TO reader_role;';
+
+    $restorer = DatabaseRestorer::forPod('kubectl', 'shared', 'pod/postgres-0');
+    expect($restorer->restore(DatabaseDriver::POSTGRESQL, 'app_tenant', $dump, ['ownerRole' => 'tenant_a', 'grants' => [$grant]]))
+        ->toBeTrue((string) $restorer->lastError());
+
+    preg_match('/CREATE DATABASE "(app_tenant__lk_restore_\w+)" OWNER "tenant_a";/', $asked[0], $shadow);
+    expect($shadow)->not->toBeEmpty();
+    $shadow = $shadow[1];
+    $old = str_replace('lk_restore', 'lk_old', $shadow);
+
+    // Extensions need a superuser, so they are made before the dump is replayed as the owner.
+    $prepared = askedAt($asked, 'CREATE EXTENSION IF NOT EXISTS "pgcrypto" WITH SCHEMA "extensions";');
+    $replayed = askedAt($asked, 'CREATE TABLE eventstore.events');
+    expect($asked[$prepared])->toContain('CREATE SCHEMA IF NOT EXISTS "extensions" AUTHORIZATION "tenant_a";', 'CREATE EXTENSION IF NOT EXISTS "vector" WITH SCHEMA "public";')
+        ->and($asked[$replayed])->toContain('--single-transaction', $shadow, 'tenant_a', 'CREATE SCHEMA eventstore;')
+        ->not->toContain('CREATE SCHEMA extensions', 'CREATE EXTENSION');
+
+    $steps = [
+        $prepared,
+        $replayed,
+        askedAt($asked, 'non_owned'),
+        askedAt($asked, $grant),
+        askedAt($asked, "ALTER DATABASE \"app_tenant\" RENAME TO \"{$old}\";"),
+        askedAt($asked, "ALTER DATABASE \"{$shadow}\" RENAME TO \"app_tenant\";"),
+        askedAt($asked, "DROP DATABASE IF EXISTS \"{$old}\" WITH (FORCE);"),
+    ];
+    expect($steps)->toBe(array_values(array_unique($steps)))
+        ->and($steps)->toBe(collect($steps)->sort()->values()->all());
+});
+
+it('leaves the live Postgres database alone when a check on the restored copy fails', function (string $fails): void {
+    $asked = fakeDatabasePod(fn (string $said): mixed => match (true) {
+        str_contains($said, $fails) => $fails === 'non_owned' ? "3\n" : Process::result(errorOutput: 'refused', exitCode: 3),
+        str_contains($said, 'non_owned') => "0\n",
+        default => null,
+    });
+
+    $restorer = DatabaseRestorer::forPod('kubectl', 'shared', 'pod/postgres-0');
+    expect($restorer->restore(DatabaseDriver::POSTGRESQL, 'app_tenant', databaseDump('CREATE TABLE a (id int);'), ['grants' => ['GRANT SELECT ON a TO reader_role;']]))->toBeFalse();
+
+    $last = $asked[count($asked) - 1];
+    expect($last)->toContain('DROP DATABASE IF EXISTS "app_tenant__lk_restore_')
+        ->and(implode("\n", $asked->getArrayCopy()))->not->toContain('RENAME TO');
+})->with([
+    'something belongs to another role' => 'non_owned',
+    'a grant is refused' => 'GRANT SELECT',
+    'an extension is missing' => 'ALTER SCHEMA public OWNER',
+]);
+
+/** A MySQL server with a live `app_mysql` holding a table the dump doesn't have, and the restored copy beside it. */
+function fakeMysqlPod(bool $swapFails = false): ArrayObject
+{
+    return fakeDatabasePod(function (string $said) use ($swapFails): mixed {
+        preg_match('/`(app_mysql__lk_restore_\w+)`/', $said, $shadow);
+        $ofLive = str_contains($said, "= 'app_mysql'");
+        static $swapped = false;
+
+        if (str_contains($said, 'RENAME TABLE')) {
+            $swapped = ! $swapFails;
+
+            return $swapFails ? Process::result(errorOutput: 'deadlock', exitCode: 1) : '';
+        }
+
+        return match (true) {
+            str_contains($said, 'information_schema.SCHEMATA') => "latin1\tlatin1_swedish_ci\n",
+            str_contains($said, 'mysqldump') => "-- the live database\n",
+            str_contains($said, "TABLE_TYPE = 'VIEW'") => "item_titles\n",
+            str_contains($said, "TABLE_TYPE = 'BASE TABLE'") => $ofLive && ! $swapped ? "ghost_table\nitems\n" : "audit_log\nitems\n",
+            str_contains($said, 'information_schema.ROUTINES') => "FUNCTION\titem_count\n",
+            str_contains($said, 'information_schema.TRIGGERS') => "items_after_insert\n",
+            str_contains($said, 'SHOW CREATE VIEW') => "item_titles\tCREATE VIEW `{$shadow[1]}`.`item_titles` AS select 1\tutf8mb4\n",
+            str_contains($said, 'SHOW CREATE FUNCTION') => "item_count\t\tCREATE FUNCTION `item_count`() RETURNS int\\nRETURN 1\tutf8mb4\n",
+            str_contains($said, 'SHOW CREATE TRIGGER') => "items_after_insert\t\tCREATE TRIGGER `items_after_insert` AFTER INSERT ON `items` FOR EACH ROW\\nINSERT INTO audit_log VALUES (1)\tutf8mb4\n",
+            default => '',
+        };
+    });
+}
+
+it('restores a MySQL database beside the live one, swaps the tables and carries over what a rename leaves behind', function (): void {
+    $asked = fakeMysqlPod();
+    $safety = TemporaryDirectory::make()->path('safety.sql');
+
+    $restorer = DatabaseRestorer::forPod('kubectl', 'shared', 'pod/mysql-0');
+    expect($restorer->restore(DatabaseDriver::MYSQL, 'app_mysql', databaseDump("CREATE DATABASE app_mysql;\nUSE app_mysql;\nCREATE TABLE items (id int);"), ['safetyDumpPath' => $safety]))
+        ->toBeTrue((string) $restorer->lastError())
+        ->and(file_get_contents($safety))->toContain('the live database');
+
+    $imported = askedAt($asked, 'CREATE TABLE items');
+    $swap = askedAt($asked, 'RENAME TABLE');
+    expect($asked[$imported])->not->toContain('CREATE DATABASE app_mysql', 'USE app_mysql;')
+        // The copy keeps the live database's own alphabet.
+        ->and(askedAt($asked, 'CHARACTER SET latin1 COLLATE latin1_swedish_ci'))->toBeLessThan($imported)
+        // One statement moves every live table out, the one the backup never had too, and the restored ones in.
+        ->and($asked[$swap])->toMatch('/`app_mysql`\.`ghost_table` TO `app_mysql__lk_old_\w+`\.`ghost_table`/')
+        ->toMatch('/`app_mysql`\.`items` TO `app_mysql__lk_old_\w+`\.`items`/')
+        ->toMatch('/`app_mysql__lk_restore_\w+`\.`items` TO `app_mysql`\.`items`/')
+        ->toMatch('/`app_mysql__lk_restore_\w+`\.`audit_log` TO `app_mysql`\.`audit_log`/');
+
+    // Views, functions and triggers don't move with a table: they are made again, on the live database.
+    foreach (['CREATE VIEW `app_mysql`.`item_titles`', "CREATE FUNCTION `item_count`() RETURNS int\nRETURN 1", 'CREATE TRIGGER `items_after_insert`'] as $object) {
+        $made = askedAt($asked, $object);
+        expect($made)->toBeGreaterThan($swap)->and($asked[$made])->toContain('USE `app_mysql`;');
+    }
+    expect($asked[count($asked) - 1])->toContain('DROP DATABASE IF EXISTS `app_mysql__lk_old_');
+});
+
+it('puts the live MySQL triggers back when the swap fails', function (): void {
+    $asked = fakeMysqlPod(swapFails: true);
+
+    $restorer = DatabaseRestorer::forPod('kubectl', 'shared', 'pod/mysql-0');
+    expect($restorer->restore(DatabaseDriver::MYSQL, 'app_mysql', databaseDump('CREATE TABLE items (id int);')))->toBeFalse()
+        ->and($restorer->lastError())->toContain('deadlock');
+
+    $restored = askedAt($asked, 'CREATE TRIGGER `items_after_insert`');
+    expect($restored)->toBeGreaterThan(askedAt($asked, 'RENAME TABLE'))
+        ->and($asked[$restored])->toContain('USE `app_mysql`;')
+        ->and(implode("\n", $asked->getArrayCopy()))->not->toContain('CREATE VIEW `app_mysql`');
 });

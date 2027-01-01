@@ -383,7 +383,7 @@ Until step 4, the old built-in path keeps working, so a half-finished rollout ne
   - it resolves a guest's namespace "beside `ClusterTool::namespace()`";
   - `app:install` and `InstalledApp` must use that same resolver, so `--guest` works for data apps without extra code;
   - whichever lands second adapts to the first.
-- **Shared-server trials** (`cloud/plans/active/shared-server-trials.md`): pause and resume (`cloud:apps:pause`, `cloud:apps:resume`) must work for data apps through `InstalledApp`. Add a test for each.
+- **Shared-server trials** (`cloud/plans/active/shared-server-trials.md`): pause and resume (the LaraKube Go CLI's `app pause` and `app resume`) must work for data apps through `InstalledApp`. Add a test for each.
 - **Backup by declaration** (`backup-per-tool-declaration.md`): its declaration becomes `app.yaml`'s `backup` section. Build it there, not twice.
 
 ## Rules for whoever builds this
