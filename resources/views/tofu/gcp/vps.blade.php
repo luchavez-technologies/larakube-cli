@@ -36,6 +36,12 @@ provider "google" {
 resource "google_project_service" "compute" {
   service            = "compute.googleapis.com"
   disable_on_destroy = false
+@if($sizeOnly ?? false)
+
+  lifecycle {
+    ignore_changes = all
+  }
+@endif
 }
 
 # A reserved address, not an ephemeral one: changing the machine type stops the VM, and GCP may
@@ -43,6 +49,12 @@ resource "google_project_service" "compute" {
 resource "google_compute_address" "larakube" {
   name   = "{{ $dropletName }}-ip"
   region = "{{ $region }}"
+@if($sizeOnly ?? false)
+
+  lifecycle {
+    ignore_changes = all
+  }
+@endif
 
   depends_on = [google_project_service.compute]
 }
@@ -87,11 +99,18 @@ resource "google_compute_instance" "larakube" {
 @endif
   }
 
+@if($sizeOnly ?? false)
+  # Written again from the recorded state to change the machine type, and nothing else.
+  lifecycle {
+    ignore_changes = [boot_disk, network_interface, metadata, metadata_startup_script, tags, labels, scheduling, service_account, attached_disk, shielded_instance_config]
+  }
+@else
   # A disk grown by hand is larger than the size above. Google can only set that size when it makes
   # the server, so without this the next apply would delete the server and make a new one.
   lifecycle {
     ignore_changes = [boot_disk[0].initialize_params[0].size]
   }
+@endif
 
   depends_on = [google_project_service.compute]
 }

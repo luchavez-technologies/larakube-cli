@@ -28,3 +28,4 @@ The Plex Commons SeaweedFS on Cloud's server was considered and rejected for thi
 - Cloud carries the durability of every Cloud-kept state. R2 is replicated, and Cloud's own backups do not need to cover it.
 - LuchTech pays for the bucket: effectively nothing at these sizes.
 - The passphrase export closes a gap in works-without-Cloud that already existed.
+- A server is resized from its stored state too: `cloud:scale` writes the definition again from what the state recorded, plans the server alone, and refuses any plan that changes more than the machine type. A definition written again can differ in its SSH keys, disk or image, and applying that would rewrite or rebuild the server.
