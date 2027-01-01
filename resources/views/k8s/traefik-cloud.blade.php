@@ -168,6 +168,10 @@ spec:
 @else
             - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
 @endif
+            {{-- For an address outside the DNS provider's domains: it only has to point here. --}}
+            - --certificatesresolvers.letsencrypt-http.acme.email={{ $email }}
+            - --certificatesresolvers.letsencrypt-http.acme.storage=/acme/acme.json
+            - --certificatesresolvers.letsencrypt-http.acme.httpchallenge.entrypoint=web
 @endif
 @if(($dnsChallenge ?? false) && isset($email))
           env:

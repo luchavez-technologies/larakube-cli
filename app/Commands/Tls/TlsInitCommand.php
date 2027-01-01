@@ -111,12 +111,15 @@ class TlsInitCommand extends Command
             return 1;
         }
 
-        $hosts = $this->letsEncryptHosts($this->clusterIngresses($kubectl));
-        $uncovered = array_values(array_filter($hosts, fn (string $host) => $this->zoneForHost($host, $zones) === null));
+        $ingresses = $this->clusterIngresses($kubectl);
+        $all = $this->letsEncryptHosts($ingresses);
+        $uncovered = array_values(array_filter($all, fn (string $host) => $this->zoneForHost($host, $zones) === null));
+        $hosts = array_values(array_diff($all, $uncovered));
+        $stranded = array_values(array_intersect($uncovered, $this->proxiedHosts($ingresses)));
 
-        if ($uncovered !== []) {
-            $this->laraKubeError('These hosts get Let\'s Encrypt certificates but are outside every zone this credential can see:');
-            foreach ($uncovered as $host) {
+        if ($stranded !== []) {
+            $this->laraKubeError('These hosts are proxied through Cloudflare but are outside every zone this credential can see:');
+            foreach ($stranded as $host) {
                 $this->line("  <fg=red>•</> {$host}");
             }
             $this->line('  <fg=gray>After the switch they could never renew. Give the credential access to their zones and try again.</>');
@@ -133,6 +136,7 @@ class TlsInitCommand extends Command
             "Traefik on '{$env}' will get Let's Encrypt certificates through {$provider->label()} DNS:",
             "Credential: {$source}. Zones: ".implode(', ', $zones).'.',
             count($hosts).' host(s) covered. Existing certificates are kept and renew through DNS when due.',
+            ...($uncovered === [] ? [] : ['Outside those zones, so they keep the HTTP challenge: '.implode(', ', $uncovered).'.']),
             'Traefik restarts: expect a few seconds of errors on every site.',
         ])) {
             return 0;

@@ -119,7 +119,8 @@ test('tls:init reuses the tool:init --tool=external-dns token and renders the DN
         ->toContain('dnschallenge.provider=cloudflare')
         ->toContain('acme.email=ops@example.com')
         ->toContain('name: traefik-acme-cloudflare')
-        ->not->toContain('httpchallenge');
+        ->toContain('letsencrypt-http.acme.httpchallenge')
+        ->not->toContain('letsencrypt.acme.httpchallenge');
 
     // The token is piped on stdin; it never appears in a command line.
     Process::assertNotRan(fn (PendingProcess $process) => str_contains($process->command, 'cf-token-123'));
@@ -164,9 +165,21 @@ test('tls:init works interactively without arguments by prompting for context', 
     expect($captured['token'])->toBe('cf-token-123');
 });
 
-test('a host outside the token\'s zones stops tls:init before anything is written', function (): void {
+test('a host outside the token\'s zones keeps the HTTP challenge and does not stop tls:init', function (): void {
     $captured = [];
     Process::fake(tlsInitFakes(['example-com' => 'cf-token-123'], ['app.example.com', 'shop.elsewhere.net'], $captured));
+    tlsInitCloudflare();
+
+    $this->artisan('tls:init production --context=ctx --force --no-interaction')->assertExitCode(0);
+
+    expect($captured['manifest'])->toContain('letsencrypt-http.acme.httpchallenge');
+});
+
+test('a proxied host outside the token\'s zones stops tls:init before anything is written', function (): void {
+    $captured = [];
+    Process::fake(tlsInitFakes(['example-com' => 'cf-token-123'], ['app.example.com', 'shop.elsewhere.net'], $captured, [
+        '*get ingress -A -o json*' => Process::result(output: tlsInitIngresses(['app.example.com', 'shop.elsewhere.net'], ['external-dns.alpha.kubernetes.io/cloudflare-proxied' => 'true'])),
+    ]));
     tlsInitCloudflare();
 
     $this->artisan('tls:init production --context=ctx --force --no-interaction')

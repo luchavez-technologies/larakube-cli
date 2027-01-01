@@ -141,6 +141,8 @@ jobs:
           # Kustomize at the pushed digest. This runner holds a NAMESPACE-SCOPED
           # credential, so the cluster-scoped Namespace doc is stripped.
           cd .infrastructure/k8s/overlays/{{ $environment }}
-          kubectl kustomize . | sed "s|image: {{ $appName }}:{{ $environment }}-latest|image: {!! $gha['image_ref'] !!}|g" | awk 'function flush(){if(!drop&&doc!=""){printf "%s",doc} doc="";drop=0} /^---[ \t\r]*$/{flush();print;next} {doc=doc $0 "\n"; if($0 ~ /^kind:[ \t]+Namespace[ \t\r]*$/)drop=1} END{flush()}' | kubectl apply -f -
+          # How its addresses get HTTPS certificates, as `larakube dotenv:push` or `cloud:configure` recorded it.
+          cert_method=$(kubectl get configmap larakube-deploy -n {{ $namespace }} -o jsonpath='{.data.certificate-method}' 2>/dev/null || true)
+          kubectl kustomize . | sed "s|image: {{ $appName }}:{{ $environment }}-latest|image: {!! $gha['image_ref'] !!}|g;s|router.tls.certresolver: letsencrypt\$|router.tls.certresolver: ${cert_method:-letsencrypt}|" | awk 'function flush(){if(!drop&&doc!=""){printf "%s",doc} doc="";drop=0} /^---[ \t\r]*$/{flush();print;next} {doc=doc $0 "\n"; if($0 ~ /^kind:[ \t]+Namespace[ \t\r]*$/)drop=1} END{flush()}' | kubectl apply -f -
 
           kubectl rollout status deployment/web -n {{ $namespace }} --timeout=300s

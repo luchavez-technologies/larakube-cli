@@ -3,6 +3,7 @@
 namespace App\Commands\Tls;
 
 use App\Enums\DnsProvider;
+use App\Services\CertificateMethod;
 use App\Services\Kubectl;
 use App\Traits\DeploysClusterTool;
 use App\Traits\EmitsJsonOutput;
@@ -74,6 +75,8 @@ class TlsShowCommand extends Command
         $proxied = $this->proxiedHosts($ingresses);
         $provider = $this->traefikDnsProvider($kubectl);
         $dns = $provider !== null;
+        // These only need to point at this server, whoever runs their DNS.
+        $overHttp = $this->letsEncryptHosts(array_values(array_filter($ingresses, fn (array $ingress): bool => $ingress['resolver'] === CertificateMethod::HTTP)));
 
         $this->line('  <fg=gray>Challenge:</>  '.($dns ? "<fg=green>{$provider->label()} DNS</>" : '<fg=yellow>HTTP</>'));
         $this->line('  <fg=gray>Hosts:</>      '.count($hosts).' with Let\'s Encrypt certificates, '.count($proxied).' proxied');
@@ -107,7 +110,7 @@ class TlsShowCommand extends Command
                 });
             }
 
-            $uncovered = array_values(array_filter($hosts, fn (string $host) => $this->zoneForHost($host, $zones) === null));
+            $uncovered = array_values(array_filter(array_diff($hosts, $overHttp), fn (string $host) => $this->zoneForHost($host, $zones) === null));
             if ($uncovered !== []) {
                 $ok = false;
                 $report['cannotRenew'] = $uncovered;
@@ -127,7 +130,7 @@ class TlsShowCommand extends Command
             $this->line('  <fg=gray>Zones:</>      '.($zones !== [] ? implode(', ', $zones) : '<fg=red>none (the stored credential is invalid or revoked)</>'));
             $report['zones'] = array_values($zones);
 
-            $uncovered = array_values(array_filter($hosts, fn (string $host) => $this->zoneForHost($host, $zones) === null));
+            $uncovered = array_values(array_filter(array_diff($hosts, $overHttp), fn (string $host) => $this->zoneForHost($host, $zones) === null));
             if ($uncovered !== []) {
                 $ok = false;
                 $report['cannotRenew'] = $uncovered;

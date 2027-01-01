@@ -8,6 +8,7 @@ use App\Enums\AppFramework;
 use App\Enums\LaravelFeature;
 use App\Enums\RegistryProvider;
 use App\Enums\StorageDriver;
+use App\Services\CertificateMethod;
 use App\Services\Kubectl;
 use App\Services\Project\ProjectBrowser;
 use App\Support\EnvKeyClassifier;
@@ -225,12 +226,13 @@ trait InteractsWithRemoteDeploy
      * deploy where the namespace-locked `deployer` token does the apply. The build
      * half renders locally via the resolved kustomize, so it carries no kubeconfig.
      */
-    public function applyWithImageRewriteUsingKubeconfig(string $kubeconfigPath, string $overlayPath, string $fromImage, string $toImage): string
+    public function applyWithImageRewriteUsingKubeconfig(string $kubeconfigPath, string $overlayPath, string $fromImage, string $toImage, string $certResolver = CertificateMethod::DEFAULT): string
     {
         $kc = Kubectl::forKubeconfig($kubeconfigPath)->prefix();
 
         return $this->kustomizeBuildCommand($overlayPath)
             .' | sed '.escapeshellarg('s|image: '.$fromImage.'|image: '.$toImage.'|g')
+            .($certResolver === CertificateMethod::DEFAULT ? '' : ' | sed '.escapeshellarg(CertificateMethod::rewriteRule($certResolver)))
             .' | '.$this->dropNamespaceDocCommand()
             .' | '.$kc.' apply -f -';
     }
@@ -992,8 +994,10 @@ trait InteractsWithRemoteDeploy
             //    Ensure a kustomize that can build our multi-doc patches first (installs a
             //    pinned standalone when this machine's kustomize can't, e.g. k3s/WSL).
             $this->ensureKustomizeReady();
+            // Asked with the admin context: the scoped credential can't read the router.
+            $certResolver = app(CertificateMethod::class)->for(Kubectl::forContext($adminContext), $config->getWebHosts($environment), installed: true);
             $overlay = $config->getK8sPath().'/overlays/'.$environment;
-            $applyCmd = $this->applyWithImageRewriteUsingKubeconfig($kubeconfigPath, $overlay, $fromImage, $toImage);
+            $applyCmd = $this->applyWithImageRewriteUsingKubeconfig($kubeconfigPath, $overlay, $fromImage, $toImage, $certResolver);
             $this->laraKubeInfo('Applying Kubernetes manifests...');
 
             $result = null;

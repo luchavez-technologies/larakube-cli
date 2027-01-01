@@ -10,6 +10,7 @@ use App\Enums\AppFramework;
 use App\Enums\CliTool;
 use App\Enums\RegistryProvider;
 use App\Exceptions\MissingFlagException;
+use App\Services\CertificateMethod;
 use App\Services\Kubectl;
 use App\Services\Project\BackingServices;
 use App\Support\EnvKeyClassifier;
@@ -993,6 +994,7 @@ trait ConfiguresCloudEnvironment
 
             return 1;
         }
+        app(CertificateMethod::class)->recordForProject(Kubectl::forContext($adminContext), $namespace, $config->getWebHosts($environment));
 
         if ($rotate) {
             $this->laraKubeInfo('Rotating: revoking the current deploy token before minting a fresh one...');
@@ -1301,6 +1303,7 @@ trait ConfiguresCloudEnvironment
                 Kubectl::forContext($context)->prefix().' config view --minify --raw',
             )->output());
             $kubeconfigB64 = base64_encode($kubeconfig);
+            app(CertificateMethod::class)->recordForProject(Kubectl::forContext($context), $config->getNamespace($environment), $config->getWebHosts($environment));
 
             if ($glabPath) {
                 Process::run("{$glabPath} variable set {$upperEnv}_KUBECONFIG ".escapeshellarg($kubeconfigB64).' --masked --protected');

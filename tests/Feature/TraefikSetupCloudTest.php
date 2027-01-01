@@ -42,7 +42,8 @@ test('re-rendering Traefik keeps the DNS challenge tls:init set', function (): v
     expect($manifest)
         ->toContain('dnschallenge.provider=cloudflare')
         ->toContain('CF_DNS_API_TOKEN')
-        ->not->toContain('httpchallenge');
+        ->toContain('letsencrypt-http.acme.httpchallenge')
+        ->not->toContain('letsencrypt.acme.httpchallenge');
 });
 
 test('re-rendering Traefik keeps the HTTP challenge on clusters that never ran tls:init', function (): void {

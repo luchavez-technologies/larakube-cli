@@ -2,6 +2,7 @@
 
 namespace App\Apps;
 
+use App\Services\CertificateMethod;
 use LaraKube\AppSchema\AppSpec;
 
 /**
@@ -40,6 +41,7 @@ final readonly class RenderContext
         public ?string $cloudProvider = null,
         public array $secretChecksums = [],
         public array $partLimits = [],
+        public string $certResolver = CertificateMethod::DEFAULT,
     ) {}
 
     /**
@@ -92,6 +94,17 @@ final readonly class RenderContext
     public function withPartLimits(array $partLimits): self
     {
         return new self(...[...get_object_vars($this), 'partLimits' => $partLimits]);
+    }
+
+    public function withCertResolver(string $certResolver): self
+    {
+        return new self(...[...get_object_vars($this), 'certResolver' => $certResolver]);
+    }
+
+    /** @return list<string> every address the app answers on */
+    public function allHosts(): array
+    {
+        return array_values(array_unique(array_filter([$this->host, ...array_values($this->hosts), ...$this->aliasHosts], static fn (string $host): bool => $host !== '')));
     }
 
     public function isLocal(): bool
