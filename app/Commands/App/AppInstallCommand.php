@@ -144,7 +144,7 @@ class AppInstallCommand extends Command
             cloudProvider: $cloudProvider,
         );
 
-        [$customEnv, $customEnvSecrets] = $this->requireEnvInputs($spec, $cluster, AppNamespace::for($spec, $context->guestToken), $instance, $customEnv, $customEnvSecrets);
+        [$customEnv, $customEnvSecrets] = $this->requireEnvInputs($spec, $cluster, AppNamespace::for($spec, $context->guestToken), $instance, $inputs, $customEnv, $customEnvSecrets);
 
         $loginFile = trim((string) ($this->option('registry-login-file') ?? ''));
         if ($loginFile !== '') {
@@ -232,16 +232,17 @@ class AppInstallCommand extends Command
      * A required env input is satisfied by this run's answer or by the value an earlier install left in
      * the app's custom env, so reinstalling never asks for a secret again.
      *
+     * @param  array<string, mixed>  $inputs
      * @param  array<string, string>  $customEnv
      * @param  array<string, string>  $customEnvSecrets
      * @return array{0: array<string, string>, 1: array<string, string>}
      */
-    private function requireEnvInputs(AppSpec $spec, Kubectl $cluster, string $namespace, string $instance, array $customEnv, array $customEnvSecrets): array
+    private function requireEnvInputs(AppSpec $spec, Kubectl $cluster, string $namespace, string $instance, array $inputs, array $customEnv, array $customEnvSecrets): array
     {
         $existing = null;
         foreach ($spec->inputs as $def) {
             $env = (string) ($def['env'] ?? '');
-            if ($env === '' || ! (bool) ($def['required'] ?? false) || isset($customEnv[$env]) || isset($customEnvSecrets[$env])) {
+            if ($env === '' || ! (bool) ($def['required'] ?? false) || isset($customEnv[$env]) || isset($customEnvSecrets[$env]) || ! AppSpec::inputApplies($def, $inputs)) {
                 continue;
             }
 
@@ -280,7 +281,7 @@ class AppInstallCommand extends Command
             $key = (string) ($def['key'] ?? '');
             $required = (bool) ($def['required'] ?? false);
             // An env input may already be on the cluster from an earlier install; requireEnvInputs() checks it there.
-            if ($key === '' || ! $required || (string) ($def['env'] ?? '') !== '') {
+            if ($key === '' || ! $required || (string) ($def['env'] ?? '') !== '' || ! AppSpec::inputApplies($def, $inputs)) {
                 continue;
             }
 

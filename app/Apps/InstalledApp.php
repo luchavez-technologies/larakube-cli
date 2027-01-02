@@ -67,6 +67,23 @@ final readonly class InstalledApp
         return $this->meta;
     }
 
+    /**
+     * Whether its install generated any passwords or keys: a package may generate some only for
+     * certain answers. A condition on the cluster can't be read back, so it counts as met.
+     */
+    public function hasGeneratedSecrets(): bool
+    {
+        $inputs = [...($this->spec?->defaultInputs() ?? []), ...(is_array($this->meta['inputs'] ?? null) ? $this->meta['inputs'] : [])];
+
+        foreach ($this->spec->secrets ?? [] as $secret) {
+            if (preg_match('/\b(cluster|requires)\./', (string) ($secret['when'] ?? '')) === 1 || AppSpec::inputApplies($secret, $inputs)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return array<string, mixed> */
     public function registryRow(): array
     {
