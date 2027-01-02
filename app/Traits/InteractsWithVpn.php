@@ -82,7 +82,7 @@ trait InteractsWithVpn
             return $this->vpnInstanceCache = ($host !== null && $host !== '') ? AppSpec::instanceSlugFromHost($host) : '';
         }
 
-        $entry = ToolRegistry::on($kubectl)->entriesBySlug('netbird')[0] ?? null;
+        $entry = $this->vpnRegistryEntry($kubectl);
         if ($entry !== null) {
             $inst = (string) ($entry['instance'] ?? '');
             if ($inst !== '') {
@@ -199,7 +199,7 @@ trait InteractsWithVpn
                 return $app->namespace();
             }
 
-            $ns = ToolRegistry::on($kubectl)->entriesBySlug('netbird')[0]['namespace'] ?? null;
+            $ns = $this->vpnRegistryEntry($kubectl)['namespace'] ?? null;
             if (is_string($ns) && $ns !== '') {
                 return $ns;
             }
@@ -275,7 +275,7 @@ trait InteractsWithVpn
                 return $appHost;
             }
 
-            $entryHost = ToolRegistry::on($kubectl)->entriesBySlug('netbird')[0]['host'] ?? null;
+            $entryHost = $this->vpnRegistryEntry($kubectl)['host'] ?? null;
             if (is_string($entryHost) && $entryHost !== '') {
                 return $entryHost;
             }
@@ -1113,6 +1113,30 @@ trait InteractsWithVpn
         return NetbirdConnector::make($host, $pat)
             ->send(DeleteIdentityProviderRequest::make($id))
             ->successful();
+    }
+
+    /**
+     * The registry's own record of a VPN, for when its package can't be read. A NetBird that only
+     * connects this cluster to a VPN elsewhere has a readable package that provides none.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function vpnRegistryEntry(string $kubectl): ?array
+    {
+        $notAVpn = [];
+        foreach (app(InstalledDataApps::class)->all($kubectl) as $app) {
+            if ($app->slug() === 'netbird' && $app->appSpec()?->provides('vpn') === null) {
+                $notAVpn[] = $app->instance();
+            }
+        }
+
+        foreach (ToolRegistry::on($kubectl)->entriesBySlug('netbird') as $entry) {
+            if (! in_array((string) ($entry['instance'] ?? ''), $notAVpn, true)) {
+                return $entry;
+            }
+        }
+
+        return null;
     }
 
     private function vpnComponentDeployment(string $instance, ?string $component): string

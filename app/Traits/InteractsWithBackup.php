@@ -203,7 +203,7 @@ trait InteractsWithBackup
                 continue;
             }
 
-            if ($spec->secrets !== []) {
+            if ($app->hasGeneratedSecrets()) {
                 $targets[] = [
                     'name' => $spec->credentialsSecretName($app->instance()),
                     'namespace' => $app->namespace(),
@@ -323,7 +323,7 @@ trait InteractsWithBackup
                 }
             }
 
-            if ($spec->secrets !== []) {
+            if ($app->hasGeneratedSecrets()) {
                 $owners['secret:'.$spec->credentialsSecretName($app->instance())] = $owner + ['role' => 'keys'];
             }
 

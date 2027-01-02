@@ -81,6 +81,9 @@ final class AppSpecStore
     }
 
     /**
+     * The package saved with an install, without the parts its answers left out (`when:` on
+     * components, backup volumes, `provides:` and `wiring:`).
+     *
      * @return array{spec: AppSpec, meta: array<string, mixed>}|null
      */
     public function load(Kubectl $kubectl, string $namespace, string $configMapName): ?array
@@ -117,7 +120,7 @@ final class AppSpecStore
             : AppSpec::fromYaml($yaml);
 
         return [
-            'spec' => $spec,
+            'spec' => $spec->forInputs([...$spec->defaultInputs(), ...(is_array($meta['inputs'] ?? null) ? $meta['inputs'] : [])]),
             'meta' => $meta,
         ];
     }
