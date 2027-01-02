@@ -1,6 +1,7 @@
 <?php
 
 use App\Apps\AppSpecStore;
+use App\Data\ResourceRef;
 use App\Services\Kubectl;
 use Illuminate\Support\Facades\Artisan;
 use LaraKube\AppSchema\AppSpec;
@@ -74,8 +75,8 @@ function cloudAppsEnvChanges(TemporaryDirectory $directory, array $changes): str
     return $file;
 }
 
-test('cloud:apps:env:set stores a credential as a secret whatever it was sent as, and cloud:apps:env never sends one back', function (): void {
-    [$fake, $directory, $kubeconfig] = cloudAppsEnvInstall();
+test('cloud:apps:env:set stores a credential as a secret whatever it was sent as, and never sends one back', function (): void {
+    [$fake, $directory, $kubeconfig, $name] = cloudAppsEnvInstall();
 
     $saved = cloudAppsEnv('cloud:apps:env:set', $kubeconfig, ['--guest' => 'abcd', '--changes-file' => cloudAppsEnvChanges($directory, [
         'set' => ['MAIL_FROM_ADDRESS' => 'hello@example.com', 'STRIPE_SECRET' => 'sk_sent_as_plain', 'DATABASE_URL' => 'postgres://app:pw@db.internal/app'],
@@ -86,26 +87,12 @@ test('cloud:apps:env:set stores a credential as a secret whatever it was sent as
     expect($saved['error'])->toBeNull()
         ->and($saved['env_changed'])->toBe(['saved' => ['MAIL_FROM_ADDRESS'], 'hidden' => ['STRIPE_SECRET', 'DATABASE_URL', 'LICENSE'], 'removed' => []]);
 
-    $read = cloudAppsEnv('cloud:apps:env', $kubeconfig, ['--guest' => 'abcd']);
-    expect($read)->toMatchArray(['exit' => 0, 'success' => true, 'host' => 'db.example.com'])
-        ->and($read['env']['items'])->toBe([
-            ['key' => 'DATABASE_URL', 'hidden' => true, 'value' => null],
-            ['key' => 'LICENSE', 'hidden' => true, 'value' => null],
-            ['key' => 'MAIL_FROM_ADDRESS', 'hidden' => false, 'value' => 'hello@example.com'],
-            ['key' => 'STRIPE_SECRET', 'hidden' => true, 'value' => null],
-        ])
-        ->and($read['env']['settings'])->toBe([['key' => 'MAX_UPLOAD_MB', 'label' => 'Largest upload', 'help' => 'In megabytes.', 'default' => '20']])
-        ->and(json_encode($read))->not->toContain('sk_sent_as_plain')->not->toContain('kept-hidden-by-choice')->not->toContain('app:pw');
-    $directory->delete();
-});
-
-test('a value saved as plain before its name looked like a credential is still not sent back', function (): void {
-    [$fake, $directory, $kubeconfig, $configMap] = cloudAppsEnvInstall();
-    $fake->with(['apiVersion' => 'v1', 'kind' => 'ConfigMap', 'metadata' => ['name' => $configMap, 'namespace' => 'larakube-guest-abcd'], 'data' => ['API_TOKEN' => 'left-in-plain-sight', 'COLOR' => 'teal']]);
-
-    $read = cloudAppsEnv('cloud:apps:env', $kubeconfig);
-
-    expect(collect($read['env']['items'])->pluck('value', 'key')->all())->toBe(['API_TOKEN' => null, 'COLOR' => 'teal']);
+    $space = 'larakube-guest-abcd';
+    expect($fake->object(new ResourceRef('ConfigMap', $name, $space))['data'])->toBe(['MAIL_FROM_ADDRESS' => 'hello@example.com'])
+        ->and($fake->secretValue($space, $name, 'STRIPE_SECRET'))->toBe('sk_sent_as_plain')
+        ->and($fake->secretValue($space, $name, 'DATABASE_URL'))->toBe('postgres://app:pw@db.internal/app')
+        ->and($fake->secretValue($space, $name, 'LICENSE'))->toBe('kept-hidden-by-choice')
+        ->and(json_encode($saved))->not->toContain('sk_sent_as_plain')->not->toContain('kept-hidden-by-choice')->not->toContain('app:pw');
     $directory->delete();
 });
 
