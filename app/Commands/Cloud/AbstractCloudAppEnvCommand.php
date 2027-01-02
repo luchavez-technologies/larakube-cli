@@ -19,7 +19,7 @@ use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
 
 /**
- * Shared by the `cloud:apps:env` and `cloud:apps:address` commands and `cloud:apps:move`: finds an
+ * Shared by the `cloud:apps:env:set` and `cloud:apps:address` commands and `cloud:apps:move`: finds an
  * app installed from a package, its record, and where its own settings live (the custom env
  * `tool:env` manages), on the cluster a short-lived kubeconfig names.
  */

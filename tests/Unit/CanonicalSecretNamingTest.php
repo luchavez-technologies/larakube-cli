@@ -122,3 +122,33 @@ test('readCanonicalConfig checks app-config first and falls back to laravel-conf
     ]);
     expect($consumer->testReadCanonicalConfig('shop-production'))->toBe(['APP_NAME' => 'LegacyApp']);
 });
+
+test('settings go where the pods of the project read them', function (AppFramework $framework): void {
+    $consumer = new ReadsEnvSourcesTestConsumer;
+    $config = ConfigData::from(['name' => 'shop', 'framework' => $framework->value]);
+
+    // Also with an 'app-' pair beside them, which an earlier push to a new server could leave behind.
+    foreach ([Process::result(output: '', exitCode: 1), Process::result(output: "found\n")] as $answer) {
+        Process::fake(['*' => $answer]);
+
+        expect($consumer->testResolveSecretName('shop-production', config: $config))->toBe('laravel-secrets')
+            ->and($consumer->testResolveConfigMapName('shop-production', config: $config))->toBe('laravel-config');
+    }
+    expect($config->getSecretName())->toBe('laravel-secrets')
+        ->and($config->getConfigMapName())->toBe('laravel-config');
+})->with([
+    'Laravel' => AppFramework::LARAVEL,
+    'Laravel Go' => AppFramework::LARAVEL_GO,
+    'Laravel Rust' => AppFramework::LARAVEL_RUST,
+    'Statamic' => AppFramework::STATAMIC,
+    'NestJS' => AppFramework::NESTJS,
+    'Django' => AppFramework::DJANGO,
+]);
+
+test('the manifests of a server app read the names its settings are saved under', function (): void {
+    $config = ConfigData::from(['name' => 'shop', 'framework' => AppFramework::LARAVEL_GO->value]);
+    $manifest = (string) file_get_contents(resource_path('views/k8s/server/deployment.blade.php'));
+
+    expect($manifest)->toContain('name: '.$config->getSecretName())
+        ->and($manifest)->toContain('name: '.$config->getConfigMapName());
+});
