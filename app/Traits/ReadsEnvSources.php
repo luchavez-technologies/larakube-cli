@@ -70,14 +70,15 @@ trait ReadsEnvSources
     }
 
     /**
-     * Read cluster secret vars, checking canonical 'app-secrets' first,
-     * then falling back to legacy 'laravel-secrets' for backward compatibility.
+     * Read cluster secret vars, from the one the project's pods read ('app-secrets' without a
+     * project), or else from 'laravel-secrets'.
      *
      * @return array<string, string>
      */
-    protected function readCanonicalSecret(string $namespace, ?string $kubectl = null): array
+    protected function readCanonicalSecret(string $namespace, ?string $kubectl = null, ?\App\Data\ConfigData $config = null): array
     {
-        $vars = $this->readClusterEnvVars('secret', 'app-secrets', $namespace, true, $kubectl);
+        $first = $config?->getSecretName() ?? 'app-secrets';
+        $vars = $this->readClusterEnvVars('secret', $first, $namespace, true, $kubectl);
         if ($vars !== []) {
             return $vars;
         }
@@ -86,14 +87,15 @@ trait ReadsEnvSources
     }
 
     /**
-     * Read cluster config vars, checking canonical 'app-config' first,
-     * then falling back to legacy 'laravel-config' for backward compatibility.
+     * Read cluster config vars, from the one the project's pods read ('app-config' without a
+     * project), or else from 'laravel-config'.
      *
      * @return array<string, string>
      */
-    protected function readCanonicalConfig(string $namespace, ?string $kubectl = null): array
+    protected function readCanonicalConfig(string $namespace, ?string $kubectl = null, ?\App\Data\ConfigData $config = null): array
     {
-        $vars = $this->readClusterEnvVars('configmap', 'app-config', $namespace, false, $kubectl);
+        $first = $config?->getConfigMapName() ?? 'app-config';
+        $vars = $this->readClusterEnvVars('configmap', $first, $namespace, false, $kubectl);
         if ($vars !== []) {
             return $vars;
         }
@@ -102,10 +104,15 @@ trait ReadsEnvSources
     }
 
     /**
-     * Resolve the active secret name in the namespace: 'app-secrets' if present, else 'laravel-secrets'.
+     * The Secret to write a project's secrets to: the one its pods read, or else the one that is there.
      */
     protected function resolveSecretName(string $namespace, ?string $kubectl = null, ?\App\Data\ConfigData $config = null): string
     {
+        // The pods of such a project read this one, so an 'app-' one beside it must never win.
+        if ($config?->getSecretName() === 'laravel-secrets') {
+            return 'laravel-secrets';
+        }
+
         $checkApp = Process::run(
             ($kubectl ?? 'kubectl').' get secret app-secrets -n '.escapeshellarg($namespace).' --ignore-not-found -o name',
         )->output();
@@ -128,10 +135,15 @@ trait ReadsEnvSources
     }
 
     /**
-     * Resolve the active configmap name in the namespace: 'app-config' if present, else 'laravel-config'.
+     * The ConfigMap to write a project's settings to: the one its pods read, or else the one that is there.
      */
     protected function resolveConfigMapName(string $namespace, ?string $kubectl = null, ?\App\Data\ConfigData $config = null): string
     {
+        // The pods of such a project read this one, so an 'app-' one beside it must never win.
+        if ($config?->getConfigMapName() === 'laravel-config') {
+            return 'laravel-config';
+        }
+
         $checkApp = Process::run(
             ($kubectl ?? 'kubectl').' get configmap app-config -n '.escapeshellarg($namespace).' --ignore-not-found -o name',
         )->output();

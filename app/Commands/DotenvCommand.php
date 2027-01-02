@@ -130,9 +130,9 @@ class DotenvCommand extends Command
         // whether this context may read secrets and only then fetch them.
         $canReadSecrets = $this->authorizedToReadSecrets($kubectl, $namespace);
 
-        $clusterConfig = $this->readCanonicalConfig($namespace, $kubectl);
+        $clusterConfig = $this->readCanonicalConfig($namespace, $kubectl, $config);
         $clusterSecret = $canReadSecrets
-            ? $this->readCanonicalSecret($namespace, $kubectl)
+            ? $this->readCanonicalSecret($namespace, $kubectl, $config)
             : [];
         $cluster = array_merge($clusterConfig, $clusterSecret);
 

@@ -1911,14 +1911,14 @@ class ConfigData extends Data
 
     public function getSecretName(): string
     {
-        return $this->framework === null || $this->framework === AppFramework::LARAVEL
+        return $this->readsLaravelNames()
             ? 'laravel-secrets'
             : 'app-secrets';
     }
 
     public function getConfigMapName(): string
     {
-        return $this->framework === null || $this->framework === AppFramework::LARAVEL
+        return $this->readsLaravelNames()
             ? 'laravel-config'
             : 'app-config';
     }
@@ -2534,6 +2534,15 @@ class ConfigData extends Data
 
         $prefix = ($existing !== '' && ! str_ends_with($existing, "\n")) ? "\n" : '';
         file_put_contents($gitignore, $prefix.$pattern."\n", FILE_APPEND);
+    }
+
+    /**
+     * Whether the pods read `laravel-secrets` and `laravel-config`. The manifests of every PHP app and every
+     * server app name those, whatever the framework.
+     */
+    private function readsLaravelNames(): bool
+    {
+        return $this->framework === null || $this->framework->isPhp() || $this->framework->isServerApp();
     }
 
     /** Make $driver the cache store, keeping the old one's service only if something still uses it. */
